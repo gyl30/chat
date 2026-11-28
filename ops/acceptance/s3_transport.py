@@ -57,6 +57,11 @@ def proxy(storage, tls=None):
                 )
                 seen["Content-MD5"] += 1
             fault = faults.pop(kind, None)
+            if fault == "lose-two-responses":
+                faults[kind] = fault = "lose-response"
+            if fault == "deny":
+                self.send_error(403)
+                return
             if fault == "200-error":
                 # S3 can stream whitespace before the actual 200 error document.
                 body = b'  \r\n<?xml version="1.0"?><Error><Code>InvalidPart</Code></Error>'
@@ -351,6 +356,73 @@ async def save(ui, root, conv, mid, name):
     await ui.call("downloads", open=True)
 
 
+async def retries(root, probe, storage):
+    root.mkdir()
+    db = root / "retry.sqlite3"
+    payload = b"multipart retry uses exactly the same bytes"
+    path = root / "retry.bin"
+    path.write_bytes(payload)
+
+    def query(statement, *params):
+        with sqlite3.connect(db) as conn:
+            return conn.execute(statement, params).fetchall()
+
+    with proxy(storage) as (env, faults, seen, *_), chat(db, env) as url:
+        async with AsyncExitStack() as stack:
+            _, conv = await direct(stack, url)
+            gate = Gate(url)
+            relay = await stack.enter_async_context(serve(gate.handle, "127.0.0.1", 0))
+            entry = f"ws://127.0.0.1:{relay.sockets[0].getsockname()[1]}/ws"
+            ui = Desktop()
+            await ui.start(probe, root, entry)
+            stack.push_async_callback(ui.stop)
+            await ui.wait("select", lambda r: r["ok"], conv=conv)
+            faults["PUT multipart"] = "lose-response"
+            await ui.call("queue_file", conv=conv, path=str(path))
+            [(mid, cid)] = await until(
+                lambda: query("SELECT id,client_id FROM messages"),
+                "attachment published after the first PUT response was lost",
+            )
+            assert seen["PUT multipart"] == seen["Content-MD5"] == 2, seen
+            confirmations = [r["params"] for r in gate.messages if r["method"] == "confirm_attachment"]
+            assert [part["number"] for part in confirmations if part["upload"] == cid] == [1]
+
+            faults["GET"] = "lose-response"
+            await save(ui, root, conv, mid, "saved.bin")
+            await ui.wait("downloads", lambda r: r["rows"][0]["status"] == "已完成")
+            assert seen["GET"] == 2 and (root / "saved.bin").read_bytes() == payload
+            assert not list(root.glob("*.part-*"))
+
+            for row, (fault, attempts) in enumerate((("lose-two-responses", 2), ("deny", 1)), 1):
+                name = f"failed-{row}.bin"
+                before = seen["GET"]
+                faults["GET"] = fault
+                await save(ui, root, conv, mid, name)
+                await ui.wait("downloads", lambda r: r["rows"][row]["status"].startswith("失败"))
+                assert seen["GET"] == before + attempts
+                assert not (root / name).exists() and not list(root.glob("*.part-*"))
+
+            other = root / "paused.bin"
+            other.write_bytes(payload + b" different content")
+            faults["PUT multipart"] = "lose-two-responses"
+            await ui.call("queue_file", conv=conv, path=str(other))
+            [(paused,)] = await until(
+                lambda: query("SELECT client_id FROM attachment_uploads WHERE state='paused'"),
+                "second lost response leaves the original upload paused",
+            )
+            assert seen["PUT multipart"] == 4 and query("SELECT id FROM messages") == [(mid,)]
+            assert query("SELECT confirmed_at FROM attachment_parts") == [(None,)]
+            state = await ui.wait("transfers", lambda r: any(other.name in label for label in r["resumable"]))
+            label = next(label for label in state["resumable"] if other.name in label)
+            assert (await ui.call("transfers", label=label, action="继续上传"))["triggered"]
+            await until(
+                lambda: query("SELECT id FROM messages WHERE client_id=?", paused),
+                "the original paused upload resumes and publishes",
+            )
+            assert seen["PUT multipart"] == 4 and len(query("SELECT id FROM messages")) == 2
+    print("PASS isolated Silo: recover one lost PUT/GET response, limit retries, respect HTTP rejection, resume original paused task")
+
+
 async def https(root, probe, storage):
     def seen_http(seen):
         return sum(seen.values())
@@ -550,6 +622,7 @@ async def run(root, probe):
     store.bucket = "chat-wire-test"
     with store.node(root / "silo") as (api, storage):
         await missing_bucket(root, store, api, storage)
+        await retries(root / "retry", probe, storage)
         await protocol(root, store, api, storage)
         await https(root, probe, storage)
 

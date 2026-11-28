@@ -1,6 +1,7 @@
 #include "attachment_files.hpp"
 #include <chat/attachment.hpp>
 #include "curl_handles.hpp"
+#include "diagnostic_log.hpp"
 #include <openssl/evp.h>
 #include <filesystem>
 #include <fstream>
@@ -62,6 +63,28 @@ void configure_transfer(CURL* curl, std::string const& url)
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 60L);
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
 }
+
+struct transfer_result
+{
+    CURLcode code;
+    long status;
+
+    bool interrupted_before_response() const
+    {
+        return status == 0 && (code == CURLE_COULDNT_CONNECT || code == CURLE_OPERATION_TIMEDOUT || code == CURLE_SEND_ERROR ||
+                               code == CURLE_RECV_ERROR || code == CURLE_GOT_NOTHING);
+    }
+};
+
+transfer_result perform_transfer(CURL* curl, std::string_view method, int attempt)
+{
+    auto const code = curl_easy_perform(curl);
+    long status = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+    diagnostics::log("layer=sdk event=attachment_http method={} attempt={} curl_code={} http_status={}", method, attempt, static_cast<int>(code), status);
+    return {code, status};
+}
+
 std::size_t discard_response(char*, std::size_t size, std::size_t count, void*) { return size * count; }
 }    // namespace
 
@@ -323,14 +346,18 @@ file_result<std::string> put_part(
         CURLOPT_XFERINFOFUNCTION,
         +[](void* data, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
         { return static_cast<upload_transfer*>(data)->stop.stop_requested() ? 1 : 0; });
-    auto const rc = curl_easy_perform(curl.get());
+    auto result = perform_transfer(curl.get(), "PUT", 1);
+    if (result.interrupted_before_response() && !stop.stop_requested() && same())
+    {
+        // Reuse the grant and original bytes for the same multipart part.
+        transfer.bytes = bytes;
+        result = perform_transfer(curl.get(), "PUT", 2);
+    }
     if (stop.stop_requested())
     {
         return failed("上传已暂停");
     }
-    long status = 0;
-    curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &status);
-    if (rc != CURLE_OK || status != 200)
+    if (result.code != CURLE_OK || result.status != 200)
     {
         return failed("分片上传失败，任务已暂停");
     }
@@ -453,12 +480,14 @@ file_result<std::string> download_file(std::string const& url,
             }
             return length;
         });
-    auto const rc = curl_easy_perform(curl.get());
-    long status = 0;
-    curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &status);
+    auto result = perform_transfer(curl.get(), "GET", 1);
+    if (result.interrupted_before_response() && valid && count == 0 && !stopped())
+    {
+        result = perform_transfer(curl.get(), "GET", 2);
+    }
     out.close();
     std::error_code ec;
-    if (rc == CURLE_OK && status >= 200 && status < 300 && !stopped() && valid && out && count == size && d.finish() == checksum &&
+    if (result.code == CURLE_OK && result.status >= 200 && result.status < 300 && !stopped() && valid && out && count == size && d.finish() == checksum &&
         (!options.control || options.control->begin_finalize()))
     {
         if (options.replace_existing)
