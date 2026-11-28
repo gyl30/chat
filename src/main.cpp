@@ -151,20 +151,20 @@ int main(int argc, char* argv[])
     }
     if (argc < 4)
     {
-        spdlog::error("usage: {} <port> <max-workers> <sqlite-file> [--tls-cert fullchain.pem --tls-key key.pem]", argv[0]);
+        spdlog::error("usage: {} <port> <max-connections> <sqlite-file> [--tls-cert fullchain.pem --tls-key key.pem]", argv[0]);
         return EXIT_FAILURE;
     }
 
     std::uint16_t port = 0;
-    std::size_t max_workers = 0;
+    std::size_t max_connections = 0;
     if (!parse_positive(argv[1], port))
     {
         spdlog::error("invalid port: {}", argv[1]);
         return EXIT_FAILURE;
     }
-    if (!parse_positive(argv[2], max_workers))
+    if (!parse_positive(argv[2], max_connections))
     {
-        spdlog::error("invalid max-workers: {}", argv[2]);
+        spdlog::error("invalid max-connections: {}", argv[2]);
         return EXIT_FAILURE;
     }
     std::optional<std::string_view> certificate_file;
@@ -255,7 +255,7 @@ int main(int argc, char* argv[])
     router.add(boost::http::method::get, "/health", health_handler);
     router.use(not_found_handler);
 
-    chat_server server(io_context, max_workers, std::move(router), **storage, objects, tls);
+    chat_server server(io_context, max_connections, std::move(router), **storage, objects, tls);
     if (auto const ec = server.bind(boost::corosio::endpoint(port)))
     {
         spdlog::error("bind failed: {}", ec.message());
@@ -274,7 +274,7 @@ int main(int argc, char* argv[])
         return EXIT_FAILURE;
     }
 
-    spdlog::info("chat server listening on port {} ({}) with {} workers", port, tls ? "TLS" : "plain", max_workers);
+    spdlog::info("chat server listening on port {} ({}) with {} concurrent TCP connection slots", port, tls ? "TLS" : "plain", max_connections);
     server.start();
 
     const auto executor = io_context.get_executor();
