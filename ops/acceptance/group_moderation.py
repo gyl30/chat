@@ -1021,11 +1021,14 @@ async def qt_scenarios(root, probe, url, owner, member, db):
             assert (await ui.call("recover_local", row=key, action="复制"))[
                 "clipboard"
             ] == "解散后可复制的正文"
-            assert read(
-                journal,
-                "SELECT reply,body FROM compose_drafts WHERE conversation=?",
-                conv,
-            ) == [(0, "解散后可复制的正文")]
+            await until(
+                lambda: read(
+                    journal,
+                    "SELECT reply,body FROM compose_drafts WHERE conversation=?",
+                    conv,
+                ) == [(0, "解散后可复制的正文")],
+                "dissolved conversation draft saved without the unavailable reply",
+            )
             await ui.call("recover_local", row=key, action="删除草稿")
             await ui.wait("confirm", lambda r: r["open"], cancel=True)
             assert read(

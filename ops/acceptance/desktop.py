@@ -106,11 +106,14 @@ class Desktop:
         *,
         native=False,
         platform=None,
+        stderr=None,
     ):
         env = dict(
             os.environ,
             XDG_DATA_HOME=str(root / "data"),
             XDG_CONFIG_HOME=str(root / "config"),
+            XDG_CACHE_HOME=str(root / "cache"),
+            XDG_STATE_HOME=str(root / "state"),
         )
         if native:
             if platform:
@@ -122,7 +125,7 @@ class Desktop:
             env["QT_QPA_PLATFORM"] = "offscreen"
             env.pop("CHAT_TEST_NATIVE_DESKTOP", None)
         self.proc = await asyncio.create_subprocess_exec(
-            binary, url, env=env, stdin=-1, stdout=-1
+            binary, url, env=env, stdin=-1, stdout=-1, stderr=stderr
         )
         if platform:
             actual = (await self.call("desktop_environment"))["platform"]
@@ -404,7 +407,7 @@ async def other_views(ui, gate, a, b, g, d):
     await ui.call("clear", conv=d)
     await until(lambda: len([r for r in gate.messages if r["method"] == "clear_history"]) == 2, "clear retry")
     assert [r["params"]["through"] for r in gate.messages if r["method"] == "clear_history"] == [old, old]
-    st = await ui.wait("state", lambda r: any(m["id"] == newer for m in r["rows"]))
+    st = await ui.wait("state", lambda r: r["floor"] >= old and any(m["id"] == newer for m in r["rows"]))
     assert st["draft"] == "保留草稿" and all(m["id"] > old for m in st["rows"])
     print("PASS Qt image/save invalidation, independent references and draft after fixed-H retry", flush=True)
 
@@ -771,6 +774,9 @@ async def main(root, binary):
                             return
                         if sys.argv[2:] == ["file-search"]:
                             await file_search(ui, gate, b)
+                            return
+                        if sys.argv[2:] == ["other-views"]:
+                            await other_views(ui, gate, a, b, g, d)
                             return
                         await notifications(ui, gate, a, b, g, root)
                         await search_cases(ui, gate, a, b, other)

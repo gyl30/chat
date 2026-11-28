@@ -22,6 +22,7 @@
 #include <QAbstractButton>
 #include <QFileDialog>
 #include <QComboBox>
+#include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -2198,6 +2199,48 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         out["rows"] = rows;
         out["changes"] = controls.receipt_changes;
     }
+    else if (op == "soak_state")
+    {
+        out["user"] = chat->self_user();
+        out["conversation"] = chat->active_conversation();
+        out["floor"] = chat->history_floor(chat->active_conversation());
+        out["first"] = chat->messages_->first_message_id();
+        out["last"] = chat->messages_->last_message_id();
+        QJsonArray rows;
+        auto append = [&rows](message_data const& m, int state)
+        {
+            auto const text = m.text.toUtf8();
+            QJsonObject row{{"id", m.id},
+                            {"client_id", m.client_id},
+                            {"sender", m.from},
+                            {"bytes", text.size()},
+                            {"sha256", QString::fromLatin1(QCryptographicHash::hash(text, QCryptographicHash::Sha256).toHex())},
+                            {"edited_at", m.edited_at},
+                            {"deleted", m.deleted},
+                            {"markdown", m.markdown},
+                            {"reply", m.reply.id},
+                            {"forwarded_user", m.forwarded_user},
+                            {"content", m.content},
+                            {"send_state", state}};
+            if (m.attachment)
+            {
+                row["attachment"] = QJsonObject{{"name", m.attachment->filename},
+                                               {"size", m.attachment->size},
+                                               {"type", m.attachment->media_type}};
+            }
+            rows.append(row);
+        };
+        for (auto const& message : chat->messages_->messages_)
+        {
+            append(message, message_model::sent);
+        }
+        for (auto const& pending : chat->messages_->pending_)
+        {
+            append(pending.message,
+                   pending.failed ? message_model::failed : pending.waiting ? message_model::waiting : message_model::sending);
+        }
+        out["rows"] = rows;
+    }
     else if (op == "state")
     {
         out["user"] = chat->self_user();
@@ -2253,7 +2296,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
 
 int main(int argc, char** argv)
 {
-    if (!qEnvironmentVariableIsSet("CHAT_TEST_NATIVE_DESKTOP"))
+    if (!qEnvironmentVariableIsSet("CHAT_TEST_NATIVE_DESKTOP") || qEnvironmentVariableIsSet("CHAT_TEST_WIDGET_FILE_DIALOGS"))
     {
         QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     }

@@ -47,6 +47,29 @@ ops/with-sqlite-runtime.sh "$SQLITE_PREFIX" ops/acceptance/linux.sh /tmp/chat-re
 
 默认项目构建只生成产物。使用 `linux.sh` 主动运行标准回归，或用各脚本复查特定场景。
 
+## 多客户端持续验收
+
+`soak.py seed` 在隔离服务上准备账号、私聊和群聊。每台机器用同一名单，并让
+`soak.py run` 的 `--actors` 互不重叠。设置独立的 `CHAT_SOAK_PASSWORD`，为所有
+机器指定同一 UTC 起点、种子、周期与周期数。调用前保存意图，运行中记录 Qt
+原始模型摘要，停载后导出本地任务、待发和草稿的白名单字段。原生探针窗口
+可选择 `xcb` 或 `wayland`，自动保存附件使用 Qt 文件对话框。
+
+需要提前停载时，向每个 `soak.py run` 驱动进程发送 `SIGUSR1`，让客户端结束当前周期、
+等待 `--settle` 秒并写出 `final_model` 和 `final_journal`。先等所有驱动退出，再停止后端。
+若提前停载，`end_of_load` 中的 `interrupted` 为真，不能计入原计划时长。
+
+跨虚拟机的故障起点及阶段恢复使用同一 UTC 计划，systemd 调度用 `--on-calendar`，
+排程后用 `systemctl list-timers` 核对实际触发时刻。每次注入另设短期恢复定时器。
+复用虚拟机时先核对剩余磁盘与实际 KVM 加速，再检查客户端及 Qt 平台插件的动态库。
+会话总线使用虚拟机的独立会话，临时目录路径需留出 Unix 套接字长度余量。
+
+启用 `CHAT_DIAGNOSTICS=1` 后，正式服务端、SDK 和 Qt 的诊断事件写到 stderr。
+各进程独立保存日志。使用 `ops/chat_admin.py backup` 获取并验证服务端一致性
+快照。归集各客户端的 `events.jsonl` 后，可用
+`soak.py reconcile <日志目录> <名单> <快照数据库> --cycles <周期数>` 核对。
+快照和应用状态目录包含隔离账号数据，归档时保留必要的核对结果和摘要。
+
 ## SDK JSON-RPC 和 Unicode 定向验收
 
 在已有真实隔离服务端、SQLite 和 Release Qt 构建的环境中运行：
@@ -96,6 +119,7 @@ ops/with-sqlite-runtime.sh "$SQLITE_PREFIX" python3 ops/acceptance/recovery.py "
 
 - `s3-probe` 验证静态 curl 的版本、TLS/DNS/IPv6、实际协议、AWS 固定时间签名样例、查询编码及 Yxml。
 - `s3_transport.py` 转发到环回 Silo，覆盖实际请求、非默认 region、自定义桶和端口、Content-MD5、
+  短暂断开后的分片 PUT／下载 GET 单次重试、持续失败后的暂停与继续、HTTP 拒绝不重试、
   授权时长、Initiate／Complete 回包丢失、真实 PUT 无确认、HTTP 200 内嵌错误、清理、
   临时 CA 信任、未知 CA 与主机名拒绝、连接拒绝、TLS PUT 停顿后暂停并续传，以及 TLS GET 停顿时退出。
 - `large_attachment.py` 用真实 Qt/SDK 上传并下载 4 GiB，核对 256 片确认、Silo 元数据、完整
