@@ -143,13 +143,14 @@ qt_add_resources(client chat_icons
 
 set_target_properties(client PROPERTIES AUTOMOC ON)
 target_compile_options(client PRIVATE -Wall -Wextra -Wpedantic)
-target_include_directories(client PRIVATE "${chat_unicode_include}")
+target_include_directories(client PRIVATE "${chat_unicode_include}" "${CMAKE_CURRENT_SOURCE_DIR}/../src")
 
 target_link_libraries(client
     PRIVATE
         sdk
         Qt6::Svg
         Qt6::Widgets
+        spdlog::spdlog_header_only
         utf8proc::utf8proc
         emoji_scanner
 )

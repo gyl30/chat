@@ -1,4 +1,5 @@
 #include "profile_media.hpp"
+#include "diagnostic_log.hpp"
 
 #include "chat_widget.hpp"
 #include "client_bridge.hpp"
@@ -205,6 +206,11 @@ void profile_media::update_entries()
     for (auto const& entry : entries_)
     {
         bool const present = entry.head.value_or(0) > 0;
+        if (present != !entry.button->isHidden())
+        {
+            chat::diagnostics::log("layer=qt event=profile_media conversation={} category={} present={}",
+                                   conversation_, (&entry - entries_.data()), present);
+        }
         entry.button->setVisible(present);
         show |= present;
     }

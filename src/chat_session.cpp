@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <atomic>
+#include <charconv>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -12,6 +14,7 @@
 #include "message_payload.hpp"
 #include "invite_attempts.hpp"
 #include "database.hpp"
+#include "diagnostic_log.hpp"
 #include "conversation_store.hpp"
 #include "user_store.hpp"
 #include "timestamp.hpp"
@@ -29,6 +32,7 @@ constexpr std::string_view kRegisterMethod = "register";
 constexpr std::string_view kSendMessageMethod = "send_message";
 constexpr std::string_view kSearchUsersMethod = "search_users";
 constexpr std::size_t kMaxQueuedMessages = 64;
+std::atomic_uint64_t next_connection_id{};
 
 }    // namespace
 
@@ -38,11 +42,12 @@ chat_session::chat_session(websocket_connection& connection,
                            blocking_worker& passwords,
                            database& storage,
                            s3_objects& objects)
-    : connection_(connection), users_(users), invite_attempts_(invite_attempts), passwords_(passwords), database_(storage), objects_(objects)
+    : connection_(connection), users_(users), invite_attempts_(invite_attempts), passwords_(passwords), database_(storage), objects_(objects),
+      connection_id_(++next_connection_id)
 {
 }
 
-bool chat_session::enqueue_message(std::string message)
+bool chat_session::enqueue_message(std::string message, std::int64_t conversation, std::int64_t message_id)
 {
     if (login_id_ && !revoked_ && epoch_milliseconds() >= login_expires_)
     {
@@ -58,7 +63,7 @@ bool chat_session::enqueue_message(std::string message)
         return false;
     }
 
-    outgoing_messages_.push_back(std::move(message));
+    outgoing_messages_.push_back({std::move(message), conversation, message_id});
     connection_.interrupt_receive();
     return true;
 }
@@ -200,7 +205,10 @@ boost::capy::task<chat_session::notification_result> chat_session::publish_conve
             {
                 continue;
             }
-            realtime = session->enqueue_message(omit_quote ? quote->without_quote : notification) || realtime;
+            auto const queued = session->enqueue_message(omit_quote ? quote->without_quote : notification, conversation, message);
+            chat::diagnostics::log("layer=server event=notification_enqueue connection={} user={} conversation={} message_id={} queued={}",
+                                   session->connection_id_, recipient, conversation, message, queued);
+            realtime = queued || realtime;
         }
     }
     co_return realtime ? notification_result::delivered : notification_result::skipped;
@@ -208,7 +216,10 @@ boost::capy::task<chat_session::notification_result> chat_session::publish_conve
 
 boost::capy::task<void> chat_session::run()
 {
+    chat::diagnostics::log("layer=server event=connection_open connection={}", connection_id_);
     co_await exchange_messages();
+    chat::diagnostics::log("layer=server event=connection_end connection={} user={} queued={}",
+                           connection_id_, user_id_.value_or(0), outgoing_messages_.size());
     if (user_id_)
     {
         if (!device_.empty() &&
@@ -256,7 +267,9 @@ boost::capy::task<void> chat_session::exchange_messages()
             auto message = std::move(outgoing_messages_.front());
             outgoing_messages_.pop_front();
 
-            auto [send_ec] = co_await connection_.send_text(message);
+            auto [send_ec] = co_await connection_.send_text(message.payload);
+            chat::diagnostics::log("layer=server event=notification_write connection={} user={} conversation={} message_id={} code={}",
+                                   connection_id_, user_id_.value_or(0), message.conversation, message.message_id, send_ec.value());
             if (send_ec)
             {
                 co_return;
@@ -280,6 +293,18 @@ boost::capy::task<void> chat_session::exchange_messages()
 
         json_rpc_request request;
         auto rpc_error = parse_json_rpc_request(message.payload, request, response);
+        std::int64_t trace_id = 0;
+        if (chat::diagnostics::enabled())
+        {
+            auto const* end = request.id.json.data() + request.id.json.size();
+            auto const [ptr, parse_id_error] = std::from_chars(request.id.json.data(), end, trace_id);
+            if (parse_id_error != std::errc{} || ptr != end)
+            {
+                trace_id = 0;
+            }
+            chat::diagnostics::log("layer=server event=request_read connection={} user={} request_id={} bytes={} parse_code={}",
+                                   connection_id_, user_id_.value_or(0), trace_id, message.payload.size(), static_cast<int>(rpc_error));
+        }
         if (rpc_error)
         {
             break;
@@ -307,6 +332,8 @@ boost::capy::task<void> chat_session::exchange_messages()
         }
 
         auto [send_ec] = co_await connection_.send_text(response);
+        chat::diagnostics::log("layer=server event=response_write connection={} user={} request_id={} code={}",
+                               connection_id_, user_id_.value_or(0), trace_id, send_ec.value());
         if (send_ec)
         {
             break;

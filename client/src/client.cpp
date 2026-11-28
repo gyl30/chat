@@ -31,6 +31,7 @@
 #include "websocket.hpp"
 #include "attachment_files.hpp"
 #include "blocking_worker.hpp"
+#include "diagnostic_log.hpp"
 #include "rpc_decode.hpp"
 #include "rpc_payload.hpp"
 #include <filesystem>
@@ -128,7 +129,8 @@ struct client::impl
             {
                 return;
             }
-            (void)id;
+            diagnostics::log("layer=sdk event=request_ended connection={} request_id={} kind={}",
+                             connection_id_, id, static_cast<int>(value.kind));
             handler(std::unexpected(value));
         }
     }
@@ -152,8 +154,10 @@ struct client::impl
             handler(std::unexpected(payload.error()));
             return;
         }
+        diagnostics::log("layer=sdk event=request_enqueue connection={} request_id={} method={} bytes={}",
+                         connection_id_, id, method, payload->size());
         pending_.emplace(id, std::move(handler));
-        outgoing_.push_back(std::move(*payload));
+        outgoing_.push_back({id, std::move(*payload)});
         websocket_.interrupt_receive();
     }
 
@@ -162,6 +166,7 @@ struct client::impl
         dom::object object;
         if (response_parser_.parse(payload).get(object))
         {
+            diagnostics::log("layer=sdk event=frame_rejected connection={} bytes={}", connection_id_, payload.size());
             report_error(make_error(error_kind::protocol, "Invalid JSON-RPC message"));
             return;
         }
@@ -217,6 +222,8 @@ struct client::impl
                 report_error(make_error(error_kind::protocol, "Invalid message notification"));
                 return;
             }
+            diagnostics::log("layer=sdk event=notification_decoded method={} connection={} user={} conversation={} sender={} message_id={} bytes={}",
+                             method_name, connection_id_, account_, notification.conversation, notification.from, notification.id, notification.text.size());
             notify(method_name == "message_updated" ? message_updated_handler_ : message_handler_, std::move(notification));
             return;
         }
@@ -438,12 +445,14 @@ struct client::impl
         auto error_value = find_field(object, "error");
         if (result.has_value() == error_value.has_value())
         {
+            diagnostics::log("layer=sdk event=response_parse connection={} request_id={} result=invalid", connection_id_, *id);
             handler(std::unexpected(make_error(error_kind::protocol, "Invalid JSON-RPC response")));
             return;
         }
 
         if (result)
         {
+            diagnostics::log("layer=sdk event=response_parse connection={} request_id={} result=ok", connection_id_, *id);
             handler(*result);
             return;
         }
@@ -463,6 +472,8 @@ struct client::impl
             return;
         }
 
+        diagnostics::log("layer=sdk event=response_parse connection={} request_id={} result=rpc_error code={}",
+                         connection_id_, *id, code->get_int64().value_unsafe());
         handler(std::unexpected(make_error(
             error_kind::rpc, std::string(error_message->get_string().value_unsafe()), static_cast<int>(code->get_int64().value_unsafe()))));
     }
@@ -508,6 +519,8 @@ struct client::impl
         }
 
         state_ = connection_state::connected;
+        ++connection_id_;
+        diagnostics::log("layer=sdk event=connection_open connection={}", connection_id_);
         notify(connected_handler_);
 
         std::optional<std::error_code> connection_error;
@@ -517,7 +530,8 @@ struct client::impl
             {
                 auto message = std::move(outgoing_.front());
                 outgoing_.pop_front();
-                auto [send_ec] = co_await websocket_.send_text(message);
+                auto [send_ec] = co_await websocket_.send_text(message.payload);
+                diagnostics::log("layer=sdk event=request_write connection={} request_id={} code={}", connection_id_, message.id, send_ec.value());
                 if (send_ec)
                 {
                     connection_error = send_ec;
@@ -565,6 +579,8 @@ struct client::impl
                 }
             }
         }
+        diagnostics::log("layer=sdk event=connection_end connection={} pending={} code={}",
+                         connection_id_, pending_.size(), connection_error.value_or(std::error_code{}).value());
         websocket_.close();
         outgoing_.clear();
         state_ = connection_state::disconnected;
@@ -1267,14 +1283,25 @@ struct client::impl
         }
         send_request(query && !category ? "search_messages" : "get_messages",
                      std::move(params),
-                     [conversation, handler = std::move(handler)](auto response) mutable
+                     [this, conversation, before, after, around, category, handler = std::move(handler)](auto response) mutable
                      {
                          if (!response)
                          {
                              handler(std::unexpected(std::move(response.error())));
                              return;
                          }
-                         handler(parse_message_page(*response, conversation));
+                         auto page = parse_message_page(*response, conversation);
+                         diagnostics::log("layer=sdk event=history_decoded connection={} user={} conversation={} before={} after={} around={} category={} rows={} ok={}",
+                                          connection_id_,
+                                          account_,
+                                          conversation,
+                                          before.value_or(0),
+                                          after.value_or(0),
+                                          around.value_or(0),
+                                          category ? category_name(*category) : "",
+                                          page ? page->messages.size() : 0,
+                                          bool(page));
+                         handler(std::move(page));
                      });
 
         co_return;
@@ -1405,6 +1432,8 @@ struct client::impl
     {
         item.state = outbox_state::sending;
         notify(outbox_handler_, item);
+        diagnostics::log("layer=sdk event=outbox_attempt connection={} user={} conversation={} client_id={}",
+                         connection_id_, account_, item.conversation, item.client_id);
         auto params = text_params(item);
         send_request("send_message",
                      std::move(params),
@@ -1417,10 +1446,14 @@ struct client::impl
                          {
                              if (!journal_.exec("DELETE FROM text_outbox WHERE user=? AND client=?", user, item.client_id))
                              {
+                                 diagnostics::log("layer=sdk event=outbox_removed user={} conversation={} client_id={} message_id={}",
+                                                  user, item.conversation, item.client_id, value.id);
                                  notify(message_handler_, std::move(value));
                                  send_next_text();
                                  return;
                              }
+                             diagnostics::log("layer=sdk event=outbox_removal_failed user={} conversation={} client_id={} message_id={}",
+                                              user, item.conversation, item.client_id, value.id);
                              report_error(outbox_error("服务器已确认消息，但无法清理本地待发送记录"));
                          }
                          else if (!response && response.error().kind == error_kind::rpc)
@@ -1439,6 +1472,8 @@ struct client::impl
                              {
                                  // The head already got a definitive rejection. Only now can the
                                  // never-dispatched rows behind it stop without losing a receipt.
+                                 diagnostics::log("layer=sdk event=outbox_rejected user={} conversation={} client_id={} code={}",
+                                                  user, item.conversation, item.client_id, code);
                                  if (auto rows = read_pending_texts())
                                  {
                                      for (auto& row : *rows)
@@ -1459,6 +1494,8 @@ struct client::impl
                              report_error(response ? make_error(error_kind::protocol, "Invalid send_message result") : response.error());
                          }
                          // An ambiguous outcome must not overtake an earlier message in this conversation.
+                         diagnostics::log("layer=sdk event=outbox_unknown user={} conversation={} client_id={}",
+                                          user, item.conversation, item.client_id);
                          deferred_text_conversations_.emplace(item.conversation, item.client_id);
                          item.state = outbox_state::queued;
                          notify(outbox_handler_, std::move(item));
@@ -1566,6 +1603,8 @@ struct client::impl
             co_return;
         }
 
+        diagnostics::log("layer=sdk event=outbox_commit user={} conversation={} client_id={} bytes={}",
+                         outbox_account_, item.conversation, item.client_id, item.text.size());
         handler({});
         notify(outbox_handler_, std::move(item));
         send_next_text();
@@ -1674,7 +1713,14 @@ struct client::impl
         {
             if (auto e = journal_.exec("DELETE FROM tasks WHERE user=? AND client=?", account_, job->task.client_id); e)
             {
+                diagnostics::log("layer=sdk event=attachment_task_removal_failed user={} client_id={} message_id={} code={}",
+                                 account_, job->task.client_id, result->id, e.code);
                 report_error(make_error(error_kind::file_transfer, "无法清理已发送的本地上传记录"));
+            }
+            else
+            {
+                diagnostics::log("layer=sdk event=attachment_task_removed user={} client_id={} message_id={}",
+                                 account_, job->task.client_id, result->id);
             }
         }
         else if (!job->stop.stop_requested() && state_ == connection_state::connected && !closing_)
@@ -1705,6 +1751,7 @@ struct client::impl
         auto result = co_await file_worker_.run(
             [&] { return detail::put_part(url, job->task.path, job->file, offset, length, job->stop.get_token()); }, file_queue_error);
         job->putting = false;
+        diagnostics::log("layer=sdk event=part_put client_id={} part={} bytes={} ok={}", job->task.client_id, number, length, bool(result));
         if (job->stop.stop_requested() || suppress_callbacks_)
         {
             end_upload(job, std::unexpected(make_error(error_kind::file_transfer, "上传已暂停")));
@@ -1772,6 +1819,8 @@ struct client::impl
         {
             job->progress(offset, job->file.size);
         }
+        diagnostics::log("layer=sdk event=part_progress user={} client_id={} next_part={} confirmed={} size={}",
+                         account_, job->task.client_id, n, offset, job->file.size);
         if (n)
         {
             boost::capy::run_async(io_context_.get_executor())(
@@ -1894,9 +1943,12 @@ struct client::impl
         }
         if (resuming)
         {
+            diagnostics::log("layer=sdk event=attachment_resume user={} conversation={} client_id={}", account_, t.conversation, t.client_id);
             send_request("resume_attachment", make_params("upload", t.client_id), [this, job](auto r) { on_grant(job, std::move(r)); });
             co_return;
         }
+        diagnostics::log("layer=sdk event=attachment_begin user={} conversation={} client_id={} bytes={} sha256={}",
+                         account_, t.conversation, t.client_id, job->file.size, job->file.checksum);
         send_request("begin_attachment",
                      make_params("conversation",
                                  t.conversation,
@@ -1988,6 +2040,8 @@ struct client::impl
                              handler(std::unexpected(make_error(error_kind::file_transfer, "无法清理上传记录")));
                              return;
                          }
+                         diagnostics::log("layer=sdk event={} user={} client_id={}",
+                                          cancel ? "attachment_cancelled" : "attachment_paused", account_, id);
                          handler(true);
                      });
         co_return;
@@ -2001,6 +2055,8 @@ struct client::impl
                                       download_options options)
     {
         auto result = co_await file_worker_.run([&] { return detail::download_file(url, size, checksum, target, stop, options); }, file_queue_error);
+        diagnostics::log("layer=sdk event=download_end bytes={} ok={} checksum_validated={}",
+                         size, bool(result), bool(result) && !checksum.empty());
         if (!suppress_callbacks_)
         {
             handler(std::move(result));
@@ -2527,7 +2583,13 @@ struct client::impl
     dom::parser response_parser_;
     std::unordered_map<std::int64_t, response_handler> pending_;
     std::unordered_map<std::int64_t, job_ptr> uploads_;
-    std::deque<std::string> outgoing_;
+    struct outgoing_request
+    {
+        std::int64_t id;
+        std::string payload;
+    };
+    std::deque<outgoing_request> outgoing_;
+    std::uint64_t connection_id_ = 0;
     connection_state state_ = connection_state::disconnected;
     bool closing_ = false;
 

@@ -145,7 +145,7 @@ class chat_session
                                                                 quoted_notification const* quote = nullptr);
     boost::capy::task<void> publish_join_request(std::int64_t conversation, std::int64_t user, std::string state);
 
-    bool enqueue_message(std::string message);
+    bool enqueue_message(std::string message, std::int64_t conversation = 0, std::int64_t message_id = 0);
 
     websocket_connection& connection_;
     online_users& users_;
@@ -160,7 +160,14 @@ class chat_session
     bool revoked_ = false;
     bool exchanging_request_ = false;
     std::string username_;
-    std::deque<std::string> outgoing_messages_;
+    struct outgoing_notification
+    {
+        std::string payload;
+        std::int64_t conversation;
+        std::int64_t message_id;
+    };
+    std::deque<outgoing_notification> outgoing_messages_;
+    std::uint64_t connection_id_;
     std::string device_;
     struct avatar_upload
     {

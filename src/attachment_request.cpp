@@ -3,6 +3,7 @@
 #include "attachment_io.hpp"
 #include "conversation_store.hpp"
 #include "database.hpp"
+#include "diagnostic_log.hpp"
 #include "s3_objects.hpp"
 #include "timestamp.hpp"
 #include <chat/attachment.hpp>
@@ -83,6 +84,8 @@ boost::capy::task<simdjson::error_code> chat_session::download_attachment(simdjs
     }
     if (!*a)
     {
+        chat::diagnostics::log("layer=server event=attachment_access user={} conversation={} message_id={} item={} result=denied",
+                               user, p.conversation, p.message, p.item.value_or(0));
         co_return fail(-32007, "Attachment unavailable");
     }
     auto url = co_await objects_.signed_url((**a).key);
@@ -101,6 +104,8 @@ boost::capy::task<simdjson::error_code> chat_session::download_attachment(simdjs
     {
         co_return fail(-32007, "Attachment unavailable");
     }
+    chat::diagnostics::log("layer=server event=attachment_access user={} conversation={} message_id={} item={} result=granted bytes={}",
+                           user, p.conversation, p.message, p.item.value_or(0), (**a).size);
     struct download
     {
         std::string url, checksum;
@@ -222,6 +227,8 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
         co_return fail(-32008, "Upload unavailable");
     }
     auto& t = **task;
+    chat::diagnostics::log("layer=server event=attachment_task user={} conversation={} client_id={} upload={} method={}",
+                           user, t.conversation, t.client_id, t.id, request.method);
     bool const cancel = request.method == "cancel_attachment", pause = request.method == "pause_attachment";
     if (cancel || pause)
     {
@@ -390,6 +397,8 @@ boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
                     {
                         return std::unexpected(e);
                     }
+                    chat::diagnostics::log("layer=server event=part_commit user={} client_id={} upload={} part={} bytes={}",
+                                           user, t.client_id, t.id, part->number, part->length);
                     return send_access::allowed;
                 });
             if (!saved || *saved != send_access::allowed)

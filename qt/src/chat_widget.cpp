@@ -3,6 +3,7 @@
 #include "sidebar_search.hpp"
 #include "friend_list_model.hpp"
 #include "download_tasks.hpp"
+#include "diagnostic_log.hpp"
 #include "message_card.hpp"
 #include "theme_manager.hpp"
 #include <chat/invite.hpp>
@@ -3559,6 +3560,8 @@ void chat_widget::set_messages(qint64 user,
 {
     if (user != active_conversation_)
     {
+        chat::diagnostics::log("layer=qt event=history_ignored conversation={} active={} page={}",
+                               user, active_conversation_, static_cast<int>(page));
         return;
     }
 
@@ -3593,6 +3596,8 @@ void chat_widget::set_messages(qint64 user,
             messages_->discard_stored_rows();
         }
         messages_->merge_messages(std::move(messages));
+        chat::diagnostics::log("layer=qt event=history_applied user={} conversation={} page={} first={} last={} older={} newer={}",
+                               self_user_, user, static_cast<int>(page), first, last, has_more, has_newer);
         messages_->set_read_positions(std::move(positions));
         if (page == history_page::older || (position_page && (replaces || !previous_first || first <= previous_first)))
         {
@@ -3730,6 +3735,8 @@ void chat_widget::update_poll(chat::poll_update const& update)
 
 void chat_widget::add_message(qint64 user, message_data message)
 {
+    chat::diagnostics::log("layer=qt event=message_received user={} conversation={} sender={} client_id={} message_id={}",
+                           self_user_, message.conversation, message.from, message.client_id, message.id);
     if (!visible_message(message) || user != active_conversation_)
     {
         settle(message);
@@ -3749,7 +3756,8 @@ void chat_widget::add_message(qint64 user, message_data message)
     const bool at_end = viewing_latest();
     const bool clear_boundary = new_run && at_end && message.id > read;
     auto const boundary = new_run && !at_end && message.from != self_user_ && !message.deleted && message.id > read ? message.id : 0;
-    auto const poll = message.poll ? message.id : 0;
+    auto const id = message.id;
+    auto const poll = message.poll ? id : 0;
     preserve_reading(
         [&]
         {
@@ -3758,6 +3766,7 @@ void chat_widget::add_message(qint64 user, message_data message)
             {
                 return;
             }
+            chat::diagnostics::log("layer=qt event=message_applied user={} conversation={} message_id={}", self_user_, user, id);
             if (clear_boundary)
             {
                 messages_->set_unread_boundary(0);
@@ -3791,6 +3800,16 @@ void chat_widget::update_message(message_data message)
         messages_->add_message(message);
     }
     messages_->update_message(message);
+    if (chat::diagnostics::enabled())
+    {
+        chat::diagnostics::log("layer=qt event=message_update user={} conversation={} message_id={} loaded={} edited_at={} deleted={}",
+                               self_user_,
+                               message.conversation,
+                               message.id,
+                               message.conversation == active_conversation_ && messages_->message_index(message.id).isValid(),
+                               message.edited_at,
+                               message.deleted);
+    }
     if (message.conversation != active_conversation_)
     {
         return;

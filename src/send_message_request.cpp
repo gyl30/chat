@@ -14,6 +14,7 @@
 #include "s3_objects.hpp"
 #include "upload_store.hpp"
 #include "database.hpp"
+#include "diagnostic_log.hpp"
 #include "message_history.hpp"
 #include "message_store.hpp"
 #include <chat/text.hpp>
@@ -215,6 +216,14 @@ std::expected<send_outcome, sqlite_error> persist_delivery(
     {
         return std::unexpected(std::move(error));
     }
+    auto const& stored = std::get<message_write>(*saved);
+    chat::diagnostics::log("layer=server event={} user={} conversation={} client_id={} message_id={} upload={}",
+                           stored.inserted ? "message_commit" : "message_deduplicated",
+                           message.sender,
+                           message.conversation,
+                           message.client_id,
+                           stored.id,
+                           upload);
     return formatted;
 }
 
@@ -307,9 +316,11 @@ boost::capy::task<simdjson::error_code> chat_session::handle_send_message(json_r
         {
             if (!(co_await objects_.complete(t)))
             {
+                chat::diagnostics::log("layer=server event=object_complete upload={} result=failed", t.id);
                 co_return serialize_json_rpc_error(-32000, "Multipart completion failed", std::move(request.id), response);
             }
 
+            chat::diagnostics::log("layer=server event=object_complete upload={} result=ok", t.id);
             delivered = co_await run_db([&](sqlite_database& db) { return persist_delivery(db, message, request.id, t.key, t.id); });
         }
     }
@@ -335,6 +346,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_send_message(json_r
     }
     if (!delivered)
     {
+        chat::diagnostics::log("layer=server event=message_failed user={} conversation={} code={}", user, params.conversation, delivered.error().code);
         if (attaching)
         {
             spdlog::warn("attachment publication failed (SQLite {})", delivered.error().code);
@@ -348,6 +360,8 @@ boost::capy::task<simdjson::error_code> chat_session::handle_send_message(json_r
     }
     if (auto const* rejected = std::get_if<message_write_rejection>(&*delivered))
     {
+        chat::diagnostics::log("layer=server event=message_rejected user={} conversation={} rejection={}",
+                               user, params.conversation, static_cast<int>(*rejected));
         if (!request.id.present)
         {
             co_return simdjson::SUCCESS;
