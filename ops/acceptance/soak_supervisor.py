@@ -17,7 +17,7 @@ import time
 from urllib.request import urlopen
 
 from soak import command_env, digest, read, write
-from soak_site import deploy, inventory, local, root_ssh, ssh
+from soak_site import deploy, inventory, local, root_ssh, runtime_digest, ssh
 
 SAMPLE = '''import json, os, pathlib, sys, time
 root=pathlib.Path(sys.argv[1]); actors={}
@@ -103,6 +103,8 @@ class Stage:
         for key, node in self.nodes.items():
             if digest(Path(node["ssh"])) != self.config["ssh_hashes"][key]:
                 raise ValueError(f"SSH wrapper changed for {key}")
+            if runtime_digest(node) != self.config["runtime_sha256"][key]:
+                raise ValueError(f"Guest runtime changed for {key}")
             hashes = "".join(f"{sha256}  {file}\n" for file, sha256 in self.config["files"].items())
             ssh(node, "/bin/bash", "-ec", f"cd {shlex.quote(node['candidate'])}; sha256sum -c --status -",
                 regular_input=hashes.encode(), timeout=45)

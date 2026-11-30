@@ -1,6 +1,7 @@
 """Guest deployment and plan construction for the multi-client supervisor."""
 
 import json
+from hashlib import sha256
 import os
 from pathlib import Path
 from random import Random
@@ -105,6 +106,20 @@ def qualify_probe(candidate, build, site):
             "test_log_sha256": digest(candidate / "probe-qualification.log")}
 
 
+def remote_candidate(work_root, candidate, head, patch, files):
+    identity = json.dumps([str(candidate.resolve()), head, patch, files], sort_keys=True, separators=(",", ":"))
+    return f"{work_root}/pi-soak-{candidate.name}-{sha256(identity.encode()).hexdigest()[:24]}"
+
+
+def runtime_digest(node):
+    listing = ssh(node, "/bin/bash", "-euc", """set -o pipefail
+cd "$1"
+find -L silo lib plugins pydeps -name __pycache__ -prune -o -type f -print0 |
+    LC_ALL=C sort -z | xargs -0 sha256sum
+""", "runtime", node["kit"], timeout=60)
+    return sha256(listing).hexdigest()
+
+
 def prepare(args, candidate, configuration):
     site = read(configuration)
     evidence = Path(site["qualified_artifacts"])
@@ -113,9 +128,9 @@ def prepare(args, candidate, configuration):
         for target, file in (("full-linux", "full-linux.log"), ("debug", "debug-build.log"),
                              ("sdk-consumer", "sdk-consumer.log")):
             receipts[target] = proof(site["regression_units"][target], evidence / file)
-        for name, release_path in (("server", "server"), ("client", "qt/client")):
+        for release_path in ("server", "qt/client", "libsdk.a"):
             if digest(evidence / "full-linux-release" / release_path) != digest(evidence / "release" / release_path):
-                raise ValueError(f"full regression Release {name} differs from deployment artifact")
+                raise ValueError(f"full regression Release {release_path} differs from the qualified build")
     sha = local(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     if sha != (evidence / "source.txt").read_text().splitlines()[0]:
         raise ValueError("qualified Release artifacts do not correspond to current HEAD")
@@ -127,6 +142,9 @@ def prepare(args, candidate, configuration):
         raise ValueError("a qualified server rebuild requires --build-probe and separate regression evidence")
     server, server_receipt, client_changes = server_artifact(args.qualified_server, REPO, evidence, candidate, dirty_product)
     release, ui_receipt = artifacts(args.qualified_ui, REPO, evidence, candidate, client_changes)
+    sdk_sha = digest(release / "libsdk.a")
+    if sdk_sha != (evidence / "sdk.sha256").read_text().split()[0]:
+        raise ValueError("Release SDK differs from the qualified build")
     product_patches = []
     if ui_receipt:
         receipts["rebuilt_release_ui"] = ui_receipt
@@ -170,15 +188,19 @@ def prepare(args, candidate, configuration):
         receipts["rebuilt_probe"] = qualify_probe(candidate, release, site)
         if server_receipt and digest(artifact_dir / "qt_probe") != server_receipt["probe_sha256"]:
             raise ValueError("deployment probe differs from the one used with the repaired server")
-    tag = digest(candidate / "source.patch")[:12]
+        if ui_receipt and digest(artifact_dir / "qt_probe") != ui_receipt["probe_sha256"]:
+            raise ValueError("deployment probe differs from the one used with the repaired client")
+    patch_sha = digest(candidate / "source.patch")
+    files = {str(p.relative_to(candidate)): digest(p) for root in (frozen, artifact_dir)
+             for p in sorted(root.rglob("*")) if p.is_file()}
+    files.update({name: digest(candidate / name) for name in product_patches})
+    payload = "".join(f"{sha256}  {name}\n" for name, sha256 in files.items()).encode()
+    runtimes = {}
     for label, node in site["nodes"].items():
-        node["candidate"] = f'{node["work_root"]}/pi-soak-{candidate.name}-{tag}'
+        runtimes[label] = runtime_digest(node)
+        node["candidate"] = remote_candidate(node["work_root"], candidate, sha, patch_sha, files)
         ssh(node, "mkdir", "-m", "700", node["candidate"])
         deploy(node, node["candidate"], candidate, ["frozen", "bin", *product_patches])
-        files = [p for p in (candidate / "bin").rglob("*") if p.is_file()]
-        files.extend(candidate / name for name in product_patches)
-        expected = [(digest(p), p.relative_to(candidate)) for p in files]
-        payload = "".join(f"{sha256}  {relative}\n" for sha256, relative in expected).encode()
         checked_binary = ssh(node, "/bin/bash", "-ec", f"cd {shlex.quote(node['candidate'])}; sha256sum -c -",
                              regular_input=payload, timeout=30)
         (candidate / f"deploy-{label}.log").write_bytes(checked_binary)
@@ -187,11 +209,8 @@ def prepare(args, candidate, configuration):
                       "/usr/bin/python3", "-B", "-c", "import boto3; import botocore; print(boto3.__version__, botocore.__version__)")
             (candidate / "silo-audit-qualification.log").write_bytes(log)
             receipts["silo_audit"] = digest(candidate / "silo-audit-qualification.log")
-    files = {str(p.relative_to(candidate)): digest(p) for root in (frozen, artifact_dir)
-             for p in sorted(root.rglob("*")) if p.is_file()}
-    files.update({name: digest(candidate / name) for name in product_patches})
     return dict(base_head=sha, site=site, checked=checked, regressions=receipts,
-                patch_sha256=digest(candidate / "source.patch"), files=files,
+                patch_sha256=patch_sha, files=files, sdk_sha256=sdk_sha, runtime_sha256=runtimes,
                 ssh_hashes={label: digest(Path(node["ssh"])) for label, node in site["nodes"].items()})
 
 
