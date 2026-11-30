@@ -235,11 +235,16 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                 if not await wait_for_load(start + rng.uniform(0, args.interval * 0.12), stop):
                     break
                 conversation = person["group" if number % 3 != 2 else "direct"]
+                operation = f"{args.seed}-{actor}-{number}"
+                if args.interactions and number % 3 == 2:
+                    write_record(log, "revisit_intent", **data, operation=operation, conversation=conversation)
+                    ready = await visit_latest(ui, conversation, time.monotonic() + args.interval / 4)
+                    state = await observe()
+                    write_record(log, "revisit_model", **data, operation=operation, at_latest=ready, model=state)
                 anchor = await observe(metadata_only=True)
                 if anchor["conversation"] != conversation:
                     await ui.wait("select", lambda state: state["ok"], conv=conversation)
                     anchor = await observe(metadata_only=True)
-                operation = f"{args.seed}-{actor}-{number}"
                 file = None
                 reply = 0
                 markdown = False
@@ -447,13 +452,6 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                              mode=observation_mode(anchor, model), reset=reset, rows=changed,
                              removed=sorted(previous_rows.keys() - current.keys()))
                 previous_rows, previous_scope = current, scope
-                if args.interactions and number > 0 and number % 3 == 0 and not stop.is_set():
-                    direct = person["direct"]
-                    write_record(log, "revisit_intent", **data, operation=operation, conversation=direct)
-                    ready = await visit_latest(ui, direct, start + args.interval * 0.985)
-                    state = await observe()
-                    write_record(log, "revisit_model", **data, operation=operation, at_latest=ready, model=state)
-                    await ui.call("select", conv=conversation)
                 if not stop.is_set() and args.platform == "offscreen" and args.host.endswith("-A") and actor % 12 == 0 and number % 41 == 7:
                     installation = journal_state(root)["installation"]
                     async with health_guard:

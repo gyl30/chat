@@ -318,7 +318,7 @@ def plan(configured, invocation, inherited):
                   load={"cycle": "text or attachment, Qt peer model capture, selected replies and searches",
                         "files": True, "separate_portal_acceptance": True,
                         "interactions": mixed,
-                        "planned_revisit": "next group cycle reads the preceding direct thread" if mixed else None,
+                        "planned_revisit": "direct cycle reads the thread before sending" if mixed else None,
                         "stable_offscreen_interactions": ["bookmark", "local draft and conversation switching",
                                                          "poll and vote", "read watermark", "single text forward"]
                         if mixed else []})

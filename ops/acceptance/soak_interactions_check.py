@@ -93,6 +93,7 @@ async def run(probe):
 async def delayed_interactions(probe):
     async with fixture() as (database, _login, a, b, direct, _pid):
         mid = (await a.ok("send_message", conversation=direct, text="延迟收藏状态", client_id=2001))["id"]
+        group = (await a.ok("create_group", title="历史回访延时", members=[2]))["conversation"]
         upstream = f"ws://127.0.0.1:{a.ws.remote_address[1]}/ws"
         gate = Gate(upstream)
         async with serve(gate.handle, "127.0.0.1", 0) as relay:
@@ -135,6 +136,26 @@ async def delayed_interactions(probe):
                             [{"actor": 0, "user": 1, "direct": direct}])
                         assert not issues, issues
                     print("PASS real Qt bookmark with held 3.65s state response and natural read of late peer message", flush=True)
+                    method = "get_messages"
+
+                    async def delayed_revisit(budget):
+                        assert (await ui.call("select", conv=group))["ok"]
+                        await ui.wait("soak_state", lambda state: state["conversation"] == group and state["ready"])
+                        gate.hold.add(method)
+
+                        async def release_history():
+                            await gate.caught(method)
+                            await asyncio.sleep(6)
+                            await gate.release(method)
+
+                        ready, _ = await asyncio.gather(
+                            visit_latest(ui, direct, time.monotonic() + budget), release_history())
+                        return ready
+
+                    assert not await delayed_revisit(60 * (0.985 - 0.90))
+                    assert await delayed_revisit(60 / 4)
+                    await ui.wait("soak_state", lambda state: state["conversation"] == direct and state["tail"])
+                    print("PASS direct-thread revisit with a six-second history response and bounded in-cycle budget", flush=True)
                 finally:
                     if hasattr(ui, "proc"):
                         await ui.stop()
