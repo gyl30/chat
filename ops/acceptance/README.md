@@ -55,6 +55,11 @@ ops/with-sqlite-runtime.sh "$SQLITE_PREFIX" ops/acceptance/linux.sh /tmp/chat-re
 已预检运行包、独立 Chat/Silo 端点、宿主存储底线和合格构建证据。它不是通用宿主安装器，
 不要把业务宿主填作 Guest。`prepare --full-regression` 校验已执行的 Linux/Debug/独立 SDK
 回归终态和 Release 产物摘要，再部署并冻结候选；真实运行私有配置和命令索引留在 campaign。
+构建前用 `git rev-parse HEAD` 保存 `source.txt` 首行，记录 `release/server`、`release/qt/client`、
+`qt_probe` 的 SHA-256 到 `binaries.sha256`（顺序如上），并用 `sdk.sha256` 记录同一 Release
+目录的 `libsdk.a`。单独验收未提交窗口补丁时，构建前另外写入 `product-base.txt`，同时保留补丁、
+正式客户端和对应探针摘要。候选远端目录绑定运行目录、基础提交和候选文件，部署前及启动阶段前核对
+Guest kit 中的 Silo、Qt 库和插件、Python 依赖。
 
 `run --detach` 由独立 systemd 服务启动，成功仅表示已接管。`status` 只观察；
 `report --require-pass` 验证对应阶段的实际通过状态；`--after` 只认同候选通过阶段；
@@ -69,6 +74,10 @@ ops/with-sqlite-runtime.sh "$SQLITE_PREFIX" ops/acceptance/linux.sh /tmp/chat-re
 启用 `CHAT_DIAGNOSTICS=1` 后，正式服务端、SDK 和 Qt 的诊断事件写到 stderr。
 服务端快照使用 `ops/chat_admin.py backup` 并验证；归集各客户端 `events.jsonl` 后，
 `soak_workers.py reconcile <日志目录> <名单> <快照数据库> --cycles <周期数>` 执行对账。
+模型增量按 actor、进程、会话访问代次、历史请求和权限水位重放。稳定观察窗口检查已加载区间和末尾，
+已记录的故障及恢复期单独处理。在后续快照补齐消息仍保留此前稳定窗口的缺行结论。
+旧日志缺少代次或删除记录时，对账返回证据不足。离线短回归可运行 `soak_models_check.py` 与
+`soak_release_check.py`。
 原生探针与 offscreen 分开计数；自动保存用 Qt 控件对话框，不冒充原生 Portal 验收。
 驱动覆盖文本、回复、附件、搜索、重启和同步；`mixed` 还为正常网络下的离屏角色
 安排少量收藏、草稿切换、投票、已读确认与单条跨会话转发，另记意图并对照实际模型与数据库。可运行
@@ -103,6 +112,7 @@ python3 ops/acceptance/sdk_json.py "$work/sdk-qa"
 - `desktop.py <probe> contacts`：好友申请、拒绝、接受、移除、备注与账户名搜索、资料和分组在第二设备变化时同步。单独使用新账号夹具，不与默认文件任务场景共享。
 - `desktop.py <probe> file-search` 或 `desktop.py <probe> outbox`：独立重跑共享文件搜索或待发调度，场景也纳入 `linux.sh`。
 - `downloads.py <probe>`：在共享文件的保存窗口打开时撤回所选消息，验证列表项移除、迟到的保存被服务端拒绝且不会产生文件。另用 `--stalls` 验证 TCP 取消和共享工作器。
+- `CHAT_DIAGNOSTICS=1 python3 ops/acceptance/downloads.py <probe> --diagnostics`：两个同尺寸文件并发下载，核对成功、失败各自的 HTTP 尝试、传输 ID、实际字节数及校验结果。
 
 ## S3 与附件定向回归
 

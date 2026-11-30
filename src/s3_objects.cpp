@@ -260,6 +260,12 @@ object_result<bool> s3_objects::ensure_bucket()
 
 boost::capy::task<object_result<std::string>> s3_objects::initiate(multipart_upload const& task)
 {
+    // Two sessions of the same installation can overlap during reconnect.
+    // Keep the list/create sequence exclusive for this object, including while the worker is suspended.
+    if (writing(task.key))
+    {
+        co_return std::unexpected(s3_error{0, "S3 object initialization in progress"});
+    }
     active_object_write const pending{active_writes_, task.key};
     co_return co_await worker_.run(
         [this, &task]() -> object_result<std::string>

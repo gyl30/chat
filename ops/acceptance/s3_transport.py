@@ -27,7 +27,7 @@ from isolated import Store, begin, chat, login, put
 
 
 @contextmanager
-def proxy(storage, tls=None, *, listen_host="127.0.0.1", listen_port=0, before_forward=None):
+def proxy(storage, tls=None, *, listen_host="127.0.0.1", listen_port=0, before_forward=None, hold_upload_list=None):
     origin = storage["CHAT_S3_ENDPOINT"]
     faults, seen = {}, Counter()
     get_stalled, get_closed = Event(), Event()
@@ -85,6 +85,10 @@ def proxy(storage, tls=None, *, listen_host="127.0.0.1", listen_port=0, before_f
                 if fault == "lose-response":
                     assert res.status == 200, res.status
                     return
+                if fault == "hold-upload-list":
+                    entered, resume = hold_upload_list
+                    entered.set()
+                    assert resume.wait(8), "test did not release ListMultipartUploads"
                 if fault == "stall-response":
                     assert res.status == 200, res.status
                     put_stalled.set()
@@ -430,6 +434,37 @@ async def retries(root, probe, storage):
     print("PASS isolated Silo: recover one lost PUT/GET response, limit retries, respect HTTP rejection, resume original paused task")
 
 
+async def concurrent_resume(root, store, api, storage):
+    listed, release = Event(), Event()
+    db = root / "concurrent-resume.sqlite3"
+    data = b"the same installation can resume after reconnecting"
+    with proxy(storage, hold_upload_list=(listed, release)) as (env, faults, _, *_), chat(db, env) as url:
+        async with AsyncExitStack() as stack:
+            original, conv = await direct(stack, url)
+            reconnected = await login(stack, url, "a", "a")
+            faults["GET uploads"] = "hold-upload-list"
+            prior = asyncio.create_task(original.ask(
+                "begin_attachment", conversation=conv, client_id=33, filename="concurrent.bin",
+                media_type="application/octet-stream", size=len(data), checksum=hashlib.sha256(data).hexdigest(),
+            ))
+            try:
+                assert await asyncio.to_thread(listed.wait, 5)
+                while_waiting = await asyncio.wait_for(reconnected.ask("resume_attachment", upload=33), 5)
+            finally:
+                release.set()
+                first_result = await prior
+            key, _ = upload_row(db, 33)
+            live = api.list_multipart_uploads(Bucket=store.bucket, Prefix=key).get("Uploads", [])
+            assert len(live) == 1, f"one local upload acquired {len(live)} Silo multipart IDs"
+            assert "result" in first_result and "error" in while_waiting
+            grant = await reconnected.ok("resume_attachment", upload=33)
+            etag = await asyncio.to_thread(put, grant["url"], data)
+            await reconnected.ok("confirm_attachment", upload=33, number=1, etag=etag)
+            result = await reconnected.ok("finish_attachment", upload=33)
+            assert (await original.ok("finish_attachment", upload=33))["id"] == result["id"]
+    print("PASS a concurrent same-device resume creates one multipart and publishes one message")
+
+
 async def https(root, probe, storage):
     def seen_http(seen):
         return sum(seen.values())
@@ -650,6 +685,7 @@ async def run(root, probe):
     store.bucket = "chat-wire-test"
     with store.node(root / "silo") as (api, storage):
         await missing_bucket(root, store, api, storage)
+        await concurrent_resume(root, store, api, storage)
         await retries(root / "retry", probe, storage)
         await protocol(root, store, api, storage)
         await split_endpoints(root, storage)
