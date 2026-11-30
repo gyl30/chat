@@ -284,6 +284,9 @@ async def protocol(root, store, api, storage):
                     == body
                 )
                 await a.ok("delete_message", conversation=conv, message=completed["id"])
+                receipt = await a.ok("finish_attachment", upload=31)
+                assert receipt["id"] == completed["id"] and receipt["deleted"] and not receipt.get("attachment")
+                assert "error" in await a.ask("get_attachment", conversation=conv, message=completed["id"])
                 await begin(a, conv, 32, body)
                 await a.ok("cancel_attachment", upload=32)
                 assert seen["DELETE multipart"] == 1

@@ -809,7 +809,8 @@ void chat_widget::friend_group_menu(QPoint point, QString const& group)
     }
     if (action == remove)
     {
-        if (confirm_action(contacts_dialog_, QStringLiteral("删除分组"), QStringLiteral("该组好友将移回「我的好友」。"), QStringLiteral("删除")))
+        if (confirm_action(contacts_dialog_, QStringLiteral("删除分组"), QStringLiteral("该组好友将移回「我的好友」。"), QStringLiteral("删除")) &&
+            connection_available_ && friends_list_->groups().contains(group))
         {
             emit delete_friend_group_requested(group);
         }
@@ -818,7 +819,7 @@ void chat_widget::friend_group_menu(QPoint point, QString const& group)
     bool ok = false;
     auto name = prompt_text(contacts_dialog_, action->text(), QStringLiteral("分组名称（最多 32 个字符）"), action == rename ? group : QString{}, ok)
                     .trimmed();
-    if (!ok)
+    if (!ok || !connection_available_ || (action == rename && !friends_list_->groups().contains(group)))
     {
         return;
     }
@@ -835,6 +836,62 @@ void chat_widget::friend_group_menu(QPoint point, QString const& group)
     {
         emit rename_friend_group_requested(group, name);
     }
+}
+
+void chat_widget::show_friend_menu(QPoint point)
+{
+    if (!connection_available_)
+    {
+        return;
+    }
+    auto const index = contacts_view_->indexAt(point);
+    auto const* item = contacts_->user_at(friends_list_->source_index(index));
+    if (!item)
+    {
+        friend_group_menu(point, index.data(user_model::friend_group_role).toString());
+        return;
+    }
+    auto const user = item->id;
+    auto const current_remark = item->remark;
+    QMenu menu(contacts_dialog_);
+    auto* remark = menu.addAction(QStringLiteral("编辑备注"));
+    auto* move = menu.addMenu(QStringLiteral("移动到分组"));
+    for (auto const& name : friends_list_->groups())
+    {
+        auto* group = move->addAction(name.isEmpty() ? QStringLiteral("我的好友") : name);
+        group->setData(name);
+        group->setEnabled(item->group != name);
+    }
+    auto* action = menu.exec(contacts_view_->viewport()->mapToGlobal(point));
+    if (!action || !connection_available_ || !is_contact(user))
+    {
+        return;
+    }
+    if (action != remark)
+    {
+        auto const group = action->data().toString();
+        if (friends_list_->groups().contains(group))
+        {
+            emit move_friend_requested(user, group);
+        }
+        return;
+    }
+    bool ok = false;
+    auto value = prompt_text(contacts_dialog_,
+                             QStringLiteral("编辑备注"),
+                             QStringLiteral("备注（最多 32 个字符，留空恢复用户名）"),
+                             current_remark,
+                             ok);
+    if (!ok || !connection_available_ || !is_contact(user))
+    {
+        return;
+    }
+    if (value.toUcs4().size() > 32)
+    {
+        set_contacts_error(QStringLiteral("好友备注最多 32 个字符"));
+        return;
+    }
+    emit set_friend_remark_requested(user, value);
 }
 
 void chat_widget::setup_contacts_dialog()
@@ -955,57 +1012,7 @@ void chat_widget::setup_contacts_dialog()
     contacts_view_->setDragDropMode(QAbstractItemView::DragDrop);
     contacts_view_->setDefaultDropAction(Qt::CopyAction);
     contacts_view_->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(contacts_view_,
-            &QWidget::customContextMenuRequested,
-            this,
-            [this](QPoint point)
-            {
-                auto index = contacts_view_->indexAt(point);
-                if (!connection_available_)
-                {
-                    return;
-                }
-                auto const* item = contacts_->user_at(friends_list_->source_index(index));
-                if (!item)
-                {
-                    friend_group_menu(point, index.data(user_model::friend_group_role).toString());
-                    return;
-                }
-                auto user = item->id;
-                auto current = item->remark;
-                QMenu menu(contacts_dialog_);
-                auto* remark = menu.addAction(QStringLiteral("编辑备注"));
-                auto* move = menu.addMenu(QStringLiteral("移动到分组"));
-                for (auto const& name : friends_list_->groups())
-                {
-                    auto* group = move->addAction(name.isEmpty() ? QStringLiteral("我的好友") : name);
-                    group->setData(name);
-                    group->setEnabled(item->group != group->data().toString());
-                }
-                auto* action = menu.exec(contacts_view_->viewport()->mapToGlobal(point));
-                if (!action)
-                {
-                    return;
-                }
-                if (action != remark)
-                {
-                    emit move_friend_requested(user, action->data().toString());
-                    return;
-                }
-                bool ok = false;
-                auto value =
-                    prompt_text(contacts_dialog_, QStringLiteral("编辑备注"), QStringLiteral("备注（最多 32 个字符，留空恢复用户名）"), current, ok);
-                if (!ok)
-                {
-                    return;
-                }
-                if (value.toUcs4().size() > 32)
-                {
-                    set_contacts_error(QStringLiteral("好友备注最多 32 个字符"));
-                    return;
-                }
-                emit set_friend_remark_requested(user, value);
-            });
+    connect(contacts_view_, &QWidget::customContextMenuRequested, this, &chat_widget::show_friend_menu);
     auto* contacts_delegate = new friend_list_delegate(contacts_view_);
     contacts_view_->setItemDelegate(contacts_delegate);
     contacts_view_->setSelectionMode(QAbstractItemView::SingleSelection);

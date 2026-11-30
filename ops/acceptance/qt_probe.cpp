@@ -290,6 +290,47 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             chat->contact_search_->setText(cmd["filter"].toString());
         }
         auto* friends = chat->friends_list_;
+        if (cmd["remarkRace"].toBool())
+        {
+            for (int row = 0; row < friends->rowCount(); ++row)
+            {
+                auto const index = friends->index(row);
+                if (!friends->source_index(index).isValid())
+                {
+                    continue;
+                }
+                auto* view = chat->contacts_view_;
+                int emitted = 0;
+                auto const signal = QObject::connect(chat, &chat_widget::set_friend_remark_requested, view, [&] { ++emitted; });
+                QTimer watch;
+                QObject::connect(&watch,
+                                 &QTimer::timeout,
+                                 view,
+                                 [&]
+                                 {
+                                     if (auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget()))
+                                     {
+                                         menu->setActiveAction(menu->actions().front());
+                                         QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+                                         QApplication::sendEvent(menu, &enter);
+                                     }
+                                     else if (auto* editor = qobject_cast<QInputDialog*>(QApplication::activeModalWidget()))
+                                     {
+                                         watch.stop();
+                                         out["remarkOpened"] = true;
+                                         chat->set_contacts({});
+                                         editor->setTextValue(QStringLiteral("已失效的备注"));
+                                         editor->accept();
+                                     }
+                                 });
+                view->scrollTo(index);
+                watch.start(10);
+                emit view->customContextMenuRequested(view->visualRect(index).center());
+                QObject::disconnect(signal);
+                out["remarkWrites"] = emitted;
+                break;
+            }
+        }
         if (cmd.contains("toggle"))
         {
             for (int row = 0; row < friends->rowCount(); ++row)

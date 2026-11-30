@@ -237,6 +237,7 @@ class chat_widget final : public QWidget
     void show_conversation_menu(QPoint point);
     void setup_contacts_dialog();
     void friend_group_menu(QPoint point, QString const& group);
+    void show_friend_menu(QPoint point);
     void setup_add_contact_dialog();
     void setup_friend_requests();
     QWidget* create_chat_panel();

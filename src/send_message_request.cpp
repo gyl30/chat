@@ -291,7 +291,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_send_message(json_r
             {
                 co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
             }
-            if (*sent && (**sent).member && (**sent).attachment)
+            if (*sent && (**sent).member && ((**sent).attachment || (**sent).deleted))
             {
                 co_return serialize_json_rpc_success((**sent).json, std::move(request.id), response);
             }

@@ -132,10 +132,16 @@ async def main(probe):
                 assert (await other.ok("get_user_profile", user=2)) == dict(
                     id=2, username="b", nickname="", signature=""
                 )
+                await a.ok("send_friend_request", user=2)
+                await b.ok("respond_friend_request", user=1, accept=True)
+                await gui.call("contacts", open=True)
+                await gui.wait("contacts", lambda s: s["names"] == ["b"])
+                race = await gui.call("contacts", remarkRace=True)
+                assert race.get("remarkOpened") and race.get("remarkWrites") == 0, race
             finally:
                 await gui.stop()
         print(
-            "PASS nickname/signature bounds, privacy, duplicate names, login identity, own-device sync, Qt live profile, private search names"
+            "PASS nickname/signature bounds, privacy, duplicate names, login identity, own-device sync, Qt live profile, private search names, no remark write after contact removal"
         )
 
 
