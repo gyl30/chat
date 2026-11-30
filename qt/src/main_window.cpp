@@ -584,17 +584,12 @@ void main_window::setup_reconnect_timers()
                 chat_page_->setSizePolicy(policy, policy);
                 auto minimum = chatting ? QSize(980, 640) : chat_theme::login_window_size;
                 auto preferred = chatting ? QSize(1180, 760) : chat_theme::login_window_size;
-                if (chatting)
+                auto const* display = chatting ? screen() : nullptr;
+                auto const available = display != nullptr ? display->availableGeometry() : QRect{};
+                if (available.isValid() && preferred.boundedTo(available.size()) != preferred)
                 {
-                    if (auto const* display = screen())
-                    {
-                        auto const available = display->availableGeometry().size();
-                        if (preferred.boundedTo(available) != preferred)
-                        {
-                            preferred = (available * 0.9).boundedTo(preferred);
-                            minimum = minimum.boundedTo(preferred);
-                        }
-                    }
+                    preferred = (available.size() * 0.9).boundedTo(preferred);
+                    minimum = minimum.boundedTo(preferred);
                 }
                 setMinimumSize(minimum);
                 if (!chatting && isMaximized())
@@ -602,6 +597,16 @@ void main_window::setup_reconnect_timers()
                     showNormal();
                 }
                 resize(preferred);
+                if (available.isValid() && QGuiApplication::platformName() == QStringLiteral("xcb") && !isMaximized() && !isFullScreen())
+                {
+                    auto const right = std::max(available.left(), available.right() + 1 - width());
+                    auto const bottom = std::max(available.top(), available.bottom() + 1 - height());
+                    auto const target = QPoint(std::clamp(x(), available.left(), right), std::clamp(y(), available.top(), bottom));
+                    if (target != pos())
+                    {
+                        move(target);
+                    }
+                }
                 update_window_chrome();
             });
 
