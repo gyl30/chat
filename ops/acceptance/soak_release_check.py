@@ -214,17 +214,19 @@ def final_gate(root):
     candidate_sha = soak.digest(root / "manifest.json")
     earlier = plan(None, 14400, inherited=origin)
     soak.write(prior / "manifest.json", {"plan": earlier})
+    for folder in (prior, stage):
+        for name in soak.FINAL_EVIDENCE:
+            path = folder / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("fixture evidence " + name)
     proof = dict(state="PASSED", evidence_complete=True, issues=[], candidate_sha256=candidate_sha,
-                 stage_sha256=soak.digest(prior / "manifest.json"), actual_min_actor_seconds=14401)
+                 stage_sha256=soak.digest(prior / "manifest.json"), actual_min_actor_seconds=14401,
+                 evidence_sha256={name: soak.digest(prior / name) for name in soak.FINAL_EVIDENCE})
     soak.write(prior / "report.json", proof)
     final = plan(None, 28800, inherited=earlier)
     spec = dict(plan=final, invocation=dict(after="four", inherit_stage="four"),
                 predecessor_sha256=soak.digest(prior / "report.json"))
     soak.write(stage / "manifest.json", spec)
-    for name in soak.FINAL_EVIDENCE:
-        path = stage / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("fixture evidence " + name)
     cycles = final["cycles"]
     result = proof | dict(stage_sha256=soak.digest(stage / "manifest.json"), actual_min_actor_seconds=28801,
                           hosts=final["physical_hosts"], verified_runtime_sha256=config["runtime_sha256"],

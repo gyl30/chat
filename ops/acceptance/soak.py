@@ -115,6 +115,11 @@ def passed(stage):
             and result.get("candidate_sha256") == digest(stage.parents[1] / "manifest.json"))
 
 
+def intact_evidence(stage, report):
+    evidence = report.get("evidence_sha256", {})
+    return all((stage / name).is_file() and evidence.get(name) == digest(stage / name) for name in FINAL_EVIDENCE)
+
+
 def final_issues(stage, spec, config, result):
     plan = spec["plan"]
     if plan["duration_seconds"] != 28800:
@@ -133,6 +138,7 @@ def final_issues(stage, spec, config, result):
         timing = {"duration_seconds", "cycles"}
         if (prior_plan["duration_seconds"] < 14400 or prior["actual_min_actor_seconds"] < 14400
                 or digest(previous / "report.json") != spec.get("predecessor_sha256")
+                or not intact_evidence(previous, prior)
                 or any(prior_plan.get(key) != plan.get(key) for key in (plan.keys() | prior_plan.keys()) - timing)):
             issues.append("inherited_stage_identity_or_duration")
     if (result["state"] != "PASSED" or result.get("evidence_complete") is not True or result.get("issues")
@@ -140,8 +146,7 @@ def final_issues(stage, spec, config, result):
             or result.get("candidate_sha256") != digest(stage.parents[1] / "manifest.json")
             or result.get("stage_sha256") != digest(stage / "manifest.json")):
         issues.append("incomplete_or_failed_continuous_run")
-    evidence = result.get("evidence_sha256", {})
-    if any(not (stage / name).is_file() or evidence.get(name) != digest(stage / name) for name in FINAL_EVIDENCE):
+    if not intact_evidence(stage, result):
         issues.append("missing_or_changed_final_evidence")
     hosts = {config["site"]["nodes"][lane[0]]["physical_host"] for lane in plan["placement"]}
     actors = result.get("actors", {})
@@ -292,6 +297,10 @@ def report(args, candidate, stage):
         stage = candidates[-1].parent
     evidence = stage / "report.json"
     result = read(evidence) if evidence.exists() else stage_status(stage)
+    if not args.final and result.get("final_pass") is True:
+        result["final_limitations"] = final_issues(
+            stage, read(stage / "manifest.json"), read(candidate / "manifest.json"), result)
+        result["final_pass"] = not result["final_limitations"]
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return TERMINAL.get(result["state"], 3) if args.require_pass else 0
 
