@@ -789,7 +789,7 @@ void main_window::connect_authentication()
             this,
             [this]
             {
-                if (!logout_pending_)
+                if (!logout_pending_ && !session_username_.isEmpty())
                 {
                     return_to_login(QStringLiteral("登录已在其他设备退出或失效，请重新登录"));
                 }
