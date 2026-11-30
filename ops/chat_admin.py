@@ -4,7 +4,9 @@
 import argparse
 import calendar
 import contextlib
+import ctypes
 import datetime as dt
+import errno
 import fcntl
 import hashlib
 import json
@@ -190,21 +192,27 @@ def archive_status(db, hot, verify=False):
                               file=key+".sqlite3", sha256=digest, updated_at=updated, error=error), ensure_ascii=False))
 
 
+def publish_directory(stage, target):
+    rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    if rename is None:
+        raise OSError(errno.ENOSYS, "atomic publication requires renameat2(RENAME_NOREPLACE)", target)
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    rename.restype = ctypes.c_int
+    at_fdcwd, rename_noreplace = -100, 1  # Linux ABI constants
+    if rename(at_fdcwd, os.fsencode(stage), at_fdcwd, os.fsencode(target), rename_noreplace) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, f"renameat2(RENAME_NOREPLACE): {os.strerror(error)}", target)
+
+
 @contextlib.contextmanager
 def new_directory(target):
-    # Reserve the destination only after the completed bundle is durable. An existing
-    # directory, even an empty one, is never taken over by backup or restore.
     with tempfile.TemporaryDirectory(dir=target.parent, prefix=".chat-stage-") as tmp:
         stage = Path(tmp) / "bundle"
         stage.mkdir(mode=0o700)
         yield stage
         fsync(stage)
-        target.mkdir(mode=0o700)
-        try:
-            stage.rename(target)
-        except OSError:
-            target.rmdir()
-            raise
+        publish_directory(stage, target)
+        fsync(stage.parent)
         fsync(target.parent)
 
 

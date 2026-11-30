@@ -201,16 +201,16 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                 assert rows[1] == ("新正文", None, 0) and rows[2] == ("下一月", None, 0) and rows[3][2]
             final = root / "final"
             await interrupt_publish("--db", db, "backup", final)
-            assert not final.exists()
-            success(admin("--db", db, "backup", final))
-            failure(admin("--db", db, "backup", final), "File exists")
+            assert not final.exists(), "backup published an empty destination before the rename"
+            await competing_publish(final, "--db", db, "backup")
+            success(admin("verify-backup", final))
             with sqlite3.connect(backup / "chat.sqlite3") as snapshot:
                 assert snapshot.execute("SELECT body FROM messages WHERE client_id=399").fetchone() == ("WAL 中已提交",)
 
         restored = root / "restored"
         await interrupt_publish("restore", final, restored)
-        assert not restored.exists()
-        success(admin("restore", final, restored))
+        assert not restored.exists(), "restore published an empty destination before the rename"
+        await competing_publish(restored, "restore", final)
         restored_db = restored / "chat.sqlite3"
         failure(admin("restore", final, restored), "File exists")
         cold = next((restored / "chat.sqlite3.archives").glob(rows[0][1] + ".sqlite3"))
@@ -235,32 +235,79 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         missing = root / "should-not-publish"
         failure(admin("restore", final, missing), "SHA-256 mismatch")
         assert not missing.exists()
-    print("PASS online WAL backup, interrupted backup/restore/archiving, UTC boundaries, concurrent edit/recall, missing or corrupt archives")
+    print("PASS online WAL backup, atomic backup/restore publication, interrupted archiving, UTC boundaries, concurrent edit/recall, missing or corrupt archives")
+
+
+PUBLISH_HOOK = """
+import os, runpy, signal, sys
+phase = sys.argv[1]
+sys.argv = sys.argv[2:]
+def pause(frame, event, _arg):
+    if (event == phase and ((frame.f_code.co_name == 'publish_directory' and frame.f_code.co_filename == sys.argv[0])
+                            or (frame.f_code.co_name == 'rename' and frame.f_back.f_code.co_name == 'new_directory'))):
+        print('publication boundary', flush=True)
+        os.kill(os.getpid(), signal.SIGSTOP)
+    return pause
+sys.settrace(pause)
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+
+@asynccontextmanager
+async def paused_publication(phase, *args):
+    with subprocess.Popen([sys.executable, "-c", PUBLISH_HOOK, phase, ADMIN, *map(str, args)],
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as proc:
+        try:
+            def reached_boundary():
+                for line in proc.stdout:
+                    if line == "publication boundary\n":
+                        os.waitid(os.P_PID, proc.pid, os.WSTOPPED)
+                        return True
+                return False
+
+            assert await asyncio.wait_for(asyncio.to_thread(reached_boundary), 10), "publication boundary not reached"
+            yield proc
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                assert proc.wait(10) == -signal.SIGKILL
 
 
 async def interrupt_publish(*args):
-    # Stop at the directory fsync immediately before reserving the destination.
-    hook = """
-import os, runpy, signal, sys
-fsync = os.fsync
-def pause(fd):
-    fsync(fd)
-    if os.readlink(f'/proc/self/fd/{fd}').endswith('/bundle'):
-        print('ready to publish', flush=True)
-        os.kill(os.getpid(), signal.SIGSTOP)
-os.fsync = pause
-sys.argv = sys.argv[1:]
-runpy.run_path(sys.argv[0], run_name='__main__')
-"""
-    with subprocess.Popen([sys.executable, "-c", hook, ADMIN, *map(str, args)], stdout=subprocess.PIPE, text=True) as proc:
-        def reached_publish():
-            return any(line == "ready to publish\n" for line in proc.stdout)
+    async with paused_publication("call", *args) as proc:
+        proc.kill()
+        assert proc.wait(10) == -signal.SIGKILL
 
-        try:
-            assert await asyncio.wait_for(asyncio.to_thread(reached_publish), 10)
-        finally:
-            proc.kill()
-            assert proc.wait(10) == -signal.SIGKILL
+
+async def competing_publish(target, *args):
+    target.mkdir()
+    original_inode = target.stat().st_ino
+    failure(admin(*args, target), "File exists")
+    assert target.stat().st_ino == original_inode and not list(target.iterdir())
+    target.rmdir()
+    async with (paused_publication("call", *args, target) as first,
+                paused_publication("call", *args, target) as second):
+        assert not target.exists(), target
+        for proc in (first, second):
+            proc.send_signal(signal.SIGCONT)
+        results = [(proc.wait(10), proc.stdout.read()) for proc in (first, second)]
+    assert sorted(status for status, _ in results) == [0, 1], results
+    assert all("File exists" in output for status, output in results if status), results
+    published = (target / "chat.sqlite3").read_bytes()
+    failure(admin(*args, target), "File exists")
+    assert (target / "chat.sqlite3").read_bytes() == published
+
+    after = target.with_name(target.name + "-after-publish")
+    async with paused_publication("return", *args, after) as proc:
+        after_bytes = (after / "chat.sqlite3").read_bytes()
+        assert after_bytes
+        proc.kill()
+        assert proc.wait(10) == -signal.SIGKILL
+    failure(admin(*args, after), "File exists")
+    assert (after / "chat.sqlite3").read_bytes() == after_bytes
+    if args[0] == "restore":
+        success(admin("--db", after / "chat.sqlite3", "check"))
+    else:
+        success(admin("verify-backup", after))
 
 
 @contextmanager
