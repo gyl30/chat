@@ -4,6 +4,8 @@ import argparse
 import asyncio
 from contextlib import AsyncExitStack
 from datetime import datetime, timezone
+from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import shutil
@@ -27,6 +29,18 @@ def admin(*args, env=None):
         check=True,
         env=env,
     )
+
+
+def volume_digest(root):
+    manifest = sha256()
+    for path in sorted(root.rglob("*")):
+        if path.is_file():
+            checksum = sha256()
+            with path.open("rb") as source:
+                for block in iter(lambda: source.read(1024 * 1024), b""):
+                    checksum.update(block)
+            manifest.update(json.dumps([str(path.relative_to(root)), checksum.hexdigest()]).encode() + b"\n")
+    return manifest.hexdigest()
 
 
 async def drill(root, gate, entry, probe, *, source_probe=None, source_server=None):
@@ -111,6 +125,8 @@ async def drill(root, gate, entry, probe, *, source_probe=None, source_server=No
     admin("--db", db, "backup", root / "bundle")
     assert stat.S_IMODE((root / "bundle").stat().st_mode) == 0o700
     shutil.copytree(root / "source-silo", root / "silo-backup")
+    volume_sha256 = volume_digest(root / "silo-backup")
+    assert volume_sha256 == volume_digest(root / "source-silo")
     start = time.monotonic()
     admin("verify-backup", root / "bundle")
     admin("restore", root / "bundle", root / "restored")
@@ -128,6 +144,7 @@ async def drill(root, gate, entry, probe, *, source_probe=None, source_server=No
             if legacy:
                 migrate(candidate, component)
     shutil.copytree(root / "silo-backup", root / "restored-silo")
+    assert volume_sha256 == volume_digest(root / "restored-silo")
     with store.node(root / "restored-silo") as (s3, env):
         assert parts(s3) == [(1, length)]
         with chat(db, env) as url:
@@ -202,14 +219,14 @@ async def drill(root, gate, entry, probe, *, source_probe=None, source_server=No
         with chat(db, env):
             keys = {o["Key"] for o in s3.list_objects_v2(Bucket=store.bucket).get("Contents", [])}
             assert key not in keys and object_key in keys
-            mcenv = dict(os.environ, MC_CONFIG_DIR=str(root / "mc"))
-            subprocess.run(
-                ["mc", "alias", "set", "drill", "http://" + env["CHAT_S3_ENDPOINT"], "chat-accept", store.secret],
-                env=mcenv,
-                check=True,
-                stdout=subprocess.DEVNULL,
-            )
+            mcenv = dict(os.environ, MC_CONFIG_DIR=str(root / "mc"),
+                         MC_HOST_drill=f"http://chat-accept:{store.secret}@{env['CHAT_S3_ENDPOINT']}")
             admin("--db", db, "objects", "drill/" + store.bucket, "--checksum", env=mcenv)
+        print(json.dumps(dict(recovery_point=point, bucket=store.bucket, volume_sha256=volume_sha256,
+                              database_sha256=(root / "bundle/database.sha256").read_text().strip(),
+                              upload_client_id=client_id, multipart_id=upload, object_key=object_key,
+                              first_part_bytes=length, confirmed_after_restore=2,
+                              download_sha256=sha256(large).hexdigest())))
         print(
             f"PASS original device resume, cross-month permissions, shared references and GC; verified in {time.monotonic() - start:.3f}s"
         )

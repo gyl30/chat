@@ -46,7 +46,9 @@ chat_admin --db "$DB" objects private/chat-bucket --checksum
 mc ls --recursive --incomplete private/chat-bucket
 ```
 
-第一条比对对象 key、大小、完成文件、上传任务和回收队列。第二条还逐个流式下载核对 SHA-256，会产生完整下载流量。返回非零时按输出检查缺失对象、校验不符或孤儿候选。清单与数据库跨资源读取，在线报告的差异须在停止写入和回收后复核。孤儿候选由管理员核对备份和在途上传；检查命令仅列举差异。
+第一条比对对象 key、大小、完成文件、上传任务和回收队列。已经完成对象写入但尚未发布消息时，按上传任务记录检查对象。对象在 multipart 完成前可以不存在。第二条还逐个流式下载核对 SHA-256，会产生完整下载流量。返回非零时检查缺失对象、校验不符或孤儿候选。清单与数据库跨资源读取，在线报告的差异须在停止写入和回收后复核。检查命令仅列举差异。未完成 multipart 的 ID、确认分片和 ETag 仍需按[发布切换与回滚](release-cutover.md)逐项核验。
+
+启动时先绑定监听端口，再检查 Silo。只有数据库没有附件、上传任务和回收记录时才允许自动创建缺失桶。已有对象状态的库要求桶探测成功，并在有可用引用样本时检查其中一个对象。探测失败时服务不进入监听就绪，也不会先改变未完成任务或运行对象回收。无对象状态的库遇到临时存储故障时仍可启动文本服务，检查日志确认附件可用性。样本检查无法证明库、所有附件和 multipart 均处在同一恢复点，切换前仍须对配对副本执行完整核验。
 
 先核对部署的 Silo 版本、每个节点的有效 `api` 配置及环境覆盖。版本 `44e848fedf8c` 使用 `MINIO_API_STALE_UPLOADS_EXPIRY`（源码默认 24h）和 `MINIO_API_STALE_UPLOADS_CLEANUP_INTERVAL`（默认 6h）。该版本按上传创建时间清扫，旧元数据有时间回退。Chat 的 15 天从 `attachment_uploads.touched` 起算。桶级 `PutBucketLifecycle` 不支持 `AbortIncompleteMultipartUpload`。[配置源码](https://github.com/pgsty/silo/blob/44e848fedf8c/internal/config/api/api.go) · [清扫实现](https://github.com/pgsty/silo/blob/44e848fedf8c/cmd/erasure-multipart.go) · [S3 兼容性契约](https://silo.pigsty.io/reference/s3-api-compatibility/#differences-from-s3-apis-for-multipart-uploads)
 

@@ -32,6 +32,7 @@ ops/with-sqlite-runtime.sh "$SQLITE_PREFIX" ops/acceptance/linux.sh /tmp/chat-re
 | `retire_group_files.py` | 旧 SQL 结构拒绝启动，离线移除独立引用和上传任务，普通消息及本地记录保留，过时 RPC 与对象键授权被拒绝 |
 | `desktop.py` | 真实 RPC 代理延迟或丢弃指定回包，验证 Qt 草稿、Outbox 双会话队首和去重、通知、三页搜索游标与迟到上下文；验证共享文件搜索的乱序回包、50/51 页边界、Unicode 文件名、空结果及失权；覆盖图片和保存子窗口、群资料置顶、多个上传目标、隐藏会话上传恢复和真实 SDK 下载 |
 | `recovery.py` | 停止隔离 Chat 与 Silo，分别备份数据库、月档及整个对象卷；启动独立恢复实例，用原 Qt 安装的任务日志从第 2 片继续，再检查消息权限与对象引用 |
+| `ops_faults.py` | 错桶与端口冲突、未发布对象校验、WAL 在线备份、归档及备份发布中断、对象完成后进程被杀。另有独立挂载中的 `disk_full`、`readonly_silo`，以及 `outbox --probe 路径`、`upgrade --previous-server 路径` |
 | `wal.py` | 验证静态服务端与私有 Python 的 SQLite 身份、WAL 并发 checkpoint 和搜索分页 |
 | `history.py` | 真实 Qt 覆盖 3,100 条较新消息后的分类和 around；`--baseline` 可用旧服务端、旧版 Qt 测试驱动复现自动补页上限 |
 | `reading_navigation.py` | 真实 RPC 与 Qt：同快照未读锚点、跨月只读定位、滚动和重连补页、提及组合/分页、编辑及失权、迟到回包 |

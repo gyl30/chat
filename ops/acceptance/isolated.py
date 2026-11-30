@@ -36,7 +36,7 @@ def process(command, env, health, *, output=subprocess.DEVNULL):
                 time.sleep(0.05)
         else:
             raise TimeoutError(health)
-        yield
+        yield proc
     finally:
         proc.terminate()
         proc.wait(timeout=15)
