@@ -14,7 +14,7 @@ from desktop import Desktop, Gate, until
 from isolated import Store, begin, chat, login, put
 
 
-async def run(root, probe, stalls=False, baseline=False):
+async def run(root, probe, stalls=False, baseline=False, diagnostics=False):
     store = Store()
     payload = b"download verification" * (64 * 1024)
     requests = []
@@ -127,7 +127,9 @@ async def run(root, probe, stalls=False, baseline=False):
                     async with serve(gate.handle, "127.0.0.1", 0) as proxy:
                         ui = Desktop()
                         entry = f"ws://127.0.0.1:{proxy.sockets[0].getsockname()[1]}/ws"
-                        await ui.start(probe, root, entry)
+                        trace = root / "download-diagnostics.log"
+                        stderr = stack.enter_context(trace.open("wb")) if diagnostics else None
+                        await ui.start(probe, root, entry, stderr=stderr)
                         try:
                             if stalls:
                                 await stalled_downloads(
@@ -161,6 +163,16 @@ async def run(root, probe, stalls=False, baseline=False):
                                     destination=str(root / path),
                                 )
                                 await ui.call("dialogstate", close=True)
+                            if diagnostics:
+                                await until(lambda: len(requests) == 2, "both identical-size HTTP streams started")
+                                assert not (root / "a.bin").exists()
+                                send_chunks.set()
+                                await ui.call("downloads", open=True)
+                                await ui.wait("downloads", lambda r: [x["status"].split("：")[0] for x in r["rows"]]
+                                              == ["已完成", "失败"])
+                                assert (root / "a.bin").read_bytes() == payload and not (root / "b.bin").exists()
+                                check_diagnostics(trace, ((direct, originals[0]), (group, originals[1])), len(payload))
+                                return
                             await ui.call("history", open=True, conv=group)
                             await ui.wait("history", lambda r: r.get("count") == 1)
                             await ui.call("history", tab=2)
@@ -546,6 +558,29 @@ async def stalled_downloads(
     )
 
 
+def check_diagnostics(trace, originals, size):
+    entries = []
+    for line in trace.read_text().splitlines():
+        if "[chat-diagnostic] " in line:
+            entries.append(dict(field.split("=", 1) for field in line.split("[chat-diagnostic] ")[1].split()))
+    ids = set()
+    for index, (conversation, message) in enumerate(originals):
+        identity = {"conversation": str(conversation), "message_id": str(message["id"]), "item": "0"}
+        events = [row for row in entries if all(row.get(k) == v for k, v in identity.items())]
+        assert [row["event"] for row in events] == ["download_start", "attachment_http", "download_end"], events
+        start, http, end = events
+        assert start["transfer"] == http["transfer"] == end["transfer"]
+        ids.add(start["transfer"])
+        assert http["method"] == "GET" and http["attempt"] == "1" and http["http_status"] == "200"
+        assert (http["curl_code"] == "0") == (index == 0)
+        assert (end["ok"], end["checksum_validated"], int(end["bytes"])) == (
+            ("true", "true", size) if index == 0 else ("false", "false", 65536)
+        )
+    assert len(ids) == 2 and all(int(value) > 0 for value in ids)
+    assert "X-Amz-Signature" not in trace.read_text()
+    print("PASS two concurrent same-size downloads have distinct start, HTTP and completion identities")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="chat-downloads-") as path:
         asyncio.run(
@@ -554,5 +589,6 @@ if __name__ == "__main__":
                 sys.argv[1],
                 "--stalls" in sys.argv,
                 "--baseline" in sys.argv,
+                "--diagnostics" in sys.argv,
             )
         )

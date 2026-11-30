@@ -9,6 +9,7 @@
 #include "message_payload.hpp"
 #include "message_changes.hpp"
 #include "database.hpp"
+#include "diagnostic_log.hpp"
 #include <sqlite3.h>
 
 boost::capy::task<simdjson::error_code> chat_session::handle_update_message(json_rpc_request& request, std::string& response)
@@ -41,8 +42,9 @@ boost::capy::task<simdjson::error_code> chat_session::handle_update_message(json
         bool cleared_pin;
     };
     using outcome = std::variant<update_result, message_change_rejection>;
+    auto const user = *user_id_;
     auto update = co_await run_db(
-        [&, user = *user_id_](sqlite_database& db) -> std::expected<outcome, sqlite_error>
+        [&](sqlite_database& db) -> std::expected<outcome, sqlite_error>
         {
             auto tx = sqlite_transaction::begin_immediate(db);
             if (!tx)
@@ -85,15 +87,21 @@ boost::capy::task<simdjson::error_code> chat_session::handle_update_message(json
             {
                 return std::unexpected(std::move(error));
             }
+            chat::diagnostics::log("layer=server event=message_update_commit connection={} user={} conversation={} message_id={} edited_at={} deleted={} changed={}",
+                                   connection_id_, user, params.conversation, params.message, saved.message.edited_at.value_or(0), deleting, saved.changed);
             return result;
         });
     if (!update)
     {
+        chat::diagnostics::log("layer=server event=message_update_failed connection={} user={} conversation={} message_id={} code={}",
+                               connection_id_, user, params.conversation, params.message, update.error().code);
         co_return update.error().code == SQLITE_TOOBIG ? serialize_json_rpc_invalid_params(std::move(request.id), response)
                                                        : serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
     }
     if (auto const* rejected = std::get_if<message_change_rejection>(&*update))
     {
+        chat::diagnostics::log("layer=server event=message_update_rejected connection={} user={} conversation={} message_id={} rejection={}",
+                               connection_id_, user, params.conversation, params.message, static_cast<int>(*rejected));
         if (*rejected == message_change_rejection::muted)
         {
             co_return serialize_json_rpc_error(chat::group_speech_muted, "Group speech is muted", std::move(request.id), response);

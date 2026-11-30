@@ -1748,10 +1748,11 @@ struct client::impl
             co_return;
         }
         job->putting = true;
+        auto const client_id = job->task.client_id;
         auto result = co_await file_worker_.run(
-            [&] { return detail::put_part(url, job->task.path, job->file, offset, length, job->stop.get_token()); }, file_queue_error);
+            [&] { return detail::put_part(url, job->task.path, job->file, offset, length, job->stop.get_token(), client_id, number); }, file_queue_error);
         job->putting = false;
-        diagnostics::log("layer=sdk event=part_put client_id={} part={} bytes={} ok={}", job->task.client_id, number, length, bool(result));
+        diagnostics::log("layer=sdk event=part_put client_id={} upload={} part={} part_size={} ok={}", client_id, client_id, number, length, bool(result));
         if (job->stop.stop_requested() || suppress_callbacks_)
         {
             end_upload(job, std::unexpected(make_error(error_kind::file_transfer, "上传已暂停")));
@@ -2046,7 +2047,19 @@ struct client::impl
                      });
         co_return;
     }
-    boost::capy::task<> save_download(std::string url,
+    static void complete_download(detail::download_trace trace, attachment_handler const& handler,
+                                  detail::file_result<std::string> result, detail::download_statistics statistics = {})
+    {
+        diagnostics::log("layer=sdk event=download_end transfer={} conversation={} message_id={} item={} bytes={} ok={} checksum_validated={} error_kind={} code={}",
+                         trace.id, trace.conversation, trace.message, trace.item, statistics.bytes, bool(result), statistics.checksum_validated,
+                         result ? -1 : static_cast<int>(result.error().kind), result ? 0 : result.error().code);
+        if (handler)
+        {
+            handler(std::move(result));
+        }
+    }
+    boost::capy::task<> save_download(detail::download_trace trace,
+                                      std::string url,
                                       std::string checksum,
                                       std::int64_t size,
                                       std::string target,
@@ -2054,31 +2067,38 @@ struct client::impl
                                       std::stop_token stop,
                                       download_options options)
     {
-        auto result = co_await file_worker_.run([&] { return detail::download_file(url, size, checksum, target, stop, options); }, file_queue_error);
-        diagnostics::log("layer=sdk event=download_end bytes={} ok={} checksum_validated={}",
-                         size, bool(result), bool(result) && !checksum.empty());
-        if (!suppress_callbacks_)
-        {
-            handler(std::move(result));
-        }
+        detail::download_statistics statistics;
+        auto result = co_await file_worker_.run([&] { return detail::download_file(url, size, checksum, target, stop, options, trace, statistics); },
+                                                file_queue_error);
+        complete_download(trace, suppress_callbacks_ ? attachment_handler{} : std::move(handler), std::move(result), statistics);
     }
     boost::capy::task<> get_attachment(
-        request_params params, std::string target, std::int64_t limit, attachment_handler handler, download_options options)
+        std::int64_t conversation, std::int64_t message, std::int64_t item, std::string target, std::int64_t limit,
+        attachment_handler handler, download_options options)
     {
+        static std::atomic_uint64_t next_transfer_id{};
+        detail::download_trace const trace{diagnostics::enabled() ? ++next_transfer_id : 0, conversation, message, item};
+        auto params = make_params("conversation", conversation, "message", message);
+        if (item)
+        {
+            params.add("item", item);
+        }
+        diagnostics::log("layer=sdk event=download_start transfer={} conversation={} message_id={} item={} connection={} request_id={}",
+                         trace.id, conversation, message, item, connection_id_, state_ == connection_state::connected && !closing_ ? next_request_id_ : 0);
         send_request(
             "get_attachment",
             std::move(params),
-            [this, target = std::move(target), limit, handler = std::move(handler), options = std::move(options), stop = transfer_stop_.get_token()](
-                auto r) mutable
+            [this, trace, target = std::move(target), limit, handler = std::move(handler), options = std::move(options),
+             stop = transfer_stop_.get_token()](auto r) mutable
             {
                 if (stop.stop_requested() || (options.control && options.control->cancelled()))
                 {
-                    handler(std::unexpected(make_error(error_kind::file_transfer, "下载已取消或连接已断开")));
+                    complete_download(trace, handler, std::unexpected(make_error(error_kind::file_transfer, "下载已取消或连接已断开")));
                     return;
                 }
                 if (!r)
                 {
-                    handler(std::unexpected(r.error()));
+                    complete_download(trace, handler, std::unexpected(r.error()));
                     return;
                 }
                 auto obj = object_of(*r);
@@ -2088,10 +2108,10 @@ struct client::impl
                 auto hash = obj ? find_field(*obj, "checksum") : std::nullopt;
                 if (!size || *size < 0 || *size > limit || !url || !url->is_string() || !hash || !hash->is_string())
                 {
-                    handler(std::unexpected(make_error(error_kind::file_transfer, "附件过大或下载信息无效")));
+                    complete_download(trace, handler, std::unexpected(make_error(error_kind::file_transfer, "附件过大或下载信息无效")));
                     return;
                 }
-                boost::capy::run_async(io_context_.get_executor())(save_download(std::string(url->get_string().value_unsafe()),
+                boost::capy::run_async(io_context_.get_executor())(save_download(trace, std::string(url->get_string().value_unsafe()),
                                                                                  std::string(hash->get_string().value_unsafe()),
                                                                                  *size,
                                                                                  std::move(target),
@@ -3229,13 +3249,8 @@ void client::get_attachment(std::int64_t conversation,
                             download_options options,
                             std::int64_t item)
 {
-    auto params = make_params("conversation", conversation, "message", message);
-    if (item)
-    {
-        params.add("item", item);
-    }
     boost::capy::run_async(impl_->io_context_.get_executor())(
-        impl_->get_attachment(std::move(params), std::move(path), limit, std::move(handler), std::move(options)));
+        impl_->get_attachment(conversation, message, item, std::move(path), limit, std::move(handler), std::move(options)));
 }
 
 void client::get_forwarded_messages(std::int64_t conversation,

@@ -76,12 +76,11 @@ struct transfer_result
     }
 };
 
-transfer_result perform_transfer(CURL* curl, std::string_view method, int attempt)
+transfer_result perform_transfer(CURL* curl)
 {
     auto const code = curl_easy_perform(curl);
     long status = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-    diagnostics::log("layer=sdk event=attachment_http method={} attempt={} curl_code={} http_status={}", method, attempt, static_cast<int>(code), status);
     return {code, status};
 }
 
@@ -276,7 +275,8 @@ file_result<inspected_file> inspect_file(std::string const& path, std::stop_toke
     return inspected_file{total, fp->second, std::move(hash), std::move(media)};
 }
 file_result<std::string> put_part(
-    std::string const& url, std::string const& path, inspected_file const& snapshot, std::int64_t offset, std::int64_t length, std::stop_token stop)
+    std::string const& url, std::string const& path, inspected_file const& snapshot, std::int64_t offset, std::int64_t length,
+    std::stop_token stop, std::int64_t client_id, int part)
 {
     auto same = [&]
     {
@@ -346,12 +346,25 @@ file_result<std::string> put_part(
         CURLOPT_XFERINFOFUNCTION,
         +[](void* data, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
         { return static_cast<upload_transfer*>(data)->stop.stop_requested() ? 1 : 0; });
-    auto result = perform_transfer(curl.get(), "PUT", 1);
+    auto send = [&](int attempt)
+    {
+        auto result = perform_transfer(curl.get());
+        if (diagnostics::enabled())
+        {
+            curl_off_t sent = 0;
+            curl_easy_getinfo(curl.get(), CURLINFO_SIZE_UPLOAD_T, &sent);
+            // The RPC uses client_id as the upload identity. The server logs its storage row separately.
+            diagnostics::log("layer=sdk event=attachment_http method=PUT client_id={} upload={} part={} attempt={} curl_code={} http_status={} bytes={}",
+                             client_id, client_id, part, attempt, static_cast<int>(result.code), result.status, sent);
+        }
+        return result;
+    };
+    auto result = send(1);
     if (result.interrupted_before_response() && !stop.stop_requested() && same())
     {
         // Reuse the grant and original bytes for the same multipart part.
         transfer.bytes = bytes;
-        result = perform_transfer(curl.get(), "PUT", 2);
+        result = send(2);
     }
     if (stop.stop_requested())
     {
@@ -407,7 +420,9 @@ file_result<std::string> download_file(std::string const& url,
                                        std::string const& checksum,
                                        std::string const& target,
                                        std::stop_token stop,
-                                       download_options const& options)
+                                       download_options const& options,
+                                       download_trace trace,
+                                       download_statistics& statistics)
 {
     auto stopped = [&] { return stop.stop_requested() || (options.control && options.control->cancelled()); };
     if (stopped())
@@ -433,7 +448,7 @@ file_result<std::string> download_file(std::string const& url,
         return failed("无法打开下载目标");
     }
     digest d;
-    std::int64_t count = 0;
+    auto& count = statistics.bytes;
     bool valid = d.init();
     auto last_progress = std::chrono::steady_clock::now();
     if (options.progress)
@@ -480,15 +495,23 @@ file_result<std::string> download_file(std::string const& url,
             }
             return length;
         });
-    auto result = perform_transfer(curl.get(), "GET", 1);
+    auto receive = [&](int attempt)
+    {
+        auto result = perform_transfer(curl.get());
+        diagnostics::log("layer=sdk event=attachment_http method=GET transfer={} conversation={} message_id={} item={} attempt={} curl_code={} http_status={} bytes={}",
+                         trace.id, trace.conversation, trace.message, trace.item, attempt, static_cast<int>(result.code), result.status, count);
+        return result;
+    };
+    auto result = receive(1);
     if (result.interrupted_before_response() && valid && count == 0 && !stopped())
     {
-        result = perform_transfer(curl.get(), "GET", 2);
+        result = receive(2);
     }
     out.close();
     std::error_code ec;
-    if (result.code == CURLE_OK && result.status >= 200 && result.status < 300 && !stopped() && valid && out && count == size && d.finish() == checksum &&
-        (!options.control || options.control->begin_finalize()))
+    statistics.checksum_validated = result.code == CURLE_OK && result.status >= 200 && result.status < 300 && !stopped() && valid && out &&
+                                    count == size && d.finish() == checksum;
+    if (statistics.checksum_validated && (!options.control || options.control->begin_finalize()))
     {
         if (options.replace_existing)
         {
