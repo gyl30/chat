@@ -2,7 +2,7 @@
 Language:        Cpp
 BasedOnStyle:  Google
 InsertBraces: true
-FixNamespaceComments: true
+FixNamespaceComments: false
 AllowShortBlocksOnASingleLine: false
 AllowShortIfStatementsOnASingleLine: false
 SortIncludes:    false

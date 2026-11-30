@@ -31,6 +31,10 @@ cmake --build build-qt --target server sdk client
 
 按实际安装路径调整 Boost、Qt；在默认搜索路径中时可省略对应参数。不需要安装 SQLite、libcurl 或 S3 SDK 的开发包。[SQLite 3.51.3](third/sqlite/README.md)、libcurl 8.23.0 和 Yxml 都从仓库内静态构建。子模块及系统工具链齐备后可离线配置，见[依赖说明](cmake/README.md)。C++ 构建不需要 Python。管理 SQLite 的 Python 需[单独使用同源私有库](ops/sqlite-runtime.md)。隔离验收和搜索测量见[验收入口](ops/acceptance/README.md)。
 
+### 代码风格
+
+第一方代码不添加普通注释或仅用于解释代码的 Python docstring。用命名、函数职责和代码结构表达业务语义。保留法律声明、shebang、必需的编码声明、无法等价移除的工具指令，以及运行时读取的 docstring。
+
 ## 本地运行
 
 构建产物为 `server`、`libsdk.a`，启用桌面客户端时另有 `qt/client`。Qt 主题文件由 CMake
