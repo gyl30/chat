@@ -170,7 +170,6 @@ class client
     void set_group_admin(std::int64_t conversation, std::int64_t user, bool admin, group_action_handler handler);
     void transfer_group_owner(std::int64_t conversation, std::int64_t user, group_action_handler handler);
     void set_group_mute(std::int64_t conversation, bool muted, group_action_handler handler);
-    // seconds: -1 permanent, 0 clear, positive duration measured by the server.
     void set_group_member_mute(std::int64_t conversation, std::int64_t user, std::int64_t seconds, group_action_handler handler);
     void dissolve_group(std::int64_t conversation, group_action_handler handler);
     void remove_group_member(std::int64_t conversation, std::int64_t user, group_action_handler handler);
@@ -219,7 +218,6 @@ class client
     void get_messages_around(std::int64_t conversation, std::int64_t around, messages_handler handler);
     void search_messages(std::int64_t conversation, std::string query, std::optional<std::int64_t> before, messages_handler handler);
     static std::int64_t new_client_id();
-    // The callback reports the local commit. Confirmed messages use the message handler.
     void send_message(std::int64_t conversation,
                       std::string text,
                       outbox_operation_handler queued,
@@ -259,7 +257,6 @@ class client
     void forward_message(std::int64_t conversation, std::int64_t source, std::int64_t client_id, message_result_handler handler);
     void delete_message(std::int64_t conversation, std::int64_t message, message_result_handler handler);
     void set_message_reaction(std::int64_t conversation, std::int64_t message, std::string emoji, reaction_result_handler handler);
-    // Upload progress reports the bytes confirmed by the server and the total size.
     void send_attachment(std::int64_t conversation,
                          std::string path,
                          message_result_handler handler,
@@ -284,7 +281,6 @@ class client
     void remove_contact(std::int64_t user, remove_contact_handler handler);
     void mark_read(std::int64_t conversation, std::int64_t message, mark_read_handler handler);
     void set_typing(std::int64_t conversation, bool typing, typing_result_handler handler);
-    // New avatars must be static PNG at avatar_extent × avatar_extent, at most max_avatar_size bytes.
     void set_avatar(std::string data, avatar_state_handler handler, std::int64_t group = 0);
     void get_group_avatar(std::int64_t conversation, std::int64_t revision, avatar_handler handler);
     void get_avatar(std::int64_t user, std::int64_t revision, avatar_handler handler);
@@ -296,6 +292,6 @@ class client
     std::unique_ptr<impl> impl_;
 };
 
-}    // namespace chat
+}
 
 #endif

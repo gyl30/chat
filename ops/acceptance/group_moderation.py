@@ -1,5 +1,3 @@
-"""Isolated real Chat RPC, SQLite, Qt and Silo group-management acceptance."""
-
 import asyncio
 from contextlib import AsyncExitStack, contextmanager
 import hashlib
@@ -24,7 +22,6 @@ MUTED = -32015
 
 @contextmanager
 def hold_silo_multipart(storage, method):
-    """Forward signed requests to Silo and park one successful multipart response."""
     origin = storage["CHAT_S3_ENDPOINT"]
     armed, completed, release = Event(), Event(), Event()
 
@@ -293,7 +290,6 @@ async def restrictions(a, b, c, conv, direct, db):
     )
     await muted(b, conv, 3, -1)
     await b.ok("set_group_mute", conversation=conv, muted=True)
-    # An accepted original is still reconciled before applying speech permission.
     replay = await send(c, conv, 801, "not a new message")
     assert replay["id"] == own
     assert read(
@@ -561,7 +557,6 @@ async def qt_search_rejoin(root, probe, url, owner, member):
                 await member.ok("search_all_messages", query="重入筛选")
             ) == [new]
             await ui.wait("searchui", lambda r: r["scopes"].count(group) == 1)
-            # Release the response while its request ID is still current. No newer search can mask the guard.
             await gate.release("search_all_messages")
             await ui.wait("searchui", lambda r: r["status"] != "正在搜索…")
             assert not (await ui.call("searchui"))["ids"]
@@ -581,7 +576,6 @@ async def qt_search_rejoin(root, probe, url, owner, member):
                 state["selected_scope"] == group and state["scopes"].count(group) == 1
             )
 
-            # Also exercise the inverse order: a newer successful query retired the old request ID.
             await ui.call("searchui", conversation=0)
             gate.hold.add("search_all_messages")
             await ui.call("searchui", submit=True)
@@ -596,7 +590,6 @@ async def qt_search_rejoin(root, probe, url, owner, member):
             await ui.call("searchui", submit=True)
             await ui.wait("searchui", lambda r: r["ids"] == [newest])
             await gate.release("search_all_messages")
-            # Use a subsequent real notification/Qt update as the barrier after delivery of the old reply.
             await owner.ok("remove_group_member", conversation=spare, user=3)
             state = await ui.wait("searchui", lambda r: spare not in r["scopes"])
             assert state["ids"] == [newest] and other not in state["scopes"]
@@ -891,8 +884,6 @@ async def qt_scenarios(root, probe, url, owner, member, db):
             assert not (await ui.call("transfers", label=label, action="继续上传")).get(
                 "triggered"
             )
-            # The directory now includes hidden memberships. Hold its refresh after
-            # unmuting so the server can revoke speech before this device retries.
             await muted(owner, conv, 3, 0)
             available = await ui.wait(
                 "transfers", lambda r: any(path.name in v for v in r["resumable"])
@@ -988,7 +979,6 @@ async def qt_scenarios(root, probe, url, owner, member, db):
 
             assert (await ui.call("reply_to", id=anchor))["reply"]
             await ui.call("draft", text="解散后可复制的正文")
-            # Deliberately allow a late genuine history page after the dissolution event.
             gate.hold.add("get_messages")
             await ui.call("history", open=True, conv=conv)
             await gate.caught("get_messages")
@@ -1045,7 +1035,6 @@ async def qt_scenarios(root, probe, url, owner, member, db):
             assert await owner.ok("dissolve_group", conversation=conv) == {
                 "changed": False
             }
-            # Miss the removal notification entirely on a stopped device.
             await searching.call("searchui", close=True)
             offline = (await owner.ok("create_group", title="离线解散", members=[3]))[
                 "conversation"
@@ -1164,8 +1153,6 @@ async def run(root, probe):
         assert read(db, "SELECT state FROM attachment_uploads WHERE client_id=813") == [
             ("discarding",)
         ]
-        # Age only the disposal record after shutdown to demonstrate the settling
-        # boundary without an actual minute or a production data change.
         with sqlite3.connect(db) as conn:
             conn.execute(
                 "UPDATE attachment_uploads SET touched=? WHERE client_id=813",

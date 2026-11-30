@@ -16,7 +16,6 @@ struct websocket_heartbeat_config
     std::chrono::steady_clock::duration grace = std::chrono::seconds(10);
 };
 
-// One outstanding probe. Application traffic and unsolicited pongs do not extend its deadline.
 class websocket_heartbeat
 {
    public:
@@ -65,6 +64,6 @@ class websocket_heartbeat
     bool pending_ = false;
 };
 
-}    // namespace chat::detail
+}
 
 #endif

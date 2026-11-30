@@ -79,7 +79,7 @@ inline constexpr int compose_button_width = 40;
 inline constexpr int compose_button_height = 40;
 inline constexpr int compose_field_min_height = 44;
 
-}    // namespace chat_theme
+}
 
 QString chat_style_sheet();
 QLabel* dialog_title(QDialog& dialog, QString title);

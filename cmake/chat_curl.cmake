@@ -24,7 +24,6 @@ block()
     foreach(protocol IN ITEMS DICT FILE FTP GOPHER IMAP IPFS LDAP LDAPS MQTT POP3 RTSP SMB SMTP TELNET TFTP WEBSOCKETS)
         set(CURL_DISABLE_${protocol} ON)
     endforeach()
-    # Keep AWS SigV4 and the response header API for S3.
     set(CURL_DISABLE_AWS OFF)
     set(CURL_DISABLE_HTTP_AUTH OFF)
     add_subdirectory(third/curl EXCLUDE_FROM_ALL)

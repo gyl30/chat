@@ -42,14 +42,13 @@ class menu_icon_style final : public QProxyStyle
 
     int pixelMetric(PixelMetric metric, QStyleOption const* option, QWidget const* widget) const override
     {
-        // Qt's styled menu renderer requests the metric without a widget.
         return metric == PM_SmallIconSize ? size_ : QProxyStyle::pixelMetric(metric, option, widget);
     }
 
    private:
     int size_;
 };
-}    // namespace
+}
 
 void style_menu_icons(QMenu& menu, int size)
 {

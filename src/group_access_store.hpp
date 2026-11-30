@@ -27,7 +27,6 @@ struct group_join_change
     bool request_changed = false;
 };
 
-// No result means the code is revoked or unknown.
 std::expected<std::optional<group_join_change>, sqlite_error> join_with_invite(sqlite_database& db, std::int64_t actor, std::string_view token);
 
 std::expected<std::variant<bool, group_member_rejection>, sqlite_error> set_group_join_approval(sqlite_database& db,

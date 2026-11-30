@@ -92,7 +92,7 @@ class poll_form final : public QDialog
         }
     }
 };
-}    // namespace
+}
 
 void compose_poll(client_bridge& client, chat_widget& chat, qint64 room)
 {

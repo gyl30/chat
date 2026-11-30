@@ -1,5 +1,3 @@
-"""Send and save an exact 4 GiB attachment through real Qt, SDK, Chat and Silo."""
-
 import asyncio
 from contextlib import AsyncExitStack
 import hashlib

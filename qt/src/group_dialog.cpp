@@ -306,7 +306,6 @@ void group_dialog::setup_overview(client_bridge& client)
     overview_invite_->setTextFormat(Qt::PlainText);
     overview_invite_->setWordWrap(true);
     overview_invite_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    // Inviting is reachable from the overview: managers copy (creating if needed) in one step.
     auto* invite_overview_row = new QHBoxLayout;
     invite_overview_row->setSpacing(chat_theme::dialog_spacing);
     invite_overview_row->addWidget(overview_invite_);
@@ -565,7 +564,6 @@ void group_dialog::setup_members(QVBoxLayout* members_layout)
     members_layout->addWidget(member_search_);
     auto reveal_search = [this]
     {
-        // Showing the field or shrinking the filtered list changes the scroll range.
         QTimer::singleShot(0,
                            this,
                            [this]

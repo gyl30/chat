@@ -50,8 +50,6 @@ find_package(Boost 1.92.0 EXACT REQUIRED CONFIG COMPONENTS
 add_subdirectory(third/capy EXCLUDE_FROM_ALL)
 add_subdirectory(third/corosio EXCLUDE_FROM_ALL)
 add_subdirectory(third/http EXCLUDE_FROM_ALL)
-# Pinned Boost.HTTP adds its optional JSON body middleware unconditionally.
-# Chat uses routing/upgrade, not that middleware. Keep the submodule unmodified.
 block()
     get_target_property(http_sources boost_http SOURCES)
     list(REMOVE_ITEM http_sources "${CMAKE_CURRENT_SOURCE_DIR}/third/http/src/json/json_body.cpp")

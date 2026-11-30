@@ -6,10 +6,9 @@
 namespace
 {
 
-// Expired entries are only swept once the table grows, so the common case stays a single lookup.
 constexpr std::size_t prune_threshold = 1024;
 
-}    // namespace
+}
 
 bool invite_attempts::blocked(std::int64_t user, clock::time_point now)
 {

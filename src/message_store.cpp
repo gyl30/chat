@@ -119,7 +119,6 @@ std::expected<message_write_outcome, sqlite_error> insert_message(sqlite_databas
     std::optional<std::int64_t> original_sender;
     if (message.forward_source)
     {
-        // Read the original and establish the new reference in the same write transaction.
         auto source = db.prepare(R"SQL(
             SELECT m.body,coalesce(m.original_sender,m.sender_id),ref.object_key,m.markdown FROM readable_messages m
             JOIN conversation_members own ON own.conversation_id=m.conversation_id AND own.user_id=?2

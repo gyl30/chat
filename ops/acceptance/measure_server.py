@@ -1,5 +1,3 @@
-"""Link an isolated timing probe against a Ninja Release build. No production hooks."""
-
 import json
 from pathlib import Path
 import re

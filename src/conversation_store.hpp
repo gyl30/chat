@@ -25,7 +25,6 @@ std::expected<std::string, sqlite_error> read_conversation_list(sqlite_database&
                                                                 std::optional<chat::conversation_cursor> before,
                                                                 bool include_hidden);
 
-// No rows means the caller no longer has access to the conversation.
 std::expected<std::vector<chat::conversation_member>, sqlite_error> read_conversation_members(sqlite_database& db,
                                                                                               std::int64_t conversation,
                                                                                               std::int64_t actor);

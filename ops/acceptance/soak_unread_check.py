@@ -1,5 +1,3 @@
-"""Exercise the staged unread workload with separate live Qt clients."""
-
 import asyncio
 from contextlib import closing
 from pathlib import Path

@@ -32,7 +32,6 @@ struct friendship_change
     std::int64_t direct_conversation;
 };
 
-// These operations run synchronously on the database thread.
 std::expected<std::variant<friendship_change, friendship_rejection>, sqlite_error> change_friendship(sqlite_database& db,
                                                                                                      std::int64_t caller,
                                                                                                      std::int64_t peer,

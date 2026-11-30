@@ -441,7 +441,6 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                     previous_rows.clear()
                 changed = [row for row in rows if not row["id"] or previous_rows.get(row["id"]) != row]
                 current = {row["id"]: row for row in rows if row["id"]}
-                # A reset carries a full snapshot. Normal frames state which previously loaded rows disappeared.
                 if len(current) != sum(bool(row["id"]) for row in rows):
                     raise ValueError("duplicate persisted message in active Qt model")
                 write_record(log, "model", **data, operation=operation, model=model, anchor=anchor,
@@ -449,9 +448,6 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                              removed=sorted(previous_rows.keys() - current.keys()))
                 previous_rows, previous_scope = current, scope
                 if args.interactions and number > 0 and number % 3 == 0 and not stop.is_set():
-                    # After each direct-chat cycle, the next group cycle includes
-                    # a routine look back at the private thread. This also sees
-                    # delayed Outbox replay without manually refreshing a model.
                     direct = person["direct"]
                     write_record(log, "revisit_intent", **data, operation=operation, conversation=direct)
                     ready = await visit_latest(ui, direct, start + args.interval * 0.985)
@@ -503,8 +499,6 @@ async def run(args):
     if args.fault_plan:
         args.faults = [fault for fault in json.loads(args.fault_plan.read_text())
                        if args.host == f"{fault['node']}-" + {"1": "B", "2": "C", "3": "D"}[fault["lane"]]]
-    # Convert the cross-Guest UTC rendezvous once. Local clock adjustments must
-    # not extend, shorten or backfill the workload window after it starts.
     args.start_monotonic = time.monotonic() + (args.start - time.time())
     if marker := os.environ.get("CHAT_SOAK_WORKER_PID_FILE"):
         with Path(marker).open("x") as output:
@@ -525,7 +519,6 @@ async def run(args):
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGUSR1, stop.set)
-    # A failing process must not stop recording the remaining actors.
     try:
         results = await asyncio.gather(*(use_client(args, actor, stop) for actor in actors), return_exceptions=True)
     finally:
@@ -878,8 +871,6 @@ def main():
         if users < 2 or users % 2 or args.group_size < 2 or args.group_size % 2 or not 0 <= args.extra_devices <= users:
             parser.error("account count and group size must be even and at least two; each extra device needs one account")
         return asyncio.run(seed(args))
-    # The native window still uses its actual Wayland or X11 platform. Only the
-    # scripted chooser needs Qt widgets with a controllable destination field.
     os.environ["CHAT_TEST_WIDGET_FILE_DIALOGS"] = "1"
     return asyncio.run(run(args))
 

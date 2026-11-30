@@ -1,5 +1,3 @@
-"""Verify the offline retirement and the surviving message-attachment permissions."""
-
 import asyncio
 from contextlib import AsyncExitStack
 import os

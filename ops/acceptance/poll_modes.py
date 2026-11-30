@@ -1,5 +1,3 @@
-"""Check recipient-specific poll data on actual history, RPC and notification paths."""
-
 from contextlib import AsyncExitStack
 
 from isolated import login

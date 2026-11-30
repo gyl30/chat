@@ -339,8 +339,6 @@ async def run(
                     flush=True,
                 )
 
-                # Resume the real multipart task at the tail, then finish it over Silo
-                # after jumping into a disjoint historical page.
                 await ui.call("reading", latest=True, activate=True)
                 await ui.wait("reading", lambda r: r["viewingLatest"])
                 await select(other)
@@ -610,7 +608,6 @@ async def divider_lifecycle(ui, reader, peer, db, send, select, gate, other):
         assert positioned["boundary"] == ids[read], positioned
         marker = ids[read]
 
-    # A partially visible first unread row already belongs to the viewport.
     next_id = (await reader.ok("get_messages", conversation=room, capture_unread=True))[
         "first_unread"
     ]
@@ -699,7 +696,6 @@ async def divider_lifecycle(ui, reader, peer, db, send, select, gate, other):
 
 
 async def native_session(root, db, group, other, anchor, last, ui, gate, send, peer):
-    """Let real desktop input drive reading; stdin only observes or drives the peer/server."""
     print(
         json.dumps(
             dict(

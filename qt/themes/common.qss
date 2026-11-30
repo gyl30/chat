@@ -1,7 +1,3 @@
-/* Shared widget geometry and interaction states.
-   Named color tokens read the selected JSON palette; RGB tokens also support alpha overlays.
-   The selected daylight.qss / midnight.qss is appended to this sheet.
-   The check indicator SVG is materialized with the same on_accent color as painted icons. */
 QMainWindow {
             background: ${canvas};
         }
@@ -649,7 +645,6 @@ QPushButton#chatHeaderButton:focus { border: 1px solid ${focus}; }
 QLineEdit, QPlainTextEdit, QTextEdit { placeholder-text-color: ${text_muted}; }
 
 
-/* Readable supporting identity and quiet, explicit contact guidance. */
 QLabel#groupOverviewCount { font-size: 14px; }
 QDialog#groupDialog QLabel#dialogTitle { font-size: 15px; }
 QDialog QPushButton[profileEntry="true"] {
@@ -676,7 +671,6 @@ QScrollArea#attachmentViewport, QScrollArea#attachmentViewport > QWidget > QWidg
 }
 
 
-/* Sidebar navigation uses the native menu beside search. */
 QToolButton[navigationTool="true"] {
     padding: 0;
     border: 1px solid transparent;
@@ -700,7 +694,6 @@ QMenu#mainNavigationMenu::item:selected {
     color: ${text};
 }
 
-/* Compact contact windows share the existing semantic palette. */
 QLabel#dialogTitle { color: ${text}; font-size: 20px; font-weight: 700; }
 QLabel#contactsStatus, QLabel#addUsersStatus { color: ${text_secondary}; font-size: 13px; }
 QToolButton#contactsAddButton {
@@ -715,7 +708,6 @@ QToolButton#contactsAddButton:pressed {
 QToolButton#contactsAddButton:focus {
     border-color: ${focus};
 }
-/* The same primary role applies to actions in every dialog. */
 QPushButton[primary="true"], QDialog#profileDialog QPushButton[primary="true"] {
     background: ${accent}; color: ${on_accent}; border: 1px solid transparent; font-weight: 600;
 }
@@ -724,7 +716,6 @@ QPushButton[primary="true"]:pressed:enabled, QDialog#profileDialog QPushButton[p
 QPushButton[primary="true"]:disabled, QDialog#profileDialog QPushButton[primary="true"]:disabled { background: ${accent_disabled}; color: ${text_muted}; }
 QPushButton[primary="true"]:focus, QDialog#profileDialog QPushButton[primary="true"]:focus { border-color: ${on_accent}; }
 
-/* Settings uses the same compact dialog surfaces and focus language as Contacts. */
 QDialog#settingsDialog {
     background: ${panel}; border: 1px solid ${border}; border-radius: 12px;
 }
@@ -757,7 +748,6 @@ QDialog#settingsDialog QCheckBox:focus { border-color: ${focus}; }
 QDialog#settingsDialog QCheckBox:disabled { color: ${text_muted}; }
 
 
-/* Friend requests share the contacts row rhythm and existing semantic colors. */
 QPushButton#contactsRequestsButton {
     background: transparent; border: 1px solid transparent; border-radius: 0;
     padding: 0; min-height: 54px; text-align: left;

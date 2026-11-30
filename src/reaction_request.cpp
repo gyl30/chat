@@ -21,7 +21,7 @@ struct[[= simdjson::deny_unknown_fields]] reaction_params
     std::int64_t message = 0;
     std::optional<std::string> emoji;
 };
-}    // namespace
+}
 
 boost::capy::task<simdjson::error_code> chat_session::handle_message_reaction(json_rpc_request& request, std::string& response)
 {

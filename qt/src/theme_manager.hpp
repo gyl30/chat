@@ -18,7 +18,6 @@ enum class chat_appearance
     dark
 };
 
-// QSS and custom painters use the same semantic colors from external theme files.
 class theme_manager final : public QObject
 {
     Q_OBJECT

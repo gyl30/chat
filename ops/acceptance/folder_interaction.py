@@ -1,5 +1,3 @@
-"""Native Qt drag, read menus and restart. The entry point always creates a private Xvfb."""
-
 import asyncio
 import ctypes
 from pathlib import Path

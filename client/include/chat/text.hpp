@@ -59,4 +59,4 @@ inline bool valid_group_title(std::string_view title)
     return title.size() <= 256 && title.find('\0') == std::string_view::npos && !text_is_blank(title);
 }
 
-}    // namespace chat
+}

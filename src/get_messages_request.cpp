@@ -53,7 +53,7 @@ struct[[= simdjson::deny_unknown_fields]] bookmark_list_params
 
 bool valid_search(std::string_view query) { return !query.empty() && query.size() <= 1024 && !query.contains('\0'); }
 
-}    // namespace
+}
 
 boost::capy::task<simdjson::error_code> chat_session::handle_get_messages(json_rpc_request& request, std::string& response)
 {

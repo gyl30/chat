@@ -22,8 +22,6 @@ namespace dom = simdjson::dom;
 
 using builder = simdjson::builder::string_builder;
 
-// Append only the fields present in this method's parameters. The builder owns
-// the bytes; a caller's strings never need to survive until send_request.
 class request_params
 {
    public:
@@ -135,9 +133,6 @@ bool read_member(std::optional<dom::element> value, std::optional<T>& result)
     return read_payload(*value, result.emplace());
 }
 
-// These plain payloads use the same public member and wire names. DOM is used
-// here and for notifications so irregular payloads can reuse nested fields
-// without reparsing the frame or relying on field order.
 template <class T>
 bool read_payload(dom::element value, T& result)
 {
@@ -213,5 +208,5 @@ std::optional<std::int64_t> integer_field(auto object, std::string_view key)
     return value ? read_payload<std::int64_t>(*value) : std::nullopt;
 }
 
-}    // namespace chat::detail
+}
 #endif

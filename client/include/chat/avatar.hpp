@@ -29,6 +29,6 @@ struct avatar
     std::string data;
 };
 
-}    // namespace chat
+}
 
 #endif

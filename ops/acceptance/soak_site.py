@@ -1,5 +1,3 @@
-"""Guest deployment and plan construction for the multi-client supervisor."""
-
 import json
 from hashlib import sha256
 import os
@@ -250,7 +248,6 @@ def place_clients(lane_order, count, guest_limits):
     guest_counts = dict.fromkeys(guest_limits, 0)
     for actor in range(count):
         if actor < len(lane_order):
-            # Prove every lane even at the smallest scale for this profile.
             lane = lane_order[actor]
         else:
             guest = min((key for key, limit in guest_limits.items() if guest_counts[key] < limit),
@@ -302,7 +299,6 @@ def plan(configured, invocation, inherited):
             guests[0] + "A", guests[1] + "A", guests[0] + "B", guests[1] + "D"]
         placement = place_clients(lane_order, count, guest_limits)
         if transfer:
-            # The attachment scenario requires a D lane, independent of which Guest owns it.
             current = next(lane for lane, actors in placement.items() if TRANSFER_ACTOR in actors)
             weak = next(lane for lane in reversed(lane_order) if lane.endswith("D"))
             if not current.endswith("D"):
@@ -327,7 +323,6 @@ def plan(configured, invocation, inherited):
                                                          "poll and vote", "read watermark", "single text forward"]
                         if mixed else []})
     if rejoin and site.get("stagger_login", False):
-        # Keep the connected workload window unchanged; spread only the arrival of new sessions.
         option["load"]["initial_login"] = {"lead_seconds": 85, "spacing_seconds": 0.30}
     if jitter:
         option["netem_delays_ms"] = jitter_delays(seed)

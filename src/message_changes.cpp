@@ -50,8 +50,6 @@ std::expected<std::variant<changed_message, message_change_rejection>, sqlite_er
     }
     if (db.changes() == 0)
     {
-        // Retrying a successful deletion must acknowledge the existing tombstone,
-        // without writing it again or publishing another update.
         if (!editing)
         {
             auto existing = read_message(db, user, conversation, message);

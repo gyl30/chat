@@ -1,14 +1,9 @@
-"""Reconstruct and verify time-scoped Qt observations against a server snapshot."""
-
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from hashlib import sha256
 import json
 
-# Controller and Guests must agree within two seconds at qualification.
-# Allow five seconds across two clocks and the probe round trip.
 CLOCK_MARGIN = 5
-# After shaping is restored, allow one heartbeat detection/reconnect window.
 RECOVERY_MARGIN = 60
 HEALTH_INTERVAL = 10
 HEALTH_MAX_GAP = 40
@@ -164,7 +159,6 @@ class ModelAudit:
             problem = ("unexpected_disconnect_timeout" if not state["connected"]
                        else "model_not_ready_timeout" if state["conversation"] and not state["ready"] else None)
             if problem is None:
-                # If recovery straddles the deadline, its exact timing is unknown.
                 gap |= outage is not None and not reported and monotonic > outage[0]
                 outage = None
                 reported = False
@@ -212,7 +206,6 @@ class ModelAudit:
         online = ready(state) and not any(window_start <= end and when >= start for start, end in self.faults[host])
         if online:
             self.modes[mode] += 1
-        # Validate the rows even during a fault. Missing rows only prove a sync issue in a stable window.
         for ident, actual in rows.items():
             if ident not in self.rows:
                 self.issues.append([actor, "unexpected_model_message", conversation, ident, when])
@@ -233,8 +226,6 @@ class ModelAudit:
                     (final and online and deleted != bool(expected["deleted"]))):
                 self.issues.append([actor, "model_version", conversation, ident, when])
                 continue
-            # Deletion has no server timestamp. The dedicated mutation observations
-            # establish its order; only compare an earlier row to its matching version.
             same_payload = deleted == bool(expected["deleted"]) and version == expected_version
             reply = expected["reply_to_id"] or 0
             if same_payload:
@@ -254,7 +245,6 @@ class ModelAudit:
             return
         first, last = bounds
         if previous and ready(previous) and model_scope(previous) == model_scope(state):
-            # No reload or permission change can explain dropping an already loaded edge.
             firsts = [value for value in (first, previous["first"]) if value]
             first, last = min(firsts, default=0), max(last, previous["last"])
         ids = self.rooms[conversation]

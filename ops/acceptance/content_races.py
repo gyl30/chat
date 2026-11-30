@@ -1,5 +1,3 @@
-"""Hold real WebSocket responses until the Qt event under test has been processed."""
-
 import asyncio
 import json
 from pathlib import Path
@@ -126,8 +124,6 @@ async def scenario(probe, mode):
             if mode in ("authority", "poll_error", "closed"):
                 await b.ok("vote_poll", choices=1, **args)
             if mode == "paging":
-                # The 50 fixture voters precede the UI login. Exercise all subsequent changes
-                # against the running server, including cancel and both actual page queries.
                 with sqlite3.connect(db) as conn:
                     conn.execute("PRAGMA foreign_keys=ON")
                     for n in range(50):
@@ -269,7 +265,6 @@ async def scenario(probe, mode):
                         else:
                             await ui.wait("state", lambda r: r["conv"] != g)
                         await gate.release("get_messages")
-                        # A later real event is a barrier even when the old reply was discarded.
                         n = await count("preference")
                         await a.ok(
                             "set_notification_level",
@@ -378,7 +373,6 @@ async def scenario(probe, mode):
                         )
                         _, request = gate.held_requests[0]
                         rejected_id = request["params"]["client_id"]
-                        # The server rejects an invalid body before writing; exercise the real error response.
                         request["params"]["text"] = ""
                         await gate.release_requests("send_message")
                         await ui.wait(
@@ -406,7 +400,6 @@ async def scenario(probe, mode):
                                 "SELECT count(*) FROM messages WHERE sender_id=1 AND client_id=?",
                                 (rejected_id,),
                             ).fetchone() == (0,)
-                        # Remove the sender while the authenticated reconnect is parked.
                         owned = (
                             await b.ok("create_group", title="失权投票", members=[1])
                         )["conversation"]
@@ -498,8 +491,6 @@ async def scenario(probe, mode):
                             and r["scroll"] == r["maximum"],
                         )
 
-                        # An around request, and its return trip to a disjoint historical interval,
-                        # each survive the loss of their first WebSocket.
                         async def reconnect_held(expected):
                             gate.held.clear()
                             await gate.down.close()
@@ -534,7 +525,6 @@ async def scenario(probe, mode):
                             and (r["topId"], r["offset"])
                             == (historical["topId"], historical["offset"]),
                         )
-                        # Clear the older reply return entry by visiting another room.
                         await ui.call("select", conv=direct)
                         await ui.wait("reading", lambda r: r["ready"])
                         await ui.call("select", conv=g)
@@ -553,7 +543,6 @@ async def scenario(probe, mode):
                             and (r["topId"], r["offset"])
                             == (unchanged["topId"], unchanged["offset"]),
                         )
-                        # The actual unread frontier is outside the currently loaded interval.
                         newest = (
                             await b.ok(
                                 "send_message",
@@ -723,7 +712,6 @@ async def scenario(probe, mode):
                             before["topClient"],
                             -7,
                         ), after
-                        # Send the first queued request, then observe the remaining pending row at its old pixel.
                         gate.hold.add("send_message")
                         server, request = gate.held_requests.pop(0)
                         await server.send(json.dumps(request))
@@ -901,7 +889,6 @@ async def scenario(probe, mode):
                         await ui.call("select", conv=g)
                         reopened = await ui.wait("reading", lambda r: r["ready"])
                         assert (reopened["topId"], reopened["offset"]) == expected
-                        # Keep a visible poll selected while its result and neighbouring bodies change.
                         assert (await ui.call("multi", start=mid))["valid"] == [mid]
                         position = await ui.call("reading")
                         selected_anchor = (position["topId"], position["offset"])
@@ -980,8 +967,6 @@ async def scenario(probe, mode):
                         await ui.call("poll_ui", open=mid)
                         await ui.wait("poll_ui", lambda r: len(r.get("rows", [])) == 2)
                         if mode == "authority":
-                            # Same revision; only the authority to end this poll changes.
-                            # The Qt user is the owner, so transfer ownership and then remove admin rights.
                             await a.ok(
                                 "set_group_admin", conversation=g, user=2, admin=True
                             )
@@ -1008,7 +993,6 @@ async def scenario(probe, mode):
                         await until(
                             lambda: bool(gate.held_requests), "vote awaiting dispatch"
                         )
-                        # Another device votes first while this device's write is held.
                         await a.ok("vote_poll", choices=2, **args)
                         await ui.wait(
                             "poll_ui", lambda r: r["selection"] == 2, message=mid
@@ -1052,7 +1036,6 @@ async def scenario(probe, mode):
                             "poll_ui",
                             lambda r: len(r.get("members", [])) == 10 and r.get("more"),
                         )
-                        # Both initial requests must finish before the Gate can fail only A's next page.
                         await ui.wait(
                             "poll_ui", lambda r: r.get("members") == ["a"], choice=2
                         )
@@ -1082,8 +1065,6 @@ async def scenario(probe, mode):
                         await ui.wait(
                             "poll_ui", lambda r: r.get("moreText") == "重试加载成员"
                         )
-                        # A new revision retries automatically. The next click must expand, even
-                        # if the user collapsed the section while its replacement page was pending.
                         gate.hold.add("get_poll_voters")
                         await b.ok("vote_poll", choices=0, **args)
                         await gate.caught("get_poll_voters")

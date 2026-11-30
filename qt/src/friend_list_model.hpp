@@ -5,7 +5,6 @@
 #include <QStringList>
 #include "user_model.hpp"
 
-// Presentation rows reference contacts in the shared user model.
 class friend_list_model final : public QAbstractListModel
 {
     Q_OBJECT

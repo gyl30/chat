@@ -22,7 +22,6 @@ std::string_view s3_error_reason(std::string_view body)
     auto parsed = s3::read_multipart_xml(body);
     if (parsed && parsed->root == "Error")
     {
-        // Log only known S3 codes. Error messages and other fields may contain credentials or object names.
         for (std::string_view code : {"NoSuchBucket", "BucketAlreadyOwnedByYou", "BucketAlreadyExists", "AccessDenied", "InvalidAccessKeyId", "SignatureDoesNotMatch",
                                       "AuthorizationHeaderMalformed", "RequestTimeTooSkewed", "InvalidRequest", "InvalidArgument",
                                       "InternalError", "SlowDown", "ServiceUnavailable"})
@@ -69,8 +68,6 @@ struct bucket_client
         auto const url = s3::origin(settings) + s3::path(settings.bucket, key) + (query.empty() ? "" : "?" + query);
         auto const sig = "aws:amz:" + settings.region + ":s3";
         curl_easy_setopt(curl.get(), CURLOPT_URL, url.c_str());
-        // curl 8.23 rejects PATH_AS_IS together with AWS_SIGV4. Internal
-        // bucket/object paths have no dot segments; presigned transfers differ.
         curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
         curl_easy_setopt(curl.get(), CURLOPT_PROXY, "");
         use_openssl_ca_file(curl.get());
@@ -89,7 +86,6 @@ struct bucket_client
             {
                 auto& buffer = *static_cast<std::string*>(target);
                 auto const length = size * count;
-                // No Chat operation requests an unbounded listing.
                 if (length > 2 * 1024 * 1024 - buffer.size())
                 {
                     return CURL_WRITEFUNC_ERROR;
@@ -115,9 +111,6 @@ struct bucket_client
             curl_easy_setopt(curl.get(), CURLOPT_CUSTOMREQUEST, "DELETE");
         }
         auto rc = curl_easy_perform(curl.get());
-        // A read can be replayed after a failed TCP connection. Do not retry
-        // HTTP rejections, timeouts or writes here; multipart writes have their
-        // own recovery rules for a potentially committed operation.
         if (rc == CURLE_COULDNT_CONNECT && (method == "GET" || method == "HEAD"))
         {
             spdlog::warn("S3 {} connect failed; retrying once", method);
@@ -127,7 +120,6 @@ struct bucket_client
         }
         if (rc != CURLE_OK)
         {
-            // libcurl's fixed error description never includes the URL or credentials.
             spdlog::warn("S3 {} failed: {}", method, curl_easy_strerror(rc));
             return std::unexpected(s3_error{0, curl_easy_strerror(rc)});
         }
@@ -149,7 +141,6 @@ struct bucket_client
         return result;
     }
 
-    // Recover an initiation whose response or SQLite update was interrupted.
     object_result<std::string> find_multipart(std::string const& key) const
     {
         s3::parameters params{{"uploads", ""}, {"prefix", key}};
@@ -186,8 +177,6 @@ struct bucket_client
         }
     }
 };
-// Cleanup must not release a reservation while an already-started request can
-// still create a multipart or a completed object at its exact key.
 struct active_object_write
 {
     std::unordered_map<std::string, std::size_t>& active;
@@ -207,15 +196,13 @@ struct active_object_write
         }
     }
 };
-}    // namespace
+}
 s3_objects::s3_objects(s3_settings settings) : settings_(std::move(settings)) {}
 object_result<bool> s3_objects::ensure_bucket(bool allow_create, std::string const& referenced_object)
 {
     bucket_client const client{settings_};
     auto check = [&client]() -> object_result<void>
     {
-        // Multipart uploads already require this permission. A HEAD response has no
-        // S3 error document, so a generic HTTP 404 cannot prove the bucket is absent.
         auto response = client.request("GET", "", {{"uploads", ""}, {"max-uploads", "1"}});
         if (!response)
         {
@@ -268,8 +255,6 @@ object_result<bool> s3_objects::ensure_bucket(bool allow_create, std::string con
 
 boost::capy::task<object_result<std::string>> s3_objects::initiate(multipart_upload const& task)
 {
-    // Two sessions of the same installation can overlap during reconnect.
-    // Keep the list/create sequence exclusive for this object, including while the worker is suspended.
     if (writing(task.key))
     {
         co_return std::unexpected(s3_error{0, "S3 object initialization in progress"});
@@ -307,7 +292,6 @@ boost::capy::task<object_result<std::string>> s3_objects::initiate(multipart_upl
 }
 object_result<std::string> s3_objects::signed_url(std::string const& key, std::string const& multipart, int part) const
 {
-    // Signing is local and bounded. Do not let object-store I/O backlog reject it.
     s3::parameters params;
     if (part)
     {
@@ -358,7 +342,6 @@ boost::capy::task<object_result<void>> s3_objects::complete(multipart_upload con
         [this, &task]() -> object_result<void>
         {
             bucket_client b(settings_);
-            // Complete may have succeeded before a disconnect. Only this reserved key can be published.
             auto head = b.request("HEAD", task.key);
             if (!head)
             {

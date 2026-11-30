@@ -128,7 +128,6 @@ void chat_widget::begin_history_refresh()
 {
     const auto* scroll = messages_view_->verticalScrollBar();
     const bool at_end = messages_loaded_ && tail_loaded_ && scroll->value() == scroll->maximum();
-    // The old tail cannot prove continuity across a lost connection or a refresh.
     tail_loaded_ = false;
     if (history_target_)
     {
@@ -193,7 +192,6 @@ qint64 chat_widget::effective_read_position() const { return std::max(requested_
 void chat_widget::scroll_to_unread(QModelIndex const& index)
 {
     auto* scroll = messages_view_->verticalScrollBar();
-    // Measure against the bottom-aligned timeline before reserving space for a divider.
     if (tail_loaded_ && messages_view_->visualRect(index).top() >= scroll->maximum() - scroll->value())
     {
         messages_->set_unread_boundary(0);
@@ -265,7 +263,6 @@ void chat_widget::navigate_down()
     }
     else if ((!history_exhausted_ && read < messages_->first_message_id()) || (!next.isValid() && !tail_loaded_))
     {
-        // The read frontier lies outside the known interval. Ask for an anchored page.
         request_navigation({history_page::unread});
         preserve_reading([&] { messages_->set_unread_boundary(0); });
     }

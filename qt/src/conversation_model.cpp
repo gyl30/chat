@@ -184,7 +184,6 @@ void conversation_model::build_rows()
         rows_.append(groups.take(folders_[i].first));
     }
     rows_.append(-static_cast<int>(folders_.size()) - 1);
-    // A folder may have been deleted between two pages of the same refresh.
     for (int i = 0; i < conversations_.size(); ++i)
     {
         if (groups.contains(conversations_[i].folder))

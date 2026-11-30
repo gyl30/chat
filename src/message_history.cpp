@@ -54,8 +54,6 @@ std::expected<void, sqlite_error> populate_interactions(sqlite_database& db, std
     {
         return {};
     }
-    // Search pages can omit IDs between their bounds. Bind exactly the IDs
-    // selected by the page, excluding any lookahead row.
     std::string ids = "[";
     for (auto& message : messages)
     {
@@ -172,7 +170,7 @@ chat::message read_message_row(sqlite_statement const& row, std::int64_t user, s
     }
     return message;
 }
-}    // namespace
+}
 
 std::expected<std::optional<chat::messages_result>, sqlite_error> read_message_history(sqlite_database& db,
                                                                                        std::int64_t user,
@@ -255,7 +253,6 @@ std::expected<std::optional<chat::messages_result>, sqlite_error> read_message_h
         }
     }
 
-    // Both halves of an anchored page share the membership snapshot and the same row decoder.
     auto read_page = [&](std::string_view range, std::int64_t cursor, std::size_t limit) -> std::expected<bool, sqlite_error>
     {
         std::string query(kMessageColumns);
@@ -392,7 +389,6 @@ std::expected<std::optional<read_position_change>, sqlite_error> update_read_pos
     }
     else
     {
-        // A repeated or older acknowledgement remains successful, but does not notify peers.
         update = sqlite_statement{};
         auto current = db.prepare(R"SQL(
             SELECT last_read_message_id FROM conversation_members
@@ -458,7 +454,6 @@ std::expected<chat::message_search_page, sqlite_error> search_all_messages(sqlit
                                                                            chat::message_search_filter const& filter,
                                                                            std::optional<std::int64_t> before)
 {
-    // Filter live authorized candidates before the keyset LIMIT and snippet lookup.
     std::string sql = "WITH hits AS MATERIALIZED (SELECT m.id FROM ";
     if (filter.mentions_me)
     {
@@ -560,7 +555,6 @@ std::expected<std::optional<bool>, sqlite_error> set_message_bookmark(sqlite_dat
         return *row;
     }
 
-    // A single statement checks current access and inserts. No attachment references are created.
     auto added = db.prepare(R"SQL(
         INSERT INTO message_bookmarks(user_id,message_id,created_at)
         SELECT ?1,m.id,?3 FROM messages m
@@ -609,8 +603,6 @@ std::expected<chat::bookmark_page, sqlite_error> read_message_bookmarks(sqlite_d
                                                                         std::string_view query,
                                                                         std::optional<std::int64_t> before)
 {
-    // The hot table supplies visibility before readable_messages can fetch an archived body.
-    // Unavailable rows may be removed from the list, but expose no source metadata.
     auto page = db.prepare(R"SQL(
         SELECT b.id,b.message_id,b.created_at,c.id,m.sender_id,m.created_at,coalesce(c.title,nullif((SELECT remark FROM contacts WHERE owner_id=?1 AND contact_id=peer.id),''),nullif(peer.nickname,''),peer.username),coalesce(nullif((SELECT remark FROM contacts WHERE owner_id=?1 AND contact_id=u.id),''),nullif(u.nickname,''),u.username),
                CASE WHEN m.id IS NOT NULL THEN substr(m.body,max(1,instr(chat_lower(m.body),chat_lower(?2))-32),160) END,

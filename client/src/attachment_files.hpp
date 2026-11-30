@@ -38,5 +38,5 @@ file_result<std::string> download_file(std::string const& url,
                                        download_options const& options,
                                        download_trace trace,
                                        download_statistics& statistics);
-}    // namespace chat::detail
+}
 #endif

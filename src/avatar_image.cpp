@@ -16,7 +16,6 @@ struct png_state : LodePNGState
 
 bool valid_chunks(unsigned char const* data, std::size_t size)
 {
-    // inspect() has already checked the signature and the first IHDR.
     for (std::size_t offset = 33; size - offset >= 12;)
     {
         auto const* chunk = data + offset;
@@ -37,7 +36,7 @@ bool valid_chunks(unsigned char const* data, std::size_t size)
     }
     return false;
 }
-}    // namespace
+}
 
 bool valid_avatar_png(std::string_view content)
 {
@@ -56,8 +55,6 @@ bool valid_avatar_png(std::string_view content)
         return false;
     }
 
-    // 16-bit RGBA is the widest allowed PNG format. Adam7 at 256×256
-    // has fewer than twice the image height in filter bytes.
     state.decoder.zlibsettings.max_output_size = extent * extent * 8 + extent * 2;
     state.decoder.color_convert = 0;
     unsigned char* pixels = nullptr;

@@ -103,7 +103,7 @@ std::expected<send_access, sqlite_error> commit_part(
                            part.length);
     return send_access::allowed;
 }
-}    // namespace
+}
 
 boost::capy::task<simdjson::error_code> chat_session::download_attachment(simdjson::ondemand::document& doc,
                                                                           json_rpc_request& request,
@@ -136,7 +136,6 @@ boost::capy::task<simdjson::error_code> chat_session::download_attachment(simdjs
         chat::diagnostics::log("layer=server event=attachment_sign_failed result=download reason={}", url.error().reason);
         co_return fail(-32000, "Could not sign download");
     }
-    // Access can change while waiting for SQLite. Recheck the message reference before returning its URL.
     auto still_available = co_await run_db(lookup);
     if (!still_available)
     {
@@ -362,8 +361,6 @@ boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
             { return write_one(db, "UPDATE attachment_uploads SET multipart=? WHERE id=? AND multipart='' AND state='active'", *id, t.id); });
         if (!saved || !*saved)
         {
-            // A normal pause can retain the upload; a discarded one must not leak
-            // an Initiate that finished after the group became unavailable.
             auto discarded = co_await run_db(
                 [&](sqlite_database& db)
                 {
@@ -390,7 +387,6 @@ boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
     {
         co_return invalid();
     }
-    // A lost confirmation can leave an already uploaded part at the first gap.
     if (part != t.parts.end() && (!confirm || number == part->number))
     {
         auto stored = co_await objects_.uploaded_part(t, part->number);
@@ -428,7 +424,6 @@ boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
         g.length = part->length;
         g.url = std::move(*url);
     }
-    // Recheck upload access after waiting for S3 or SQLite and before returning the grant.
     auto available = co_await run_db([&](sqlite_database& db) { return active_upload(db, t, user); });
     if (!available || *available != send_access::allowed)
     {

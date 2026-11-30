@@ -1,5 +1,3 @@
-"""Verify structured group mentions through the server, including permission and visibility changes."""
-
 import asyncio
 import sqlite3
 

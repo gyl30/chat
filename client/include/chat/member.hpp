@@ -27,6 +27,6 @@ struct conversation_member
     std::int64_t joined_message_id = 0;
 };
 
-}    // namespace chat
+}
 
 #endif

@@ -325,7 +325,6 @@ async def run(root, probe, previous_server):
                 assert (await status(a, new))["bookmarked"]
                 assert not (await set_bookmark(a, new, False))["bookmarked"]
 
-                # Physical removal cascades; logical removal/visibility loss keeps a removable placeholder.
                 with sqlite3.connect(db) as conn:
                     conn.execute("PRAGMA foreign_keys=ON")
                     conn.execute("DELETE FROM messages WHERE id=?", (image,))
@@ -396,7 +395,6 @@ async def qt_cases(
                 message=target,
                 text="Paginate edited into results",
             )
-            # This bookmark was not in either loaded page, but should now match the query.
             matched = await ui.wait(
                 "bookmarks",
                 lambda r: r.get("more")

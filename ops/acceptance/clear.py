@@ -1,5 +1,3 @@
-"""Check personal watermarks and hidden idempotent acknowledgement over real RPC."""
-
 import asyncio
 import sqlite3
 

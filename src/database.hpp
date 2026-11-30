@@ -26,12 +26,9 @@ class database
         std::string referenced_object;
     };
 
-    // Startup checks run before any jobs access the writer connection.
     std::expected<attachment_storage, sqlite_error> inspect_attachment_storage();
     sqlite_error pause_interrupted_uploads();
 
-    // A whole transaction must fit in one job so the connection never yields
-    // while it owns the write lock.
     template <class F>
     auto run(F job) -> boost::capy::task<std::invoke_result_t<F&, sqlite_database&>>
     {

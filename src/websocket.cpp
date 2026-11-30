@@ -48,7 +48,7 @@ bool valid_websocket_key(std::string_view key)
 
 std::error_code websocket_protocol_error() { return std::make_error_code(std::errc::protocol_error); }
 
-}    // namespace
+}
 
 bool websocket_upgrade_accept(boost::http::request_base const& request, std::string& accept)
 {
@@ -142,8 +142,6 @@ boost::capy::io_task<> websocket_connection::read_input()
         }
     }
 
-    // timeout() discards the canceled operation's payload. Keep any bytes that the
-    // transport actually produced, including when a TLS read completes during cancellation.
     std::size_t size = 0;
     reading_ = true;
     auto [ec] = co_await boost::corosio::timeout(read_once(size), heartbeat_.deadline());
@@ -174,8 +172,6 @@ boost::capy::io_task<> websocket_connection::read_input()
     }
     if (deferred_read_error_)
     {
-        // Deliver complete messages already parsed above, then return the retained
-        // transport error on the next receive; send_text also refuses further writes.
         co_return *deferred_read_error_;
     }
 
@@ -251,8 +247,6 @@ boost::capy::io_task<> websocket_connection::send_text(std::string_view payload)
         {
             co_return flush_ec;
         }
-        // A busy application's outgoing queue must not prevent a matching pong from
-        // being read. Pump controls here; business messages remain in messages_.
         while (heartbeat_.pending())
         {
             auto [ec] = co_await read_input();

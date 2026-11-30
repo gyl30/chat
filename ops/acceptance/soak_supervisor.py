@@ -1,5 +1,3 @@
-"""Detached stage owner. Run only from a frozen candidate directory."""
-
 from datetime import datetime
 import hashlib
 import json
@@ -327,8 +325,6 @@ class Stage:
             modes = (("offline", 5), ("down-only", 30), ("offline", 120),
                      ("down-only", 120), ("offline", 30), ("down-only", 5))
             interval = self.plan["interval"]
-            # Leave the fixed workflows and periodic file selections intact. Outages
-            # start after a file cycle's download deadline, before the next text cycle.
             slots = [n * interval - 6 for n in range(18 if interval == 60 else 2, window // interval, 4)]
             if len(slots) < len(modes):
                 raise ValueError("not enough independent long-stage fault slots")

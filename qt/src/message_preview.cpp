@@ -50,7 +50,6 @@ QString near_match(QString text, QString const& needle, QFontMetrics const& metr
     {
         return text;
     }
-    // Retain a little context, without splitting a surrogate pair or Emoji sequence.
     QTextBoundaryFinder boundary(QTextBoundaryFinder::Grapheme, text);
     boundary.setPosition(match);
     for (int i = 0; i < 8 && boundary.position() > 0; ++i)
@@ -237,7 +236,7 @@ class preview_delegate final : public QStyledItemDelegate
     avatar_cache* avatars_;
     bool compact_;
 };
-}    // namespace
+}
 
 QString matched_message_excerpt(QString const& body, QString const& query)
 {

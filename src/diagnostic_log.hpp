@@ -55,6 +55,6 @@ void log(spdlog::format_string_t<Args...> format, Args&&... args)
     }
 }
 
-}    // namespace chat::diagnostics
+}
 
 #endif

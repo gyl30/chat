@@ -70,7 +70,7 @@ std::expected<std::string, sqlite_error> make_invite()
     }
     return token;
 }
-}    // namespace
+}
 
 std::expected<std::variant<group_invite_change, group_member_rejection>, sqlite_error> change_group_invite(sqlite_database& db,
                                                                                                            std::int64_t group,

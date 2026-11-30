@@ -169,7 +169,6 @@ class conversation_list_view final : public QListView
         {
             return;
         }
-        // A sidebar refresh may reset the current index between the press and the drag.
         QDrag drag(this);
         auto* mime = new QMimeData;
         mime->setData("application/x-chat-conversation", QByteArray::number(std::exchange(drag_conversation_, 0)));
@@ -254,7 +253,7 @@ QFrame* make_separator(QWidget* parent)
     return separator;
 }
 
-}    // namespace
+}
 
 chat_widget::chat_widget(QWidget* parent) : QWidget(parent), avatars_(this)
 {
@@ -441,7 +440,6 @@ QWidget* chat_widget::create_sidebar()
                 contacts_feedback_->clear();
                 contacts_feedback_->hide();
             });
-    // Loading is usually instant; saying so only when it is not avoids a flash on every switch.
     loading_status_timer_ = new QTimer(this);
     loading_status_timer_->setSingleShot(true);
     loading_status_timer_->setInterval(400);
@@ -502,7 +500,6 @@ QWidget* chat_widget::create_sidebar()
                 {
                     return;
                 }
-                // Any case is accepted, with spaces or a dash between the two groups.
                 auto const token = chat::normalize_invite_token(dialog.textValue().toStdString());
                 if (!token)
                 {
@@ -1425,7 +1422,6 @@ void chat_widget::setup_friend_requests()
     {
         auto* delegate = new user_delegate(list);
         list->setItemDelegate(delegate);
-        // Requests use the existing profile and its relationship actions.
         connect(delegate,
                 &user_delegate::avatar_clicked,
                 this,
@@ -1688,7 +1684,6 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
                     messages_delegate->clear_text_selection();
                     messages_view_->viewport()->update();
                 }
-                // Retraction changes which indexes are selectable without emitting selectionChanged.
                 if (messages_view_->selectionMode() == QAbstractItemView::ExtendedSelection && roles.isEmpty())
                 {
                     update_message_selection();
@@ -2779,7 +2774,6 @@ bool chat_widget::paste_image()
     {
         return false;
     }
-    // File managers can offer several image URLs alongside a single preview.
     QStringList paths;
     for (auto const& url : mime->urls())
     {
@@ -2891,17 +2885,14 @@ bool chat_widget::eventFilter(QObject* object, QEvent* event)
         auto const margins = rows->contentsMargins();
         auto const required =
             margins.left() + rows->itemAt(0)->minimumSize().width() + rows->spacing() + rows->itemAt(1)->minimumSize().width() + margins.right();
-        // Keep the same editor and buttons when the visible tools need a second row.
         rows->setDirection(required > input_bar_->contentsRect().width() ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
     }
-    // The scroll areas deliver drag events to their viewport children.
     if ((object == input_bar_ || object->parent() == messages_view_ || object->parent() == message_edit_) && handle_file_drop(event))
     {
         return true;
     }
     if (object == message_edit_ && event->type() == QEvent::FocusOut && static_cast<QFocusEvent*>(event)->reason() == Qt::PopupFocusReason)
     {
-        // Hook the editor's own standard menu, not Chat menus that already have a close handler.
         auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
         if (menu && (menu->parentWidget() == message_edit_ || menu->parentWidget() == message_edit_->viewport()))
         {
@@ -3090,7 +3081,6 @@ void chat_widget::set_loading()
 
 void chat_widget::set_error(QString message)
 {
-    // Operation feedback outlives list refreshes, which own conversations_status_.
     if (contacts_dialog_->isVisible())
     {
         contacts_feedback_->setVisible(!message.isEmpty());
@@ -3103,7 +3093,6 @@ void chat_widget::set_error(QString message)
 
 void chat_widget::set_conversations_error(QString message) { set_list_status(std::move(message)); }
 
-// The status row takes space only while it has something to say.
 void chat_widget::set_list_status(QString text)
 {
     const bool empty = conversations_->items().empty() && !text.isEmpty();
@@ -3215,7 +3204,6 @@ void chat_widget::set_connection_status(QString text, bool retry_enabled)
 void chat_widget::set_conversations(QList<conversation_data> conversations)
 {
     auto const previous_user = active_conversation_;
-    // Activity can move an existing conversation across the cursor between pages.
     if (previous_user > 0 && std::ranges::find(conversations, previous_user, &conversation_data::id) == conversations.end())
     {
         if (auto current = conversation(previous_user))
@@ -3289,7 +3277,6 @@ void chat_widget::set_conversations(QList<conversation_data> conversations)
         return;
     }
 
-    // Opening a conversation reports it read; only the user's own choice may do that.
     conversations_view_->setCurrentIndex({});
     conversations_view_->clearSelection();
 }
@@ -3324,7 +3311,6 @@ void chat_widget::set_contacts(QList<user_data> contacts)
     }
     for (auto id : previous_names.keys())
     {
-        // A former contact's signature and current public name depend on shared group membership.
         emit profile_requested(id);
     }
     contacts_->set_users(std::move(contacts));
@@ -3598,7 +3584,6 @@ void chat_widget::set_messages(qint64 user,
         const bool replaces = position_page && first && previous_first && (first > previous_tail || last < previous_first);
         if (replaces)
         {
-            // A navigation jump can skip entire pages. Keep the new interval separate from the old one.
             messages_->discard_stored_rows();
         }
         messages_->merge_messages(std::move(messages));
@@ -3621,7 +3606,6 @@ void chat_widget::set_messages(qint64 user,
         anchor = messages_->next_incoming(std::max(*first_unread - 1, effective_read_position()));
         if (!anchor.isValid() && !tail_loaded_)
         {
-            // A concurrent clear, withdrawal or another device's receipt overtook the entry snapshot.
             messages_->discard_stored_rows();
             request_navigation({history_page::unread});
             return;
@@ -3664,7 +3648,6 @@ void chat_widget::set_messages(qint64 user,
     }
     messages_loaded_ = true;
     set_message_status(messages_->rowCount() == 0 ? QStringLiteral("暂无消息") : QString{});
-    // Refresh changed rows inside the loaded interval. Ordinary downward paging stops after one page.
     if (page == history_page::refresh && has_more && page_end > 0 && page_end < previous_tail)
     {
         set_messages_loading(true);
@@ -3711,8 +3694,6 @@ void chat_widget::invalidate_members(qint64 conversation)
 {
     if (conversation == active_conversation_ && active_group_)
     {
-        // Reads can arrive before the replacement roster. Keep their watermarks,
-        // but wait for the latest join boundaries before using them as receipts.
         messages_->set_members({});
     }
 }
@@ -3756,7 +3737,6 @@ void chat_widget::add_message(qint64 user, message_data message)
         return;
     }
 
-    // A fresh unread run gets a fresh marker, even during the same visit.
     auto const read = effective_read_position();
     bool const new_run = !messages_->unread_boundary() || !messages_->next_incoming(read).isValid();
     const bool at_end = viewing_latest();
@@ -3800,7 +3780,6 @@ void chat_widget::update_message(message_data message)
     {
         return;
     }
-    // A withdrawal can precede delivery of the original message in the live timeline.
     if (message.deleted && message.conversation == active_conversation_ && tail_loaded_ && message.id >= messages_->first_message_id())
     {
         messages_->add_message(message);
@@ -3854,8 +3833,6 @@ void chat_widget::finish_send(qint64 conversation, qint64 client_id, message_dat
     }
     if (status == send_status::sent)
     {
-        // A history page may have shown it already: merge by version first, then insert it if new.
-        // settle() through add_message() takes it off the unconfirmed list.
         update_message(message);
         add_message(conversation, std::move(message));
         return;
@@ -4014,7 +3991,6 @@ void chat_widget::filter_contacts(QString const& query)
     {
         contacts_status_->setText(friends_list_->rowCount() == 0 ? QStringLiteral("未找到好友") : QString{});
     }
-    // With an empty model, the request result owns loading, error or empty feedback.
     update_contact_status();
 }
 
@@ -4126,7 +4102,6 @@ void chat_widget::update_request_actions()
     outgoing_cancel_button_->setEnabled(enabled(outgoing_friends_));
 }
 
-// action: the current relationship it advances, or -1 to reject an incoming request.
 void chat_widget::request_friend_action(qint64 user, QString const& username, int action)
 {
     if (!connection_available_ || user <= 0 || pending_friend_actions_.contains(user))
@@ -4345,7 +4320,6 @@ void chat_widget::show_emoji_picker()
         grid->addWidget(button, i / columns, i % columns);
     }
     picker->adjustSize();
-    // Opens above the button, right-aligned with it, like the emoji panels of Telegram and WeChat.
     auto const anchor = emoji_button_->mapToGlobal(QPoint(emoji_button_->width(), 0));
     picker->move(anchor.x() - picker->width(), anchor.y() - picker->height() - 6);
     picker->show();
@@ -5124,7 +5098,6 @@ void chat_widget::show_outgoing_menu(QModelIndex const& index, QPoint position)
     QMenu menu(this);
     resume_reading_after_menu(menu);
     auto* copy = menu.addAction(QStringLiteral("复制"));
-    // Sending again needs the connection; discarding is local and works offline too.
     bool const attachment = !found->path.isEmpty();
     if (attachment)
     {
@@ -5164,7 +5137,6 @@ void chat_widget::show_outgoing_menu(QModelIndex const& index, QPoint position)
     {
         return;
     }
-    // The same client_id: whatever reached the server before is not stored twice.
     item->failed = false;
     item->error.clear();
     if (selected == retry_plain)
@@ -5585,7 +5557,6 @@ void chat_widget::setup_profile_friendship(
     if (user == self_user_)
     {
         message_button->hide();
-        // Relationship status only concerns other people; an empty row would only cost height.
         contact_status->hide();
     }
     connect(message_button,

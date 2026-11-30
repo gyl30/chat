@@ -144,7 +144,6 @@ def evidence_files(stage, plan):
     if missing:
         raise ValueError(f"missing raw stage evidence: {missing}")
 
-    # The backup ledger determines which months must accompany the hot snapshot.
     snapshot = stage / "snapshot/chat.sqlite3"
     with closing(sqlite3.connect(snapshot.resolve().as_uri() + "?mode=ro", uri=True)) as database:
         months = database.execute("SELECT object_key FROM archives WHERE sha256 IS NOT NULL").fetchall()
@@ -278,8 +277,7 @@ def prepare(args, candidate):
             raise
         script = root / "session.sh"
         entry = shlex.quote(str(Path(__file__).resolve()))
-        script.write_text(f"# Existing campaign: do not recompute its path.\n"
-                          f"export CHAT_SOAK_ROOT={shlex.quote(str(root))}\n"
+        script.write_text(f"export CHAT_SOAK_ROOT={shlex.quote(str(root))}\n"
                           f"unset PYTHONOPTIMIZE\numask 077\n"
                           f'soak() {{ env -u OPENAI_API_KEY python3 {entry} --run-dir "$CHAT_SOAK_ROOT" "$@"; }}\n')
         print(f"source {shlex.quote(str(script))}")

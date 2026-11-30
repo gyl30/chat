@@ -57,7 +57,6 @@ class chat_session
     template <class F>
     auto run_db(F job)
     {
-        // Check and run in the same serialized database job, including continuation after S3 work.
         return database_.run(
             [id = login_id_, job = std::move(job)](sqlite_database& db) mutable -> std::invoke_result_t<F&, sqlite_database&>
             {
@@ -129,7 +128,6 @@ class chat_session
         bool member;
         std::string json;
     };
-    // The caller's message already stored under client_id, in its current state.
     boost::capy::task<std::expected<std::optional<sent_message>, sqlite_error>> find_sent_message(std::int64_t client_id);
     enum class notification_result
     {

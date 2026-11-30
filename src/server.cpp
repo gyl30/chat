@@ -108,8 +108,6 @@ class connection_worker final : public boost::corosio::tcp_server::worker_base
 
     boost::capy::task<void> run_session()
     {
-        // Workers are reused only after the previous session has returned; no TLS operation
-        // is still in flight when the next connection starts.
         if (tls_)
         {
             tls_->reset();
@@ -120,7 +118,6 @@ class connection_worker final : public boost::corosio::tcp_server::worker_base
                 co_return;
             }
         }
-        // Offloaded bcrypt work must finish before the owning io_context drains.
         auto work = boost::capy::make_work_guard(io_context_.get_executor());
         parser_.reset();
         parser_.start();
@@ -197,7 +194,7 @@ class connection_worker final : public boost::corosio::tcp_server::worker_base
     boost::http::serializer serializer_;
 };
 
-}    // namespace
+}
 
 chat_server::chat_server(boost::corosio::io_context& io_context,
                          std::size_t worker_count,

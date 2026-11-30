@@ -33,4 +33,4 @@ std::optional<server_url> parse_server_url(std::string_view url)
     return value;
 }
 
-}    // namespace chat
+}

@@ -1,5 +1,3 @@
-"""Focused edit/withdraw check using two real Qt clients and a SQLite snapshot."""
-
 import asyncio
 from contextlib import closing
 import json

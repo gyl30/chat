@@ -60,7 +60,7 @@ void toggle_member(QListWidgetItem& item)
     item.setData(Qt::AccessibleDescriptionRole, checked ? QStringLiteral("已选中") : QStringLiteral("未选中"));
     item.setData(user_delegate::chosen_role, checked);
 }
-}    // namespace
+}
 
 create_group_dialog::create_group_dialog(QWidget* parent, bool invite) : QDialog(parent)
 {

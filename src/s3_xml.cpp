@@ -35,11 +35,10 @@ void read_number(std::string_view text, T& value)
         value = parsed;
     }
 }
-}    // namespace
+}
 
 std::optional<multipart_xml> read_multipart_xml(std::string_view body)
 {
-    // CompleteMultipartUpload may emit whitespace before the XML document.
     body = trim(body);
     std::array<unsigned char, 4096> stack;
     yxml_t xml;
@@ -190,4 +189,4 @@ std::string xml_text(std::string_view text)
     }
     return result;
 }
-}    // namespace s3
+}

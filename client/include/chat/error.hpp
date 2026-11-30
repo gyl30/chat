@@ -25,6 +25,6 @@ struct error
     std::string message;
 };
 
-}    // namespace chat
+}
 
 #endif

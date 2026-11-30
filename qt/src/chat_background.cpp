@@ -32,7 +32,6 @@ void paint_chat_background(QPainter& painter, const QRect& area, chat_background
     painter.fillRect(area, gradient);
     static QSvgRenderer pattern(QStringLiteral(":/chat-background/linework.svg"));
     constexpr int tile_size = 192;
-    // Rasterize at the device scale. Paint the viewport without scaling the pattern to fit.
     static QPixmap tile;
     const auto scale = painter.device()->devicePixelRatioF();
     if (tile.isNull() || tile.devicePixelRatio() != scale)

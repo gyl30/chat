@@ -49,5 +49,5 @@ struct friend_requests_result
     std::vector<friend_request> incoming;
     std::vector<friend_request> outgoing;
 };
-}    // namespace chat
+}
 #endif

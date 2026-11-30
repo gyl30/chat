@@ -1,5 +1,3 @@
-"""PNG avatar validation via real RPC and Qt normalization in isolated clients."""
-
 import asyncio
 from contextlib import AsyncExitStack
 import base64
@@ -19,7 +17,6 @@ from group_profiles import png, prepare_avatar
 from isolated import Store, chat, login
 
 SIGNATURE = b"\x89PNG\r\n\x1a\n"
-# 7×4 solid green JPEG fixture, generated once with ImageMagick.
 JPEG = base64.b64decode(
     "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUGBgYF"
     "BgYGBwkIBgcJBwYGCAsICQoKCgoKBggLDAsKDAkKCgr/2wBDAQICAgICAgUDAwUKBwYHCgoKCgoK"
@@ -136,7 +133,6 @@ def is_green(name):
 
 
 async def qt_run(db, a, probe, root):
-    # Seed old blobs directly: these formats are readable, not uploadable.
     with sqlite3.connect(db) as conn:
         for user, media, data in [
             (1, "image/jpeg", JPEG),

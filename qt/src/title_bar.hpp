@@ -6,8 +6,6 @@
 class QLabel;
 class QToolButton;
 
-// Drawn by the application rather than the platform, so every desktop shows the same chrome.
-// Moving and resizing are still delegated to the window system through QWindow.
 class title_bar final : public QWidget
 {
     Q_OBJECT

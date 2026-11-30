@@ -1,5 +1,3 @@
-"""Short RED/GREEN fixture for the production soak reconciler."""
-
 from contextlib import redirect_stdout
 from hashlib import sha256
 from io import StringIO
@@ -197,7 +195,6 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         if len(sys.argv) > 1:
-            # Read the frozen baseline from outside the worktree for the RED run.
             source = Path(sys.argv[1])
             baseline = {"__file__": str(source), "__name__": "baseline_soak_workers"}
             exec(compile(source.read_bytes(), str(source), "exec"), baseline)

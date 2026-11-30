@@ -1,5 +1,3 @@
-"""Launch a native Qt acceptance case in a temporary X11 session."""
-
 import os
 from pathlib import Path
 import subprocess

@@ -531,4 +531,4 @@ std::expected<conversation, error> parse_conversation(dom::element const& value)
     return item;
 }
 
-}    // namespace chat::detail
+}

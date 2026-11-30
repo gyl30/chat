@@ -30,7 +30,7 @@ namespace chat
 {
 class client;
 struct pending_text;
-}    // namespace chat
+}
 
 class download_tasks;
 class client_bridge final : public QObject
@@ -126,7 +126,6 @@ class client_bridge final : public QObject
     quint64 find_search_senders(QString query);
     quint64 get_search_context(qint64 conversation, qint64 anchor);
     void search_messages(qint64 conversation, QString query, qint64 before = 0);
-    // Browsing and searching the history window share one request sequence.
     void get_history(qint64 conversation, chat::message_category category, QString query, qint64 before);
     void get_history_head(qint64 conversation,
                           chat::message_category category,
@@ -204,8 +203,6 @@ class client_bridge final : public QObject
     void clear_boundary_ready(qint64 conversation, qint64 through);
     void history_boundary(qint64 conversation, qint64 floor, bool hidden);
     void conversation_changed(qint64 conversation, bool removed);
-    // A text or attachment send finished: the stored message, or why it failed. lost means the
-    // connection dropped before an answer; unavailable means the server denied conversation access.
     void draft_conversations_unavailable(QList<qint64> conversations);
     void drafts_restored(qint64 user, std::vector<chat::compose_draft> drafts);
     void draft_reply_validated(qint64 conversation, qint64 anchor, qint64 revision, message_data message, bool unavailable);

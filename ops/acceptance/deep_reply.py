@@ -1,5 +1,3 @@
-"""Real Qt draft reply beyond the visible timeline, with controlled old RPC replies."""
-
 import asyncio
 from pathlib import Path
 import sqlite3
@@ -49,7 +47,6 @@ async def run(root, probe, baseline):
                         "INSERT INTO messages(conversation_id,sender_id,body,created_at) VALUES(?,2,?,?)",
                         ((conv, f"更新的文字 {i}", 1767225600000) for i in range(70)),
                     )
-                # Restore the reply with its target outside the unread context and latest page.
                 tail = (await account.ok("get_messages", conversation=conv))[
                     "messages"
                 ][-1]["id"]
@@ -86,7 +83,6 @@ async def run(root, probe, baseline):
                     return
                 assert state["reply"] and "第一次编辑" in state["preview"], state
                 assert anchor not in [r["id"] for r in state["rows"]]
-                # Both timeline and anchor may arrive as get_messages. Only the anchor has the old body.
                 await graceful()
                 gate.hold.add("get_messages")
                 await start()
@@ -120,7 +116,6 @@ async def run(root, probe, baseline):
                 )
                 assert sent["reply_to"] == anchor, sent
                 await ui.wait("state", lambda s: not s["draft"])
-                # Reset a persisted deep draft between invalidation scenarios, without restoring any old body.
                 (journal,) = (root / "data").rglob("tasks.sqlite3")
                 invalidations = [("recall", anchor), ("clear", None), ("remove", None)]
                 for revision, (action, reset_id) in enumerate(invalidations, 9991):

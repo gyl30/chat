@@ -48,7 +48,7 @@ using bio_ptr = std::unique_ptr<BIO, decltype(&BIO_free)>;
 using certificate_ptr = std::unique_ptr<X509, decltype(&X509_free)>;
 using key_ptr = std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)>;
 
-}    // namespace
+}
 
 std::expected<boost::corosio::tls_context, std::string> make_server_tls_context(std::string_view certificate_chain_file,
                                                                                 std::string_view private_key_file)
@@ -64,8 +64,6 @@ std::expected<boost::corosio::tls_context, std::string> make_server_tls_context(
         return std::unexpected(private_key_bytes.error());
     }
 
-    // Parse every certificate and reject non-whitespace after or between the PEM blocks. Merely
-    // loading a corosio context defers parsing until a handshake and would accept a broken setup.
     ERR_clear_error();
     constexpr std::string_view begin = "-----BEGIN CERTIFICATE-----";
     constexpr std::string_view end = "-----END CERTIFICATE-----";

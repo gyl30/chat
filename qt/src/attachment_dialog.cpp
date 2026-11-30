@@ -46,7 +46,7 @@ class preview_canvas final : public QLabel
         }
     }
 };
-}    // namespace
+}
 
 attachment_dialog::attachment_dialog(
     download_tasks& downloads, qint64 conversation, qint64 message, QString filename, bool preview, QWidget* parent, QPixmap image, qint64 item)

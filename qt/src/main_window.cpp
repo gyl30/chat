@@ -86,7 +86,6 @@ void save_setting(QString const& key, QVariant const& value)
     QSettings().setValue(key, value);
 }
 
-// A transparent strip of the frame border; it hands resizing to the window system.
 class resize_grip final : public QWidget
 {
    public:
@@ -118,7 +117,7 @@ class resize_grip final : public QWidget
     Qt::Edges edges_;
 };
 
-}    // namespace
+}
 
 main_window::main_window(QString server_url, QWidget* parent) : QMainWindow(parent), client_(std::make_unique<client_bridge>())
 {
@@ -149,7 +148,6 @@ void main_window::setup_window_frame()
     frame_->setObjectName(QStringLiteral("windowFrame"));
     frame_->setAttribute(Qt::WA_StyledBackground);
     frame_->installEventFilter(this);
-    // The grips overlay the frame instead of taking space from its layout.
     for (auto const edges : {Qt::Edges(Qt::LeftEdge),
                              Qt::Edges(Qt::RightEdge),
                              Qt::Edges(Qt::TopEdge),
@@ -301,7 +299,6 @@ void main_window::setup_login_page(QString server_url)
 
     if (auto const accounts = recent_accounts(); !accounts.isEmpty())
     {
-        // Like QQ, the last account is ready and only its password is asked for.
         username_edit_->setText(accounts.front());
     }
     update_login_identity();
@@ -409,7 +406,6 @@ void main_window::setup_system_tray()
                     return;
                 }
                 quit_confirmed_ = true;
-                // Explicit Quit must not be cancelled by QApplication closing its windows to the tray.
                 close_to_tray_ = false;
                 qApp->quit();
             });
@@ -595,8 +591,6 @@ void main_window::setup_reconnect_timers()
                         auto const available = display->availableGeometry().size();
                         if (preferred.boundedTo(available) != preferred)
                         {
-                            // Some Wayland compositors report the entire output as the work area.
-                            // Leave room around a normal window for panels and the compositor's placement.
                             preferred = (available * 0.9).boundedTo(preferred);
                             minimum = minimum.boundedTo(preferred);
                         }
@@ -874,7 +868,6 @@ void main_window::connect_authentication()
                 return;
             }
 
-            // Sign in with the credentials just submitted for registration.
             set_registration_busy(false);
             registration_status_label_->clear();
             registration_dialog_->accept();
@@ -940,7 +933,6 @@ void main_window::connect_conversations_and_contacts()
         {
             if (!error_message.isEmpty())
             {
-                // Presence is decoration; without it the lists simply show no online dots.
                 chat_page_->set_presences({});
                 return;
             }
@@ -1485,7 +1477,6 @@ void main_window::connect_group_actions()
                     {
                         client_->get_conversations();
                     }
-                    // Submission is already confirmed by the join result itself.
                     if (state != chat::group_join_request_state::pending)
                     {
                         chat_page_->set_error(state == chat::group_join_request_state::accepted ? QStringLiteral("入群申请已通过")
@@ -1819,7 +1810,6 @@ void main_window::finish_window_setup()
         this,
         [this]
         {
-            // The active SNI host is gone even if a separate XEmbed host remains available.
             if (!isVisible() && pages_->currentWidget() == chat_page_)
             {
                 restore_window();
@@ -1959,7 +1949,6 @@ void main_window::show_settings()
 void main_window::update_window_chrome()
 {
     auto const chatting = pages_->currentWidget() == chat_page_;
-    // Like the QQ login, the compact sign-in window shows no title and cannot be maximized.
     title_bar_->set_title_visible(chatting);
     title_bar_->set_maximizable(chatting);
     server_settings_->setVisible(!chatting);
@@ -1992,7 +1981,6 @@ bool main_window::nativeEventFilter(QByteArray const& event_type, void* message,
     if (event_type == "xcb_generic_event_t" && (static_cast<xcb_generic_event_t*>(message)->response_type & 0x7f) == XCB_DESTROY_NOTIFY &&
         !isVisible() && pages_->currentWidget() == chat_page_)
     {
-        // Qt updates its tray tracker after native filters run; observe availability after dispatch.
         QMetaObject::invokeMethod(
             this,
             [this]
@@ -2053,7 +2041,6 @@ main_window::~main_window()
 
 QStringList main_window::recent_accounts() const
 {
-    // Only the installed client has an identity to store settings under; tests and tools never persist.
     if (QCoreApplication::organizationName().isEmpty())
     {
         return {};
@@ -2118,7 +2105,6 @@ void main_window::restore_window(QString const& activation_token)
     raise();
     if (!activation_token.isEmpty() && QGuiApplication::platformName().startsWith(QStringLiteral("wayland")))
     {
-        // Qt Wayland reads this variable synchronously during requestActivate().
         auto const previous = qgetenv("XDG_ACTIVATION_TOKEN");
         qputenv("XDG_ACTIVATION_TOKEN", activation_token.toUtf8());
         activateWindow();

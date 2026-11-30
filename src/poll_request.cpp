@@ -242,7 +242,6 @@ std::expected<outcome, sqlite_error> access_poll(sqlite_database& db, std::int64
     result.state.summary = std::move(*summary);
     if (result.changed)
     {
-        // Read visibility and personal choices in the same revision as the shared totals.
         auto members = db.prepare(R"SQL(SELECT own.user_id, coalesce(v.choices,0)
             FROM conversation_members own LEFT JOIN poll_votes v ON v.message=?2 AND v.user=own.user_id
             WHERE own.conversation_id=?1 AND own.visible_after<?2)SQL",
@@ -272,7 +271,7 @@ std::expected<outcome, sqlite_error> access_poll(sqlite_database& db, std::int64
     }
     return result;
 }
-}    // namespace
+}
 
 std::expected<chat::poll_summary, sqlite_error> read_poll_summary(sqlite_database& db, std::int64_t id, std::int64_t viewer)
 {

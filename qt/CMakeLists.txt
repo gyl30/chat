@@ -161,7 +161,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     configure_file(io.github.gyl30.Chat.desktop.in io.github.gyl30.Chat.desktop @ONLY)
 endif()
 
-# Keep editable themes beside the executable in the build tree.
 set(chat_theme_files common.qss daylight.qss daylight.json midnight.qss midnight.json)
 foreach(theme_file IN LISTS chat_theme_files)
     configure_file("${CMAKE_CURRENT_SOURCE_DIR}/themes/${theme_file}"

@@ -1,5 +1,3 @@
-"""Small additional Qt interactions with an intent and separate observations."""
-
 import asyncio
 import hashlib
 import os
@@ -44,8 +42,6 @@ async def bookmark(ui, conversation, message, record, deadline):
     finally:
         await ui.call("bookmarks", close=True)
 
-    # The bookmarks dialog is nested inside the self-profile dialog. Closing
-    # just the list leaves a modal that blocks normal message read receipts.
     window = await ui.call("desktop_environment")
     if window.get("modalType") == "profileDialog":
         await ui.call("contacts", closeProfile=True)
@@ -79,7 +75,6 @@ async def draft_roundtrip(ui, conversation, other, original, journal, record, de
 
 
 async def visit_latest(ui, conversation, deadline):
-    """Normal conversation selection and End navigation, not a model reset."""
     if (await ui.call("soak_state"))["conversation"] != conversation:
         if not (await ui.call("select", conv=conversation))["ok"]:
             return False
@@ -143,9 +138,6 @@ async def forward_text(ui, conversation, target, source, user, record, deadline)
 
     confirmed = False
     try:
-        # A coordinate-based menu can hit an adjacent message during a live
-        # model insert. Use the existing Qt multi-selection path so the stable
-        # target is observable before committing a single-message forward.
         if not await observe(select_source, deadline):
             record("interaction_observed", kind="forward_text", ok=False, step="source-selection")
             return

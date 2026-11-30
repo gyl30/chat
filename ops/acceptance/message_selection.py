@@ -68,7 +68,6 @@ async def run(root, probe):
                 file = await attach(
                     502, b"data", "example.bin", "application/octet-stream"
                 )
-                # This scenario selects latest attachments and then pages up to older rows.
                 await a.ok("mark_read", conversation=group, message=file)
                 gate = Gate(url)
                 proxy = await stack.enter_async_context(
@@ -112,7 +111,6 @@ async def cases(ui, gate, peer, db, group, target, seeded, mixed, image, file, t
 
     await ui.wait("select", lambda result: result["ok"], conv=group)
     await ui.wait("state", lambda s: file in [row["id"] for row in s["rows"]])
-    # The local task can finish and its conversation can change during QMenu::exec.
     gate.hold_requests.add("send_message")
     await ui.call("send", text="临时待发菜单")
     await until(lambda: bool(gate.held_requests), "delayed send")
@@ -135,7 +133,6 @@ async def cases(ui, gate, peer, db, group, target, seeded, mixed, image, file, t
     initial = await multi(cursor=3)
     assert initial["reply"] == seeded[-1] and initial["cursor"] == 3
 
-    # Take the layout baseline after the multiline draft has requested its new height.
     await ui.call("multi", key="esc")
     initial_layout = await multi()
     await select(file)
@@ -176,7 +173,6 @@ async def cases(ui, gate, peer, db, group, target, seeded, mixed, image, file, t
     focused_copy = await multi(seed="焦点在复制按钮", key="copy", focused=True)
     escaped_from_button = await multi(key="esc", focused=True)
 
-    # Start over so the remaining observations also run on the unmodified version.
     await select(seeded[-3], seeded[-1])
     gate.hold.add("get_messages")
     await multi(older=True)
@@ -262,7 +258,6 @@ async def cases(ui, gate, peer, db, group, target, seeded, mixed, image, file, t
     )
 
     await select(seeded[2], mixed)
-    # Clear from a second authenticated device of the same user, not a Qt model injection.
     async with AsyncExitStack() as stack:
         a2 = await login(stack, gate.upstream, "a", "d")
         await a2.ok("clear_history", conversation=group, through=seeded[2])
@@ -319,7 +314,7 @@ async def cases(ui, gate, peer, db, group, target, seeded, mixed, image, file, t
     copied = await ui.wait("message_menu", lambda r: not r.get("open"))
     assert (
         copied["clipboard"] == "保留剪贴板"
-    )  # Withdrawal must leave the clipboard unchanged.
+    )
     print(
         "PASS a still-open message menu copies current text and never copies a withdrawn row",
         flush=True,
@@ -427,8 +422,6 @@ async def forwarding_cases(
                 label,
             )
 
-        # Order a harmless request after closing the modal, on the same SDK connection.
-        # Its response gives a barrier for cases that must send no forwarding RPC.
         fence_start = len(gate.messages)
         await ui.call("forward_picker", fence=group)
         await until(
@@ -521,7 +514,6 @@ async def forwarding_cases(
             for i in range(2)
         ]
         await ui.wait("state", lambda r: any(row["id"] == ids[-1] for row in r["rows"]))
-        # The reply anchor must be newer than this clear, not one of the forwarded messages.
         anchor = await send(f"清空后保留回复 {count}", 0x4100 + count)
         await ui.wait("state", lambda r: any(row["id"] == anchor for row in r["rows"]))
         await ui.call("multi", key="esc")

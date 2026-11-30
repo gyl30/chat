@@ -85,7 +85,6 @@ struct poll_settings
     std::string explanation{};
 };
 
-// Options are numbered 1..10. One ballot is an atomic set of these bits.
 constexpr std::int64_t poll_bit(std::int64_t position) { return position >= 1 && position <= 10 ? std::int64_t{1} << (position - 1) : 0; }
 
 struct poll_summary
@@ -97,7 +96,6 @@ struct poll_summary
     std::int64_t participants = 0, correct = 0;
     std::string explanation{};
     std::vector<poll_voter> recent{};
-    // Personal ballot of the recipient.
     std::int64_t selection = 0;
 };
 struct poll_state
@@ -160,7 +158,6 @@ struct message
     std::string content = "message";
     std::optional<poll_summary> poll;
     bool acknowledgement_only = false;
-    // Present only on the caller's own messages: the ID it sent them with.
     std::optional<std::int64_t> client_id;
 };
 
@@ -236,6 +233,6 @@ struct messages_result
     std::optional<std::int64_t> first_unread;
 };
 
-}    // namespace chat
+}
 
 #endif

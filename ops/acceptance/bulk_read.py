@@ -1,5 +1,3 @@
-"""Read actual membership watermarks and events after one RPC per read scope."""
-
 import asyncio
 import sqlite3
 
@@ -64,7 +62,6 @@ async def main():
         await a.ok("set_unread_mark", conversation=g, marked=True)
         await a.ok("mark_conversations_read", conversation=g)
         assert position(g) == (g2, None)
-        # The two independent sockets can serialize in either order. Later messages always remain unread.
         _, racing = await asyncio.gather(
             a.ok("mark_conversations_read", folder=folder), send(g, 102)
         )
@@ -72,7 +69,6 @@ async def main():
         assert boundary in (g2, racing)
         later = await send(g, 103)
         assert position(g)[0] == boundary < later
-        # An entire extra page of visible conversations must be included.
         extra = []
         for n in range(51):
             room = (await b.ok("create_group", title=f"组{n}", members=[1]))[

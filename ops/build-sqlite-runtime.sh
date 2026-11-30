@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Build the repository's SQLite for Linux Python without replacing the system library.
 set -euo pipefail
 if [[ $# -ne 1 ]]; then
     echo "usage: $0 NEW_INSTALL_PREFIX" >&2

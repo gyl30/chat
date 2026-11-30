@@ -1,5 +1,3 @@
-"""Planned unread divider and navigation in a dedicated group conversation."""
-
 from soak_interactions import observe, text_digest, visit_latest
 from soak_sidebar import folder_matches, folder_slot
 
@@ -98,8 +96,6 @@ async def navigate(ui, plan, record, deadline):
 
     if not await observe(before_jump, deadline):
         return
-    # The divider marks where the view entered. The button uses the current
-    # read frontier, which may already have advanced while that page was visible.
     visible = (await ui.call("soak_state"))["rows"]
     planned = set(map(text_digest, plan["unread"]))
     target = min((row["id"] for row in visible if row["id"] > away["read"] and row["sha256"] in planned), default=0)

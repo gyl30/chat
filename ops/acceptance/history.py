@@ -1,5 +1,3 @@
-"""Real Qt and RPC regression for sparse categorized history and direct location."""
-
 import asyncio
 from contextlib import AsyncExitStack
 from pathlib import Path
@@ -78,13 +76,10 @@ async def main(root, probe, baseline):
                     )
 
                 if not baseline:
-                    # Keep the image outside the main timeline, so activating it exercises around.
                     tail = (await a.ok("get_messages", conversation=conv))["messages"][
                         -1
                     ]["id"]
                     await a.ok("mark_read", conversation=conv, message=tail)
-                    # The head of a category still includes old and archived matches
-                    # when newest timeline pages contain only text.
                     for category, expected in [
                         ("images", anchor),
                         ("files", file_id),

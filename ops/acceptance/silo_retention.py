@@ -1,5 +1,3 @@
-"""Contrast creation-age cleanup with Chat-owned multipart retention on loopback."""
-
 import asyncio
 import base64
 from contextlib import AsyncExitStack
@@ -27,7 +25,6 @@ def part_sizes(api, handle):
 
 
 def backdate_fixture_upload(volume, handle):
-    """Change the pinned Silo disk ID's timestamp in a stopped, disposable volume."""
     encoded = handle["UploadId"]
     prefix, upload_dir = (
         base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
@@ -129,7 +126,6 @@ async def run(root):
         )
 
     with node() as (api, env):
-        # Same aged fixture and sweep interval as the default 24h control, but expiry is off.
         old_tmp = volume / ".minio.sys/tmp" / "chat-acceptance-aged-tmp"
         fresh_tmp = old_tmp.with_name("chat-acceptance-fresh-tmp")
         for path in (old_tmp, fresh_tmp):

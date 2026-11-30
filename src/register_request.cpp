@@ -26,7 +26,7 @@ struct register_result
     std::int64_t user = 0;
 };
 
-}    // namespace
+}
 
 boost::capy::task<simdjson::error_code> chat_session::handle_register(json_rpc_request& request, std::string& response)
 {

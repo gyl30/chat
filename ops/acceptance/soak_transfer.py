@@ -1,5 +1,3 @@
-"""Bounded Qt transfer slots for the D lane, with independent payloads."""
-
 import asyncio
 import hashlib
 import time
@@ -8,8 +6,6 @@ from soak_interactions import observe, visit_latest
 
 
 TRANSFER_ACTOR = 10
-# Initiate outside the D outage. The retry may span subsequent cycles without
-# blocking base business; the bound is frozen from the weak-lane measurements.
 TRANSFER_CYCLES = {7: "resume", 9: "download", 10: "cancel"}
 DOWNLOAD_RETRY_SECONDS = 180
 
@@ -27,7 +23,6 @@ def checksum(data):
 
 
 async def select_upload_conversation(ui, conversation, deadline):
-    """Session authentication can finish before the conversation roster arrives."""
     async def selectable():
         return (await ui.call("soak_state"))["conversation"] == conversation or (await ui.call("select", conv=conversation))["ok"]
 
@@ -35,7 +30,6 @@ async def select_upload_conversation(ui, conversation, deadline):
 
 
 async def resume_disconnected_attachment(ui, filename):
-    """Continue only the same transfer explicitly paused by connection loss."""
     suffix = f" · {filename} · 连接已断开，上传已暂停"
     state = await ui.call("transfers")
     labels = [label for label in state["resumable"] if label.endswith(suffix)]
@@ -77,8 +71,6 @@ async def upload_slot(ui, root, journal, person, seed, purpose, record, deadline
             record("transfer_upload_cancelled", client=client, sha256=sha)
         return None
 
-    # The upstream is physically rate-limited in D; leave enough time for an
-    # active PUT to start, but not enough for a 2 MiB object to complete.
     await asyncio.sleep(1)
     if not await active() or not (await ui.call("transfers", label=label, action="暂停上传")).get("triggered"):
         return None
@@ -93,7 +85,6 @@ async def upload_slot(ui, root, journal, person, seed, purpose, record, deadline
     if not await paused() or task["client"] != client or task["confirmed"] != first:
         return None
     state = await ui.call("soak_state")
-    # Qt legitimately projects this pending local attachment with id=0.
     if any(row["id"] > 0 and row.get("attachment", {}).get("name") == path.name for row in state["rows"]):
         record("transfer_premature_publication", client=client)
         return None
@@ -111,8 +102,6 @@ async def upload_slot(ui, root, journal, person, seed, purpose, record, deadline
         if not (await ui.call("transfers", label=label, action="继续上传")).get("triggered"):
             return None
     record("transfer_upload_continued", client=client)
-    # The Transfers action needs the roster, not a completed history read.
-    # Let the original upload resume while its conversation loads naturally.
     if restart and not await visit_latest(ui, conversation, deadline):
         return None
     message = None

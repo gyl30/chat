@@ -1,5 +1,3 @@
-"""Short checks for candidate provenance, exclusive deployment and fault scheduling."""
-
 import ast
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -363,7 +361,6 @@ def final_gate(root):
     assert "missing_or_changed_final_evidence" in soak.final_issues(stage, spec, config, result)
     raw.write_bytes(original)
 
-    # A newly self-consistent inventory still needs the files in the backup ledger.
     month = stage / MONTH_PATH
     month_data = month.read_bytes()
     month.unlink()

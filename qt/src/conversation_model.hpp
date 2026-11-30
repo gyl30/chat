@@ -55,7 +55,6 @@ class conversation_model final : public QAbstractListModel
     void build_rows();
     conversation_folder_list folders_;
     QSet<qint64> collapsed_;
-    // Nonnegative entries index conversations. Negative entries encode folder headings.
     QList<int> rows_;
     avatar_cache* avatars_;
     QList<conversation_data> conversations_;

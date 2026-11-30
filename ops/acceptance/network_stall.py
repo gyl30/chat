@@ -54,8 +54,6 @@ class Relay:
             finally:
                 if pair["first_endpoint_end"] is None:
                     pair["first_endpoint_end"] = (direction, time.monotonic())
-            # Don't propagate an EOF across a stalled pair. Each endpoint must
-            # discover the transport stop itself; the relay never sends a frame.
             if not pair["blocked"]:
                 target.close()
 
@@ -150,8 +148,6 @@ async def run(root, args):
                             for r in (await a.ok("list_login_sessions"))["sessions"]
                         } == {r["id"] for r in ids}
 
-                    # Downlink only: server persists the original send and starts
-                    # the original upload; neither acknowledgement reaches Qt.
                     pair = proxy.stall("down")
                     start = time.monotonic()
                     await ui.call("send", text="accepted before downlink stalled")
@@ -227,7 +223,6 @@ async def run(root, args):
                         flush=True,
                     )
 
-                    # Two-way stall: there is no forwarded revoke notification.
                     pair = proxy.stall("up", "down")
                     start = time.monotonic()
                     await ui.call("draft", text="draft survives revoked login")

@@ -1,5 +1,3 @@
-"""Real loopback Chat, SDK, Qt and Silo login-session acceptance."""
-
 import asyncio
 from contextlib import AsyncExitStack
 import hashlib
@@ -91,7 +89,6 @@ async def rpc_acceptance(db, storage):
                     text=f"session {n}",
                 )
 
-            # Two actual WebSockets share the one revocable session.
             duplicate = await socket(stack, url)
             assert (await resume(duplicate, "b", second["token"]))["result"][
                 "session"
@@ -101,7 +98,6 @@ async def rpc_acceptance(db, storage):
             ]
             for client in (b, duplicate):
                 await asyncio.wait_for(client.ws.wait_closed(), 3)
-            # Treat the first success as a lost acknowledgement. Retrying is harmless.
             assert not (await a.ok("revoke_login_session", session=second["session"]))[
                 "changed"
             ]
@@ -127,7 +123,6 @@ async def rpc_acceptance(db, storage):
             await asyncio.wait_for(c.ws.wait_closed(), 3)
             await rejected(stack, url, "c", third["token"])
             if isinstance(racing, dict) and racing["authenticated"]:
-                # It was issued first, so the same atomic password change must revoke it.
                 await asyncio.wait_for(concurrent.ws.wait_closed(), 3)
                 await rejected(stack, url, "e", racing["token"])
             else:
@@ -354,7 +349,6 @@ async def qt_acceptance(root, db, storage, probe):
                 assert (await b.call("devices", select=aid, revoke=True))[
                     "revoke_enabled"
                 ]
-                # Leave B's conflicting confirmation open; only A's confirmation is accepted.
                 await b.wait("confirm", lambda r: r["open"], accept=False)
                 assert (await a.call("devices", select=bid, revoke=True))[
                     "revoke_enabled"
@@ -447,7 +441,6 @@ async def qt_acceptance(root, db, storage, probe):
                     for p in gb.messages
                 )
 
-                # Suppress delivery of the revocation event. The client must fail closed using its old token.
                 state = await a.wait("devices", lambda r: len(r.get("rows", [])) == 2)
                 bid = next(r["id"] for r in state["rows"] if not r["current"])
                 gb.hold.add("login_session_revoked")
@@ -456,8 +449,6 @@ async def qt_acceptance(root, db, storage, probe):
                 await a.call("devices", select=bid, revoke=True)
                 await a.wait("confirm", lambda r: r["open"])
                 await ga.caught("revoke_login_session")
-                # The actual successful acknowledgement is withheld. Retrying from
-                # another connection of A's same login finds no additional change.
                 retry = await socket(stack, url)
                 assert (
                     await retry.ok(
@@ -484,7 +475,6 @@ async def qt_acceptance(root, db, storage, probe):
                 await b.call("login", user="a", password="pass")
                 await b.wait("state", lambda r: r["user"] == 1)
 
-                # Put the target in an actual reconnect before committing revocation.
                 state = await a.wait("devices", lambda r: len(r.get("rows", [])) == 2)
                 bid = next(x["id"] for x in state["rows"] if not x["current"])
                 gb.hold_requests.add("resume_session")
@@ -523,7 +513,6 @@ async def qt_acceptance(root, db, storage, probe):
                 )
                 assert (await a.call("login_state"))["user"] == 1
 
-                # Process restart uses the saved credential explicitly, without a password.
                 await a.call("devices", close=True)
                 await a.call("quit")
                 assert await asyncio.wait_for(a.proc.wait(), 8) == 0

@@ -68,7 +68,6 @@ class message_model final : public QAbstractListModel
         waiting,
         failed,
     };
-    // A message sent from here that the server has not confirmed: listed after the stored messages.
     struct pending_message
     {
         message_data message;
@@ -90,7 +89,6 @@ class message_model final : public QAbstractListModel
     void reset(qint64 conversation, bool group = false);
     void set_pending(QList<pending_message> pending);
     void discard_through(qint64 floor);
-    // Changes to unloaded rows belong only to the page currently being read.
     void begin_page() { page_changes_.emplace(); }
     void end_page() { page_changes_.reset(); }
     void discard_stored_rows();

@@ -26,7 +26,7 @@ QToolButton* make_button(QWidget* parent, QString const& name, QString const& ac
     return button;
 }
 
-}    // namespace
+}
 
 title_bar::title_bar(QWidget* parent) : QWidget(parent)
 {

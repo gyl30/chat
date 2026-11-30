@@ -19,7 +19,7 @@ class dragged_friend final : public QMimeData
     }
     QPersistentModelIndex source;
 };
-}    // namespace
+}
 
 friend_list_model::friend_list_model(user_model& users) : QAbstractListModel(&users), users_(users)
 {

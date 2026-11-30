@@ -1,5 +1,3 @@
-"""Exercise group profile permissions, isolated avatar namespaces and live Qt member filtering."""
-
 import asyncio
 import base64
 import struct
@@ -45,7 +43,7 @@ async def main(probe):
     async with fixture() as (_, login, a, b, dm, _pid):
         outsider = await login("stranger", "c", True)
         g = (await a.ok("create_group", title="研发", members=[2]))["conversation"]
-        assert g == 2  # Exercise equal user and conversation IDs.
+        assert g == 2
         red, blue = png((255, 0, 0)), png((0, 0, 255))
         await b.ok("finish_avatar_upload", upload=await prepare_avatar(b, red))
         await b.ok("set_user_profile", nickname="设计师", signature="")
@@ -112,7 +110,6 @@ async def main(probe):
                 await gui.wait(
                     "group_profile", lambda r: r.get("groupImage") == "#ff0000", group=g
                 )
-                # Restart a separate member device. Role and profile come from fresh server snapshots.
                 peer = Desktop()
                 try:
                     await peer.start(

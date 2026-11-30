@@ -1,5 +1,3 @@
-"""Exercise a native Qt mention followed by the recipient's emoji reaction."""
-
 from soak_interactions import observe, text_digest
 
 SIGNAL_CYCLE = 13

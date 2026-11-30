@@ -34,7 +34,7 @@ struct[[= simdjson::deny_unknown_fields]] pin_params
     std::int64_t conversation = 0;
     std::optional<bool> pinned;
 };
-}    // namespace
+}
 
 boost::capy::task<simdjson::error_code> chat_session::handle_conversation_preference(json_rpc_request& request, std::string& response)
 {

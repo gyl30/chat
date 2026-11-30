@@ -1,5 +1,3 @@
-"""Check live profile categories against isolated Silo and authorized history."""
-
 import asyncio
 from contextlib import AsyncExitStack
 from pathlib import Path
@@ -103,8 +101,6 @@ async def check(root, probe):
                     await b.ok("delete_message", conversation=group, message=img)
                     await gate.caught("get_messages")
                     await gate.release("get_messages", error=True)
-                    # The recalled witness is invalid, but a transient failure must not
-                    # strand the category while another accessible image still exists.
                     await media("文件", "链接")
                     await media("图片", "文件", "链接")
                     await b.ok("delete_message", conversation=group, message=extra)

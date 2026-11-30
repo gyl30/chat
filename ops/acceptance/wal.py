@@ -1,5 +1,3 @@
-"""Verify native and Python SQLite during real writes, checkpointing and paged search."""
-
 import asyncio
 import sqlite3
 import threading

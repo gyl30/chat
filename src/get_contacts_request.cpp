@@ -91,7 +91,7 @@ std::optional<std::string_view> contact_settings_sql(std::string_view method, co
     }
     return {};
 }
-}    // namespace
+}
 boost::capy::task<simdjson::error_code> chat_session::handle_contact_settings(json_rpc_request& request, std::string& response)
 {
     if (!request.id.present)

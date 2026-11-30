@@ -1,5 +1,3 @@
-"""Exercise group polls through Qt, concurrent WS clients and restored archive data."""
-
 import asyncio
 from contextlib import AsyncExitStack
 from pathlib import Path
@@ -182,7 +180,6 @@ async def run(root, probe):
                 v["username"]
                 for v in (await b.ok("get_poll_voters", choice=1, **args))["members"]
             ] == ["b"]
-            # Miss a vote entirely, then release the real authentication on reconnection.
             gate.hold_requests.add("resume_session")
             await gate.down.close()
             await until(

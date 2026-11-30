@@ -111,7 +111,6 @@ std::expected<std::optional<chat::forwarded_page>, sqlite_error> read_bundle(sql
         {
             return std::unexpected(sqlite_error{1, "cannot serialize bundle item"});
         }
-        // A source already fits the 64 KiB live-message envelope. Keep complete items and room for the RPC envelope.
         if (!page.items.empty() && (page.items.size() == 10 || bytes + encoded.size() > 256 * 1024))
         {
             page.next = page.items.back().position;
@@ -121,7 +120,7 @@ std::expected<std::optional<chat::forwarded_page>, sqlite_error> read_bundle(sql
         page.items.push_back(std::move(item));
     }
 }
-}    // namespace
+}
 
 boost::capy::task<simdjson::error_code> chat_session::handle_bundle(json_rpc_request& request, std::string& response)
 {

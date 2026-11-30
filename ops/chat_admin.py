@@ -79,7 +79,6 @@ def row_hash(digest, row):
 
 
 def create_month(hot, path, bounds, month, key):
-    # The hot SELECT holds one WAL read snapshot while new messages can still commit.
     temp = path.with_suffix(".building")
     temp.unlink(missing_ok=True)
     with contextlib.closing(sqlite3.connect(temp)) as cold:
@@ -105,7 +104,7 @@ def create_month(hot, path, bounds, month, key):
             raise ValueError("archive rows differ from the source snapshot")
         integrity(cold)
     fsync(temp)
-    os.link(temp, path)  # Immutable: never replace an archive a reader might already use.
+    os.link(temp, path)
     temp.unlink()
     fsync(path.parent)
 
@@ -123,7 +122,6 @@ def verify_month(path, month, key, expected):
 
 
 def reclaim_pages(hot):
-    # Release free overflow pages in bounded commits, yielding the writer lock between batches.
     budget = hot.execute("PRAGMA freelist_count").fetchone()[0]
     for _ in range(0, budget, 128):
         hot.execute("PRAGMA incremental_vacuum(128)").fetchall()
@@ -155,8 +153,6 @@ def archive_month(db, hot, month):
             with contextlib.closing(connect(path, "ro")) as cold:
                 rows = cold.execute("SELECT id,body,edited_at FROM messages WHERE NOT deleted ORDER BY id")
                 for batch in iter(lambda: rows.fetchmany(128), []):
-                    # An edit, recall or group deletion after the snapshot wins.
-                    # Each commit points only at an already verified, durable file.
                     with hot:
                         moved += hot.executemany("""UPDATE messages SET archive_key=?,body=NULL
                             WHERE id=? AND body=? AND edited_at IS ? AND NOT deleted AND archive_key IS NULL""",
@@ -198,7 +194,7 @@ def publish_directory(stage, target):
         raise OSError(errno.ENOSYS, "atomic publication requires renameat2(RENAME_NOREPLACE)", target)
     rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
     rename.restype = ctypes.c_int
-    at_fdcwd, rename_noreplace = -100, 1  # Linux ABI constants
+    at_fdcwd, rename_noreplace = -100, 1
     if rename(at_fdcwd, os.fsencode(stage), at_fdcwd, os.fsencode(target), rename_noreplace) != 0:
         error = ctypes.get_errno()
         raise OSError(error, f"renameat2(RENAME_NOREPLACE): {os.strerror(error)}", target)
@@ -268,8 +264,6 @@ def restore(directory, target):
 
 
 def object_audit(hot, bucket, checksum):
-    # Observe the external inventory first. Concurrent activity can require a repeat
-    # scan. Only the server cleanup queue can dispose of an object.
     listing = subprocess.run(["mc", "ls", "--recursive", "--json", bucket], capture_output=True, text=True)
     if listing.returncode:
         raise ValueError("Silo bucket listing failed; check mc alias, credentials and connectivity")
@@ -285,8 +279,6 @@ def object_audit(hot, bucket, checksum):
     queue = dict(hot.execute("SELECT object_key,reserved_at FROM attachment_cleanup"))
     uploads = hot.execute("SELECT object_key,size,checksum,touched FROM attachment_uploads").fetchall()
     hot.rollback()
-    # A completed multipart object can precede publishing its message. Its
-    # absence is valid before completion, but an existing object must match.
     expected_objects = {key: (size, digest, False) for key, size, digest, _ in uploads}
     expected_objects.update((key, (size, digest, queue.get(key) != 0)) for key, size, digest in files)
     issues = 0

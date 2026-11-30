@@ -18,6 +18,6 @@ struct login_session
     std::int64_t last_seen = 0;
     bool current = false;
 };
-}    // namespace chat
+}
 
 #endif

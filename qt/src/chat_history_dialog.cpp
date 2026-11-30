@@ -74,7 +74,6 @@ class history_media_delegate final : public QStyledItemDelegate
         {
             case int(chat::message_category::images):
             {
-                // The icon view can reserve a scrollbar while it lays out the next row.
                 auto const gutter = list_.style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, &list_) + 4;
                 auto const width = std::max(1, list_.viewport()->width() - gutter);
                 return index.data(date_role).isValid() ? QSize(width, 38) : QSize(tile_side(width), tile_side(width));
@@ -200,7 +199,7 @@ QString content_text(message_data const& message)
 
 bool supersedes(message_data const& change, message_data const& old) { return !old.deleted && (change.deleted || change.edited_at > old.edited_at); }
 
-}    // namespace
+}
 
 chat_history_dialog::chat_history_dialog(
     qint64 conversation, QString const& title, QWidget* parent, avatar_cache* avatars, message_images* images, download_tasks* downloads)
@@ -274,7 +273,6 @@ chat_history_dialog::chat_history_dialog(
             this,
             [this](QString const& text)
             {
-                // Clearing the search returns to browsing the whole history.
                 if (text.trimmed().isEmpty() && !query_.isEmpty())
                 {
                     restart_search({});
@@ -476,7 +474,6 @@ void chat_history_dialog::set_history(qint64 conversation, QList<message_data> m
 
 void chat_history_dialog::add_messages(QList<message_data> messages, bool has_more)
 {
-    // Pages arrive oldest-first; the window lists the newest first.
     std::ranges::sort(messages, [](auto const& a, auto const& b) { return a.id > b.id; });
     auto const boundary = before_;
     if (!messages.isEmpty())
@@ -534,7 +531,6 @@ bool chat_history_dialog::matches(message_data const& message) const
     {
         return true;
     }
-    // Same code-point lowercasing as SQLite's chat_lower, without Qt case folding.
     auto const lower = [](QString const& input)
     {
         auto points = input.toStdU32String();
@@ -646,7 +642,6 @@ void chat_history_dialog::show_menu(QPoint position)
     auto* locate = menu.addAction(QStringLiteral("定位到聊天位置"));
     auto* copy = found != messages_.end() && !found->text.isEmpty() ? menu.addAction(QStringLiteral("复制")) : nullptr;
     auto* chosen = menu.exec(list_->viewport()->mapToGlobal(position));
-    // Live edits can change the cache while the nested menu loop is running.
     auto const current = std::ranges::find(messages_, id, &message_data::id);
     if (current == messages_.end() || current->deleted)
     {

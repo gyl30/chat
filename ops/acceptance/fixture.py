@@ -1,5 +1,3 @@
-"""Loopback-only Chat acceptance fixture. All accounts and SQLite files are disposable."""
-
 import asyncio
 import contextlib
 import json

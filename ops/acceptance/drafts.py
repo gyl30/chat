@@ -1,5 +1,3 @@
-"""Qt restart, draft scope, reply invalidation and durable Outbox handoff."""
-
 import asyncio
 from pathlib import Path
 import sqlite3
@@ -15,7 +13,6 @@ from fixture import fixture
 async def run(root, probe):
     async with fixture() as (_, login, a, b, direct, _):
         url = a.ws.uri if hasattr(a.ws, "uri") else None
-        # Fixture clients already use an isolated loopback socket.
         host, port = a.ws.remote_address[:2]
         gate = Gate(url or f"ws://{host}:{port}/ws")
         group = (await b.ok("create_group", title="草稿", members=[1]))["conversation"]
@@ -70,8 +67,6 @@ async def run(root, probe):
                 )
                 await select(group)
                 await ui.wait("state", lambda r: r["draft"] == "第二个草稿")
-                # Hold the actual SDK completion before it reaches chat_widget.
-                # The independent ACK hold below only keeps the durable row inspectable.
                 await ui.call("text_save_barrier", hold=True)
                 gate.hold.add("send_message")
                 await ui.call("send", text="提交前草稿")
@@ -140,8 +135,6 @@ async def run(root, probe):
                         is None
                     )
                     conn.execute("DROP TRIGGER reject_test_outbox")
-                # Request-size failure is distinct from the SQL failure above.
-                # Repeating without supplying new editor text proves it stayed in Qt.
                 body = '中"\\\n👩🏽‍💻' + "x" * 65537
                 gate.messages.clear()
                 for params in ({"text": body}, {}):

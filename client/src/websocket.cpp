@@ -33,7 +33,6 @@ namespace chat::detail
 namespace
 {
 
-// History pages and conversation summaries combine many individually bounded messages.
 constexpr std::uint64_t kMaxWebSocketMessageSize = 8 * 1024 * 1024;
 
 std::error_code websocket_protocol_error() { return std::make_error_code(std::errc::protocol_error); }
@@ -57,7 +56,7 @@ bool make_client_key(std::string& key)
     return true;
 }
 
-}    // namespace
+}
 
 void websocket_client::context_deleter::operator()(wslay_event_context* context) const noexcept { wslay_event_context_free(context); }
 
@@ -291,8 +290,6 @@ boost::capy::io_task<> websocket_client::read_input()
         }
     }
 
-    // timeout() discards the canceled operation's payload. Keep any bytes that the
-    // transport actually produced, including when a TLS read completes during cancellation.
     std::size_t size = 0;
     reading_ = true;
     auto [ec] = co_await boost::corosio::timeout(read_once(size), heartbeat_.deadline());
@@ -323,8 +320,6 @@ boost::capy::io_task<> websocket_client::read_input()
     }
     if (deferred_read_error_)
     {
-        // Deliver complete messages already parsed above, then return the retained
-        // transport error on the next receive; send_text also refuses further writes.
         co_return *deferred_read_error_;
     }
 
@@ -400,8 +395,6 @@ boost::capy::io_task<> websocket_client::send_text(std::string_view payload)
         {
             co_return flush_ec;
         }
-        // A busy application's outgoing queue must not prevent a matching pong from
-        // being read. Pump controls here; business messages remain in messages_.
         while (heartbeat_.pending())
         {
             auto [ec] = co_await read_input();
@@ -473,8 +466,6 @@ void websocket_client::close() noexcept
 {
     resolver_.cancel();
     socket_.close();
-    // cancel() wakes the connection coroutine first; TLS resources are released only after
-    // its I/O has returned. The selected stream borrows rather than owns the transport.
     stream_ = boost::capy::any_stream{};
     tls_.reset();
     context_.reset();
@@ -535,4 +526,4 @@ void websocket_client::message_callback(wslay_event_context_ptr, wslay_event_on_
     self.messages_.push_back(std::move(result));
 }
 
-}    // namespace chat::detail
+}

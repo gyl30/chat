@@ -10,8 +10,6 @@
 namespace chat
 {
 
-// The text shown to people for an error. Server messages are protocol strings in English;
-// both clients show the same Chinese wording for them.
 inline std::string error_text(error const& value)
 {
     static std::unordered_map<std::string_view, std::string_view> const messages{
@@ -77,6 +75,6 @@ inline std::string error_text(error const& value)
     return value.message;
 }
 
-}    // namespace chat
+}
 
 #endif

@@ -1,5 +1,3 @@
-"""Probe the real SDK and server with exact frame sizes and controlled response order."""
-
 import asyncio
 from contextlib import suppress
 import json

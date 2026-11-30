@@ -14,7 +14,7 @@ QString image_path(qint64 client_id)
     auto const root = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     return root.isEmpty() ? QString{} : QDir(root).filePath(QStringLiteral("clipboard/图片-%1.png").arg(client_id));
 }
-}    // namespace
+}
 
 std::expected<QString, QString> save_clipboard_image(QImage const& image, qint64 client_id)
 {

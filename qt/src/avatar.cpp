@@ -95,7 +95,6 @@ std::expected<QByteArray, QString> choose_avatar(QWidget* parent)
     {
         return std::unexpected(QStringLiteral("请选择完整的 PNG 或 JPEG 图片，最多 1600 万像素。"));
     }
-    // Draw into a fresh image so source metadata does not reach the upload.
     auto const extent = chat::avatar_extent;
     QImage square(extent, extent, original.hasAlphaChannel() ? QImage::Format_ARGB32_Premultiplied : QImage::Format_RGB32);
     auto const side = std::min(original.width(), original.height());
@@ -155,7 +154,6 @@ void avatar_cache::receive(qint64 user, chat::avatar_state state, QByteArray con
     auto const image = decode_avatar(bytes);
     if (!image.isNull())
     {
-        // The largest avatar is 104 logical pixels at 200% scaling.
         auto const side = std::min(image.width(), image.height());
         entries_[user].image = QPixmap::fromImage(image.copy((image.width() - side) / 2, (image.height() - side) / 2, side, side)
                                                       .scaled(208, 208, Qt::KeepAspectRatio, Qt::SmoothTransformation));

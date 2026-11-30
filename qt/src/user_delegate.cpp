@@ -19,7 +19,7 @@ QRect user_avatar_rect(QRect const& row, user_delegate::layout mode)
     auto const avatar_size = mode == user_delegate::layout::compact ? 40 : 48;
     return {row.left() + chat_theme::dialog_left, row.top() + (row.height() - avatar_size) / 2, avatar_size, avatar_size};
 }
-}    // namespace
+}
 
 user_delegate::user_delegate(QObject* parent, std::function<QString(QModelIndex const&)> status, layout mode)
     : QStyledItemDelegate(parent), status_(std::move(status)), mode_(mode)

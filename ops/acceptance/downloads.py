@@ -1,5 +1,3 @@
-"""Real Qt download tasks over an isolated, controllable HTTP stream."""
-
 import asyncio
 from collections import Counter
 from contextlib import AsyncExitStack
@@ -34,7 +32,6 @@ async def run(root, probe, stalls=False, baseline=False, diagnostics=False):
         writer.write(payload[:65536])
         await writer.drain()
         if path.endswith("/stall"):
-            # Do not send any more bytes or close first. EOF proves the SDK interrupted its socket.
             if not await reader.read(1):
                 disconnected.add(path)
         elif not path.endswith("/fail"):
@@ -101,7 +98,7 @@ async def run(root, probe, stalls=False, baseline=False, diagnostics=False):
                             and method == "get_attachment"
                             and actual[method] == 8
                         ):
-                            return  # Overwrite from the real Silo URL.
+                            return
                         suffix = (
                             "fail"
                             if method == "get_attachment"
@@ -264,7 +261,7 @@ async def run(root, probe, stalls=False, baseline=False, diagnostics=False):
                             )
                             replacement = b"x" * len(
                                 payload
-                            )  # Different bytes, same stream length.
+                            )
                             grant = await begin(
                                 b, group, 43, replacement, "replacement.bin"
                             )
@@ -508,8 +505,7 @@ async def stalled_downloads(
     await save("published.bin")
     await ui.wait("download_barrier", lambda r: r["pending"])
     assert (root / "published.bin").read_bytes() == payload
-    # File is already published while the UI still thinks the task is running.
-    await cancel(4)  # A click is possible, but the phase guard must refuse it.
+    await cancel(4)
     assert (await ui.call("downloads"))["rows"][4]["status"] != "已取消"
     await ui.call("download_barrier", release=True)
     await ui.wait("downloads", lambda r: r["rows"][4]["status"] == "已完成")

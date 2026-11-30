@@ -20,8 +20,6 @@ struct changed_message
     bool changed = true;
 };
 
-// Caller owns the write transaction so it can validate the realtime payload
-// before committing the body, references, and cleanup records together.
 std::expected<std::variant<changed_message, message_change_rejection>, sqlite_error> change_message_body(
     sqlite_database& db, std::int64_t user, std::int64_t conversation, std::int64_t message, std::optional<std::string_view> new_text);
 
@@ -31,7 +29,6 @@ struct changed_reaction
     bool changed = false;
 };
 
-// The caller owns the write transaction, including serialization of the reply.
 std::expected<std::variant<changed_reaction, message_change_rejection>, sqlite_error> set_message_reaction(
     sqlite_database& db, std::int64_t user, std::int64_t conversation, std::int64_t message, std::string_view emoji);
 

@@ -1,5 +1,3 @@
-"""Structured global search, combined with literal content and live visibility."""
-
 import asyncio
 import sqlite3
 

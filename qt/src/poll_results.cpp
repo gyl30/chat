@@ -29,7 +29,6 @@ struct voter_group
     int limit() const { return wanted ? wanted : (votes <= first_page ? first_page : collapsed_rows); }
     quint64 request = 0;
     qint64 after = 0;
-    // During a revision refresh keep the visible rows until the replacement page range arrives.
     QList<chat::poll_voter> members{};
 };
 
@@ -181,7 +180,6 @@ class results_page final : public QWidget
 
     void populate(voter_group& g, qint64 choice)
     {
-        // Reuse member buttons by identity; unchanged rows retain focus and their avatar subscriptions.
         auto* anchor = scroll_->widget()->childAt(scroll_->widget()->width() / 2, scroll_->verticalScrollBar()->value() + 1);
         while (anchor && anchor != scroll_->widget() && !anchor->property("choice").isValid())
         {
@@ -269,7 +267,6 @@ class results_page final : public QWidget
         more->setProperty("choice", choice);
         more->setObjectName("pollMore");
         box->addWidget(more);
-        // Zero-vote options may acquire their first voter in a later revision.
         int at = 2;
         for (auto it = groups_.cbegin(); it != groups_.cend(); ++it)
         {
@@ -399,7 +396,7 @@ class results_page final : public QWidget
     qint64 revision_ = 0;
     QHash<qint64, voter_group> groups_;
 };
-}    // namespace
+}
 
 void chat_widget::open_poll_results(client_bridge& client, qint64 room, qint64 message)
 {
@@ -454,7 +451,6 @@ void chat_widget::close_poll_results()
     {
         return;
     }
-    // The back callback is scoped to its own page, including while deletion is deferred.
     auto* old = std::exchange(poll_page_, nullptr);
     const bool restore_focus = old->hasFocus() || old->isAncestorOf(focusWidget());
     old->hide();

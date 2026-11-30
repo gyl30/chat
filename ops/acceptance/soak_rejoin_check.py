@@ -1,4 +1,3 @@
-"""Exercise the same leave/rejoin workload in a dual-Qt disposable fixture."""
 import asyncio
 from contextlib import closing
 from pathlib import Path

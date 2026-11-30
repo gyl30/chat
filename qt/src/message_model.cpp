@@ -81,7 +81,6 @@ bool merge_update(message_data& current, const message_data& update)
     bool changed = false;
     if (update.edited_at > current.edited_at)
     {
-        // Editing changes the body, independently of reactions, poll votes and the quoted source.
         current.text = update.text;
         current.edited_at = update.edited_at;
         current.mentions = update.mentions;
@@ -102,7 +101,7 @@ bool merge_update(message_data& current, const message_data& update)
     return (update.poll && merge_poll(current, *update.poll)) || changed;
 }
 
-}    // namespace
+}
 
 message_model::message_model(QObject* parent, avatar_cache* avatars, message_images* images)
     : QAbstractListModel(parent), avatars_(avatars), images_(images)
@@ -219,7 +218,6 @@ QVariant message_model::data(QModelIndex const& index, int role) const
     auto const pending = index.row() >= messages_.size();
     if (pending)
     {
-        // Not stored yet: no ID, no readers, reactions or image, only its sending state.
         auto const& item = pending_[index.row() - messages_.size()];
         switch (role)
         {
@@ -415,7 +413,6 @@ QVariant message_model::data(QModelIndex const& index, int role) const
             }
             return receipt_read(group_, self_user_, message.id, read_positions_, members_);
         case read_members_role:
-            // Like other IMs, readers are shown only to the sender of a group message.
             if (!group_ || members_.isEmpty() || message.deleted || message.from != self_user_)
             {
                 return {};
@@ -498,8 +495,6 @@ void message_model::set_pending(QList<pending_message> pending)
                                        [&item](message_data const& stored)
                                        { return stored.client_id == item.message.client_id && stored.from == item.message.from; });
         });
-    // Sends retain their relative order. Keep surviving client IDs in place so an unrelated
-    // confirmation or failure cannot change the keyboard-focused message.
     for (int row = pending_.size() - 1; row >= 0; --row)
     {
         auto const client_id = pending_[row].message.client_id;

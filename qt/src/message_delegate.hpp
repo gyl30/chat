@@ -42,7 +42,6 @@ class message_delegate final : public QStyledItemDelegate
     int cursor_ = 0;
     bool dragging_text_ = false;
 
-    // A read-only context keeps its anchor outlined independently of keyboard focus.
     qint64 const* context_anchor_;
     avatar_cache const* avatars_;
 };

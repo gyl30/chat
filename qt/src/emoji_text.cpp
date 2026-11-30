@@ -81,7 +81,6 @@ QList<QTextLayout::FormatRange> emoji_formats(QString const& text, QFont const& 
                 }
             }
         }
-        // Font coverage alone does not prove that an emoji sequence composed.
         if (visible_glyphs != 1)
         {
             continue;
@@ -196,7 +195,6 @@ bool emoji_highlighter::eventFilter(QObject* watched, QEvent* event)
         auto const block = editor_->textCursor().block();
         if (event->type() == QEvent::InputMethod && !static_cast<QInputMethodEvent*>(event)->preeditString().isEmpty())
         {
-            // Qt expands display formats through inserted preedit text; never force its font.
             block.layout()->setFormats({});
             document()->markContentsDirty(block.position(), block.length());
         }

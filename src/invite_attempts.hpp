@@ -5,9 +5,6 @@
 #include <cstdint>
 #include <unordered_map>
 
-// Limits guessing of invite codes per account. A failure is a well-formed code that matches no group;
-// after max_failures within window every join of that account is refused until the window ends.
-// Shared by every session of the server; like online_users it is only touched from the server's executor.
 class invite_attempts
 {
    public:

@@ -85,10 +85,8 @@ class global_search_dialog final : public QDialog
     QLabel* status_;
     QLabel* filter_error_;
     empty_state* empty_;
-    // Deltas received while a results page is in flight also apply to that page.
     QHash<qint64, QString> page_edits_;
     QHash<qint64, qint64> page_floors_;
-    // Recheck matching edits not already displayed against the current server visibility.
     QHash<quint64, QPair<qint64, qint64>> mention_checks_;
     std::function<void()> anchor_unavailable_;
     quint64 request_ = 0;

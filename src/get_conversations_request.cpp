@@ -27,7 +27,7 @@ struct[[= simdjson::deny_unknown_fields]] get_conversations_params
     std::optional<bool> include_hidden;
 };
 
-}    // namespace
+}
 
 boost::capy::task<simdjson::error_code> chat_session::handle_get_conversations(json_rpc_request& request, std::string& response)
 {

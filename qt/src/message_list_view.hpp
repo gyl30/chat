@@ -6,7 +6,6 @@
 #include <QTimer>
 #include <functional>
 
-// The overlay follows the real scrollbar without taking space away from message layout.
 class message_list_view final : public QListView
 {
     Q_OBJECT

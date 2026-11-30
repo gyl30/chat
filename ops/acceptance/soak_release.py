@@ -1,5 +1,3 @@
-"""Bind separately qualified Release artifacts to their scoped source patches."""
-
 from pathlib import Path
 import subprocess
 
@@ -23,7 +21,6 @@ def source_identity(repo, paths):
 
 
 def server_artifact(source, repo, base, output, dirty):
-    """Return the qualified server and leave any client changes for independent validation."""
     if not source:
         return base / "release/server", None, dirty
     entries = dirty.splitlines()
@@ -51,7 +48,6 @@ def server_artifact(source, repo, base, output, dirty):
 
 
 def artifacts(source, repo, base, output, dirty):
-    """Accept the tested client only for the identical product patch and base."""
     if not source:
         if dirty:
             raise ValueError("production source differs from the qualified build")

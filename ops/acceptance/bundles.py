@@ -1,5 +1,3 @@
-"""Drive merged forwarding with Qt, archived source text and real Silo file references."""
-
 import asyncio
 from contextlib import AsyncExitStack
 from pathlib import Path
@@ -204,7 +202,6 @@ async def run(root, probe):
                     destination = root / f"saved-{row}"
                     if row == 1:
                         await ui.call("bundle_view", attachment_row=row)
-                        # The preview fetch is separate from the explicit save.
                         await gate.caught("get_attachment")
                         await gate.release("get_attachment")
                         await ui.wait(
@@ -241,7 +238,6 @@ async def run(root, probe):
                     and r["attachmentHeights"][0] > r["attachmentHeights"][1] >= 64,
                 )
                 await ui.call("bundle_view", close=True)
-                # The archive metadata, children and file references must survive an actual restore.
                 with sqlite3.connect(db) as con:
                     con.execute(
                         "update messages set created_at=1739404800000 where id=?",
@@ -279,7 +275,6 @@ async def run(root, probe):
                     assert con.execute(
                         "select count(*) from bundle_items where parent=?", (mid,)
                     ).fetchone() == (0,)
-        # Startup drains outstanding object cleanup in the same disposable bucket.
         with chat(db, env):
             await until(
                 lambda: not api.list_objects_v2(Bucket=store.bucket).get("Contents"),

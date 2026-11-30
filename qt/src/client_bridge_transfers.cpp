@@ -68,7 +68,6 @@ void client_bridge::interrupt_attachment(qint64 id, bool cancel, QString path)
 
 std::function<void(std::expected<chat::message, chat::error>)> client_bridge::send_result(qint64 conversation, qint64 client_id, QString path)
 {
-    // Release the acknowledged source even if the GUI has already changed sessions.
     return [this, conversation, client_id, path = std::move(path), generation = connection_generation_.load()](auto result)
     {
         if (result)
@@ -109,7 +108,6 @@ void client_bridge::start_download(qint64 id,
                                    bool replace,
                                    qint64 item)
 {
-    // The task list survives reconnects; a completion from the failed connection still retires this attempt.
     auto progress = [this, id, attempt](qint64 bytes, qint64 total)
     {
         QMetaObject::invokeMethod(

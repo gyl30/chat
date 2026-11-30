@@ -52,7 +52,7 @@ bool contains_token(std::string_view value, std::string_view token)
     }
     return false;
 }
-}    // namespace
+}
 
 std::string_view trim_http_whitespace(std::string_view value)
 {
@@ -100,4 +100,4 @@ bool make_websocket_accept(std::string_view key, std::string& accept)
     accept.assign(reinterpret_cast<char const*>(encoded.data()), static_cast<std::size_t>(encoded_size));
     return true;
 }
-}    // namespace chat::detail
+}

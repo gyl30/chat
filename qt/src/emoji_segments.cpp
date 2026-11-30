@@ -40,7 +40,7 @@ std::vector<scalar> scalars(QString const& text)
         }
         else if (first.isSurrogate())
         {
-            value = -1;    // Preserve an unpaired original code unit as its own boundary.
+            value = -1;
         }
         result.push_back({value, begin, position});
     }
@@ -85,7 +85,6 @@ bool property(chat_unicode::interval const (&ranges)[N], utf8proc_int32_t value)
 
 unsigned char category(utf8proc_int32_t value)
 {
-    // Categories are the unmodified Google 0.4.0 grammar's public input alphabet.
     if (value == 0x20e3)
     {
         return 8;
@@ -142,7 +141,7 @@ unsigned char category(utf8proc_int32_t value)
     {
         return 1;
     }
-    return 16;    // Unknown/text: the upstream scanner's any branch.
+    return 16;
 }
 
 struct token
@@ -163,8 +162,6 @@ std::vector<token> tokens(std::vector<scalar> const& values)
         auto const begin = values[i].begin;
         auto const value = values[i].value;
         units.push_back(category(value));
-        // UTS#51 compatibility relationship: precisely base + one VS16 + modifier.
-        // Only the classification unit spans VS16; original UTF-16 remains untouched.
         if (property(chat_unicode::Emoji_Modifier_Base, value) && i + 2 < values.size() && values[i + 1].value == 0xfe0f &&
             property(chat_unicode::Emoji_Modifier, values[i + 2].value))
         {
@@ -195,7 +192,7 @@ std::vector<token> tokens(std::vector<scalar> const& values)
     return result;
 }
 
-}    // namespace
+}
 
 QList<int> grapheme_ends(QString const& text) { return ends(scalars(text)); }
 

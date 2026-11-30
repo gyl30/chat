@@ -22,7 +22,7 @@
 namespace
 {
 QString local_time(qint64 milliseconds) { return QDateTime::fromMSecsSinceEpoch(milliseconds).toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")); }
-}    // namespace
+}
 
 bookmarks_dialog::bookmarks_dialog(client_bridge& client, chat_widget& chat, QWidget* parent)
     : QDialog(parent),
@@ -133,8 +133,6 @@ bookmarks_dialog::bookmarks_dialog(client_bridge& client, chat_widget& chat, QWi
                             return;
                         }
                     }
-                    // An unloaded bookmark can enter a filtered page after an edit. Check ownership
-                    // without clearing results for edits to messages the user never bookmarked.
                     if (request_ || !query_->text().isEmpty())
                     {
                         bookmark_checks_.insert(client_.get_message_bookmark(message.id));

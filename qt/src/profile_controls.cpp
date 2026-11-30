@@ -60,7 +60,7 @@ void profile_icon(QAbstractButton& button, QStringView icon, bool danger)
     refresh();
     QObject::connect(&theme_manager::instance(), &theme_manager::changed, &button, refresh);
 }
-}    // namespace
+}
 
 QToolButton* profile_action(QWidget* parent, QString const& text, QStringView icon, bool danger)
 {

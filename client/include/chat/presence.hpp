@@ -13,6 +13,6 @@ struct presence
     std::int64_t last_seen = 0;
 };
 
-}    // namespace chat
+}
 
 #endif

@@ -1,5 +1,3 @@
-"""Exercise a delayed clear notification, then verify paginated Qt history after restart."""
-
 import asyncio
 from contextlib import AsyncExitStack, closing
 from pathlib import Path
@@ -44,7 +42,6 @@ async def run(root, probe):
                                          any(msg["id"] == newest for msg in row["rows"]))
 
                 old = [await post(n) for n in range(60)]
-                # Start at the normal latest page, rather than an initial unread anchor.
                 await a.ok("mark_read", conversation=conv, message=old[-1])
                 try:
                     await ui.start(probe, root, entry)

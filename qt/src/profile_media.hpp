@@ -26,7 +26,6 @@ class profile_media final : public QWidget
     struct category_entry
     {
         QPushButton* button = nullptr;
-        // No value before confirmation. Zero is an authoritative empty result.
         std::optional<qint64> head;
         quint64 revision = 0;
         bool dirty = false;

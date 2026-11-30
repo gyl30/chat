@@ -1,5 +1,3 @@
-"""Pause a real transfer, kill only the test Qt process, reopen its installation."""
-
 import asyncio
 from contextlib import AsyncExitStack, closing
 from pathlib import Path

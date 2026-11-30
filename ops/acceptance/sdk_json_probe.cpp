@@ -41,7 +41,6 @@ std::string message_text(std::size_t total, std::string const& envelope)
 
 void unicode()
 {
-    // Qt stores UTF-16. Each sequence is one user-perceived character.
     auto const text = QString::fromUtf8("中👩🏽‍💻🇨🇳✈️é");
     assert((grapheme_ends(text) == QList<int>{1, 8, 12, 14, 16}));
     assert((emoji_segments(text) == QList<QPair<int, int>>{{1, 7}, {8, 4}, {12, 2}}));
@@ -49,7 +48,7 @@ void unicode()
     assert(grapheme_prefix(text, 13) == QString::fromUtf8("中👩🏽‍💻🇨🇳"));
     assert(grapheme_prefix(text, 15) == QString::fromUtf8("中👩🏽‍💻🇨🇳✈️"));
 }
-}    // namespace
+}
 
 int main(int argc, char** argv)
 {
@@ -76,7 +75,6 @@ int main(int argc, char** argv)
     auto auth = request<chat::authentication_result>([&](auto cb) { sdk.authenticate("a", "pass", std::move(cb)); });
     assert(auth && auth->authenticated && auth->user == 1);
 
-    // Authentication is request 1. All three edit requests have one-digit IDs.
     auto const edit = "{\"jsonrpc\":\"2.0\",\"method\":\"edit_message\",\"params\":{\"conversation\":" + conversation + ",\"message\":" + message +
                       ",\"text\":\"\"},\"id\":2}";
     for (std::size_t bytes : {65535, 65536, 65537})
@@ -89,15 +87,12 @@ int main(int argc, char** argv)
         }
         else
         {
-            // The request reached the server. Its separate broadcast limit can
-            // reject an edit whose outbound notification would exceed 64 KiB.
             assert(!result && result.error().kind == chat::error_kind::rpc && result.error().code == -32602);
         }
     }
     auto edited = request<chat::message>([&](auto cb) { sdk.edit_message(conv, mid, std::string(sample), std::move(cb)); });
     assert(edited && edited->text == sample);
 
-    // The Outbox must still fit if replay uses a 19-digit request ID.
     for (std::size_t bytes : {65535, 65536, 65537})
     {
         auto const cid = std::numeric_limits<std::int64_t>::max() - static_cast<std::int64_t>(bytes);

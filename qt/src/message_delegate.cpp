@@ -358,7 +358,6 @@ message_layout calculate_layout(QStyleOptionViewItem const& option, QModelIndex 
 
     auto const time_metrics = QFontMetrics(time_font(option));
     result.time_width = result.time.isEmpty() ? 0 : time_metrics.horizontalAdvance(result.time);
-    // Every outgoing delivery state uses the same slot, including single and double checks.
     result.receipt_width = result.outgoing && !deleted ? 17 : 0;
     result.time_height = result.time.isEmpty() && !result.receipt_width ? 0 : time_metrics.height();
     auto const metadata_width = result.time_width + ((result.time_width > 0 && result.receipt_width > 0) ? 3 : 0) + result.receipt_width;
@@ -649,7 +648,7 @@ QPainterPath bubble_path(QRect const& bubble, bool outgoing, bool group_start, b
     return path.united(tail);
 }
 
-}    // namespace
+}
 
 message_delegate::message_delegate(QObject* parent, qint64 const* context_anchor, avatar_cache const* avatars)
     : QStyledItemDelegate(parent), context_anchor_(context_anchor), avatars_(avatars)
@@ -981,7 +980,6 @@ void message_delegate::paint(QPainter* painter, QStyleOptionViewItem const& opti
     {
         painter->setPen(QPen(themed("message_focus"), 1.5));
         painter->setBrush(Qt::NoBrush);
-        // Attached bubbles meet the row's top edge; keep the centered stroke in its own item.
         painter->setClipRect(option.rect, Qt::IntersectClip);
         painter->drawPath(path);
     }

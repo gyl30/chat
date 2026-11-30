@@ -19,7 +19,7 @@ struct[[= simdjson::deny_unknown_fields]] search_users_params
     std::string query;
 };
 
-}    // namespace
+}
 
 boost::capy::task<simdjson::error_code> chat_session::handle_search_users(json_rpc_request& request, std::string& response)
 {

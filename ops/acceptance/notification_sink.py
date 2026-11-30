@@ -1,5 +1,3 @@
-"""Observe actual desktop notifications on the acceptance run's private D-Bus."""
-
 from pathlib import Path
 import sys
 

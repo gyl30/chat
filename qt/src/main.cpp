@@ -11,7 +11,6 @@
 int main(int argc, char* argv[])
 {
     QApplication application(argc, argv);
-    // Settings identity; also enables remembering recently signed-in accounts.
     QApplication::setOrganizationName(QStringLiteral("chat"));
     QApplication::setApplicationName(QStringLiteral("chat_qt"));
 #if defined(Q_OS_LINUX)

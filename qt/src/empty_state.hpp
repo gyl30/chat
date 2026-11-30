@@ -4,7 +4,6 @@
 
 class QLabel;
 
-// A status in the viewport, independent of the list model and its selection.
 class empty_state final : public QWidget
 {
    public:

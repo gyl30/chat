@@ -60,7 +60,7 @@ bool parse_params(json_rpc_request& request, T& value)
 }
 
 auto password_queue_error(blocking_worker::unavailable) { return std::make_error_code(std::errc::resource_unavailable_try_again); }
-}    // namespace
+}
 
 boost::capy::task<simdjson::error_code> chat_session::handle_authenticate(json_rpc_request& request, std::string& response)
 {
@@ -158,7 +158,6 @@ boost::capy::task<simdjson::error_code> chat_session::handle_authenticate(json_r
     device_ = std::move(installation);
     users_.add(*user_id_, *this);
 
-    // A revocation may have committed while the login result was crossing back to the socket.
     auto checked = co_await run_db([id = login_id_](sqlite_database& db) { return touch_login(db, id, epoch_milliseconds()); });
     if (!checked || revoked_)
     {

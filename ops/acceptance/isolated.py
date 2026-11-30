@@ -1,5 +1,3 @@
-"""Disposable loopback endpoints for the Silo recovery drill and UI acceptance."""
-
 from contextlib import contextmanager
 import hashlib
 import os
@@ -59,7 +57,6 @@ class Store:
             MINIO_ROOT_PASSWORD=self.secret,
             MINIO_SITE_REGION=self.region,
         )
-        # Only the explicit test knobs may override the isolated node's defaults.
         for name, value in (
             ("MINIO_API_STALE_UPLOADS_EXPIRY", expiry),
             ("MINIO_API_STALE_UPLOADS_CLEANUP_INTERVAL", cleanup_interval),
@@ -87,7 +84,6 @@ class Store:
                 aws_secret_access_key=self.secret,
                 region_name=self.region,
             )
-            # A newly started Silo can answer the health check before its S3 API is ready.
             for attempt in range(8):
                 try:
                     api.list_buckets()

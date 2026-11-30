@@ -30,12 +30,10 @@ int card_footer(QPainter* painter, QFont const& font, int y, int width, QString 
     }
     return y + height + 10;
 }
-}    // namespace
+}
 
 int layout_bundle_card(QPainter* painter, QFont const& font, int width, QString const& summary)
 {
-    // The server supplies a presentation envelope: title, up to three source excerpts, then a count line.
-    // Line breaks inside an excerpt are ordinary text and do not identify authors or attachments.
     auto const lines = QStringView(summary).split(u'\n');
     QFontMetrics const metrics(font);
     auto const title = title_font(font);
@@ -135,7 +133,6 @@ int layout_poll_card(QPainter* painter,
     QFontMetrics const metrics(font);
     auto text_row = [&](int y, int x, int available, QFont const& face, QString text, QColor ink)
     {
-        // Native Unicode line breaking keeps words and closing punctuation together where possible.
         QTextLayout paragraph(text.replace(u'\n', QChar::LineSeparator), face);
         QTextOption wrap;
         wrap.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);

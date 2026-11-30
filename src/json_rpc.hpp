@@ -18,7 +18,6 @@ struct json_rpc_params
     bool present = false;
     std::string json;
 
-    // Decode into owning fields: the on-demand document lives only for this call.
     bool read(auto& value)
     {
         simdjson::ondemand::parser parser;

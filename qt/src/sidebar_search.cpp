@@ -20,7 +20,7 @@ bool directory_item(QListWidgetItem const& row)
 {
     return row.data(preview_role::directory).isValid() || row.data(preview_role::heading).toInt() == 1;
 }
-}    // namespace
+}
 
 sidebar_search::sidebar_search(
     client_bridge& client, QLineEdit& input, user_model& contacts, conversation_model& rooms, avatar_cache& avatars, QWidget* parent)
@@ -132,7 +132,6 @@ sidebar_search::sidebar_search(
                 }
                 refresh_status();
             });
-    // Drop the pending page before a new request can race with a withdrawal or loss of visibility.
     connect(&client_,
             &client_bridge::message_updated,
             this,

@@ -61,8 +61,6 @@ std::string environment(char const* name)
 
 boost::capy::task<void> recover_objects(database& db, s3_objects& objects)
 {
-    // A timed-out PUT may still finish remotely. The settling window applies
-    // on shutdown too, not just during startup recovery.
     auto const cutoff = epoch_milliseconds(std::chrono::system_clock::now() - std::chrono::minutes(1));
     auto const removed = co_await recover_attachment_objects(db, objects, cutoff);
     if (removed < 0)
@@ -75,7 +73,6 @@ boost::capy::task<void> recover_objects(database& db, s3_objects& objects)
     }
 }
 
-// The shutdown signal cancels this wait. Shutdown runs a final cleanup pass.
 boost::capy::task<void> recover_objects_periodically(database& db, s3_objects& objects)
 {
     for (;;)
@@ -139,7 +136,7 @@ boost::capy::task<int> wait_for_shutdown(boost::corosio::signal_set& signals, ch
     co_return EXIT_SUCCESS;
 }
 
-}    // namespace
+}
 
 int main(int argc, char* argv[])
 {
@@ -276,7 +273,6 @@ int main(int argc, char* argv[])
         }
         spdlog::warn("Silo bucket {} startup check failed (HTTP {}): {}", settings.bucket, bucket.error().status, bucket.error().reason);
     }
-    // The process owns the database lock. Validate storage before changing interrupted tasks.
     if (auto error = (*storage)->pause_interrupted_uploads(); error)
     {
         spdlog::error("SQLite could not pause interrupted uploads: {}", error.message);

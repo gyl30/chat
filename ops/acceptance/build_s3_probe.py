@@ -1,5 +1,3 @@
-"""Build the standalone S3 probe against Chat's actual static libraries."""
-
 import json
 from pathlib import Path
 import shlex

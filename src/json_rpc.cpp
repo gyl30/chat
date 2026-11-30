@@ -62,7 +62,7 @@ std::string_view trim_json_whitespace(std::string_view value)
     return value;
 }
 
-}    // namespace
+}
 
 simdjson::error_code json_rpc_id_adapter::deserialize(simdjson::ondemand::value& value, json_rpc_id& id)
 {
@@ -147,7 +147,7 @@ error_code tag_invoke(deserialize_tag, value_type& value, json_rpc_params& param
     return SUCCESS;
 }
 
-}    // namespace simdjson
+}
 
 namespace
 {
@@ -203,7 +203,7 @@ simdjson::error_code serialize_error(int code, std::string_view message, json_rp
     return simdjson::builder::to_json_string(error_response).get(response);
 }
 
-}    // namespace
+}
 
 simdjson::error_code parse_json_rpc_request(std::string& input, json_rpc_request& request, std::string& response)
 {

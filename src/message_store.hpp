@@ -43,14 +43,10 @@ struct message_write
 
 using message_write_outcome = std::variant<message_write, message_write_rejection>;
 
-// A null result allows a new send. An existing acknowledgement or a domain
-// rejection stops it before upload; final publication repeats the check.
 std::expected<std::optional<message_write_outcome>, sqlite_error> check_message_write(sqlite_database& db,
                                                                                       message_to_write const& message,
                                                                                       bool attachment);
 
-// The caller owns the write transaction and can reject an oversized RPC
-// response before publishing any data.
 std::expected<message_write_outcome, sqlite_error> insert_message(sqlite_database& db,
                                                                   message_to_write const& message,
                                                                   std::string_view object_key = {});

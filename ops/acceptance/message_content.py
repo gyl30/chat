@@ -1,5 +1,3 @@
-"""Message content round trips through the Qt composer, SDK journal and actual RPC."""
-
 import asyncio
 from pathlib import Path
 import sqlite3

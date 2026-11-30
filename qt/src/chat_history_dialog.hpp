@@ -18,8 +18,6 @@ class QListWidgetItem;
 class QPushButton;
 class QTabBar;
 
-// A conversation's history in its own window, as in WeChat and QQ: browse every message from the
-// newest backwards, narrow to images, files or links, search, and jump back to a message in the chat.
 class chat_history_dialog final : public QDialog
 {
     Q_OBJECT
@@ -34,7 +32,6 @@ class chat_history_dialog final : public QDialog
                         message_images* images = nullptr,
                         download_tasks* downloads = nullptr);
     void set_history(qint64 conversation, QList<message_data> messages, bool has_more, QString const& error);
-    // Requests the newest page; call once the request signals are connected.
     void start(category initial = category::all);
     void update_message(qint64 conversation, message_data message, QString const& error);
     void interrupt_loading();
@@ -65,10 +62,8 @@ class chat_history_dialog final : public QDialog
     QLabel* status_ = nullptr;
     QPushButton* more_ = nullptr;
     QString query_;
-    // Keep the server boundary even if the matching row disappears locally.
     qint64 before_ = 0;
     QHash<qint64, message_data> page_updates_;
-    // Newest first. The image gallery also includes section headings.
     QList<message_data> messages_;
     bool has_more_ = true;
     bool loading_ = false;

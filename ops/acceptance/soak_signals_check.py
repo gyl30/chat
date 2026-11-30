@@ -1,4 +1,3 @@
-"""Verify mention/reaction using two actual Qt clients and a separate SQLite read."""
 import asyncio
 from contextlib import closing
 from pathlib import Path

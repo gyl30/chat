@@ -31,5 +31,5 @@ bool parse_receipt(simdjson::dom::object fields, message& value);
 bool parse_presence(simdjson::dom::object object, presence& value);
 std::expected<conversation, error> parse_conversation(simdjson::dom::element const& value);
 
-}    // namespace chat::detail
+}
 #endif

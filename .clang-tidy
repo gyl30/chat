@@ -1,5 +1,4 @@
 ---
-# Keep bugprone-reserved-identifier enabled globally.
 Checks: '-*,
   bugprone-*,
   google-*,

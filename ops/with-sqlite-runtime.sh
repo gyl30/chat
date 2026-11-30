@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Scope the private SQLite dependency to this command and its children only.
 set -euo pipefail
 if [[ $# -lt 2 ]]; then
     echo "usage: $0 SQLITE_INSTALL_PREFIX COMMAND [ARGS...]" >&2

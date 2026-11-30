@@ -10,7 +10,6 @@ namespace chat::detail
 {
 inline auto make_curl()
 {
-    // All transfer workers are owned by service/client instances and join before process exit.
     struct runtime
     {
         CURLcode status = curl_global_init(CURL_GLOBAL_DEFAULT);
@@ -26,7 +25,6 @@ inline auto make_curl()
     return std::unique_ptr<CURL, decltype(&curl_easy_cleanup)>{global.status == CURLE_OK ? curl_easy_init() : nullptr, curl_easy_cleanup};
 }
 
-// Match OpenSSL's process-scoped trust override without changing system CAs.
 inline void use_openssl_ca_file(CURL* curl)
 {
     if (auto const* path = std::getenv("SSL_CERT_FILE"); path && *path)
@@ -48,5 +46,5 @@ inline bool add_header(curl_headers& headers, std::string const& header)
     headers.reset(next);
     return true;
 }
-}    // namespace chat::detail
+}
 #endif

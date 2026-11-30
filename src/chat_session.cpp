@@ -34,7 +34,7 @@ constexpr std::string_view kSearchUsersMethod = "search_users";
 constexpr std::size_t kMaxQueuedMessages = 64;
 std::atomic_uint64_t next_connection_id{};
 
-}    // namespace
+}
 
 chat_session::chat_session(websocket_connection& connection,
                            online_users& users,
@@ -82,8 +82,6 @@ void chat_session::publish_login_changes(std::span<std::int64_t const> revoked)
         if (std::ranges::find(revoked, connection->login_id_) != revoked.end())
         {
             connection->invalidate_login();
-            // An in-flight operation can be blocked on object storage. Do not make
-            // socket teardown wait for it. The database gate protects its continuation.
             if (connection != this && connection->exchanging_request_)
             {
                 connection->connection_.close();
@@ -105,7 +103,6 @@ boost::capy::task<void> chat_session::publish_presence(bool online)
         spdlog::warn("presence update failed (SQLite {})", presence.error().code);
         co_return;
     }
-    // Authentication can replace the session while the offline job is pending.
     if (!online && !users_.sessions(user).empty())
     {
         co_return;

@@ -18,9 +18,6 @@ int main()
     assert(std::string_view(info->protocols[0]) == "http" && std::string_view(info->protocols[1]) == "https" && !info->protocols[2]);
     assert(curl_easy_setopt(curl.get(), CURLOPT_AWS_SIGV4, "aws:amz:us-east-1:s3") == CURLE_OK);
 
-    // AWS's public fixed-clock GET vector uses virtual hosting. Pass its
-    // canonical URI to the same signer that takes a path-style URI in Chat.
-    // https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sigv4-query-string-auth.html
     s3_settings const aws{
         .endpoint = "examplebucket.s3.amazonaws.com:443",
         .bucket = "examplebucket",

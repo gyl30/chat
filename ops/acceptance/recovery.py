@@ -48,7 +48,6 @@ async def drill(root, gate, entry, probe, *, source_probe=None, source_server=No
     store = Store()
     db = root / "source.sqlite"
     payload = b"shared object"
-    # Cross a real part boundary. The server determines its length.
     large = b"R" * (17 * 1024 * 1024)
     with store.node(root / "source-silo") as (s3, env):
         s3.create_bucket(Bucket=store.bucket)

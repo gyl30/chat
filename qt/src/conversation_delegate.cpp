@@ -44,7 +44,7 @@ QString timestamp_text(qint64 timestamp)
     return QStringLiteral("%1/%2/%3").arg(date.year()).arg(date.month()).arg(date.day());
 }
 
-}    // namespace
+}
 
 conversation_delegate::conversation_delegate(QObject* parent) : QStyledItemDelegate(parent)
 {
@@ -198,7 +198,6 @@ void conversation_delegate::paint(QPainter* painter, QStyleOptionViewItem const&
         painter->setFont(badge_font);
         QRect badge_rect(content_right - badge_width, rect.top() + chat_theme::dialog_preview_top, badge_width, chat_theme::dialog_unread_height);
         painter->setPen(Qt::NoPen);
-        // A muted conversation still counts, but quietly, as in WeChat.
         painter->setBrush(muted ? themed("accent_disabled") : theme_manager::instance().highlight());
         painter->drawRoundedRect(badge_rect, chat_theme::dialog_unread_height / 2.0, chat_theme::dialog_unread_height / 2.0);
         painter->setPen(muted ? themed("text") : themed("badge_text"));

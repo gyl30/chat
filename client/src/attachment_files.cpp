@@ -49,7 +49,6 @@ struct digest
     }
 };
 
-// Presigned grants are opaque URLs. Keep the path and query unchanged.
 void configure_transfer(CURL* curl, std::string const& url)
 {
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
@@ -85,7 +84,7 @@ transfer_result perform_transfer(CURL* curl)
 }
 
 std::size_t discard_response(char*, std::size_t size, std::size_t count, void*) { return size * count; }
-}    // namespace
+}
 
 file_result<std::pair<std::int64_t, std::int64_t>> file_snapshot(std::string const& path)
 {
@@ -204,7 +203,6 @@ file_result<std::string> installation_secret(sqlite_database& db)
     {
         return failed("无法生成安装凭证");
     }
-    // A v4 installation UUID followed by 128 bits of private proof. The server stores only its digest.
     secret[6] = (secret[6] & 15) | 64;
     secret[8] = (secret[8] & 63) | 128;
     if (db.exec("INSERT OR IGNORE INTO installation VALUES(1,?)", hex(secret.data(), secret.size())))
@@ -353,7 +351,6 @@ file_result<std::string> put_part(
         {
             curl_off_t sent = 0;
             curl_easy_getinfo(curl.get(), CURLINFO_SIZE_UPLOAD_T, &sent);
-            // The RPC uses client_id as the upload identity. The server logs its storage row separately.
             diagnostics::log("layer=sdk event=attachment_http method=PUT client_id={} upload={} part={} attempt={} curl_code={} http_status={} bytes={}",
                              client_id, client_id, part, attempt, static_cast<int>(result.code), result.status, sent);
         }
@@ -362,7 +359,6 @@ file_result<std::string> put_part(
     auto result = send(1);
     if (result.interrupted_before_response() && !stop.stop_requested() && same())
     {
-        // Reuse the grant and original bytes for the same multipart part.
         transfer.bytes = bytes;
         result = send(2);
     }
@@ -413,7 +409,7 @@ void publish_new_file(fs::path const& temporary, fs::path const& target, std::er
         fs::remove(temporary, cleanup);
     }
 }
-}    // namespace
+}
 
 file_result<std::string> download_file(std::string const& url,
                                        std::int64_t size,
@@ -434,7 +430,6 @@ file_result<std::string> download_file(std::string const& url,
     {
         return failed("无法开始下载");
     }
-    // Create exclusively in the destination directory so the final rename is atomic.
     std::array<unsigned char, 16> random;
     if (RAND_bytes(random.data(), random.size()) != 1)
     {
@@ -519,7 +514,6 @@ file_result<std::string> download_file(std::string const& url,
         }
         else
         {
-            // Publish without overwriting a file created after the save dialog.
             publish_new_file(tmp, fs::path(target), ec);
         }
         if (!ec)
@@ -536,4 +530,4 @@ file_result<std::string> download_file(std::string const& url,
     fs::remove(tmp, ec);
     return failed(stopped() ? "下载已取消或连接已断开" : "下载未完成或 SHA-256 校验失败");
 }
-}    // namespace chat::detail
+}

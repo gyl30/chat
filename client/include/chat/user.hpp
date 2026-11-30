@@ -24,6 +24,6 @@ struct user_profile
     std::string signature;
 };
 
-}    // namespace chat
+}
 
 #endif

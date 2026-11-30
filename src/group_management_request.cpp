@@ -270,7 +270,7 @@ simdjson::error_code serialize_group_rejection(group_member_rejection rejected, 
     }
     return serialize_json_rpc_error(code, message, std::move(request.id), response);
 }
-}    // namespace
+}
 
 boost::capy::task<simdjson::error_code> chat_session::handle_group_management(json_rpc_request& request, std::string& response)
 {

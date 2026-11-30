@@ -15,7 +15,7 @@ chat::user read_user(sqlite_statement const& row, int nickname_column)
             {row.column_int64(2), row.column_int64(3) != 0},
             std::string(row.column_text(nickname_column))};
 }
-}    // namespace
+}
 
 std::expected<std::variant<friendship_change, friendship_rejection>, sqlite_error> change_friendship(sqlite_database& db,
                                                                                                      std::int64_t caller,

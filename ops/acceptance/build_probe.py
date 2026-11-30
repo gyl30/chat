@@ -1,5 +1,3 @@
-"""Build a Qt interaction driver using the application's actual objects and resources."""
-
 import json
 from pathlib import Path
 import shlex
@@ -22,7 +20,6 @@ args = shlex.split(unit["command"])
 obj = target.with_suffix(".o")
 args[args.index("-o") + 1] = str(obj)
 args[args.index(unit["file"])] = str(source)
-# The test-only bridge interception never changes the production Qt binary.
 subprocess.run(
     args + ["-UNDEBUG", "-fno-access-control", "-I" + str(Path(unit["file"]).parent)],
     cwd=unit["directory"],

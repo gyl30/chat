@@ -28,7 +28,6 @@ async def compare(binary, baseline, rounds, rows):
         async def history():
             if baseline:
                 before = None
-                # Reproduce the old dialog's initial page and 20 automatic requests.
                 for _ in range(21):
                     result = await reader.ok(
                         "get_messages",

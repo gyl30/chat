@@ -66,7 +66,7 @@ void unicode_lower(sqlite3_context* context, int, sqlite3_value** arguments)
     sqlite3_result_text64(context, lowered.data(), lowered.size(), SQLITE_TRANSIENT, SQLITE_UTF8);
 }
 
-}    // namespace
+}
 
 void sqlite3_deleter::operator()(sqlite3* database) const noexcept
 {
@@ -326,7 +326,6 @@ void sqlite_transaction::rollback()
     {
         if (!sqlite3_get_autocommit(db->database_.get()))
         {
-            // Closing prevents any later job from inheriting a failed transaction.
             db->database_.reset();
         }
         spdlog::warn("SQLite rollback failed ({})", error.code);

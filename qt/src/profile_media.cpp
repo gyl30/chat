@@ -24,7 +24,7 @@ constexpr std::array rows{
     media_row{chat::message_category::files, u"文件", u"file", u"profileMediaFiles"},
     media_row{chat::message_category::links, u"链接", u"link", u"profileMediaLinks"},
 };
-}    // namespace
+}
 
 profile_media::profile_media(client_bridge& client, chat_widget& chat, QWidget* parent) : QWidget(parent), client_(client), chat_(chat)
 {
@@ -143,7 +143,6 @@ void profile_media::reset()
 
 void profile_media::schedule(category_entry& entry)
 {
-    // Invalidate an older snapshot as soon as the relevant event arrives.
     ++entry.revision;
     entry.dirty = true;
     if (!refresh_.isActive())
@@ -189,7 +188,6 @@ void profile_media::request()
                                      }
                                      else
                                      {
-                                         // Retry the unresolved category without treating the failure as an empty page.
                                          current.dirty = true;
                                          if (!refresh_.isActive())
                                          {

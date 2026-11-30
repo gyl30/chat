@@ -1,5 +1,3 @@
-"""Independent two-role group mute, permission and clear-history workload."""
-
 from soak_interactions import observe, text_digest, visit_latest
 
 GROUP_ROLES = {"owner": 12, "member": 14}

@@ -89,7 +89,7 @@ class draggable_title final : public QLabel
         QLabel::mousePressEvent(event);
     }
 };
-}    // namespace
+}
 
 QLabel* dialog_title(QDialog& dialog, QString title)
 {
@@ -142,7 +142,6 @@ class rounded_window_effect final : public QGraphicsEffect
         {
             QPainter surface(&pixmap);
             auto const rect = QRectF(QPointF{}, pixmap.deviceIndependentSize());
-            // Some styles leave a translucent dialog's backing surface unfilled.
             surface.setCompositionMode(QPainter::CompositionMode_DestinationOver);
             surface.fillRect(rect, themed("panel"));
             QPainterPath corners;
@@ -234,7 +233,7 @@ class popup_shapes final : public QObject
 };
 
 bool supports_window_shape() { return QGuiApplication::platformName() == QStringLiteral("xcb"); }
-}    // namespace
+}
 
 void round_window(QWidget& window, int radius)
 {

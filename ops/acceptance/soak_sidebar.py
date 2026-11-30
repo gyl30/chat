@@ -1,5 +1,3 @@
-"""Verify per-user folder membership and local collapse/search behavior."""
-
 from soak_interactions import observe
 
 FOLDER_NAME = "验收会话分类"

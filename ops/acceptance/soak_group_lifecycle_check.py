@@ -1,5 +1,3 @@
-"""Two actual Qt clients verify isolated group mute, role and clear behavior."""
-
 import asyncio
 from contextlib import closing
 from pathlib import Path

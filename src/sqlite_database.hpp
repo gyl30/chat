@@ -14,9 +14,6 @@
 struct sqlite3;
 struct sqlite3_stmt;
 
-// One error channel for every SQLite operation. The code is the extended
-// result code so callers can distinguish constraint violations from I/O
-// failures without parsing messages.
 struct sqlite_error
 {
     int code = 0;
@@ -46,8 +43,6 @@ class sqlite_database
     sqlite_database(sqlite_database const&) = delete;
     sqlite_database& operator=(sqlite_database const&) = delete;
 
-    // Opens the connection, enables foreign keys, WAL, full synchronous
-    // durability, and a finite busy timeout.
     enum class open_mode
     {
         read_write,
@@ -65,11 +60,8 @@ class sqlite_database
         requires(sizeof...(Args) > 0)
     std::expected<sqlite_statement, sqlite_error> prepare(std::string_view sql, Args const&... args);
 
-    // Runs one or more semicolon-separated statements without parameters.
-    // Schema bootstrap and PRAGMAs use this; callers must not embed user data.
     sqlite_error exec(std::string_view sql);
 
-    // Executes a single parameterized write that does not return rows.
     template <class... Args>
         requires(sizeof...(Args) > 0)
     sqlite_error exec(std::string_view sql, Args const&... args);
@@ -100,10 +92,8 @@ class sqlite_statement
     sqlite_error bind_null(int index);
     sqlite_error bind(int index, std::span<const std::byte> value);
 
-    // true means a row is available, false means the statement finished.
     std::expected<bool, sqlite_error> step();
 
-    // Resets the statement so it can be executed again; bindings are kept.
     sqlite_error reset();
 
     [[nodiscard]] std::int64_t column_int64(int index) const;
@@ -161,8 +151,6 @@ class sqlite_transaction
 
     static std::expected<sqlite_transaction, sqlite_error> begin_read(sqlite_database& database);
 
-    // BEGIN IMMEDIATE takes the write lock before the first read so a
-    // check-then-write sequence cannot interleave with another writer.
     static std::expected<sqlite_transaction, sqlite_error> begin_immediate(sqlite_database& database);
 
     sqlite_error commit();

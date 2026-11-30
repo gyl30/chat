@@ -21,7 +21,7 @@ std::string hex_bytes(std::span<unsigned char const> bytes)
     }
     return result;
 }
-}    // namespace
+}
 
 std::string login_digest(std::string_view secret)
 {
@@ -51,7 +51,6 @@ std::expected<std::optional<active_login>, sqlite_error> create_login(sqlite_dat
                                                                       std::string_view client_type,
                                                                       std::int64_t now)
 {
-    // The password worker verified this exact hash. Do not issue a session if a password change won the race.
     if (auto error = db.exec(R"SQL(
         INSERT INTO login_sessions(user_id,token_hash,installation,device_name,client_type,created_at,last_seen)
         SELECT id,?3,?4,?5,?6,?7,?7 FROM users WHERE id=?1 AND password_hash=?2
@@ -171,7 +170,6 @@ std::expected<std::vector<chat::login_session>, sqlite_error> list_logins(sqlite
 std::expected<std::vector<std::int64_t>, sqlite_error> revoke_logins(
     sqlite_database& db, std::int64_t user, std::int64_t current, std::optional<std::int64_t> target, std::int64_t now)
 {
-    // A specific target includes explicit logout. With no target, never revoke the caller.
     auto query = db.prepare(R"SQL(
         UPDATE login_sessions SET revoked_at=?4 WHERE user_id=?1 AND revoked_at IS NULL AND created_at>?5
           AND CASE WHEN ?3 IS NULL THEN id<>?2 ELSE id=?3 END RETURNING id

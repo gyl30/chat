@@ -56,7 +56,7 @@ bool hmac(std::span<unsigned char const> secret, std::string_view value, sha256&
                 result.data(),
                 nullptr) != nullptr;
 }
-}    // namespace
+}
 
 std::string path(std::string_view bucket, std::string_view key)
 {
@@ -92,7 +92,6 @@ namespace
 {
 std::string authority(std::string result, bool https)
 {
-    // libcurl's HTTP Host omits the default port.
     std::string_view const default_port = https ? ":443" : ":80";
     if (result.ends_with(default_port))
     {
@@ -102,7 +101,7 @@ std::string authority(std::string result, bool https)
 }
 
 std::string origin(std::string const& host, bool https) { return (https ? "https://" : "http://") + host; }
-}    // namespace
+}
 
 std::string origin(s3_settings const& settings) { return origin(authority(settings.endpoint, settings.https), settings.https); }
 
@@ -139,4 +138,4 @@ std::string presign(s3_settings const& settings, std::string const& uri, std::st
     }
     return origin(host, settings.https) + uri + '?' + fields + "&X-Amz-Signature=" + lower_hex(signature);
 }
-}    // namespace s3
+}

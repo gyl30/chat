@@ -15,6 +15,6 @@ struct typing_event
     bool typing = false;
 };
 
-}    // namespace chat
+}
 
 #endif

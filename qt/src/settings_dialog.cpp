@@ -31,7 +31,7 @@ QString page_title(int page)
         QStringLiteral("设置"), QStringLiteral("通知"), QStringLiteral("外观与聊天"), QStringLiteral("桌面与窗口")};
     return titles.at(static_cast<std::size_t>(page));
 }
-}    // namespace
+}
 
 settings_dialog::settings_dialog(QWidget* parent) : QDialog(parent)
 {

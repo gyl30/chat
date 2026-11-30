@@ -68,7 +68,6 @@ async def verify(root, pending):
                         tasks.append(asyncio.create_task(rpc.ok("finish_attachment", upload=101 + idx)))
                         if idx == 1:
                             assert await asyncio.to_thread(barrier.started.wait, 4), "two active object workers did not arrive"
-                    # Two stopped workers plus the known pending budget occupy the HTTP queue.
                     await asyncio.sleep(0.4)
                     probe = await asyncio.wait_for(clients[-1].ask("finish_attachment", upload=103 + pending), 4)
                     assert probe.get("error", {}).get("message") == "Multipart completion failed", "HTTP queue did not demonstrably reject overflow"

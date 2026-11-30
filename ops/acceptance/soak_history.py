@@ -1,9 +1,3 @@
-"""Scoped shared-file query fault and UI checks for one isolated Qt actor.
-
-The real backend reply is replaced once; this is an application-layer fault,
-not evidence of a naturally occurring backend outage. No packets are logged.
-"""
-
 import asyncio
 from contextlib import asynccontextmanager
 import json
@@ -62,7 +56,6 @@ class HistoryFault:
                     try:
                         task.result()
                     except ConnectionClosed:
-                        # The scoped client is SIGKILLed once; an abrupt EOF is normal.
                         pass
             finally:
                 for task in tasks:

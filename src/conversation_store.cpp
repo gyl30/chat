@@ -40,7 +40,7 @@ constexpr std::string_view kInsertMember = R"SQL(
     INSERT INTO conversation_members(conversation_id,user_id,joined_message_id) VALUES(?1,?2,?3)
     ON CONFLICT(conversation_id,user_id) DO NOTHING
 )SQL";
-}    // namespace
+}
 
 std::expected<std::optional<std::int64_t>, sqlite_error> open_direct(sqlite_database& db, std::int64_t user, std::int64_t peer)
 {
@@ -676,8 +676,6 @@ std::expected<std::variant<std::vector<std::int64_t>, group_member_rejection>, s
             recipients.push_back(members->column_int64(0));
         }
     }
-    // Keep upload keys and multipart IDs until Abort succeeds. The now-empty shell
-    // only exists for their foreign key. Existing attachment triggers release references.
     if (auto e = db.exec("INSERT INTO dissolved_groups(conversation_id,owner_id) VALUES(?,?)", group, actor); e)
     {
         return std::unexpected(e);

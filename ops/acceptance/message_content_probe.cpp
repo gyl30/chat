@@ -1,4 +1,3 @@
-// Exercise the actual bubble delegate and context menu without opening an external browser.
 #include "chat_widget.hpp"
 #include "conversation_model.hpp"
 #include "client_bridge.hpp"
@@ -197,7 +196,6 @@ static void check_download_notification_scope()
     std::ranges::sort(notified);
     assert((notified == QList<qint64>{1, 2}));
     assert(tasks.tasks_.value(1).status == download_tasks::state::replaced);
-    // Bundle children and other chats cannot change this conversation's attachment rows.
     running.source.item = 1;
     tasks.tasks_.insert(3, running);
     running.source = {10, 2};
@@ -338,7 +336,6 @@ static void check_display_roles()
     }
 }
 
-// Check both hit targets against the native text layout, including at fractional display scales.
 static void check_code_cards(QFont const& font)
 {
     QString const source = QStringLiteral(

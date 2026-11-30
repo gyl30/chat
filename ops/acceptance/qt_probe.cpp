@@ -764,8 +764,6 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
     else if (op == "transfers")
     {
         QJsonArray labels, resumable, confirmed;
-        // Inspect the SDK-owned journal projection and invoke the actions shared by the
-        // attachment bubble for every chat.
         for (auto const& task : chat->outgoing_)
         {
             if (task.path.isEmpty())
@@ -2410,7 +2408,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
     }
     return out;
 }
-}    // namespace
+}
 
 int main(int argc, char** argv)
 {

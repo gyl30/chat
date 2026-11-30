@@ -87,6 +87,6 @@ class websocket_client
     bool interrupt_requested_ = false;
 };
 
-}    // namespace chat::detail
+}
 
 #endif

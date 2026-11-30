@@ -1,5 +1,3 @@
-"""Qt merged-forward slot with an independently planned Silo payload."""
-
 import asyncio
 import hashlib
 import time
@@ -186,8 +184,6 @@ async def bundle_gc_slot(ui, plan, actor, mid, record, deadline):
             if not await mutate_message(ui, mid, "withdraw", deadline):
                 return
 
-        # The peer may enter the group after the update was already applied.
-        # Use the ID it independently saw and downloaded in the earlier slot.
         if await observe(lambda: observed(True), deadline):
             record("bundle_gc_writer" if actor == BUNDLE_SLOT["writer"] else "bundle_gc_peer", message=mid)
     finally:

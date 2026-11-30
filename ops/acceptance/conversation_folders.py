@@ -1,5 +1,3 @@
-"""Personal folder ownership, ordering and synchronized Qt sidebar on an isolated server."""
-
 import asyncio
 from pathlib import Path
 import sys
@@ -117,7 +115,6 @@ async def main(probe):
                     c["id"] for c in (await a.ok("get_conversations"))["conversations"]
                 ]
                 assert any(e.get("method") == "conversation_view" for e in other.events)
-                # Test the SDK's multi-page snapshot after restart and live ordering inside the same folder.
                 await gui.stop()
                 for i in range(51):
                     await b.ok("create_group", title=f"分页{i}", members=[1])

@@ -143,14 +143,12 @@ CREATE TRIGGER IF NOT EXISTS ungroup_conversations BEFORE DELETE ON conversation
     UPDATE conversation_members SET folder_id=NULL WHERE user_id=OLD.owner_id AND folder_id=OLD.id;
 END;
 
--- Sidebar membership includes hidden conversations only after new activity.
 CREATE VIEW IF NOT EXISTS listed_conversation_members AS
     SELECT own.* FROM conversation_members own JOIN conversations c ON c.id=own.conversation_id
     WHERE (own.hidden_at IS NULL OR c.activity>own.hidden_at)
       AND (c.kind='group' OR EXISTS(SELECT 1 FROM contacts WHERE owner_id=own.user_id AND contact_id=
           CASE WHEN c.direct_user_low=own.user_id THEN c.direct_user_high ELSE c.direct_user_low END));
 
--- Speech restrictions are not membership or notification preferences.
 CREATE TABLE IF NOT EXISTS group_member_mutes (
     conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -199,7 +197,6 @@ CREATE TABLE IF NOT EXISTS messages (
            (archive_key IS NULL AND body IS NOT NULL AND ((deleted=1 AND body='') OR (deleted=0 AND length(body)>0))))
 );
 
--- Only body-bearing reads consult the immutable archive. All access checks and references stay live.
 CREATE VIEW IF NOT EXISTS readable_messages AS
     SELECT id,conversation_id,sender_id,coalesce(body,chat_archive_body(archive_key,id)) AS body,
            created_at,reply_to_id,edited_at,deleted,reaction_revision,client_id,forward_source,original_sender,markdown,mention_all,content FROM messages;
@@ -218,8 +215,6 @@ CREATE TABLE IF NOT EXISTS message_bookmarks (
 CREATE INDEX IF NOT EXISTS message_bookmarks_page ON message_bookmarks(user_id,id DESC);
 CREATE INDEX IF NOT EXISTS message_bookmarks_message ON message_bookmarks(message_id);
 
--- A positive reservation protects an unpublished upload. Its first reference claims it;
--- removing its last reference queues the key (reserved_at=0) for deletion.
 CREATE TABLE IF NOT EXISTS attachment_cleanup (
     object_key TEXT PRIMARY KEY NOT NULL,
     reserved_at INTEGER NOT NULL
@@ -350,7 +345,7 @@ CREATE TABLE IF NOT EXISTS attachment_parts (
 );
 )SQL";
 
-}    // namespace
+}
 
 sqlite_error initialize_schema(sqlite_database& database)
 {

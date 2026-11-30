@@ -110,9 +110,7 @@ class chat_widget final : public QWidget
     void add_message(qint64 user, message_data message);
     void update_message(message_data message);
     bool set_reactions(qint64 conversation, qint64 message, qint64 revision, QList<reaction_data> reactions);
-    // The text or attachment result distinguishes sent, lost, refused, and unavailable.
     void finish_send(qint64 conversation, qint64 client_id, message_data message, QString error, send_status status);
-    // After signing in again: the sends the link dropped go out again, in the order they were made.
     void finish_text_save(qint64 client_id, QString error);
     void flush_draft();
     void restore_drafts(qint64 user, std::vector<chat::compose_draft> const& drafts);
@@ -131,7 +129,6 @@ class chat_widget final : public QWidget
     void restore_attachment(qint64 conversation, qint64 id, QString path, qint64 size, qint64 reply, qint64 confirmed);
     void attachment_progress(qint64 id, qint64 bytes, qint64 total);
     void attachment_cancelled(qint64 id);
-    // Only an unfinished local write still needs a quit warning.
     bool saving_text() const { return saving_text_.has_value(); }
     void set_message_error(qint64 user, QString message);
     void set_history_error(qint64 conversation, QString message);
@@ -265,14 +262,12 @@ class chat_widget final : public QWidget
     void show_message_menu(QPoint position);
     void connect_chat_controls();
 
-    // A send owns its text or file and its reply from the moment it is made (docs/outgoing-messages-design.md).
     download_tasks* downloads_ = nullptr;
     struct outgoing
     {
         qint64 client_id = 0;
         qint64 conversation = 0;
         QString text;
-        // The SDK reads the original file one part at a time.
         chat::text_options options{};
         QString filename;
         QString path;
@@ -346,9 +341,7 @@ class chat_widget final : public QWidget
     void send_files(qint64 target, QStringList const& paths, qint64 clipboard_id = 0);
     void queue_outgoing(outgoing item);
     void submit(outgoing const& item);
-    // Shows the open conversation's unconfirmed sends after its messages.
     void show_outgoing();
-    // A stored message carrying an unconfirmed send's client_id finishes it.
     void settle(message_data const& message);
     void drop_outgoing(qint64 conversation);
     void leave_conversation(qint64 conversation);
@@ -402,7 +395,6 @@ class chat_widget final : public QWidget
     QToolButton* markdown_button_ = nullptr;
     QToolButton* emoji_button_ = nullptr;
     QToolButton* history_button_ = nullptr;
-    // The action awaiting its result per user, so the result can be reported in words.
     QHash<qint64, QPair<int, QString>> pending_friend_actions_;
     feedback_label* notice_ = nullptr;
     QTimer* notice_timer_ = nullptr;

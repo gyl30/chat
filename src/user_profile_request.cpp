@@ -14,7 +14,7 @@ struct[[= simdjson::deny_unknown_fields]] profile_edit
 {
     std::optional<std::string> nickname, signature;
 };
-}    // namespace
+}
 boost::capy::task<simdjson::error_code> chat_session::handle_user_profile(json_rpc_request& request, std::string& response)
 {
     if (!request.id.present)

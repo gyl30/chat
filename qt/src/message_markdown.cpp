@@ -16,14 +16,12 @@ namespace
 constexpr int quote_indent = 13;
 int quote_depth(QTextFormat const& format)
 {
-    // Keep a readable text column even in deeply nested quotations.
     return qMin(6, format.intProperty(QTextFormat::BlockQuoteLevel));
 }
-}    // namespace
+}
 
 QVariant message_markdown::loadResource(int, QUrl const&)
 {
-    // The default loader can open file: and relative paths. Images have no data source in chat messages.
     return QImage{};
 }
 
@@ -35,7 +33,6 @@ message_markdown::message_markdown(QString const& source, QFont const& font, int
     setDocumentMargin(0);
     setIndentWidth(22);
     setMarkdown(source, MarkdownFeatures(MarkdownDialectGitHub) | MarkdownNoHTML);
-    // Work backwards so replacing an image with its description preserves earlier positions.
     for (auto block = lastBlock(); block.isValid(); block = block.previous())
     {
         QTextCursor cursor(block);
@@ -44,7 +41,6 @@ message_markdown::message_markdown(QString const& source, QFont const& font, int
         int const depth = quote_depth(format);
         if (depth)
         {
-            // Fenced code carries its indent on the enclosing frame.
             format.setLeftMargin(fenced ? 0 : quote_indent * depth);
             format.setRightMargin(0);
         }
@@ -174,7 +170,6 @@ void decorate_code_block(QTextBlock const& block, QTextBlock const& last, QStrin
     label.setFontUnderline(true);
     label.setForeground(themed("link"));
     cursor.insertText(QStringLiteral("复制代码"), label);
-    // insertFrame leaves an empty separator paragraph on each side of the selected lines.
     for (auto separator : {frame->firstCursorPosition().block().previous(), frame->lastCursorPosition().block().next()})
     {
         if (separator.isValid() && separator.length() == 1)
@@ -185,12 +180,10 @@ void decorate_code_block(QTextBlock const& block, QTextBlock const& last, QStrin
         }
     }
 }
-}    // namespace
+}
 
 void message_markdown::format_code_blocks(QString const& source)
 {
-    // Qt preserves the language and delimiter character, but merges the formats of adjacent fences.
-    // Use the original delimiters to partition only the lines its Markdown reader marked as code.
     static QRegularExpression const fence(QStringLiteral(R"(^[ \t>]*(?:(?:[-+*]|\d+[.)])\s+)?(\x60{3,}|~{3,})(.*)$)"));
     auto const lines = QStringView(source).split(u'\n');
     auto block = begin();
@@ -238,7 +231,6 @@ void message_markdown::format_code_blocks(QString const& source)
             {
                 break;
             }
-            // The native reader expands leading tabs to spaces; embedded tabs stay literal.
             auto const text = next.text();
             if (!line.endsWith(text) && !(line.contains(u'\t') && line.endsWith(QStringView(text).trimmed())))
             {
@@ -254,7 +246,6 @@ void message_markdown::format_code_blocks(QString const& source)
         block = next;
         i = end - 1;
     }
-    // Indented Markdown code has no source fence or language; keep its native contiguous range.
     for (auto first = begin(); first.isValid();)
     {
         auto is_indented = [](QTextBlock const& b) { return is_code(b) && !b.blockFormat().hasProperty(QTextFormat::BlockCodeFence); };
@@ -289,7 +280,7 @@ QString frame_code(QTextFrame const* frame)
     }
     return lines.join(u'\n');
 }
-}    // namespace
+}
 
 QString message_markdown::code_at(QPointF point) const
 {
@@ -304,7 +295,6 @@ QString message_markdown::code_for_link(QUrl const& url) const
 
 void message_markdown::draw_quote_guides(QPainter& painter) const
 {
-    // Use native document coordinates for both the delegate and the continuous reader.
     int previous_depth = 0;
     qreal previous_bottom = 0;
     for (auto it = rootFrame()->begin(); !it.atEnd(); ++it)

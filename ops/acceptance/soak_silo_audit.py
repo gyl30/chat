@@ -33,8 +33,6 @@ def head(endpoint, key, env):
 
 
 def observe(root, silo, endpoint, filename, key):
-    # These belong to the same ordinary Guest user and stage; never export the
-    # Silo environment, access token, endpoint request URL, or object payload.
     pid = int((root / "ready").read_text().split()[1])
     process = Path("/proc") / str(pid)
     cmdline = (process / "cmdline").read_bytes().split(b"\0")

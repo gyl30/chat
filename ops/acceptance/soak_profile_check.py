@@ -1,5 +1,3 @@
-"""Exercise the planned profile workload using two actual Qt clients and SQLite."""
-
 import asyncio
 from contextlib import closing
 import json

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Execute only as root inside a dedicated acceptance VM, never on a host.
 set -euo pipefail
 umask 077
 operation=$1
@@ -15,7 +14,6 @@ self=$base/network.sh
 log=$base/network-$lane.log
 prefix=cs-$id-$lane
 nat_table=cs_${id}_$lane
-# ip_forward belongs to the Guest. Serialize setup and cleanup across its lanes.
 exec 9>"$base/network.lock"
 flock -x 9
 
@@ -68,7 +66,6 @@ case "$operation" in
             printf '%s %s %s %s\n' "${@:9}" > "$base/delay-$lane"
         fi
         ! ip route show exact "$address.0/30" | grep -q .
-        # Ownership and cleanup are established before mutating networking.
         systemd-run --quiet --collect --unit="$prefix-cleanup" --on-active="${lifetime}s" --timer-property=AccuracySec=100ms /bin/bash "$self" cleanup "$id" "$lane"
         if [[ ! -e $base/forward.original ]]; then
             sysctl -n net.ipv4.ip_forward > "$base/forward.original"

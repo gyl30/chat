@@ -305,7 +305,7 @@ void append_entry(QVBoxLayout& stream, chat::forwarded_item const& item, QDialog
     }
     stream.addWidget(entry);
 }
-}    // namespace
+}
 
 void show_bundle(client_bridge& client, chat_widget& chat, qint64 room, qint64 message, QWidget* parent)
 {

@@ -1,5 +1,3 @@
-"""Real Qt + SDK + server scenarios; hold actual RPC replies at selected boundaries."""
-
 import asyncio
 from contextlib import AsyncExitStack
 import json
@@ -259,7 +257,6 @@ async def search_cases(ui, gate, a, b, g):
     assert not any(m["method"] == "search_all_messages" for m in gate.messages[start:])
     await ui.call("searchui", submit=True)
     await ui.wait("searchui", lambda r: r["status"] == "未找到相关消息" and not r["ids"])
-    # Open an old snapshot only after a newer cleared snapshot has already landed.
     source = (await b.ok("send_message", conversation=unrelated, text="引用源", client_id=3100))["id"]
     anchor = (await a.ok("send_message", conversation=unrelated, text="上下文定位", client_id=3101, reply_to=source))["id"]
     peer = (await b.ok("send_message", conversation=unrelated, text="邻近初稿", client_id=3102))["id"]
@@ -307,8 +304,6 @@ async def search_cases(ui, gate, a, b, g):
             await b.ok("edit_message", **params, text="改后正文")
         state = await rows(0)
         assert state["status"] == "未找到相关消息", state
-    # First page made invisible while a later page is pending. Inject an RPC error
-    # and revoke one remaining hit to ensure that errors survive row removal.
     await show("事务回归")
     first = await rows(50)
     assert first["more"]
@@ -328,7 +323,6 @@ async def search_cases(ui, gate, a, b, g):
     assert state["more"] and state["status"] == error
     await ui.call("searchui", more=True)
     await rows(49)
-    # Deliver a real around response only after membership is revoked.
     gate.hold.add("get_messages")
     await ui.call("searchui", row=0, enter=True)
     await gate.caught("get_messages")
@@ -369,7 +363,6 @@ async def pin_cases(ui, gate, a, b, g):
 
 
 async def other_views(ui, gate, a, b, g, d):
-    # A real PNG whose message visibility differs for each member.
     import base64
 
     png = base64.b64decode(
@@ -796,7 +789,6 @@ async def main(root, binary):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
-        # Start a private bus even on a workstation with its own notification daemon.
         if "--private-bus" not in sys.argv:
             raise SystemExit(
                 subprocess.call(["dbus-run-session", "--", sys.executable, __file__, *sys.argv[1:], "--private-bus"])

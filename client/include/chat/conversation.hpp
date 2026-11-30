@@ -126,6 +126,6 @@ struct group_join_request_event
     group_join_request_state state = group_join_request_state::pending;
 };
 
-}    // namespace chat
+}
 
 #endif

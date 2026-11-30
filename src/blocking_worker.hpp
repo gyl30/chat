@@ -18,8 +18,6 @@
 #include <boost/capy/ex/io_env.hpp>
 #include <boost/capy/task.hpp>
 
-// A finite queue is drained by the configured number of threads. An operation completes
-// on its caller's executor, which must outlive the operation.
 class blocking_worker
 {
    public:

@@ -67,10 +67,9 @@ using detail::read_payload;
 using detail::request_params;
 using detail::string_field;
 
-// Invoked synchronously within receive(): only owning values leave this callback.
 using response_handler = std::function<void(std::expected<dom::element, error>)>;
 
-}    // namespace
+}
 
 struct client::impl
 {
@@ -102,7 +101,6 @@ struct client::impl
         network_thread_.join();
     }
 
-    // Handlers may replace themselves or submit another request.
     template <class Handler, class... Args>
     void notify(Handler const& registered, Args&&... args)
     {
@@ -564,8 +562,6 @@ struct client::impl
 
         if (connection_error && !closing_)
         {
-            // The fair control-frame pump may have received complete RPC replies while
-            // sending. Deliver those before failing requests whose replies never arrived.
             while (!closing_ && !suppress_callbacks_.load())
             {
                 auto message = websocket_.take_pending_message();
@@ -642,7 +638,6 @@ struct client::impl
             {
                 outbox_account_ = 0;
             }
-            // An unavailable upload directory must not prevent a password login.
             journal_ = {};
             auto db = detail::open_transfer_journal(transfer_directory_, endpoint_);
             if (!db && db.error().kind == error_kind::local_storage)
@@ -780,7 +775,6 @@ struct client::impl
 
     boost::capy::task<> logout_session(group_action_handler handler)
     {
-        // Clear only the credential. The UI flushes the draft before retiring the journal owner.
         send_request("logout_session",
                      {},
                      [this, handler = std::move(handler)](auto reply) mutable
@@ -1470,8 +1464,6 @@ struct client::impl
                                                 conversation_unavailable,
                                                 group_speech_muted))
                              {
-                                 // The head already got a definitive rejection. Only now can the
-                                 // never-dispatched rows behind it stop without losing a receipt.
                                  diagnostics::log("layer=sdk event=outbox_rejected user={} conversation={} client_id={} code={}",
                                                   user, item.conversation, item.client_id, code);
                                  if (auto rows = read_pending_texts())
@@ -1493,7 +1485,6 @@ struct client::impl
                          {
                              report_error(response ? make_error(error_kind::protocol, "Invalid send_message result") : response.error());
                          }
-                         // An ambiguous outcome must not overtake an earlier message in this conversation.
                          diagnostics::log("layer=sdk event=outbox_unknown user={} conversation={} client_id={}",
                                           user, item.conversation, item.client_id);
                          deferred_text_conversations_.emplace(item.conversation, item.client_id);
@@ -1618,8 +1609,6 @@ struct client::impl
             co_return;
         }
         auto items = read_pending_texts();
-        // Queued rows are reconciled normally by client_id. A previously muted
-        // row will not be retried, so check its membership once on restoration.
         if (!items || !account_ || std::ranges::none_of(*items, [](auto const& item) { return item.rejection == group_speech_muted; }))
         {
             handler(std::move(items));
@@ -1691,7 +1680,7 @@ struct client::impl
         pending_attachment task;
         detail::inspected_file file;
         std::stop_source stop;
-        bool putting = false;    // Only the SDK executor starts and releases a part request.
+        bool putting = false;
         message_result_handler handler;
         progress_handler progress;
     };
@@ -2590,7 +2579,6 @@ struct client::impl
     sqlite_database journal_;
     std::string login_username_, login_token_;
     std::int64_t account_ = 0;
-    // Keep the authenticated journal owner across transport loss, including a same-user reconnect.
     std::int64_t outbox_account_ = 0;
     std::string outbox_username_;
     std::unordered_map<std::int64_t, std::int64_t> sending_texts_;
@@ -2604,7 +2592,6 @@ struct client::impl
     std::thread network_thread_;
 
     std::int64_t next_request_id_ = 1;
-    // The receive loop is serialized on the SDK executor. Its DOM views never survive a frame.
     dom::parser response_parser_;
     std::unordered_map<std::int64_t, response_handler> pending_;
     std::unordered_map<std::int64_t, job_ptr> uploads_;
@@ -2648,7 +2635,6 @@ client::~client()
     if (impl_->network_thread_.get_id() == std::this_thread::get_id())
     {
         impl_->suppress_callbacks_.store(true);
-        // Shutdown joins the network thread after the current callback returns.
         std::thread([state = std::move(impl_)] mutable { state.reset(); }).detach();
     }
 }
@@ -3405,4 +3391,4 @@ void client::set_typing(std::int64_t conversation, bool typing, typing_result_ha
         "set_typing", make_params("conversation", conversation, "typing", typing), "realtime", "Invalid set_typing result", std::move(handler)));
 }
 
-}    // namespace chat
+}

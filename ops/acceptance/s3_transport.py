@@ -1,5 +1,3 @@
-"""Exercise the real S3 wire, including completion failures and isolated TLS."""
-
 import asyncio
 import base64
 from collections import Counter
@@ -70,7 +68,6 @@ def proxy(storage, tls=None, *, listen_host="127.0.0.1", listen_port=0, before_f
                 self.send_error(403)
                 return
             if fault == "200-error":
-                # S3 can stream whitespace before the actual 200 error document.
                 body = b'  \r\n<?xml version="1.0"?><Error><Code>InvalidPart</Code></Error>'
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(body)))
@@ -181,8 +178,6 @@ async def missing_bucket(root, store, api, storage):
     print("PASS startup creates missing bucket, restart preserves it, auth failure never creates a bucket")
 
     with chat(db, storage) as url:
-        # Storage can disappear after startup. Keep exercising real recovery of
-        # the previously paused task in the isolated, still empty bucket.
         api.delete_bucket(Bucket=store.bucket)
         async with AsyncExitStack() as stack:
             sender, conv = await direct(stack, url)
@@ -244,7 +239,6 @@ async def protocol(root, store, api, storage):
                 assert args["X-Amz-Expires"] == ["900"]
                 assert args["uploadId"] == [saved] and args["partNumber"] == ["1"]
                 tag = await asyncio.to_thread(put, part["url"], body)
-                # Lose the client confirmation after real PUT. ListParts finds it.
                 state = await a.ok("resume_attachment", upload=31)
                 assert state["number"] == 0
                 assert (
@@ -574,7 +568,7 @@ async def https(root, probe, storage):
                 with socket.socket() as unopened:
                     unopened.bind(
                         ("127.0.0.1", 0)
-                    )  # This port deliberately does not listen.
+                    )
                     no_listener = f"127.0.0.1:{unopened.getsockname()[1]}"
                     for idx, name, addr in (
                         (1, "wrong-name.bin", wrong_host),

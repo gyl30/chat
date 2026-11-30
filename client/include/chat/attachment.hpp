@@ -64,6 +64,6 @@ struct attachment_info
     std::string object_key;
 };
 
-}    // namespace chat
+}
 
 #endif

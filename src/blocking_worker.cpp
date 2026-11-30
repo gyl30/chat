@@ -48,8 +48,6 @@ std::optional<blocking_worker::unavailable> blocking_worker::enqueue(std::move_o
 void blocking_worker::execute(std::stop_token stop)
 {
 #ifndef _WIN32
-    // An interrupted TLS write (including close_notify) must return EPIPE to
-    // the transfer job. Leave the embedding application's signal policy alone.
     sigset_t signals;
     sigemptyset(&signals);
     sigaddset(&signals, SIGPIPE);

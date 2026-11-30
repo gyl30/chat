@@ -165,8 +165,6 @@ async def archives(root):
             success(admin("--db", db, "archive", "2025-01"))
             failure(admin("--db", db, "archive", datetime.now(timezone.utc).strftime("%Y-%m")), "completed UTC month")
 
-            # Pause just after the immutable monthly file became visible, while the
-            # archiver still holds the exclusive lock and has not linked hot rows.
             hook = """
 import os, runpy, signal, sys
 link = os.link
@@ -322,7 +320,6 @@ def bounded_volume(root):
 
 
 async def disk_full(root):
-    # Run in a private mount namespace. The filler can only exhaust this tmpfs.
     with bounded_volume(root) as limited, Store().node(root / "silo") as (_, env):
         db = limited / "chat.sqlite3"
         async with connected(db, env) as (url, stack):
@@ -427,8 +424,6 @@ async def restart(root):
                 parts = api.list_parts(Bucket=bucket, Key=key, UploadId=upload)["Parts"]
                 api.complete_multipart_upload(Bucket=bucket, Key=key, UploadId=upload, MultipartUpload={
                     "Parts": [{"PartNumber": part["PartNumber"], "ETag": part["ETag"]} for part in parts]})
-                # Complete is durable while the task and message are still on
-                # opposite sides of Chat's publish transaction.
                 with sqlite3.connect(db) as sqlite:
                     assert not sqlite.execute("SELECT 1 FROM messages WHERE client_id=21").fetchone()
                 proc.kill()

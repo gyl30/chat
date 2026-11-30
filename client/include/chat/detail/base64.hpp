@@ -53,6 +53,6 @@ inline std::optional<std::string> decode_base64(std::string_view encoded)
     return decoded;
 }
 
-}    // namespace chat::detail
+}
 
 #endif

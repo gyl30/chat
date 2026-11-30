@@ -1,5 +1,3 @@
-"""Reproduce the late peer entry into a group with an already withdrawn bundle."""
-
 import asyncio
 from pathlib import Path
 import sys

@@ -19,7 +19,7 @@ struct[[= simdjson::deny_unknown_fields]] mark_read_params
     std::int64_t message = 0;
 };
 
-}    // namespace
+}
 
 boost::capy::task<simdjson::error_code> chat_session::handle_mark_read(json_rpc_request& request, std::string& response)
 {
@@ -145,7 +145,7 @@ std::expected<std::vector<read_target>, sqlite_error> mark_listed_read(sqlite_da
     }
     return targets;
 }
-}    // namespace
+}
 
 boost::capy::task<simdjson::error_code> chat_session::handle_bulk_read(json_rpc_request& request, std::string& response)
 {

@@ -75,7 +75,7 @@ class device_delegate final : public QStyledItemDelegate
         painter->restore();
     }
 };
-}    // namespace
+}
 
 login_sessions_dialog::login_sessions_dialog(client_bridge& client, QWidget* parent) : QDialog(parent), client_(client)
 {

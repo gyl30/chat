@@ -63,7 +63,7 @@ void read_body(sqlite3_context* ctx, int, sqlite3_value** args)
     }
     sqlite3_reset(row);
 }
-}    // namespace
+}
 
 sqlite_error register_archive_reader(sqlite_database& db)
 {

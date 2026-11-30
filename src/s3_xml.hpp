@@ -26,5 +26,5 @@ struct multipart_xml
 
 std::optional<multipart_xml> read_multipart_xml(std::string_view body);
 std::string xml_text(std::string_view text);
-}    // namespace s3
+}
 #endif

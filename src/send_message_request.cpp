@@ -248,7 +248,7 @@ std::expected<std::optional<send_outcome>, sqlite_error> check_attachment_delive
     return format_delivery(db, message, **checked, id);
 }
 
-}    // namespace
+}
 
 boost::capy::task<simdjson::error_code> chat_session::handle_send_message(json_rpc_request& request, std::string& response)
 {

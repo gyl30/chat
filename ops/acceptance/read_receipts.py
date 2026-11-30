@@ -1,5 +1,3 @@
-"""Read receipts from real history and roster RPCs, SQLite and the Qt timeline."""
-
 import asyncio
 from pathlib import Path
 import sqlite3
@@ -118,7 +116,6 @@ async def run(root, probe, case):
                     await gate.release("get_members")
                     await check([old, new, again], [(False, []), (True, [3]), (True, [2])])
 
-                    # The reply for the previous roster is released after the newest roster.
                     gate.hold.add("get_members")
                     await a.ok("remove_group_member", conversation=room, user=3)
                     await gate.caught("get_members")

@@ -44,7 +44,6 @@ class main_window final : public QMainWindow
    protected:
     void changeEvent(QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
-    // Confirm exit only while a local save is still in progress.
     bool confirm_quit();
     bool eventFilter(QObject* object, QEvent* event) override;
 #if defined(Q_OS_LINUX)
@@ -147,7 +146,6 @@ class main_window final : public QMainWindow
     bool desktop_notifications_ = true;
     bool message_preview_ = true;
     bool close_to_tray_ = false;
-    // The tray's Quit already asked about unsent messages; closing the window then does not ask again.
     bool quit_confirmed_ = false;
     QHash<qint64, qint64> unconfirmed_clears_;
     QList<message_data> pending_notifications_;

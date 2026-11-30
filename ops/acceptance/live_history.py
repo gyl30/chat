@@ -1,5 +1,3 @@
-"""Two-device Qt regression for edits, recalls and stale categorized pages."""
-
 import asyncio
 from pathlib import Path
 import sys
@@ -71,7 +69,6 @@ async def run(root, probe, baseline):
                 await rows(50)
                 await edit(ids[-2], "https://example.test/不再匹配")
                 await rows(49)
-                # Reset to a deliberately stale snapshot; remove both its newest and oldest rows.
                 await ui.call("history", close=True)
                 gate.hold.add("get_messages")
                 await ui.call("history", open=True, conv=conv)
@@ -136,7 +133,6 @@ async def run(root, probe, baseline):
                 assert (await ui.call("history", copy=0))["copied"] == after_recall[0][
                     "text"
                 ]
-                # All 50 visible matches can disappear, while an unread older match still exists.
                 sparse = [
                     (
                         await peer.ok(

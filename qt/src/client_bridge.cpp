@@ -94,9 +94,8 @@ presence_data to_presence_data(chat::presence const& value)
     return presence;
 }
 
-}    // namespace
+}
 
-// Server and protocol errors are English identifiers; users see them in Chinese.
 QString client_bridge::display_error(chat::error const& value) { return from_utf8(chat::error_text(value)); }
 
 quoted_message_data client_bridge::to_reply_data(std::optional<chat::quoted_message> const& reply)
@@ -180,7 +179,6 @@ client_bridge::client_bridge(QObject* parent)
             ++connection_generation_;
             emit disconnected();
         });
-    // Revocation and socket closure are emitted in order from the SDK thread.
     client_->set_login_revoked_handler([this] { emit login_revoked(); });
     client_->set_login_sessions_changed_handler([this] { post_result(connection_generation_.load(), [this] { emit login_sessions_changed(); }); });
     client_->set_error_handler([this](chat::error const& value) { emit error(display_error(value)); });
@@ -972,7 +970,7 @@ void client_bridge::get_messages(qint64 conversation, history_page page, qint64 
                 {
                     if (result.error().kind == chat::error_kind::transport)
                     {
-                        return;    // Reconnection reissues the active conversation's navigation.
+                        return;
                     }
                     if (result.error().kind == chat::error_kind::rpc && page != history_page::around &&
                         result.error().code == chat::conversation_unavailable)
@@ -1027,7 +1025,6 @@ void client_bridge::create_poll(qint64 room, qint64 request, QString question, Q
                                              {
                                                  emit message_received(to_message_data(*result));
                                              }
-                                             // These rejections precede publication. A lost or unparseable reply does not.
                                              const bool refused = !result && result.error().kind == chat::error_kind::rpc &&
                                                                   (result.error().code == -32602 || result.error().code == chat::group_speech_muted);
                                              emit poll_created(request, result ? QString{} : display_error(result.error()), refused);
@@ -1056,8 +1053,6 @@ chat::client::poll_handler client_bridge::poll_result(quint64 request, qint64 ro
 }
 void client_bridge::refresh_live_poll(qint64 room, qint64 message)
 {
-    // A vote or withdrawal can reach this connection before the creation frame.
-    // The forward cursor includes a visible tombstone; around and get_poll exclude it.
     client_->get_messages(
         room,
         {},

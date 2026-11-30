@@ -1,5 +1,3 @@
-"""Two real Qt roles leave and rejoin an isolated invited group."""
-
 from soak_group_lifecycle import GROUP_ROLES, message_id, send
 from soak_interactions import observe, text_digest, visit_latest
 

@@ -1,5 +1,3 @@
-"""Stable-message-ID Qt operations for the mutation workload."""
-
 import asyncio
 import time
 

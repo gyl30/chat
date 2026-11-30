@@ -28,7 +28,7 @@ bool mention_word(std::string_view::const_iterator character, std::string_view::
     return (category >= UTF8PROC_CATEGORY_LU && category <= UTF8PROC_CATEGORY_LO) ||
            (category >= UTF8PROC_CATEGORY_ND && category <= UTF8PROC_CATEGORY_NO);
 }
-}    // namespace
+}
 
 sqlite_error replace_message_mentions(sqlite_database& db, std::int64_t conversation, std::int64_t message, std::string_view text)
 {

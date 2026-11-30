@@ -22,7 +22,7 @@ struct[[= simdjson::deny_unknown_fields]] create_conversation_params
     [[= simdjson::default_value]] std::vector<std::int64_t> members;
 };
 
-}    // namespace
+}
 
 boost::capy::task<simdjson::error_code> chat_session::handle_create_conversation(json_rpc_request& request, std::string& response)
 {

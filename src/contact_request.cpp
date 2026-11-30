@@ -23,7 +23,7 @@ struct[[= simdjson::deny_unknown_fields]] respond_params
     bool accept = false;
 };
 
-}    // namespace
+}
 
 boost::capy::task<simdjson::error_code> chat_session::handle_contact_change(json_rpc_request& request, std::string& response)
 {

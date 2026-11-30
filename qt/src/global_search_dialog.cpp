@@ -32,7 +32,7 @@ bool has_criteria(chat::message_search_filter const& filter)
     return !filter.query.empty() || filter.conversation || filter.category != chat::message_category::all || filter.sender || filter.start ||
            filter.end || filter.mentions_me;
 }
-}    // namespace
+}
 
 global_search_dialog::global_search_dialog(
     client_bridge& client, chat_widget& chat, QWidget* parent, QString const& self_name, bool mentions_me, QString const& query, bool submit_query)
@@ -329,7 +329,6 @@ global_search_dialog::global_search_dialog(
                 }
                 else if (conv == context_conversation_)
                 {
-                    // The main window is already fetching the replacement roster.
                     messages_->set_members({});
                 }
                 if (!standalone_)
@@ -447,7 +446,6 @@ chat::message_search_filter global_search_dialog::search_filter() const
 
 void global_search_dialog::search(qint64 before)
 {
-    // A visibility change invalidates the snapshot even when the search text is unchanged.
     if (request_ && (before || page_floors_.isEmpty()))
     {
         return;
@@ -506,8 +504,6 @@ void global_search_dialog::show_context(qint64 conversation, qint64 anchor, QStr
     results_->hide();
     more_->hide();
     auto const room = chat_.conversation(conversation);
-    // Hidden rooms are in the sidebar model too. Until a new room is known,
-    // require its roster instead of treating any reader as the peer of a direct chat.
     const auto group = !room || room->group;
     messages_->reset(conversation, group);
     if (group)
@@ -627,7 +623,6 @@ void global_search_dialog::remove_scope(qint64 conversation)
             conversation_->setCurrentIndex(0);
         }
     }
-    // A rejoin can restore the dropdown, not the results of a request already in flight.
     discard(conversation, std::numeric_limits<qint64>::max());
     if (submitted_ && submitted_filter_.conversation == conversation && context_->isHidden())
     {
@@ -716,7 +711,6 @@ void global_search_dialog::updated(qint64 conversation, message_data const& mess
         }
         else if (request_)
         {
-            // The outstanding snapshot may predate this edit, including in its quoted replies.
             request_ = client_.get_search_context(conversation, context_anchor_);
         }
         else

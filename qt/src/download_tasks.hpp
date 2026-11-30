@@ -18,7 +18,6 @@ struct download_source
     bool operator==(download_source const&) const = default;
 };
 
-// Downloads outlive their source widgets, but belong to just one logged-in client.
 class download_tasks final : public QObject
 {
     Q_OBJECT
@@ -33,7 +32,6 @@ class download_tasks final : public QObject
     void add_actions(QMenu& menu, download_source const& source);
     QToolButton* source_button(QWidget* parent, std::function<download_source()> source);
    signals:
-    // Empty sources denotes a cleared task list.
     void changed(QList<download_source> const& sources);
 
    private:

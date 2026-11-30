@@ -1,5 +1,3 @@
-"""Public nicknames, restricted signatures and viewer-specific remarks, including a live Qt profile."""
-
 import asyncio
 from pathlib import Path
 import sys

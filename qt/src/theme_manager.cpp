@@ -136,7 +136,6 @@ bool load(QString const& key, bool overrides, theme_data& data, QString& error)
             return false;
         }
     }
-    // Older override palettes already provide a dark foreground for one of these two roles.
     const auto scrim = QStringLiteral("scrim");
     if (!data.colors.contains(scrim))
     {
@@ -158,8 +157,6 @@ bool load(QString const& key, bool overrides, theme_data& data, QString& error)
         data.avatars.push_back(QColor(value.toString()));
     }
     data.sheet = QString::fromUtf8(common) + QLatin1Char('\n') + QString::fromUtf8(sheet);
-    // QSS cannot pass semantic colors to SVGs. Use unique paths per load so Qt
-    // cannot reuse indicators painted for the previous theme.
     data.icons = std::make_unique<QTemporaryDir>();
     if (!data.icons->isValid())
     {
@@ -190,9 +187,6 @@ bool load(QString const& key, bool overrides, theme_data& data, QString& error)
     {
         return false;
     }
-    // Ask Qt itself to parse the complete sheet before changing any live palette.
-    // A trailing property proves the parser reached the end; no private CSS API
-    // or application-wide message handler is needed.
     QWidget probe;
     probe.setObjectName(QStringLiteral("themeValidationProbe"));
     probe.setStyleSheet(data.sheet + QStringLiteral("\nQWidget#themeValidationProbe { qproperty-windowTitle: \"chat_theme_valid\"; }"));
@@ -205,7 +199,7 @@ bool load(QString const& key, bool overrides, theme_data& data, QString& error)
     }
     return true;
 }
-}    // namespace
+}
 
 theme_manager& theme_manager::instance()
 {
@@ -294,7 +288,6 @@ void theme_manager::save_settings() const
     }
     QSettings settings;
     settings.setValue(QStringLiteral("appearance/mode"), appearance_key(appearance_));
-    // Old light palette names have one explicit successor: Daylight. The saved appearance is retained.
     settings.remove(QStringLiteral("appearance/theme"));
 }
 

@@ -60,7 +60,6 @@ def quantiles(values):
 
 
 async def pipeline(reader, writer, search, send):
-    # On one connection exactly one task consumes frames and demultiplexes by ID.
     stamp = {}
     expected = {}
 

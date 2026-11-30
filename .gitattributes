@@ -1,4 +1,3 @@
-# Preserve vendor archive bytes; lint only Chat-owned source.
 third/curl/** -text -whitespace
 third/utf8proc/utf8proc_data.c -text -whitespace
 third/utf8proc/utils.cmake -text -whitespace

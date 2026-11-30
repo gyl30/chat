@@ -1,5 +1,3 @@
-"""Qt profile mutation and independent peer evidence for a single planned writer."""
-
 import asyncio
 import time
 
@@ -15,7 +13,6 @@ def profile_intent(operation, user, rgb):
 
 
 def scheduled_profile(roster, seed):
-    """One write per account so its committed revision survives in the final snapshot."""
     writer, peer = (next(person for person in roster if person["actor"] == actor) for actor in (8, 10))
     intent = profile_intent(f"{seed}-8-6", writer["user"], (16, 132, 211))
     return {"cycle": 6, "writer": writer, "peer": peer, "intent": intent}
@@ -81,7 +78,6 @@ async def run_profile_slot(ui, planned, actor, image, record, start, interval):
 
 
 async def observe_peer(ui, intent, record, deadline):
-    """Observe an already open card for the writer; never refresh it to make the check pass."""
     observed = {}
 
     async def matches():

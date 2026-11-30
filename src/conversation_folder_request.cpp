@@ -15,7 +15,6 @@ struct[[= simdjson::deny_unknown_fields]] folder_params
     std::optional<bool> up;
 };
 
-// Each action is one atomic statement. The delete trigger releases all memberships.
 std::string_view folder_sql(std::string_view method, folder_params const& p)
 {
     if (p.name && (p.name->find('\0') != std::string::npos || chat::text_is_blank(*p.name)))
@@ -58,7 +57,7 @@ std::string_view folder_sql(std::string_view method, folder_params const& p)
     }
     return {};
 }
-}    // namespace
+}
 
 boost::capy::task<simdjson::error_code> chat_session::handle_conversation_folder(json_rpc_request& request, std::string& response)
 {

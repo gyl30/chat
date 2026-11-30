@@ -1,5 +1,3 @@
-"""Check the native binary and scoped Linux Python SQLite independently."""
-
 import os
 from pathlib import Path
 import re

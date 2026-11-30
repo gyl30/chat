@@ -106,7 +106,7 @@ namespace
 {
 const QString portal = QStringLiteral("org.freedesktop.portal.Desktop");
 const QString request_interface = QStringLiteral("org.freedesktop.portal.Request");
-}    // namespace
+}
 #endif
 
 screenshot_dialog::~screenshot_dialog()

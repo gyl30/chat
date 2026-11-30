@@ -1,5 +1,3 @@
-"""Confirm an uploaded part after a real, one-shot S3 TCP connection refusal."""
-
 import asyncio
 from contextlib import AsyncExitStack, ExitStack
 from pathlib import Path
@@ -13,7 +11,6 @@ from s3_transport import direct, proxy
 
 async def wait_for_refusal(output):
     while True:
-        # Check both current and baseline formats, without relying on timing the RPC.
         text = output.read_text()
         if 'S3 GET connect failed; retrying once' in text or 'S3 GET failed: Could not connect to server' in text:
             return
@@ -32,7 +29,6 @@ async def verify(root):
                 part = await begin(sender, conversation, 100, payload)
                 etag = await asyncio.to_thread(put, part['url'], payload)
                 route.close()
-                # Verify nothing is listening before the first ListParts attempt.
                 with socket.socket() as sock:
                     assert sock.connect_ex(('127.0.0.1', port)) != 0
                 confirmation = asyncio.create_task(sender.ask('confirm_attachment', upload=100, number=part['number'], etag=etag))

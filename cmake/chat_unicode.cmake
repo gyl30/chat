@@ -18,8 +18,6 @@ if(NOT emoji_data_hash STREQUAL "80d00f8e616a0ef27fd6b8de3b758c06383b5d917e29777
     message(FATAL_ERROR "Pinned Unicode18 emoji data/table changed; regenerate and review pins")
 endif()
 
-# Derive the scanner properties from the same reviewed Unicode18 source.
-# No Python, runtime data files, or manually maintained emoji whitelist.
 set(chat_unicode_include "${PROJECT_BINARY_DIR}/chat-unicode")
 file(STRINGS "${emoji_property_data}" emoji_property_lines)
 set(emoji_properties_header "// Generated from pinned Unicode18 emoji-data.txt. Unicode License V3.\n#pragma once\nnamespace chat_unicode {\nstruct interval { char32_t first; char32_t last; };\n")

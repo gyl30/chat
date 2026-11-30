@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Linux production build and isolated functional acceptance, from any working directory.
 set -euo pipefail
 build=$(realpath -m "${1:?usage: linux.sh RELEASE_BUILD_DIRECTORY}")
 cd "$(dirname "$0")/../.."
