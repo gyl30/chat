@@ -361,7 +361,6 @@ QWidget* chat_widget::create_sidebar()
     main_menu_badge_->setAttribute(Qt::WA_TransparentForMouseEvents);
     main_menu_badge_->hide();
     conversation_header_layout->addWidget(main_menu_button_);
-    // Chats lead with search beside the global menu.
     conversation_search_ = new QLineEdit(conversation_header);
     conversation_search_->setObjectName(QStringLiteral("conversationSearchEdit"));
     conversation_search_->setPlaceholderText(QStringLiteral("搜索"));

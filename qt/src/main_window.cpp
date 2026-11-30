@@ -178,8 +178,6 @@ void main_window::setup_login_page(QString server_url)
     auto* login_outer = new QVBoxLayout(login_page_);
     login_outer->setContentsMargins(0, 0, 0, 0);
 
-    // Modeled on the QQ desktop login: identity first (avatar, account, password), one primary
-    // action, and secondary entries (registration, server settings) kept out of the main path.
     auto* login_card = new QFrame(login_page_);
     login_card->setObjectName(QStringLiteral("loginCard"));
     login_card->setFixedWidth(chat_theme::auth_card_width);
@@ -194,7 +192,6 @@ void main_window::setup_login_page(QString server_url)
     server_settings->setAccessibleName(QStringLiteral("服务器设置"));
     server_settings->setToolButtonStyle(Qt::ToolButtonIconOnly);
     server_settings->setCheckable(true);
-    // As in QQ, connection settings sit with the window controls instead of in the sign-in form.
     title_bar_->add_tool_button(server_settings);
     server_settings_ = server_settings;
     login_layout->addStretch(2);
@@ -877,7 +874,7 @@ void main_window::connect_authentication()
                 return;
             }
 
-            // A new account signs in directly with the credentials just chosen, like other IMs.
+            // Sign in with the credentials just submitted for registration.
             set_registration_busy(false);
             registration_status_label_->clear();
             registration_dialog_->accept();

@@ -136,7 +136,7 @@ boost::capy::task<simdjson::error_code> chat_session::download_attachment(simdjs
         chat::diagnostics::log("layer=server event=attachment_sign_failed result=download reason={}", url.error().reason);
         co_return fail(-32000, "Could not sign download");
     }
-    // The database operation can yield. Recheck the authorized reference before responding.
+    // Access can change while waiting for SQLite. Recheck the message reference before returning its URL.
     auto still_available = co_await run_db(lookup);
     if (!still_available)
     {
@@ -428,7 +428,7 @@ boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
         g.length = part->length;
         g.url = std::move(*url);
     }
-    // Signing and reconciliation can suspend on another worker.
+    // Recheck upload access after waiting for S3 or SQLite and before returning the grant.
     auto available = co_await run_db([&](sqlite_database& db) { return active_upload(db, t, user); });
     if (!available || *available != send_access::allowed)
     {

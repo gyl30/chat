@@ -75,8 +75,7 @@ boost::capy::task<void> recover_objects(database& db, s3_objects& objects)
     }
 }
 
-// The existing one-minute settling window is applied on every pass. This
-// coroutine is cancelled with the server's shutdown signal, without a thread.
+// The shutdown signal cancels this wait. Shutdown runs a final cleanup pass.
 boost::capy::task<void> recover_objects_periodically(database& db, s3_objects& objects)
 {
     for (;;)
@@ -269,7 +268,7 @@ int main(int argc, char* argv[])
     {
         if (attachment_storage->required)
         {
-            spdlog::error("Silo bucket {} does not match or cannot be verified for this SQLite database (HTTP {}): {}",
+            spdlog::error("Silo startup check failed for a database with attachment state, bucket {} (HTTP {}): {}",
                           settings.bucket,
                           bucket.error().status,
                           bucket.error().reason);
