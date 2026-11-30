@@ -314,9 +314,10 @@ boost::capy::task<simdjson::error_code> chat_session::handle_send_message(json_r
         }
         else
         {
-            if (!(co_await objects_.complete(t)))
+            if (auto completed = co_await objects_.complete(t); !completed)
             {
-                chat::diagnostics::log("layer=server event=object_complete upload={} result=failed", t.id);
+                chat::diagnostics::log("layer=server event=object_complete upload={} result=failed http_status={} reason={}",
+                                       t.id, completed.error().status, completed.error().reason);
                 co_return serialize_json_rpc_error(-32000, "Multipart completion failed", std::move(request.id), response);
             }
 

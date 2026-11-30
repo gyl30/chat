@@ -447,6 +447,35 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         auto id = cmd["id"].toInteger();
         QTimer::singleShot(0, chat, [chat, id] { emit chat->members_requested(id, chat->self_user(), "QA"); });
     }
+    else if (op == "group_membership")
+    {
+        auto* group = window.findChild<QDialog*>("groupDialog");
+        auto* leave = group ? group->findChild<QToolButton*>("groupLeaveButton") : nullptr;
+        out["canLeave"] = leave && leave->isEnabled() && leave->isVisible();
+        if (out["canLeave"].toBool() && cmd["leave"].toBool())
+        {
+            QTimer::singleShot(0, leave, &QToolButton::click);
+        }
+        if (cmd["openJoin"].toBool())
+        {
+            if (auto* action = chat->findChild<QAction*>("joinGroupAction"); action && action->isEnabled())
+            {
+                QTimer::singleShot(0, action, &QAction::trigger);
+            }
+        }
+        auto* dialog = qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
+        out["joinOpen"] = dialog && dialog->objectName() == "joinGroupDialog";
+        if (out["joinOpen"].toBool() && cmd.contains("invite"))
+        {
+            dialog->setTextValue(cmd["invite"].toString());
+            auto* join = dialog->findChild<QPushButton*>("joinGroupButton");
+            out["joinSubmitted"] = join && join->isEnabled();
+            if (out["joinSubmitted"].toBool())
+            {
+                join->click();
+            }
+        }
+    }
     else if (op == "group_profile")
     {
         auto* d = window.findChild<QDialog*>("groupDialog");
@@ -750,6 +779,22 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         else if (box && box->isVisible() && cmd["accept"].toBool(true))
         {
             box->button(QMessageBox::Yes)->click();
+        }
+    }
+    else if (op == "edit_message_dialog")
+    {
+        auto* modal = QApplication::activeModalWidget();
+        auto* editor = modal ? modal->findChild<QPlainTextEdit*>("editMessageText") : nullptr;
+        auto* save = modal ? modal->findChild<QPushButton*>("editMessageButton") : nullptr;
+        out["open"] = editor && save && editor->isVisible();
+        if (editor && save && editor->isVisible() && cmd.contains("text"))
+        {
+            editor->setPlainText(cmd["text"].toString());
+            out["submitted"] = save->isEnabled();
+            if (save->isEnabled())
+            {
+                save->click();
+            }
         }
     }
     else if (op == "preview")
@@ -1450,7 +1495,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                                      menu->close();
                                  }
                              });
-            deadline.start(3000);
+            deadline.start(std::clamp(cmd["wait_ms"].toInt(3000), 1, 6000));
             watch.start();
             emit view->customContextMenuRequested(view->visualRect(index).center());
             break;
@@ -1890,6 +1935,27 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             }
         }
         out["reply"] = button("cancelReplyButton")->isVisible();
+    }
+    else if (op == "reaction")
+    {
+        auto const index = chat->messages_->message_index(cmd["id"].toInteger());
+        out["shown"] = index.isValid();
+        QJsonArray groups;
+        for (auto const& reaction : index.data(message_model::reactions_role).value<QList<reaction_data>>())
+        {
+            QJsonArray users;
+            for (auto const user : reaction.users)
+            {
+                users.append(user);
+            }
+            groups.append(QJsonObject{{"emoji", reaction.emoji}, {"users", users}});
+        }
+        out["groups"] = groups;
+        if (index.isValid() && cmd.contains("choose"))
+        {
+            view->scrollTo(index);
+            choose_menu_action(view, view->visualRect(index).center(), QStringLiteral("表情回应"), cmd["choose"].toString());
+        }
     }
     else if (op == "mention_tag")
     {

@@ -19,6 +19,7 @@
 #include <QSettings>
 #include <QMenu>
 #include <QApplication>
+#include <QScreen>
 #include <QEvent>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -588,12 +589,28 @@ void main_window::setup_reconnect_timers()
                 auto const chatting = pages_->currentWidget() == chat_page_;
                 auto const policy = chatting ? QSizePolicy::Preferred : QSizePolicy::Ignored;
                 chat_page_->setSizePolicy(policy, policy);
-                setMinimumSize(chatting ? QSize(980, 640) : chat_theme::login_window_size);
+                auto minimum = chatting ? QSize(980, 640) : chat_theme::login_window_size;
+                auto preferred = chatting ? QSize(1180, 760) : chat_theme::login_window_size;
+                if (chatting)
+                {
+                    if (auto const* display = screen())
+                    {
+                        auto const available = display->availableGeometry().size();
+                        if (preferred.boundedTo(available) != preferred)
+                        {
+                            // Some Wayland compositors report the entire output as the work area.
+                            // Leave room around a normal window for panels and the compositor's placement.
+                            preferred = (available * 0.9).boundedTo(preferred);
+                            minimum = minimum.boundedTo(preferred);
+                        }
+                    }
+                }
+                setMinimumSize(minimum);
                 if (!chatting && isMaximized())
                 {
                     showNormal();
                 }
-                resize(chatting ? QSize(1180, 760) : chat_theme::login_window_size);
+                resize(preferred);
                 update_window_chrome();
             });
 

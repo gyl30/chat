@@ -64,6 +64,10 @@ mkdir -p "$HOME/chat-data"
 ./build-qt/qt/client ws://127.0.0.1:18080/ws
 ```
 
+如服务端通过私有地址访问 S3，而客户端必须使用另一地址，可将私有地址设为 `CHAT_S3_ENDPOINT`，
+把客户端可达地址设为 `CHAT_S3_PRESIGN_ENDPOINT`（仅主机名或 IP，可带端口）。两个地址须访问同一个桶，
+均采用 `CHAT_S3_HTTPS` 指定的协议；客户端入口须保留用于签名验证的 `Host`。不设置时仍共用一个地址。
+
 SQLite 使用 WAL、`synchronous=FULL` 和外键约束。部署时确保数据库目录可写，
 数据库文件及其 `-wal`、`-shm` 文件均得到适当保护；备份应在数据库一致性边界内进行。
 服务端启动时检查 `CHAT_S3_BUCKET`。Silo 明确返回 `NoSuchBucket` 时，服务端用配置的凭据及 Region 创建私有桶。

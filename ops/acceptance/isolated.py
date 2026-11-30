@@ -22,8 +22,8 @@ def port():
 
 
 @contextmanager
-def process(command, env, health):
-    proc = subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def process(command, env, health, *, output=subprocess.DEVNULL):
+    proc = subprocess.Popen(command, env=env, stdout=output, stderr=output)
     try:
         for _ in range(150):
             if proc.poll() is not None:
@@ -110,13 +110,14 @@ class Store:
 
 
 @contextmanager
-def chat(db, storage, *, server=None):
+def chat(db, storage, *, server=None, connection_slots=8, output=subprocess.DEVNULL):
     listen = port()
     url = f"127.0.0.1:{listen}"
     with process(
-        [server or os.getenv("CHAT_TEST_SERVER", "build/server"), str(listen), "8", str(db)],
+        [server or os.getenv("CHAT_TEST_SERVER", "build/server"), str(listen), str(connection_slots), str(db)],
         dict(os.environ, **storage),
         "http://" + url + "/health",
+        output=output,
     ):
         yield "ws://" + url + "/ws"
 

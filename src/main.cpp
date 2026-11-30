@@ -208,6 +208,7 @@ int main(int argc, char* argv[])
         .access_key = environment("CHAT_S3_ACCESS_KEY"),
         .secret_key = environment("CHAT_S3_SECRET_KEY"),
         .region = environment("CHAT_S3_REGION"),
+        .presign_endpoint = environment("CHAT_S3_PRESIGN_ENDPOINT"),
     };
     auto const https = environment("CHAT_S3_HTTPS");
     if (settings.endpoint.empty() || settings.bucket.empty() || settings.access_key.empty() || settings.secret_key.empty() ||
@@ -216,6 +217,11 @@ int main(int argc, char* argv[])
         spdlog::error(
             "set CHAT_S3_ENDPOINT, CHAT_S3_BUCKET, CHAT_S3_ACCESS_KEY, and CHAT_S3_SECRET_KEY. "
             "CHAT_S3_HTTPS is optional and accepts 0 or 1");
+        return EXIT_FAILURE;
+    }
+    if (settings.presign_endpoint.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._:[]") != std::string::npos)
+    {
+        spdlog::error("CHAT_S3_PRESIGN_ENDPOINT must be a host with an optional port, without a scheme or path");
         return EXIT_FAILURE;
     }
     settings.https = https != "0";

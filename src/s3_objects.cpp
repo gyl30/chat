@@ -2,7 +2,9 @@
 #include "curl_handles.hpp"
 #include "s3_signer.hpp"
 #include "s3_xml.hpp"
+#include <chrono>
 #include <spdlog/spdlog.h>
+#include <thread>
 
 namespace
 {
@@ -10,7 +12,10 @@ using chat::detail::add_header;
 using chat::detail::curl_headers;
 using chat::detail::make_curl;
 using chat::detail::use_openssl_ca_file;
-s3_error queue_error(blocking_worker::unavailable) { return {0, "S3 worker unavailable"}; }
+s3_error queue_error(blocking_worker::unavailable reason)
+{
+    return {0, reason == blocking_worker::unavailable::full ? "S3 worker queue full" : "S3 worker stopped"};
+}
 
 std::string_view s3_error_reason(std::string_view body)
 {
@@ -109,7 +114,18 @@ struct bucket_client
         {
             curl_easy_setopt(curl.get(), CURLOPT_CUSTOMREQUEST, "DELETE");
         }
-        if (auto const rc = curl_easy_perform(curl.get()); rc != CURLE_OK)
+        auto rc = curl_easy_perform(curl.get());
+        // A read can be replayed after a failed TCP connection. Do not retry
+        // HTTP rejections, timeouts or writes here; multipart writes have their
+        // own recovery rules for a potentially committed operation.
+        if (rc == CURLE_COULDNT_CONNECT && (method == "GET" || method == "HEAD"))
+        {
+            spdlog::warn("S3 {} connect failed; retrying once", method);
+            std::this_thread::sleep_for(std::chrono::milliseconds{150});
+            result.body.clear();
+            rc = curl_easy_perform(curl.get());
+        }
+        if (rc != CURLE_OK)
         {
             // libcurl's fixed error description never includes the URL or credentials.
             spdlog::warn("S3 {} failed: {}", method, curl_easy_strerror(rc));
@@ -275,25 +291,20 @@ boost::capy::task<object_result<std::string>> s3_objects::initiate(multipart_upl
         },
         queue_error);
 }
-boost::capy::task<object_result<std::string>> s3_objects::signed_url(std::string key, std::string multipart, int part)
+object_result<std::string> s3_objects::signed_url(std::string const& key, std::string const& multipart, int part) const
 {
-    return worker_.run(
-        [this, key = std::move(key), multipart = std::move(multipart), part]() -> object_result<std::string>
-        {
-            s3::parameters params;
-            if (part)
-            {
-                params = {{"uploadId", multipart}, {"partNumber", std::to_string(part)}};
-            }
-            auto url = s3::presign(
-                settings_, s3::path(settings_.bucket, key), part ? "PUT" : "GET", std::move(params), part ? 900 : 120, std::time(nullptr));
-            if (url.empty())
-            {
-                return std::unexpected(s3_error{0, "could not sign URL"});
-            }
-            return url;
-        },
-        queue_error);
+    // Signing is local and bounded. Do not let object-store I/O backlog reject it.
+    s3::parameters params;
+    if (part)
+    {
+        params = {{"uploadId", multipart}, {"partNumber", std::to_string(part)}};
+    }
+    auto url = s3::presign(settings_, s3::path(settings_.bucket, key), part ? "PUT" : "GET", std::move(params), part ? 900 : 120, std::time(nullptr));
+    if (url.empty())
+    {
+        return std::unexpected(s3_error{0, "could not sign URL"});
+    }
+    return url;
 }
 boost::capy::task<object_result<std::optional<std::pair<std::int64_t, std::string>>>> s3_objects::uploaded_part(multipart_upload const& task,
                                                                                                                 int number)
@@ -359,7 +370,11 @@ boost::capy::task<object_result<void>> s3_objects::complete(multipart_upload con
                 }
                 head = b.request("HEAD", task.key);
             }
-            if (!head || head->length != task.size || head->checksum != task.checksum)
+            if (!head)
+            {
+                return std::unexpected(head.error());
+            }
+            if (head->length != task.size || head->checksum != task.checksum)
             {
                 return std::unexpected(s3_error{0, "completed object metadata mismatch"});
             }

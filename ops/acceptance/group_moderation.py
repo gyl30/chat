@@ -1079,7 +1079,7 @@ async def qt_scenarios(root, probe, url, owner, member, db):
             assert await asyncio.wait_for(searching.proc.wait(), 8) == 0
             await owner.ok("dissolve_group", conversation=offline)
             await searching.start(
-                probe, root / "searcher", search_address, user="c", user_id=3
+                probe, root / "searcher", search_address, user="c", user_id=3, password=""
             )
             await until(
                 lambda: read(

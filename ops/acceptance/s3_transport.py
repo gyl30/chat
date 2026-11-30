@@ -27,7 +27,7 @@ from isolated import Store, begin, chat, login, put
 
 
 @contextmanager
-def proxy(storage, tls=None):
+def proxy(storage, tls=None, *, listen_host="127.0.0.1", listen_port=0, before_forward=None):
     origin = storage["CHAT_S3_ENDPOINT"]
     faults, seen = {}, Counter()
     get_stalled, get_closed = Event(), Event()
@@ -44,6 +44,8 @@ def proxy(storage, tls=None):
             elif kind == "PUT" and urlsplit(self.path).path.count("/") == 1:
                 kind += " bucket"
             seen[kind] += 1
+            if before_forward is not None:
+                before_forward(kind, urlsplit(self.path).path)
             headers = {
                 k: v for k, v in self.headers.items() if k.lower() != "connection"
             }
@@ -56,9 +58,14 @@ def proxy(storage, tls=None):
                     ).decode()
                 )
                 seen["Content-MD5"] += 1
-            fault = faults.pop(kind, None)
+            fault_key = kind
+            if kind == "PUT multipart" and (numbers := query.get("partNumber")):
+                part_key = f"{kind} part={numbers[0]}"
+                if part_key in faults:
+                    fault_key = part_key
+            fault = faults.pop(fault_key, None)
             if fault == "lose-two-responses":
-                faults[kind] = fault = "lose-response"
+                faults[fault_key] = fault = "lose-response"
             if fault == "deny":
                 self.send_error(403)
                 return
@@ -96,7 +103,7 @@ def proxy(storage, tls=None):
                         self.send_header(key, value)
                 self.end_headers()
                 if self.command != "HEAD":
-                    self.wfile.write(body[:65536] if fault == "stall" else body)
+                    self.wfile.write(body[:65536] if fault in ("stall", "truncate") else body)
                     self.wfile.flush()
                 if fault == "stall":
                     get_stalled.set()
@@ -111,7 +118,7 @@ def proxy(storage, tls=None):
         def log_message(self, *args):
             pass
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), Request) as server:
+    with ThreadingHTTPServer((listen_host, listen_port), Request) as server:
         if tls:
             server.socket = tls.wrap_socket(server.socket, server_side=True)
         thread = Thread(target=server.serve_forever, daemon=True)
@@ -120,7 +127,7 @@ def proxy(storage, tls=None):
             yield (
                 dict(
                     storage,
-                    CHAT_S3_ENDPOINT=f"127.0.0.1:{server.server_port}",
+                    CHAT_S3_ENDPOINT=f"{listen_host}:{server.server_port}",
                     CHAT_S3_HTTPS=str(int(bool(tls))),
                 ),
                 faults,
@@ -617,6 +624,27 @@ async def https(root, probe, storage):
     )
 
 
+async def split_endpoints(root, storage):
+    with proxy(storage) as (internal, _, private_calls, *_), proxy(storage) as (public, _, client_calls, *_):
+        internal["CHAT_S3_PRESIGN_ENDPOINT"] = public["CHAT_S3_ENDPOINT"]
+        with chat(root / "split.sqlite", internal) as url:
+            async with AsyncExitStack() as clients:
+                sender, conversation = await direct(clients, url)
+                data = b"one object reached through two signed authorities"
+                part = await begin(sender, conversation, 100, data)
+                assert urlsplit(part["url"]).netloc == public["CHAT_S3_ENDPOINT"]
+                tag = await asyncio.to_thread(put, part["url"], data)
+                await sender.ok("confirm_attachment", upload=100, number=part["number"], etag=tag)
+                published = await sender.ok("finish_attachment", upload=100)
+                attachment = await sender.ok("get_attachment", conversation=conversation, message=published["id"])
+                assert urlsplit(attachment["url"]).netloc == public["CHAT_S3_ENDPOINT"]
+                with urlopen(attachment["url"], timeout=4) as response:
+                    assert response.read() == data
+        assert private_calls["GET multipart"] and private_calls["HEAD"] and private_calls["POST multipart"]
+        assert client_calls == {"PUT multipart": 1, "GET": 1}, client_calls
+    print("PASS real Silo: multipart metadata uses internal endpoint; signed PUT and GET use public authority")
+
+
 async def run(root, probe):
     store = Store(region="us-west-2")
     store.bucket = "chat-wire-test"
@@ -624,6 +652,7 @@ async def run(root, probe):
         await missing_bucket(root, store, api, storage)
         await retries(root / "retry", probe, storage)
         await protocol(root, store, api, storage)
+        await split_endpoints(root, storage)
         await https(root, probe, storage)
 
 

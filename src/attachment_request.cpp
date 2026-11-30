@@ -88,13 +88,13 @@ boost::capy::task<simdjson::error_code> chat_session::download_attachment(simdjs
                                user, p.conversation, p.message, p.item.value_or(0));
         co_return fail(-32007, "Attachment unavailable");
     }
-    auto url = co_await objects_.signed_url((**a).key);
+    auto url = objects_.signed_url((**a).key);
     if (!url)
     {
+        chat::diagnostics::log("layer=server event=attachment_sign_failed result=download reason={}", url.error().reason);
         co_return fail(-32000, "Could not sign download");
     }
-    // The signing work can yield. Do not grant a URL to a member whose
-    // conversation or reference disappeared before this response.
+    // The database operation can yield. Recheck the authorized reference before responding.
     auto still_available = co_await run_db(lookup);
     if (!still_available)
     {
@@ -354,6 +354,8 @@ boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
         auto stored = co_await objects_.uploaded_part(t, part->number);
         if (!stored)
         {
+            chat::diagnostics::log("layer=server event=attachment_part_lookup_failed upload={} http_status={} reason={}",
+                                   t.id, stored.error().status, stored.error().reason);
             co_return fail(-32000, "Could not list multipart parts");
         }
         bool const matches = *stored && (**stored).first == part->length && !(**stored).second.empty();
@@ -411,7 +413,7 @@ boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
     grant g{t.client_id, t.size, t.part_size, static_cast<std::int64_t>(t.parts.size()), t.size, 0, 0, {}};
     if (part != t.parts.end())
     {
-        auto url = co_await objects_.signed_url(t.key, t.multipart, part->number);
+        auto url = objects_.signed_url(t.key, t.multipart, part->number);
         if (!url)
         {
             co_return fail(-32000, "Could not sign part");

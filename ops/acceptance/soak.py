@@ -1,451 +1,293 @@
-"""Run sustained message operations through the Qt acceptance probe."""
+"""Prepare and supervise a frozen multi-client Chat acceptance campaign."""
 
 import argparse
-import asyncio
-from contextlib import AsyncExitStack, ExitStack, closing
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
-import random
-import secrets
-import signal
-import sqlite3
+import re
+import shlex
+import subprocess
 import sys
+import tempfile
 import time
 
-from desktop import Desktop
-from fixture import Client, connect
-from avatars import JPEG
-from group_profiles import png
+TERMINAL = {"PASSED": 0, "FAILED": 4, "BLOCKED": 5, "ABORTED": 6}
 
 
-def digest(data):
-    return hashlib.sha256(data).hexdigest()
+def name(raw):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", raw):
+        raise argparse.ArgumentTypeError("use 1–32 lowercase ASCII letters, digits or hyphens")
+    return raw
 
 
-def write_record(log, event, **fields):
-    log.write(json.dumps(dict(event=event, utc=time.time(), **fields)) + "\n")
+def positive(raw):
+    value = int(raw)
+    if value <= 0:
+        raise argparse.ArgumentTypeError("must be positive")
+    return value
 
 
-def journal_state(root):
-    (path,) = (root / "data").rglob("tasks.sqlite3")
-    with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as database:
-        database.row_factory = sqlite3.Row
-        database.execute("BEGIN")
-        tasks = [dict(row) for row in database.execute(
-            "SELECT user,client,conversation,size,reply,confirmed,number,count,checksum FROM tasks"
-        )]
-        outbox = [dict(row) for row in database.execute(
-            "SELECT user,client,conversation,reply,rejection,markdown,body FROM text_outbox"
-        )]
-        drafts = [dict(row) for row in database.execute(
-            "SELECT user,conversation,revision,reply,markdown,body FROM compose_drafts"
-        )]
-        (installation,) = database.execute("SELECT substr(secret, 1, 32) FROM installation").fetchone()
-        for row in outbox + drafts:
-            body = row.pop("body").encode()
-            row.update(bytes=len(body), sha256=digest(body))
-        return dict(tasks=tasks, outbox=outbox, drafts=drafts, installation=digest(installation.encode()))
+def read(path):
+    return json.loads(path.read_text())
 
 
-async def seed(args):
-    actors = []
-    async with AsyncExitStack() as stack:
-        clients = []
-        for actor in range(args.count - args.extra_devices):
-            name = f"actor{actor:03}"
-            rpc = Client(await stack.enter_async_context(connect(args.url)))
-            await rpc.ok("register", username=name, password=args.password)
-            login = await rpc.ok(
-                "authenticate", username=name, password=args.password,
-                device_secret=secrets.token_hex(32),
-            )
-            clients.append(rpc)
-            actors.append(dict(actor=actor, name=name, user=login["user"]))
-
-        async def friend(left, right):
-            await clients[left].ok("send_friend_request", user=actors[right]["user"])
-            await clients[right].ok(
-                "respond_friend_request", user=actors[left]["user"], accept=True
-            )
-
-        for offset in range(0, len(actors), args.group_size):
-            members = actors[offset:offset + args.group_size]
-            if len(members) < 2:
-                raise ValueError("a load group must have at least two actors")
-            for actor in members[1:]:
-                await friend(offset, actor["actor"])
-            room = await clients[offset].ok(
-                "create_group", title=f"测试会话 {offset}",
-                members=[actor["user"] for actor in members[1:]],
-            )
-            for actor in members:
-                actor["group"] = room["conversation"]
-
-        for i in range(0, len(actors), 2):
-            if actors[i]["group"] != actors[i + 1]["group"] or i % args.group_size:
-                await friend(i, i + 1)
-            direct = await clients[i].ok("open_direct_conversation", user=actors[i + 1]["user"])
-            for actor in actors[i:i + 2]:
-                actor["direct"] = direct["conversation"]
-        for rpc in clients:
-            await rpc.ok("logout_session")
-    for person in actors[:args.extra_devices]:
-        actors.append(dict(person, actor=len(actors)))
-    args.roster.write_text(json.dumps(actors, indent=2) + "\n")
-
-
-async def at(utc):
-    await asyncio.sleep(max(0, utc - time.time()))
-
-
-async def wait_for_load(utc, stop):
-    if not stop.is_set():
-        try:
-            await asyncio.wait_for(stop.wait(), timeout=max(0, utc - time.time()))
-        except asyncio.TimeoutError:
-            pass
-    return not stop.is_set()
-
-
-async def wait_row(ui, accept, deadline):
-    while time.time() < deadline:
-        model = await ui.call("soak_state")
-        if row := next((row for row in model["rows"] if row["id"] and accept(row)), None):
-            return row
-        await asyncio.sleep(0.4)
-    return None
-
-
-async def use_client(args, person, stop):
-    actor = person["actor"]
-    root = args.output / f"actor{actor:03}"
-    for directory in ("data", "config", "cache", "state", "download"):
-        (root / directory).mkdir(parents=True, exist_ok=True)
-    ui = Desktop()
-    rng = random.Random(args.seed + actor)
-    with ((root / "events.jsonl").open("a", buffering=1) as log,
-          (root / "fixtures.jsonl").open("a", buffering=1) as fixtures,
-          (root / "client.log").open("ab", buffering=0) as stderr):
-        data = dict(actor=actor, user=person["user"], host=args.host)
-        try:
-            await ui.start(
-                args.probe, root, args.url, person["name"], person["user"], args.password,
-                native=args.platform != "offscreen", platform=args.platform, stderr=stderr,
-            )
-            if time.time() > args.start:
-                raise RuntimeError(f"actor {actor} missed the scheduled ready time")
-            write_record(log, "ready", **data, pid=ui.proc.pid, platform=args.platform)
-            previous_rows = {}
-            for number in range(args.cycles):
-                start = args.start + number * args.interval
-                if not await wait_for_load(start + rng.uniform(0, args.interval * 0.12), stop):
-                    break
-                conversation = person["group" if number % 3 != 2 else "direct"]
-                if (await ui.call("soak_state"))["conversation"] != conversation:
-                    await ui.wait("select", lambda state: state["ok"], conv=conversation)
-                    previous_rows.clear()
-                operation = f"{args.seed}-{actor}-{number}"
-                file = None
-                reply = 0
-                markdown = False
-                if args.files and number % 4 == 1 and (actor + number // 4) % 4 == 0:
-                    kind = (number // 4 + actor // 4) % 3
-                    if actor == 0 and number == 1:
-                        suffix, payload = ".bin", rng.randbytes(16 * 1024 * 1024 + 1)
-                    elif kind == 1:
-                        suffix, payload = ".png", png((52, 118, 210), extent=96)
-                    elif kind == 2:
-                        suffix, payload = ".jpg", JPEG
-                    else:
-                        suffix, payload = ".bin", rng.randbytes(40_960)
-                    file = root / (operation + suffix)
-                    file.write_bytes(payload)
-                    expected = dict(name=file.name, size=len(payload), sha256=digest(payload))
-                else:
-                    original = f"日常使用 {operation} 🧪 {rng.getrandbits(32):08x}"
-                    markdown = (number + actor) % 7 == 3
-                    if markdown:
-                        original = "**" + original + "**\n\n备注：中英文 Markdown 示例"
-                    if (number + actor) % 8 == 6:
-                        state = await ui.call("soak_state")
-                        target = next((row["id"] for row in reversed(state["rows"])
-                                       if row["id"] and not row["deleted"] and row["sender"] != person["user"]), 0)
-                        if target and (await ui.call("reply_to", id=target))["reply"]:
-                            reply = target
-                    expected = dict(bytes=len(original.encode()), sha256=digest(original.encode()),
-                                    markdown=markdown, reply=reply)
-                    write_record(fixtures, "text", operation=operation, original=original)
-                    os.fsync(fixtures.fileno())
-
-                write_record(log, "intent", **data, operation=operation, conversation=conversation,
-                             kind="attachment" if file else "text", expected=expected)
-                os.fsync(log.fileno())
-                if file:
-                    await ui.call("queue_file", conv=conversation, path=str(file))
-                else:
-                    await ui.call("draft", text=original, markdown=markdown)
-                    result = await ui.call("send")
-                    if not result["enabled"]:
-                        write_record(log, "send_disabled", **data, operation=operation)
-
-                def matches(row):
-                    return row["sender"] == person["user"] and (
-                        row.get("attachment", {}).get("name") == file.name if file
-                        else row["sha256"] == expected["sha256"]
-                    )
-
-                row = await wait_row(ui, matches, start + args.interval * 0.67)
-                write_record(log, "settled" if row else "pending", **data,
-                             operation=operation, row=row)
-                if file and row:
-                    destination = root / "download" / file.name
-                    await ui.call("preview", conv=conversation, id=row["id"], filename=file.name,
-                                  inline=False)
-                    await ui.wait("dialogstate", lambda info: info["shown"])
-                    await ui.call("dialogstate", save=True, destination=str(destination))
-                    end = start + args.interval * 0.87
-                    while not destination.exists() and time.time() < end:
-                        await asyncio.sleep(0.4)
-                    write_record(log, "download", **data, operation=operation,
-                                 sha256=digest(destination.read_bytes()) if destination.exists() else None)
-                    await ui.call("dialogstate", close=True)
-
-                if row and not file and (number + actor) % 11 == 7 and time.time() < start + args.interval * 0.73:
-                    write_record(log, "search_intent", **data, operation=operation,
-                                 conversation=conversation, message_id=row["id"])
-                    await ui.call("history", conv=conversation, open=True)
-                    await ui.wait("history", lambda dialog: dialog["open"])
-                    dialog = await ui.call("history", query=operation)
-                    while time.time() < start + args.interval * 0.88:
-                        dialog = await ui.call("history")
-                        if any(hit["id"] == row["id"] for hit in dialog["rows"]):
-                            write_record(log, "search_match", **data, operation=operation, message_id=row["id"])
-                            break
-                        await asyncio.sleep(0.4)
-                    else:
-                        write_record(log, "search_unconfirmed", **data, operation=operation, status=dialog["status"])
-                    await ui.call("history", close=True)
-
-                await at(start + args.interval * 0.90)
-                model = await ui.call("soak_state")
-                rows = model.pop("rows")
-                changed = [row for row in rows if not row["id"] or previous_rows.get(row["id"]) != row]
-                previous_rows = {row["id"]: row for row in rows if row["id"]}
-                write_record(log, "model", **data, model=model, rows=changed)
-                if not stop.is_set() and args.platform == "offscreen" and args.host.endswith("-A") and actor % 12 == 0 and number % 41 == 7:
-                    installation = journal_state(root)["installation"]
-                    previous = ui.proc.pid
-                    await ui.call("quit")
-                    if await asyncio.wait_for(ui.proc.wait(), timeout=10):
-                        raise RuntimeError(f"actor {actor} failed to exit cleanly for device restart")
-                    await ui.start(args.probe, root, args.url, person["name"], person["user"],
-                                   "", platform=args.platform, stderr=stderr)
-                    if installation != journal_state(root)["installation"]:
-                        raise RuntimeError(f"actor {actor} changed installation during restart")
-                    write_record(log, "restart", **data, previous_pid=previous, pid=ui.proc.pid)
-                    previous_rows.clear()
-            await wait_for_load(args.start + args.interval * args.cycles, stop)
-            write_record(log, "end_of_load", **data, interrupted=stop.is_set(), model=await ui.call("soak_state"))
-            await asyncio.sleep(args.settle)
-            final = await ui.call("soak_state")
-            write_record(log, "final_model", **data, model=final)
-            write_record(log, "final_journal", **data, **journal_state(root))
-            await ui.call("quit")
-            exit_code = await asyncio.wait_for(ui.proc.wait(), timeout=10)
-            write_record(log, "exit", **data, code=exit_code)
-            if exit_code:
-                raise RuntimeError(f"Qt actor {actor} exited with {exit_code}")
-        finally:
-            if hasattr(ui, "proc"):
-                await ui.stop()
-
-
-async def run(args):
-    actors = json.loads(args.roster.read_text())
-    selected = set(args.actors)
-    actors = [actor for actor in actors if actor["actor"] in selected]
-    if len(actors) != len(selected):
-        raise ValueError("missing actor configuration")
-    stop = asyncio.Event()
-    loop = asyncio.get_running_loop()
-    loop.add_signal_handler(signal.SIGUSR1, stop.set)
-    # A failing process must not stop recording the remaining actors.
+def write(path, data):
+    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".state-")
     try:
-        results = await asyncio.gather(*(use_client(args, actor, stop) for actor in actors), return_exceptions=True)
+        with os.fdopen(fd, "w") as stream:
+            json.dump(data, stream, ensure_ascii=False, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
     finally:
-        loop.remove_signal_handler(signal.SIGUSR1)
-    failures = [result for result in results if result is not None]
-    for failure in failures:
-        print(type(failure).__name__, str(failure), flush=True)
-    return int(bool(failures))
+        Path(temporary).unlink(missing_ok=True)
 
 
-def reconcile(args):
-    sys.path.append(str(Path(__file__).resolve().parents[1]))
-    from chat_admin import archive_path, connect as sqlite_connect
-
-    with ExitStack() as scope:
-        conn = scope.enter_context(closing(sqlite_connect(args.snapshot, "ro")))
-        months = {}
-
-        def archived_body(row):
-            if not row["archive_key"]:
-                return row["body"]
-            key = row["archive_key"]
-            if key not in months:
-                months[key] = scope.enter_context(closing(sqlite_connect(archive_path(args.snapshot, key), "ro")))
-            stored = months[key].execute("SELECT body FROM messages WHERE id=?", (row["id"],)).fetchone()
-            if not stored:
-                raise ValueError(f"archived message {row['id']} missing from its registered month")
-            return stored[0]
-
-        return compare(args, conn, archived_body)
+@contextmanager
+def lock(path):
+    with path.open("a") as file:
+        fcntl.flock(file, fcntl.LOCK_EX)
+        yield
 
 
-def compare(args, conn, body):
-    conn.row_factory = sqlite3.Row
-    roster = json.loads(args.roster.read_text())
-    intents = {}
-    results = {}
-    downloads = {}
-    model = {}
-    presence = {person["actor"]: dict(intents=0, reads=0) for person in roster}
-    installations = {}
-    residual = {}
-    for path in args.logs.rglob("events.jsonl"):
-        for line in path.open():
-            entry = json.loads(line)
-            event = entry["event"]
-            if event == "intent":
-                key = entry["operation"]
-                if key in intents:
-                    raise ValueError(f"duplicate independent intent: {key}")
-                intents[key] = entry
-                presence[entry["actor"]]["intents"] += 1
-            elif event == "settled":
-                results[entry["operation"]] = entry["row"]
-            elif event == "download":
-                downloads[entry["operation"]] = entry["sha256"]
-            elif event == "model":
-                presence[entry["actor"]]["reads"] += 1
-                for row in entry["rows"]:
-                    if row["id"]:
-                        model[entry["actor"], row["id"]] = row
-            elif event in ("end_of_load", "final_model"):
-                for row in entry["model"]["rows"]:
-                    if row["id"]:
-                        model[entry["actor"], row["id"]] = row
-            elif event == "final_journal":
-                if installation := entry.get("installation"):
-                    installations[entry["actor"]] = installation
-                residual[entry["actor"]] = {field: len(entry[field]) for field in ("outbox", "tasks", "drafts")}
+def digest(path):
+    with path.open("rb") as stream:
+        checksum = hashlib.sha256()
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            checksum.update(block)
+        return checksum.hexdigest()
 
-    query = """
-        SELECT m.id,m.client_id,m.sender_id,m.conversation_id,m.body,m.archive_key,
-               m.markdown,m.reply_to_id,f.filename,f.size,f.checksum
-        FROM messages m
-        LEFT JOIN message_attachments a ON a.message_id=m.id
-        LEFT JOIN files f ON f.object_key=a.object_key
-        WHERE m.conversation_id=? AND m.sender_id=? AND NOT m.deleted
-    """
-    matched_ids = set()
-    issues = []
-    if args.cycles:
-        for actor, counts in presence.items():
-            if any(count != args.cycles for count in counts.values()):
-                issues.append(["actor", actor, "missing_activity", counts])
-            if actor not in installations or any(residual.get(actor, {}).values()):
-                issues.append(["actor", actor, "unexpected_or_missing_journal", residual.get(actor)])
-        if len(set(installations.values())) != len(roster):
-            issues.append(["installation_count", len(set(installations.values())), len(roster)])
-    for key, item in intents.items():
-        conversation, user = item["conversation"], item["user"]
-        expected = item["expected"]
-        file = item["kind"] == "attachment"
-        candidates = conn.execute(query, (conversation, user)).fetchall()
-        true_rows = [row for row in candidates if (
-            row["filename"] == expected["name"] if file
-            else digest(body(row).encode()) == expected["sha256"]
-        )]
-        if len(true_rows) != 1:
-            issues.append([key, "server_count", len(true_rows)])
-            continue
-        stored = true_rows[0]
-        matched_ids.add(stored["id"])
-        ack = results.get(key)
-        owner = model.get((item["actor"], stored["id"]))
-        if not ack and not owner:
-            issues.append([key, "missing_from_sending_qt_model"])
-        elif (ack or owner)["client_id"] != stored["client_id"] or (ack or owner)["id"] != stored["id"]:
-            issues.append([key, "sender_identifiers_differ"])
-        if not file and (bool(stored["markdown"]) != expected.get("markdown", False)
-                         or (stored["reply_to_id"] or 0) != expected.get("reply", 0)):
-            issues.append([key, "server_text_metadata"])
-        if file and (
-            stored["size"] != expected["size"] or stored["checksum"] != expected["sha256"]
-            or downloads.get(key) != expected["sha256"]
-        ):
-            issues.append([key, "attachment_digest_or_size"])
-        for peer in roster:
-            if peer["actor"] != item["actor"] and conversation in (peer["direct"], peer["group"]):
-                observed = model.get((peer["actor"], stored["id"]))
-                if not observed or observed["sender"] != user or (
-                    observed.get("attachment", {}).get("name") != expected["name"] if file
-                    else (observed["sha256"] != expected["sha256"]
-                          or observed["markdown"] != expected.get("markdown", False)
-                          or observed["reply"] != expected.get("reply", 0))
-                ):
-                    issues.append([key, "peer_model", peer["actor"]])
-    unaccounted = [row["id"] for row in conn.execute("SELECT id FROM messages") if row["id"] not in matched_ids]
-    if unaccounted:
-        issues.append(["unplanned_messages", unaccounted])
-    print(json.dumps(dict(intents=len(intents), committed=len(matched_ids), activity=presence, issues=issues), indent=2))
-    return int(not intents or bool(issues))
+
+def command_env():
+    return {key: value for key, value in os.environ.items() if key != "OPENAI_API_KEY"}
+
+
+def unit_name(stage):
+    return f"chat-soak-{hashlib.sha256(os.fsencode(stage)).hexdigest()[:16]}.service"
+
+
+def unit_status(stage):
+    try:
+        check = subprocess.run(
+            ["systemctl", "--user", "show", unit_name(stage), "-p", "ActiveState", "-p", "MainPID", "-p", "Result"],
+            capture_output=True, text=True, timeout=6, env=command_env(), check=True,
+        )
+    except (subprocess.SubprocessError, OSError):
+        return {"ActiveState": "unknown"}
+    return dict(line.split("=", 1) for line in check.stdout.splitlines() if "=" in line)
+
+
+def stage_status(stage):
+    state = read(stage / "status.json")
+    unit = unit_status(stage)
+    state["supervisor"] = {"unit": unit_name(stage), **unit}
+    if (state["state"] not in TERMINAL and unit.get("ActiveState") in ("inactive", "failed")
+            and time.time() - state["updated_utc"] > 10):
+        state.update(state="FAILED", reason="supervisor stopped without publishing a terminal report",
+                     evidence_complete=False)
+    return state
+
+
+def show_state(stage):
+    print(json.dumps(stage_status(stage), ensure_ascii=False, indent=2))
+
+
+def passed(stage):
+    return (stage / "report.json").is_file() and read(stage / "report.json").get("state") == "PASSED"
+
+
+def prepare(args, candidate):
+    import soak_site
+
+    root = candidate.parent
+    with lock(root / ".lock"):
+        if candidate.exists():
+            raise ValueError("candidate already exists; do not replace frozen inputs")
+        candidate.mkdir(mode=0o700)
+        try:
+            details = soak_site.prepare(args, candidate, root / "site.json")
+            manifest = dict(candidate=args.candidate, seed=args.seed, max_clients=args.max_clients, **details)
+            write(candidate / "manifest.json", manifest)
+        except Exception as error:
+            write(candidate / "prepare-failure.json", {"state": "BLOCKED", "reason": str(error)})
+            raise
+        script = root / "session.sh"
+        entry = shlex.quote(str(Path(__file__).resolve()))
+        script.write_text(f"# Existing campaign: do not recompute its path.\n"
+                          f"export CHAT_SOAK_ROOT={shlex.quote(str(root))}\n"
+                          f"unset PYTHONOPTIMIZE\numask 077\n"
+                          f'soak() {{ env -u OPENAI_API_KEY python3 {entry} --run-dir "$CHAT_SOAK_ROOT" "$@"; }}\n')
+        print(f"source {shlex.quote(str(script))}")
+        print(candidate / "manifest.json")
+
+
+def direct_performance_receipt(args, candidate):
+    if (args.after or args.inherit_stage or args.duration_seconds != 3600
+            or args.network_profile != "client-performance" or args.max_clients != 200):
+        raise ValueError("--direct-performance is limited to an explicit one-hour, 200-client performance run")
+    path = candidate / "direct-hour-launch-receipt.json"
+    receipt = read(path)
+    expected = dict(candidate=args.candidate, stage=args.stage, actual_clients=args.max_clients,
+                    duration_seconds=args.duration_seconds)
+    if any(receipt.get(key) != value for key, value in expected.items()):
+        raise ValueError("direct performance preflight receipt does not match this stage")
+    return digest(path)
+
+
+def run(args, candidate, stage):
+    import soak_site
+
+    configured = read(candidate / "manifest.json")
+    invocation = {key: getattr(args, key) for key in
+                  ("after", "inherit_stage", "duration_seconds", "max_clients", "network_profile")}
+    if args.direct_performance:
+        invocation["direct_performance_receipt_sha256"] = direct_performance_receipt(args, candidate)
+    (candidate / "stages").mkdir(exist_ok=True)
+    with lock(candidate.parent / ".lock"):
+        if stage.exists():
+            if read(stage / "manifest.json")["invocation"] != invocation:
+                raise ValueError("this stage name is already frozen with different arguments")
+            show_state(stage)
+            return 0
+        if args.after and not passed(stage.parent / args.after):
+            raise ValueError("--after requires a passed stage from the same candidate")
+        if not args.after and not args.direct_performance and args.duration_seconds >= 1800:
+            raise ValueError("a stage of 30 minutes or longer requires a passed --after stage")
+        if args.inherit_stage:
+            if args.max_clients is not None or args.network_profile is not None or not passed(stage.parent / args.inherit_stage):
+                raise ValueError("--inherit-stage requires a passed stage and replaces explicit scale/profile")
+            inherited = read(stage.parent / args.inherit_stage / "manifest.json")["plan"]
+        else:
+            inherited = None
+            if args.max_clients is None or args.network_profile is None:
+                raise ValueError("specify --max-clients and --network-profile, or --inherit-stage")
+        if args.duration_seconds >= 14400 and (not inherited or args.after != args.inherit_stage):
+            raise ValueError("long stages require --after and --inherit-stage pointing to the same passed stage")
+        if args.duration_seconds == 28800:
+            previous = read(stage.parent / args.after / "manifest.json")
+            if previous["invocation"]["duration_seconds"] < 14400:
+                raise ValueError("the final window requires a passed inherited stage of at least four hours")
+        for running in candidate.parent.glob("*/stages/*/status.json"):
+            if read(running)["state"] not in TERMINAL:
+                raise ValueError(f"another stage is not terminal or still needs recovery: {running.parent}")
+        plan = soak_site.plan(configured, invocation, inherited)
+        stage.mkdir(mode=0o700)
+        write(stage / "manifest.json", dict(candidate=args.candidate, stage=args.stage, invocation=invocation,
+                                            candidate_sha256=digest(candidate / "manifest.json"), plan=plan))
+        write(stage / "status.json", dict(state="PREPARING", stage=args.stage, actual_clients=plan["actual_clients"],
+                                          elapsed_seconds=0, updated_utc=time.time()))
+        try:
+            worker = candidate / "frozen" / "soak_supervisor.py"
+            subprocess.run(["systemd-run", "--user", "--quiet", f"--unit={unit_name(stage)}",
+                            "--property=UMask=0077", "--property=UnsetEnvironment=OPENAI_API_KEY",
+                            f"--property=RuntimeMaxSec={args.duration_seconds + 1200}",
+                            f"--property=StandardOutput=append:{stage / 'supervisor.log'}",
+                            "--property=StandardError=inherit", sys.executable, "-B", str(worker), str(stage)],
+                           check=True, timeout=15, env=command_env())
+            if unit_status(stage).get("ActiveState") not in ("active", "activating") and not (stage / "report.json").exists():
+                raise ValueError("supervisor did not remain active; check supervisor.log")
+        except (ValueError, subprocess.SubprocessError, OSError) as error:
+            if not (stage / "report.json").exists():
+                failure = dict(read(stage / "status.json"), state="BLOCKED", reason=str(error))
+                write(stage / "report.json", failure)
+                write(stage / "status.json", failure)
+            raise
+    show_state(stage)
+    if args.detach:
+        return 0
+    while not (stage / "report.json").is_file():
+        time.sleep(2)
+        if unit_status(stage).get("ActiveState") not in ("active", "activating") and not (stage / "report.json").is_file():
+            return TERMINAL["FAILED"]
+    return TERMINAL[read(stage / "report.json")["state"]]
+
+
+def report(args, candidate, stage):
+    if args.final:
+        candidates = [path for path in sorted((candidate / "stages").glob("*/report.json"))
+                      if read(path).get("final_pass") is True]
+        if not candidates:
+            print(json.dumps({"state": "INCONCLUSIVE", "reason": "no verified 28800-second multi-host final stage"}))
+            return 5 if args.require_pass else 0
+        stage = candidates[-1].parent
+    evidence = stage / "report.json"
+    result = read(evidence) if evidence.exists() else stage_status(stage)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return TERMINAL.get(result["state"], 3) if args.require_pass else 0
+
+
+def parser():
+    cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    cli.add_argument("--run-dir", type=Path, required=True)
+    commands = cli.add_subparsers(dest="action", required=True)
+    for action in ("prepare", "run", "status", "stop", "report"):
+        sub = commands.add_parser(action, allow_abbrev=False)
+        sub.add_argument("--candidate", type=name, required=True)
+        if action == "prepare":
+            sub.add_argument("--max-clients", type=positive, required=True)
+            sub.add_argument("--seed", type=int, required=True)
+            sub.add_argument("--full-regression", action="store_true")
+            sub.add_argument("--build-probe", action="store_true", help="build and qualify the frozen acceptance-only probe")
+            sub.add_argument("--qualified-ui", type=Path, help="evidence for the separately qualified window-sizing Release build")
+            sub.add_argument("--qualified-server", type=Path, help="evidence for the separately qualified attachment repair Release build")
+            sub.add_argument("--silo-audit", action="store_true", help="freeze the qualified read-only S3 audit dependencies")
+        elif action == "report":
+            choice = sub.add_mutually_exclusive_group(required=True)
+            choice.add_argument("--stage", type=name)
+            choice.add_argument("--final", action="store_true")
+            sub.add_argument("--require-pass", action="store_true")
+        else:
+            sub.add_argument("--stage", type=name, required=True)
+            if action == "run":
+                sub.add_argument("--after", type=name)
+                sub.add_argument("--inherit-stage", type=name)
+                sub.add_argument("--duration-seconds", type=positive, required=True)
+                sub.add_argument("--direct-performance", action="store_true",
+                                 help="use a stage-specific preflight receipt for an unqualified one-hour 200-Qt run")
+                sub.add_argument("--max-clients", type=positive)
+                sub.add_argument("--network-profile", choices=("smoke", "mixed", "mixed-jitter", "mixed-profile-avatar", "mixed-mutations", "mixed-bundle", "mixed-bundle-gc", "mixed-transfer", "mixed-signals", "mixed-group", "mixed-unread", "mixed-rejoin", "client-performance"))
+                sub.add_argument("--detach", action="store_true")
+            elif action == "status":
+                sub.add_argument("--json", action="store_true")
+            else:
+                sub.add_argument("--reason", required=True)
+    return cli
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest="action", required=True)
-    setup = commands.add_parser("seed")
-    setup.add_argument("url")
-    setup.add_argument("roster", type=Path)
-    setup.add_argument("count", type=int)
-    setup.add_argument("--group-size", type=int, default=4)
-    setup.add_argument("--extra-devices", type=int, default=0)
-    load = commands.add_parser("run")
-    load.add_argument("url")
-    load.add_argument("roster", type=Path)
-    load.add_argument("probe", type=Path)
-    load.add_argument("output", type=Path)
-    load.add_argument("--actors", nargs="+", type=int, required=True)
-    load.add_argument("--host", required=True)
-    load.add_argument("--platform", choices=("offscreen", "xcb", "wayland"), default="offscreen")
-    load.add_argument("--cycles", type=int, required=True)
-    load.add_argument("--interval", type=int, default=120)
-    load.add_argument("--start", type=float, required=True)
-    load.add_argument("--seed", type=int, required=True)
-    load.add_argument("--settle", type=int, default=0, help="seconds after load stops before exporting settled state")
-    load.add_argument("--files", action="store_true")
-    check = commands.add_parser("reconcile")
-    check.add_argument("logs", type=Path)
-    check.add_argument("roster", type=Path)
-    check.add_argument("snapshot", type=Path)
-    check.add_argument("--cycles", type=int)
-    args = parser.parse_args()
-    if args.action == "reconcile":
-        return reconcile(args)
-    args.password = os.environ["CHAT_SOAK_PASSWORD"]
-    if args.action == "seed":
-        users = args.count - args.extra_devices
-        if users < 2 or users % 2 or args.group_size < 2 or args.group_size % 2 or not 0 <= args.extra_devices <= users:
-            parser.error("account count and group size must be even and at least two; each extra device needs one account")
-        return asyncio.run(seed(args))
-    # The native window still uses its actual Wayland or X11 platform. Only the
-    # scripted chooser needs Qt widgets with a controllable destination field.
-    os.environ["CHAT_TEST_WIDGET_FILE_DIALOGS"] = "1"
-    return asyncio.run(run(args))
+    cli = parser()
+    args = cli.parse_args()
+    if getattr(args, "max_clients", None) and args.max_clients > 200:
+        cli.error("at most 200 clients may be planned")
+    if getattr(args, "duration_seconds", 0) > 28800:
+        cli.error("maximum window is 28800 seconds")
+    os.umask(0o077)
+    root = args.run_dir.resolve()
+    candidate = root / args.candidate
+    stage = candidate / "stages" / (getattr(args, "stage", None) or "unused")
+    try:
+        if args.action == "prepare":
+            prepare(args, candidate)
+        elif args.action == "run":
+            return run(args, candidate, stage)
+        elif args.action == "status":
+            show_state(stage)
+        elif args.action == "report":
+            return report(args, candidate, stage)
+        else:
+            with lock(root / ".lock"):
+                if read(stage / "status.json")["state"] not in TERMINAL:
+                    if not (stage / "stop.json").exists():
+                        write(stage / "stop.json", dict(reason=args.reason, requested_utc=time.time()))
+            show_state(stage)
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        print(f"{args.action}: {error}", file=sys.stderr)
+        return 2
+    return 0
 
 
 if __name__ == "__main__":

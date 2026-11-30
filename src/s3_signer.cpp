@@ -88,11 +88,12 @@ std::string query(parameters const& params)
     return result;
 }
 
-std::string authority(s3_settings const& settings)
+namespace
 {
-    auto result = settings.endpoint;
+std::string authority(std::string result, bool https)
+{
     // libcurl's HTTP Host omits the default port.
-    std::string_view const default_port = settings.https ? ":443" : ":80";
+    std::string_view const default_port = https ? ":443" : ":80";
     if (result.ends_with(default_port))
     {
         result.resize(result.size() - default_port.size());
@@ -100,7 +101,10 @@ std::string authority(s3_settings const& settings)
     return result;
 }
 
-std::string origin(s3_settings const& settings) { return (settings.https ? "https://" : "http://") + authority(settings); }
+std::string origin(std::string const& host, bool https) { return (https ? "https://" : "http://") + host; }
+}    // namespace
+
+std::string origin(s3_settings const& settings) { return origin(authority(settings.endpoint, settings.https), settings.https); }
 
 std::string presign(s3_settings const& settings, std::string const& uri, std::string_view method, parameters params, int seconds, std::time_t now)
 {
@@ -119,7 +123,8 @@ std::string presign(s3_settings const& settings, std::string const& uri, std::st
     params.emplace_back("X-Amz-SignedHeaders", "host");
 
     auto const fields = query(params);
-    auto const request = std::string(method) + '\n' + uri + '\n' + fields + "\nhost:" + authority(settings) + "\n\nhost\nUNSIGNED-PAYLOAD";
+    auto const host = authority(settings.presign_endpoint.empty() ? settings.endpoint : settings.presign_endpoint, settings.https);
+    auto const request = std::string(method) + '\n' + uri + '\n' + fields + "\nhost:" + host + "\n\nhost\nUNSIGNED-PAYLOAD";
     sha256 request_hash, date_key, region_key, service_key, signing_key, signature;
     if (EVP_Digest(request.data(), request.size(), request_hash.data(), nullptr, EVP_sha256(), nullptr) != 1)
     {
@@ -132,6 +137,6 @@ std::string presign(s3_settings const& settings, std::string const& uri, std::st
     {
         return {};
     }
-    return origin(settings) + uri + '?' + fields + "&X-Amz-Signature=" + lower_hex(signature);
+    return origin(host, settings.https) + uri + '?' + fields + "&X-Amz-Signature=" + lower_hex(signature);
 }
 }    // namespace s3

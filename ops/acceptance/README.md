@@ -26,6 +26,7 @@ ops/with-sqlite-runtime.sh "$SQLITE_PREFIX" ops/acceptance/linux.sh /tmp/chat-re
 | `avatars.py <probe>` | 真实头像 RPC 的格式、CRC／Adler32、解压边界及失败不覆盖；实际 Qt 选择、裁切、旧头像读取、多端刷新及 PNG／JPEG 附件回归 |
 | `group_profiles.py <probe>` | 实际头像选择与上传、用户和群同 ID 隔离、上传期间管理员降级、群简介、公告与成员过滤 |
 | `clear.py` | 重试相同 H 后，后续未读消息与手工标记保留，实际已读位置保持，已提交任务得到无正文确认 |
+| `clear_reconnect.py <probe>` | 让新消息早于清空通知到达，核对水位与自然收敛；原会话凭据重启后，草稿保留，50+7 条历史分页不含已清空消息 |
 | `login_sessions.py [Qt 驱动]` | 真实登录凭证及安装绑定、同会话多连接、并发改密、服务端重启和已撤销 token 拒绝；真实 Silo 完成回包被扣住时撤销，拒绝后续数据库发布；Qt 设备列表与确认、无密码重连、撤销通知／确认延迟、草稿保存窗口、Outbox 对账和原安装续传 |
 | `group_moderation.py [Qt 驱动]` | 禁言角色、水位、时钟、幂等确认，真实 Silo 完成与 Chat 发布之间的竞态；解散的原成员通知、归档隔离、重启回收和共享对象；传入驱动时验证 Qt 多端、隐藏会话手动重试、禁言拒绝、失权任务不可恢复、原设备续传，以及重新入群前后的搜索迟到回包 |
 | `retire_group_files.py` | 旧 SQL 结构拒绝启动，离线移除独立引用和上传任务，普通消息及本地记录保留，过时 RPC 与对象键授权被拒绝 |
@@ -49,26 +50,31 @@ ops/with-sqlite-runtime.sh "$SQLITE_PREFIX" ops/acceptance/linux.sh /tmp/chat-re
 
 ## 多客户端持续验收
 
-`soak.py seed` 在隔离服务上准备账号、私聊和群聊。每台机器用同一名单，并让
-`soak.py run` 的 `--actors` 互不重叠。设置独立的 `CHAT_SOAK_PASSWORD`，为所有
-机器指定同一 UTC 起点、种子、周期与周期数。调用前保存意图，运行中记录 Qt
-原始模型摘要，停载后导出本地任务、待发和草稿的白名单字段。原生探针窗口
-可选择 `xcb` 或 `wayland`，自动保存附件使用 Qt 文件对话框。
+`soak.py --run-dir <已配置的隔离 campaign 目录>` 提供 `prepare`、`run`、
+`status`、`stop`、`report`。站点声明 `site.json` 私有保存：专用 Guest 的固定 SSH 入口、
+已预检运行包、独立 Chat/Silo 端点、宿主存储底线和合格构建证据。它不是通用宿主安装器，
+不要把业务宿主填作 Guest。`prepare --full-regression` 校验已执行的 Linux/Debug/独立 SDK
+回归终态和 Release 产物摘要，再部署并冻结候选；真实运行私有配置和命令索引留在 campaign。
 
-需要提前停载时，向每个 `soak.py run` 驱动进程发送 `SIGUSR1`，让客户端结束当前周期、
-等待 `--settle` 秒并写出 `final_model` 和 `final_journal`。先等所有驱动退出，再停止后端。
-若提前停载，`end_of_load` 中的 `interrupted` 为真，不能计入原计划时长。
+`run --detach` 由独立 systemd 服务启动，成功仅表示已接管。`status` 只观察；
+`report --require-pass` 验证对应阶段的实际通过状态；`--after` 只认同候选通过阶段；
+`--inherit-stage` 使用已通过阶段的实际规模、分布和负载条件。`stop --reason` 请求结束当前
+业务周期、恢复网络、限时收敛并保存现场；提前停载不会产生通过结果。
 
-跨虚拟机的故障起点及阶段恢复使用同一 UTC 计划，systemd 调度用 `--on-calendar`，
-排程后用 `systemctl list-timers` 核对实际触发时刻。每次注入另设短期恢复定时器。
-复用虚拟机时先核对剩余磁盘与实际 KVM 加速，再检查客户端及 Qt 平台插件的动态库。
-会话总线使用虚拟机的独立会话，临时目录路径需留出 Unix 套接字长度余量。
+内部 `soak_workers.py` 为 Qt 驱动和对账入口，而非阶段编排命令。它在隔离服务上准备账号、
+私聊和群聊，按互不重叠的 actor 驱动真实 Qt/SDK。UTC 用于跨 Guest 对齐起点，实际节拍和连续
+时长使用单调时钟。故障施加使用绝对 UTC 日历，恢复使用 Guest 独立计时器和看门狗，故障的
+实际施加与解除单独对账。阶段 manifest、状态、原始意图、自然模型及任务证据各自落盘。
 
 启用 `CHAT_DIAGNOSTICS=1` 后，正式服务端、SDK 和 Qt 的诊断事件写到 stderr。
-各进程独立保存日志。使用 `ops/chat_admin.py backup` 获取并验证服务端一致性
-快照。归集各客户端的 `events.jsonl` 后，可用
-`soak.py reconcile <日志目录> <名单> <快照数据库> --cycles <周期数>` 核对。
-快照和应用状态目录包含隔离账号数据，归档时保留必要的核对结果和摘要。
+服务端快照使用 `ops/chat_admin.py backup` 并验证；归集各客户端 `events.jsonl` 后，
+`soak_workers.py reconcile <日志目录> <名单> <快照数据库> --cycles <周期数>` 执行对账。
+原生探针与 offscreen 分开计数；自动保存用 Qt 控件对话框，不冒充原生 Portal 验收。
+驱动覆盖文本、回复、附件、搜索、重启和同步；`mixed` 还为正常网络下的离屏角色
+安排少量收藏、草稿切换、投票、已读确认与单条跨会话转发，另记意图并对照实际模型与数据库。可运行
+`soak_interactions_check.py <qt_probe>`（配合隔离的 `CHAT_TEST_SERVER`）验证这些操作
+和缺失、重复或内容不一致的对账门槛。不以这些短阶段或单一业务子集的 PASS 冒充完整
+混合 8 小时验收。快照和应用状态含隔离账号数据，勿提交到 Git。
 
 ## SDK JSON-RPC 和 Unicode 定向验收
 

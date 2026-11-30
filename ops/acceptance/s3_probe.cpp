@@ -22,10 +22,21 @@ int main()
     // canonical URI to the same signer that takes a path-style URI in Chat.
     // https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sigv4-query-string-auth.html
     s3_settings const aws{
-        "examplebucket.s3.amazonaws.com:443", "examplebucket", "AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "us-east-1", true};
+        .endpoint = "examplebucket.s3.amazonaws.com:443",
+        .bucket = "examplebucket",
+        .access_key = "AKIAIOSFODNN7EXAMPLE",
+        .secret_key = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        .region = "us-east-1",
+        .presign_endpoint = {},
+    };
     auto const example = s3::presign(aws, "/test.txt", "GET", {}, 86400, 1369353600);
     assert(example.starts_with("https://examplebucket.s3.amazonaws.com/test.txt?"));
     assert(example.ends_with("&X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404"));
+    auto split = aws;
+    split.endpoint = "127.0.0.1:9000";
+    split.presign_endpoint = aws.endpoint;
+    assert(s3::origin(split) == "https://127.0.0.1:9000");
+    assert(s3::presign(split, "/test.txt", "GET", {}, 86400, 1369353600) == example);
     assert(s3::path("test", "空格 +/x?") == "/test/%E7%A9%BA%E6%A0%BC%20%2B/x%3F");
     assert(s3::query({{"uploadId", " +/x=&?"}, {"partNumber", "1"}}) == "partNumber=1&uploadId=%20%2B%2Fx%3D%26%3F");
     auto custom = aws;

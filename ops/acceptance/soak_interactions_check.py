@@ -1,0 +1,148 @@
+"""Check the additional soak actions against the real Qt probe and fixture."""
+
+import argparse
+import asyncio
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+import tempfile
+import time
+
+from websockets.asyncio.server import serve
+
+from desktop import Desktop, Gate
+from fixture import fixture
+from soak_interactions import bookmark, draft_roundtrip, forward_text, poll, read_latest, read_peer_latest, reconcile_interactions, visit_latest
+from soak_workers import journal_state
+
+
+async def run(probe):
+    async with fixture() as (database, _login, a, b, direct, _pid):
+        group = (await a.ok("create_group", title="验收群", members=[2]))["conversation"]
+        message = (await a.ok("send_message", conversation=direct, text="收藏检查", client_id=1001))["id"]
+        unread = (await b.ok("send_message", conversation=direct, text="已读检查", client_id=1002))["id"]
+        source = (await a.ok("send_message", conversation=group, text="群内消息需要转发", client_id=1003))["id"]
+        url = f"ws://127.0.0.1:{a.ws.remote_address[1]}/ws"
+        with tempfile.TemporaryDirectory(prefix="chat-interactions-") as folder:
+            root = Path(folder)
+            ui = Desktop()
+            peer = Desktop()
+            try:
+                await ui.start(probe, root / "reader", url, "a", 1, "pass", platform="offscreen")
+                await peer.start(probe, root / "peer", url, "b", 2, "pass", platform="offscreen")
+                assert (await ui.call("select", conv=direct))["ok"]
+                await ui.wait("soak_state", lambda s: any(row["id"] == message for row in s["rows"]))
+                intents, observations = {}, {}
+
+                def evidence(event, **fields):
+                    target = intents if event == "interaction_intent" else observations
+                    target[fields["kind"]] = dict(actor=0, user=1, **fields)
+
+                await ui.wait("soak_state", lambda s: any(row["id"] == unread for row in s["rows"]))
+                await read_latest(ui, direct, unread, evidence, time.monotonic() + 15)
+                await bookmark(ui, direct, message, evidence, time.monotonic() + 15)
+                window = await ui.call("desktop_environment")
+                assert not window.get("modalId"), (window.get("modalType"), window.get("modalTitle"))
+                after_bookmark = (await b.ok("send_message", conversation=direct, text="收藏后已读检查", client_id=1004))["id"]
+                await ui.wait("soak_state", lambda s: any(row["id"] == after_bookmark for row in s["rows"]))
+                await read_latest(ui, direct, after_bookmark, evidence, time.monotonic() + 15)
+                assert observations["read_latest"]["ok"], observations["read_latest"]
+                await draft_roundtrip(ui, direct, group, "保留这个未发草稿 🧪", lambda: journal_state(root / "reader"),
+                                      evidence, time.monotonic() + 15)
+                assert (await ui.call("select", conv=group))["ok"]
+                assert (await peer.call("select", conv=group))["ok"]
+                await poll(ui, group, "下次什么时候讨论？ 🧪", evidence, time.monotonic() + 15)
+                expected_poll = observations["poll"]
+                assert expected_poll["ok"], expected_poll
+                await peer.wait("soak_state", lambda state: any(
+                    row["id"] == expected_poll["message"] and row["content"] == "poll" and row["sha256"] == expected_poll["sha256"]
+                    for row in state["rows"]))
+                initial = await ui.wait("soak_state", lambda state: any(row["id"] == source for row in state["rows"]))
+                source_row = next(row for row in initial["rows"] if row["id"] == source)
+                assert await visit_latest(peer, direct, time.monotonic() + 12)
+                assert (await peer.call("soak_state"))["conversation"] == direct
+
+                async def receive_while_selecting():
+                    for i in range(8):
+                        await b.ok("send_message", conversation=group, text=f"并发到达的消息 {i}", client_id=2000 + i)
+                        await asyncio.sleep(0.025)
+
+                await asyncio.gather(forward_text(ui, group, direct, source_row, 1, evidence, time.monotonic() + 15),
+                                     receive_while_selecting())
+                forwarded = observations["forward_text"]
+                assert forwarded["ok"], forwarded
+                await peer.wait("soak_state", lambda state: any(row["id"] == forwarded["message"] and row["forwarded_user"] == 1
+                                                                for row in state["rows"]))
+                with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as sql:
+                    sql.row_factory = sqlite3.Row
+                    roster = [{"actor": 0, "user": 1, "direct": direct, "group": group}]
+                    issues, ids = reconcile_interactions(sql, intents, observations, roster)
+                    assert not issues and ids == {kind: observations[kind]["message"] for kind in ("poll", "forward_text")}, (issues, observations)
+                    incomplete = {"draft_switch": dict(observations["draft_switch"], sha256="wrong")}
+                    failures, _ = reconcile_interactions(sql, {"draft_switch": intents["draft_switch"]}, incomplete, roster)
+                    assert {issue[1] for issue in failures if len(issue) == 2} == {"draft_restored_digest"}
+                    assert any(issue[0] == "bookmark_database" for issue in failures)
+                assert observations.keys() == {"bookmark", "draft_switch", "poll", "read_latest", "forward_text"}
+                print("PASS real offscreen Qt bookmark, draft switch, poll/vote, read watermark, forward and reconciliation", flush=True)
+            finally:
+                for client in (peer, ui):
+                    if hasattr(client, "proc"):
+                        await client.stop()
+
+
+async def delayed_interactions(probe):
+    async with fixture() as (database, _login, a, b, direct, _pid):
+        mid = (await a.ok("send_message", conversation=direct, text="延迟收藏状态", client_id=2001))["id"]
+        upstream = f"ws://127.0.0.1:{a.ws.remote_address[1]}/ws"
+        gate = Gate(upstream)
+        async with serve(gate.handle, "127.0.0.1", 0) as relay:
+            url = f"ws://127.0.0.1:{relay.sockets[0].getsockname()[1]}/ws"
+            with tempfile.TemporaryDirectory(prefix="chat-delayed-interactions-") as path:
+                ui = Desktop()
+                events = {}
+
+                def record(event, **fields):
+                    events[event] = dict(actor=0, user=1, **fields)
+
+                try:
+                    await ui.start(probe, Path(path), url, "a", 1, "pass", platform="offscreen")
+                    assert (await ui.call("select", conv=direct))["ok"]
+                    await ui.wait("soak_state", lambda state: any(row["id"] == mid for row in state["rows"]))
+                    method = "get_message_bookmark"
+                    gate.hold.add(method)
+
+                    async def release_bookmark():
+                        await gate.caught(method)
+                        await asyncio.sleep(3.65)
+                        await gate.release(method)
+
+                    await asyncio.gather(bookmark(ui, direct, mid, record, time.monotonic() + 12), release_bookmark())
+                    assert events["interaction_observed"]["ok"], events
+                    bookmark_intent, bookmark_result = events["interaction_intent"], events["interaction_observed"]
+                    events.clear()
+
+                    async def send_peer_late():
+                        await asyncio.sleep(0.8)
+                        return (await b.ok("send_message", conversation=direct, text="迟到的已读目标", client_id=2002))["id"]
+
+                    _, peer_id = await asyncio.gather(
+                        read_peer_latest(ui, direct, 1, record, time.monotonic() + 12), send_peer_late())
+                    assert events["interaction_intent"]["message"] == peer_id and events["interaction_observed"]["ok"], events
+                    with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as sql:
+                        issues, _ = reconcile_interactions(
+                            sql, {"bookmark": bookmark_intent, "read": events["interaction_intent"]},
+                            {"bookmark": bookmark_result, "read": events["interaction_observed"]},
+                            [{"actor": 0, "user": 1, "direct": direct}])
+                        assert not issues, issues
+                    print("PASS real Qt bookmark with held 3.65s state response and natural read of late peer message", flush=True)
+                finally:
+                    if hasattr(ui, "proc"):
+                        await ui.stop()
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("probe", type=Path)
+    probe = cli.parse_args().probe
+    asyncio.run(run(probe))
+    asyncio.run(delayed_interactions(probe))

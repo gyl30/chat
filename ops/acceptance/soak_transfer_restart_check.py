@@ -1,0 +1,133 @@
+"""Pause a real transfer, kill only the test Qt process, reopen its installation."""
+
+import asyncio
+from contextlib import AsyncExitStack, closing
+from pathlib import Path
+import signal
+import sqlite3
+import sys
+import tempfile
+import time
+
+from websockets.asyncio.server import serve
+
+from desktop import Desktop, Gate
+from isolated import Store, chat, login
+from s3_transport import proxy
+from soak_history import HistoryFault, history_slot
+from soak_interactions import observe, visit_latest
+from soak_transfer import (checksum, filename, payload, resume_disconnected_attachment, select_upload_conversation,
+                           upload_slot)
+from soak_workers import journal_state
+
+
+async def check(probe):
+    with tempfile.TemporaryDirectory(prefix="chat-paused-restart-") as scratch:
+        root = Path(scratch)
+        store = Store()
+        with store.node(root / "silo") as (api, storage):
+            api.create_bucket(Bucket=store.bucket)
+            with proxy(storage) as (proxied, faults, seen, _, _, stalled, _), chat(root / "chat.sqlite3", proxied) as url:
+                async with AsyncExitStack() as stack:
+                    a = await login(stack, url, "a", "a", register=True)
+                    b = await login(stack, url, "b", "b", register=True)
+                    author, peer = 1, 2
+                    await a.ok("send_friend_request", user=peer)
+                    await b.ok("respond_friend_request", user=author, accept=True)
+                    group = (await a.ok("create_group", title="独立续传校验", members=[peer]))["conversation"]
+                    home, ui, entries = root / "client", Desktop(), {}
+                    seed = 123
+                    gate = Gate(url)
+                    server = await stack.enter_async_context(serve(gate.handle, "127.0.0.1", 0))
+                    history = HistoryFault(f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/ws")
+                    qt_url = await stack.enter_async_context(history.start())
+                    await ui.start(probe, home, qt_url, "a", author, "pass", platform="offscreen")
+                    try:
+                        deadline = time.monotonic() + 30
+                        assert await visit_latest(ui, group, deadline)
+
+                        def record(event, **fields):
+                            assert event not in entries
+                            entries[event] = fields
+                            print(event, flush=True)
+
+                        async def release_history_after_continue():
+                            await gate.caught("get_messages")
+                            assert await observe(started_resume, deadline)
+                            await gate.release("get_messages")
+
+                        async def started_resume():
+                            return any(request["method"] in ("begin_attachment", "resume_attachment")
+                                       for request in gate.messages[resume_from:])
+
+                        resume_from = 0
+                        release_history = None
+
+                        async def restart():
+                            nonlocal resume_from, release_history
+                            assert stalled.is_set(), "first real PUT did not reach Silo"
+                            ui.proc.kill()
+                            assert await asyncio.wait_for(ui.proc.wait(), timeout=8) == -signal.SIGKILL
+                            gate.hold.update(("get_conversations", "get_messages"))
+                            resume_from = len(gate.messages)
+                            await ui.start(probe, home, qt_url, "a", author, "", platform="offscreen")
+                            await gate.caught("get_conversations")
+                            assert not (await ui.call("select", conv=group))["ok"]
+
+                            async def release_roster():
+                                await asyncio.sleep(1)
+                                await gate.release("get_conversations")
+
+                            _, restored = await asyncio.gather(release_roster(), select_upload_conversation(ui, group, deadline))
+                            assert restored
+                            release_history = asyncio.create_task(release_history_after_continue())
+                            print("observed login before delayed conversation roster; natural selection recovered", flush=True)
+
+                        faults["PUT multipart"] = "stall-response"
+                        mid = await upload_slot(ui, home, lambda: journal_state(home), {"group": group}, seed,
+                                                "resume", record, deadline, restart=restart)
+                        assert release_history is not None
+                        await release_history
+                        assert mid, entries
+                        print("PASS same-install resume issued before the delayed history reply", flush=True)
+                        old, new = (entries[f"transfer_restart_{key}"] for key in ("intent", "observed"))
+                        assert old["client"] == new["client"] and old["pid"] != new["pid"]
+                        assert old["installation"] == new["installation"]
+                        with closing(sqlite3.connect(root / "chat.sqlite3")) as db:
+                            records = db.execute("""SELECT m.id,m.client_id,f.filename,f.size,f.checksum FROM messages m
+                                   JOIN message_attachments a ON a.message_id=m.id JOIN files f USING(object_key)
+                                   WHERE m.sender_id=? AND m.conversation_id=?""", (author, group)).fetchall()
+                        data = payload(seed, "resume")
+                        assert records == [(mid, old["client"], filename(seed, "resume"), len(data), checksum(data))], records
+                        print(f"PASS same-install paused upload after SIGKILL; one exact publication; multipart PUT count={seen['PUT multipart']}")
+                        await history_slot(ui, history, group, mid, filename(seed, "resume"), record, time.monotonic() + 12)
+                        actual = [event for event in entries if event.startswith("transfer_history_")]
+                        assert actual == ["transfer_history_" + phase for phase in ("search_intent", "error", "retried", "empty")], actual
+                        print("PASS shared-file query: one scoped error, explicit retry returns exact file, no-match stays blank")
+
+                        path = home / "same-name-after-lost-begin.bin"
+                        body = b"one attachment, one upload, after a disconnected begin reply"
+                        path.write_bytes(body)
+                        gate.hold.add("begin_attachment")
+                        await ui.call("queue_file", conv=group, path=str(path))
+                        await gate.caught("begin_attachment")
+                        pending, = [task for task in journal_state(home)["tasks"] if task["checksum"] == checksum(body)]
+                        await gate.down.close(code=1012, reason="isolated test disconnect")
+                        gate.hold.discard("begin_attachment")
+                        gate.held = [(method, reply) for method, reply in gate.held if method != "begin_attachment"]
+                        deadline = time.monotonic() + 18
+                        assert await observe(lambda: resume_disconnected_attachment(ui, path.name), deadline)
+                        published = await ui.wait("soak_state", lambda view: any(
+                            row["id"] and row["client_id"] == pending["client"] and
+                            row.get("attachment", {}).get("name") == path.name for row in view["rows"]))
+                        assert published and not journal_state(home)["tasks"]
+                        with closing(sqlite3.connect(root / "chat.sqlite3")) as db:
+                            assert db.execute("SELECT count(*) FROM messages WHERE sender_id=? AND client_id=?",
+                                              (author, pending["client"])).fetchone() == (1,)
+                        print("PASS real Qt: lost begin reply, connection restored, same task continued once and published once")
+                    finally:
+                        await ui.stop()
+
+
+if __name__ == "__main__":
+    asyncio.run(check(sys.argv[1]))
