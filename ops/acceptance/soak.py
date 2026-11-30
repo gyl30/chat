@@ -15,6 +15,15 @@ import tempfile
 import time
 
 TERMINAL = {"PASSED": 0, "FAILED": 4, "BLOCKED": 5, "ABORTED": 6}
+FINAL_BUSINESS = {
+    "bookmark", "forward_text", "draft_switch", "poll", "read_latest", "edit", "withdraw",
+    "profile_avatar", "bundle_retained_download", "bundle_silo_gc", "same_install_upload_restart",
+    "shared_file_search_error_and_retry", "upload_pause_continue", "upload_cancel", "download_cancel_retry",
+    "structured_mention", "emoji_reaction", "group_mute_permission", "group_clear", "unread_navigation",
+    "search_pagination", "conversation_folder_visibility", "group_leave_rejoin",
+}
+FINAL_EVIDENCE = ("reconcile.json", "faults.json", "network-observed.json", "network-traffic.json",
+                  "final-db.json", "verify-backup.log", "snapshot/chat.sqlite3")
 
 
 def name(raw):
@@ -97,7 +106,86 @@ def show_state(stage):
 
 
 def passed(stage):
-    return (stage / "report.json").is_file() and read(stage / "report.json").get("state") == "PASSED"
+    report = stage / "report.json"
+    if not report.is_file():
+        return False
+    result = read(report)
+    return (result.get("state") == "PASSED" and result.get("evidence_complete") is True and not result.get("issues")
+            and result.get("stage_sha256") == digest(stage / "manifest.json")
+            and result.get("candidate_sha256") == digest(stage.parents[1] / "manifest.json"))
+
+
+def final_issues(stage, spec, config, result):
+    plan = spec["plan"]
+    if plan["duration_seconds"] != 28800:
+        return ["not_an_eight_hour_stage"]
+    issues = []
+    known_defects = stage.parents[1] / "open-defects.json"
+    if known_defects.is_file() and read(known_defects):
+        issues.append("unresolved_product_defects")
+    after = spec["invocation"]["after"]
+    if not after or after != spec["invocation"]["inherit_stage"] or not passed(stage.parent / after):
+        issues.append("no_passed_inherited_stage")
+    else:
+        previous = stage.parent / after
+        prior_plan = read(previous / "manifest.json")["plan"]
+        prior = read(previous / "report.json")
+        timing = {"duration_seconds", "cycles"}
+        if (prior_plan["duration_seconds"] < 14400 or prior["actual_min_actor_seconds"] < 14400
+                or digest(previous / "report.json") != spec.get("predecessor_sha256")
+                or any(prior_plan.get(key) != plan.get(key) for key in (plan.keys() | prior_plan.keys()) - timing)):
+            issues.append("inherited_stage_identity_or_duration")
+    if (result["state"] != "PASSED" or result.get("evidence_complete") is not True or result.get("issues")
+            or result.get("actual_min_actor_seconds", 0) < 28800
+            or result.get("candidate_sha256") != digest(stage.parents[1] / "manifest.json")
+            or result.get("stage_sha256") != digest(stage / "manifest.json")):
+        issues.append("incomplete_or_failed_continuous_run")
+    evidence = result.get("evidence_sha256", {})
+    if any(not (stage / name).is_file() or evidence.get(name) != digest(stage / name) for name in FINAL_EVIDENCE):
+        issues.append("missing_or_changed_final_evidence")
+    hosts = {config["site"]["nodes"][lane[0]]["physical_host"] for lane in plan["placement"]}
+    actors = result.get("actors", {})
+    placement = {str(actor): f"{lane[0]}-{lane[1]}" for lane, assigned in plan["placement"].items() for actor in assigned}
+    if (len(hosts) < 2 or hosts != set(result.get("hosts", [])) or plan["actual_clients"] < 30
+            or len(placement) != plan["actual_clients"] or actors.keys() != placement.keys()
+            or any(actors[actor]["host"] != lane or
+                   (actors[actor]["reads"], actors[actor]["writes"]) != (plan["cycles"],) * 2
+                   for actor, lane in placement.items() if actor in actors)):
+        issues.append("host_or_client_coverage")
+    reconciled = result.get("reconciliation", {})
+    counts = reconciled.get("interactions", {})
+    if (reconciled.get("issues") != [] or reconciled.get("insufficient_model_evidence") != []
+            or reconciled.get("committed") != len(placement) * plan["cycles"]
+            or reconciled.get("intents") != reconciled.get("committed")
+            or not all(counts.get(key, 0) > 0 for key in FINAL_BUSINESS)
+            or not result.get("searches")):
+        issues.append("reconciliation_or_business_coverage")
+    faults = result.get("network", [])
+    required_modes = {(mode, seconds) for mode in ("offline", "down-only") for seconds in (5, 30, 120)}
+    lanes = {f"{lane[0]}:{dict(B=1, C=2, D=3)[lane[1]]}" for lane in plan["placement"] if lane[1] != "A"}
+    traffic = result.get("network_traffic", {})
+    if ({(fault["mode"], fault["duration"]) for fault in faults} != required_modes
+            or {f"{fault['node']}:{fault['lane']}" for fault in faults} != lanes
+            or not any(lane.endswith("A") for lane in plan["placement"]) or traffic.keys() != lanes
+            or any(not all(counts.get(flow, 0) > 0 for flow in ("chat_up", "chat_down", "silo_up", "silo_down"))
+                   for counts in traffic.values())
+            or any(abs(fault["actual_delay"]) > 1 or abs(fault["actual_duration"] - fault["duration"]) > 1.5
+                   for fault in faults)):
+        issues.append("network_coverage")
+    regressions = config.get("regressions", {})
+    qualification = regressions.get("qualification", {})
+    binaries = qualification.get("artifacts", {})
+    files = config["files"]
+    if (qualification.get("head") != config["base_head"] or not qualification.get("logs")
+            or not all(files.get(key) for key in ("bin/server", "bin/client", "bin/qt_probe"))
+            or binaries.get("release/server") != files.get("bin/server")
+            or binaries.get("release/qt/client") != files.get("bin/client")
+            or binaries.get("release/libsdk.a") != config["sdk_sha256"]
+            or regressions.get("rebuilt_probe", {}).get("artifact_sha256") != files.get("bin/qt_probe")
+            or not regressions.get("silo_audit")
+            or result.get("verified_runtime_sha256") != config["runtime_sha256"]):
+        issues.append("build_regression_or_deployment_identity")
+    return issues
 
 
 def prepare(args, candidate):
@@ -125,27 +213,12 @@ def prepare(args, candidate):
         print(candidate / "manifest.json")
 
 
-def direct_performance_receipt(args, candidate):
-    if (args.after or args.inherit_stage or args.duration_seconds != 3600
-            or args.network_profile != "client-performance" or args.max_clients != 200):
-        raise ValueError("--direct-performance is limited to an explicit one-hour, 200-client performance run")
-    path = candidate / "direct-hour-launch-receipt.json"
-    receipt = read(path)
-    expected = dict(candidate=args.candidate, stage=args.stage, actual_clients=args.max_clients,
-                    duration_seconds=args.duration_seconds)
-    if any(receipt.get(key) != value for key, value in expected.items()):
-        raise ValueError("direct performance preflight receipt does not match this stage")
-    return digest(path)
-
-
 def run(args, candidate, stage):
     import soak_site
 
     configured = read(candidate / "manifest.json")
     invocation = {key: getattr(args, key) for key in
                   ("after", "inherit_stage", "duration_seconds", "max_clients", "network_profile")}
-    if args.direct_performance:
-        invocation["direct_performance_receipt_sha256"] = direct_performance_receipt(args, candidate)
     (candidate / "stages").mkdir(exist_ok=True)
     with lock(candidate.parent / ".lock"):
         if stage.exists():
@@ -155,7 +228,7 @@ def run(args, candidate, stage):
             return 0
         if args.after and not passed(stage.parent / args.after):
             raise ValueError("--after requires a passed stage from the same candidate")
-        if not args.after and not args.direct_performance and args.duration_seconds >= 1800:
+        if not args.after and args.duration_seconds >= 1800:
             raise ValueError("a stage of 30 minutes or longer requires a passed --after stage")
         if args.inherit_stage:
             if args.max_clients is not None or args.network_profile is not None or not passed(stage.parent / args.inherit_stage):
@@ -177,7 +250,8 @@ def run(args, candidate, stage):
         plan = soak_site.plan(configured, invocation, inherited)
         stage.mkdir(mode=0o700)
         write(stage / "manifest.json", dict(candidate=args.candidate, stage=args.stage, invocation=invocation,
-                                            candidate_sha256=digest(candidate / "manifest.json"), plan=plan))
+                                            candidate_sha256=digest(candidate / "manifest.json"), plan=plan,
+                                            predecessor_sha256=digest(stage.parent / args.after / "report.json") if args.after else None))
         write(stage / "status.json", dict(state="PREPARING", stage=args.stage, actual_clients=plan["actual_clients"],
                                           elapsed_seconds=0, updated_utc=time.time()))
         try:
@@ -208,8 +282,10 @@ def run(args, candidate, stage):
 
 def report(args, candidate, stage):
     if args.final:
+        config = read(candidate / "manifest.json")
         candidates = [path for path in sorted((candidate / "stages").glob("*/report.json"))
-                      if read(path).get("final_pass") is True]
+                      if (result := read(path)).get("final_pass") is True
+                      and not final_issues(path.parent, read(path.parent / "manifest.json"), config, result)]
         if not candidates:
             print(json.dumps({"state": "INCONCLUSIVE", "reason": "no verified 28800-second multi-host final stage"}))
             return 5 if args.require_pass else 0
@@ -246,8 +322,6 @@ def parser():
                 sub.add_argument("--after", type=name)
                 sub.add_argument("--inherit-stage", type=name)
                 sub.add_argument("--duration-seconds", type=positive, required=True)
-                sub.add_argument("--direct-performance", action="store_true",
-                                 help="use a stage-specific preflight receipt for an unqualified one-hour 200-Qt run")
                 sub.add_argument("--max-clients", type=positive)
                 sub.add_argument("--network-profile", choices=("smoke", "mixed", "mixed-jitter", "mixed-profile-avatar", "mixed-mutations", "mixed-bundle", "mixed-bundle-gc", "mixed-transfer", "mixed-signals", "mixed-group", "mixed-unread", "mixed-rejoin", "client-performance"))
                 sub.add_argument("--detach", action="store_true")

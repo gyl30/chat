@@ -1,6 +1,8 @@
 """Short checks for candidate provenance, exclusive deployment and fault scheduling."""
 
 import ast
+from copy import deepcopy
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import subprocess
@@ -146,6 +148,142 @@ def short_network_plan(root):
     print("PASS short smoke schedules a real fault and its restoration inside the load window")
 
 
+def long_network_plan(root):
+    stage = Stage.__new__(Stage)
+    stage.path = root
+    stage.plan = {"network_profile": "mixed-rejoin", "duration_seconds": 3600, "interval": 60,
+                  "actual_clients": 30, "netem_delays_ms": {"B": {}}}
+    stage.networks = [("a", "1", "B"), ("b", "2", "C"), ("c", "3", "D")]
+    stage.faults = []
+    with patch.object(stage, "control") as control:
+        stage.schedule_faults(1000)
+        assert control.call_count == 6
+    assert {(event["mode"], event["duration"]) for event in stage.faults} == {
+        (mode, seconds) for mode in ("offline", "down-only") for seconds in (5, 30, 120)}
+    for first, second in zip(stage.faults, stage.faults[1:]):
+        assert first["lane"] != second["lane"] and first["utc"] + first["duration"] + 60 < second["utc"]
+    for node, lane, profile in stage.networks:
+        with (root / f"network-{node}-{lane}.log").open("w") as log:
+            for event in stage.faults:
+                if (event["node"], event["lane"]) != (node, lane):
+                    continue
+                now = event["utc"]
+                for instant, phase, data in ((now, "applied", "mode=" + event["mode"]),
+                                             (now + event["duration"], "restored", "profile=" + profile)):
+                    utc = datetime.fromtimestamp(instant, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f000Z")
+                    print(f"{utc} mono={instant} event={phase} lane={lane} id={event['id']} {data}", file=log)
+            print("utc mono=5000 event=traffic lane=x chat_up=70 chat_down=80 silo_up=11 silo_down=12", file=log)
+    assert len(stage.check_network()) == 6
+    path = root / "network-a-1.log"
+    baseline = path.read_text()
+    path.write_text(baseline.replace("silo_down=12", "silo_down=0"))
+    rejected(stage.check_network, "no qualifying lane traffic")
+    path.write_text(baseline.replace("event=restored", "event=missing", 1))
+    rejected(stage.check_network, "missing fault observation")
+    path.write_text(baseline.replace("profile=B", "profile=A", 1))
+    rejected(stage.check_network, "unexpected network shaping")
+    print("PASS six staggered bidirectional/down-only faults; missing restoration, wrong shaping and no Silo traffic fail")
+
+
+def final_gate(root):
+    nodes = {key: {"physical_host": "host-1" if key == "a" else "host-2"} for key in "abc"}
+    config = dict(base_head="head", seed=2026, max_clients=200, site=dict(
+        nodes=nodes, initial_capacity_limit=200, client_performance_guest_limits=dict(a=32, b=88, c=80)),
+        files={"bin/server": "server", "bin/client": "client", "bin/qt_probe": "probe"},
+        sdk_sha256="sdk", runtime_sha256=dict.fromkeys(nodes, "runtime"))
+    reg = dict(rebuilt_probe={"artifact_sha256": "probe"}, silo_audit="evidence", qualification={
+        "head": "head", "logs": {"full-linux.log": "verified"},
+        "artifacts": {"release/server": "server", "release/qt/client": "client", "release/libsdk.a": "sdk"}})
+    config["regressions"] = reg
+    def plan(count, seconds, profile="mixed-rejoin", inherited=None):
+        return soak_site.plan(config, dict(duration_seconds=seconds, network_profile=profile, max_clients=count), inherited)
+    short = plan(4, 600, "smoke")
+    assert short["actual_clients"] == 4
+    origin = plan(30, 3600)
+    for profile in ("mixed-rejoin", "client-performance"):
+        scaled = plan(200, 3600, profile)
+        assert scaled["actual_clients"] == 200
+        assert {guest: sum(len(ids) for lane, ids in scaled["placement"].items() if lane[0] == guest)
+                for guest in "abc"} == dict(a=32, b=88, c=80)
+    rejected(lambda: plan(29, 3600), "exact even scale")
+    rejected(lambda: plan(201, 3600), "exact even scale")
+    prior, stage = (root / "stages" / name for name in ("four", "eight"))
+    prior.mkdir(parents=True)
+    stage.mkdir()
+    soak.write(root / "manifest.json", config)
+    candidate_sha = soak.digest(root / "manifest.json")
+    earlier = plan(None, 14400, inherited=origin)
+    soak.write(prior / "manifest.json", {"plan": earlier})
+    proof = dict(state="PASSED", evidence_complete=True, issues=[], candidate_sha256=candidate_sha,
+                 stage_sha256=soak.digest(prior / "manifest.json"), actual_min_actor_seconds=14401)
+    soak.write(prior / "report.json", proof)
+    final = plan(None, 28800, inherited=earlier)
+    spec = dict(plan=final, invocation=dict(after="four", inherit_stage="four"),
+                predecessor_sha256=soak.digest(prior / "report.json"))
+    soak.write(stage / "manifest.json", spec)
+    for name in soak.FINAL_EVIDENCE:
+        path = stage / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("fixture evidence " + name)
+    cycles = final["cycles"]
+    result = proof | dict(stage_sha256=soak.digest(stage / "manifest.json"), actual_min_actor_seconds=28801,
+                          hosts=final["physical_hosts"], verified_runtime_sha256=config["runtime_sha256"],
+                          actors={str(actor): dict(host=f"{lane[0]}-{lane[1]}", reads=cycles, writes=cycles)
+                                  for lane, actors in final["placement"].items() for actor in actors},
+                          searches=1, reconciliation=dict(intents=30*cycles, committed=30*cycles, issues=[],
+                              insufficient_model_evidence=[], interactions=dict.fromkeys(soak.FINAL_BUSINESS, 1)),
+                          network_traffic=soak.read(root.parent / "network-traffic.json"),
+                          network=[], evidence_sha256={name: soak.digest(stage / name) for name in soak.FINAL_EVIDENCE})
+    network = Stage.__new__(Stage)
+    network.path = root
+    network.plan = final
+    network.networks = [("a", "1", "B"), ("b", "2", "C"), ("c", "3", "D")]
+    network.faults = []
+    with patch.object(network, "control"):
+        network.schedule_faults(1000)
+    result["network"] = [fault | dict(actual_delay=0, actual_duration=fault["duration"]) for fault in network.faults]
+    assert not soak.final_issues(stage, spec, config, result)
+    soak.write(root / "open-defects.json", ["unresolved product issue"])
+    assert "unresolved_product_defects" in soak.final_issues(stage, spec, config, result)
+    (root / "open-defects.json").unlink()
+    (stage / "verify-backup.log").write_text("different evidence")
+    assert "missing_or_changed_final_evidence" in soak.final_issues(stage, spec, config, result)
+    for key, value, issue in (
+        ("actual_min_actor_seconds", 28799, "incomplete_or_failed_continuous_run"),
+        ("issues", ["unresolved sync"], "incomplete_or_failed_continuous_run"),
+        ("candidate_sha256", "different", "incomplete_or_failed_continuous_run"),
+        ("hosts", ["host-1"], "host_or_client_coverage"),
+        ("actors", {}, "host_or_client_coverage"),
+        ("network", result["network"][:3], "network_coverage"),
+        ("reconciliation", {}, "reconciliation_or_business_coverage"),
+        ("verified_runtime_sha256", {}, "build_regression_or_deployment_identity"),
+    ):
+        assert issue in soak.final_issues(stage, spec, config, result | {key: value}), key
+    single_host = deepcopy(config)
+    single_host["site"]["nodes"]["a"]["physical_host"] = "host-2"
+    assert "host_or_client_coverage" in soak.final_issues(stage, spec, single_host, result)
+    soak.write(prior / "report.json", proof | {"actual_min_actor_seconds": 14399})
+    assert "inherited_stage_identity_or_duration" in soak.final_issues(stage, spec, config, result)
+    print("PASS constructed eight-hour gate, missing or substituted evidence rejected, 4/30/200-client plans")
+
+
+def qualification_receipt(root):
+    root.mkdir()
+    for path in (*soak_site.QUALIFICATION_ARTIFACTS, *soak_site.QUALIFICATION_LOGS):
+        file = root / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(path)
+    receipt = dict(head="qualified", exit_status=dict.fromkeys(soak_site.QUALIFICATION_LOGS, 0),
+                   artifacts={path: soak.digest(root / path) for path in soak_site.QUALIFICATION_ARTIFACTS},
+                   logs={path: soak.digest(root / path) for path in soak_site.QUALIFICATION_LOGS})
+    soak.write(root / "qualification.json", receipt)
+    assert soak_site.qualification(root, "qualified") == receipt
+    rejected(lambda: soak_site.qualification(root, "other"), "this HEAD")
+    (root / "release/server").write_text("another build")
+    rejected(lambda: soak_site.qualification(root, "qualified"), "artifacts changed")
+    print("PASS successful build and regression evidence bound to HEAD and actual files")
+
+
 def main():
     with tempfile.TemporaryDirectory() as path:
         root = Path(path)
@@ -159,6 +297,9 @@ def main():
         ui_receipt(root / "ui", soak_release.artifacts, False)
         deployment(root)
         short_network_plan(root)
+        long_network_plan(root)
+        final_gate(root / "final")
+        qualification_receipt(root / "qualification")
 
 
 if __name__ == "__main__":

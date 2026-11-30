@@ -16,7 +16,8 @@ import tempfile
 import time
 from urllib.request import urlopen
 
-from soak import command_env, digest, read, write
+from soak import FINAL_EVIDENCE, command_env, digest, final_issues, read, write
+from soak_models import RECOVERY_MARGIN
 from soak_site import deploy, inventory, local, root_ssh, runtime_digest, ssh
 
 SAMPLE = '''import json, os, pathlib, sys, time
@@ -204,11 +205,14 @@ class Stage:
             delay = options.get("netem_delays_ms", {}).get(profile)
             delay_args = [delay[direction][field] for direction in ("down", "up")
                           for field in ("delay_ms", "jitter_ms")] if delay else []
-            self.control(k, lane, "setup", profile, options["duration_seconds"] + 700, *delay_args)
+            self.control(k, lane, "setup", profile, options["duration_seconds"] + 700,
+                         endpoint["address"], endpoint["chat_port"], endpoint["silo_port"], *delay_args)
         self.abort_if_requested()
         start = int(time.time()) + 100
         self.clocks = (start, time.monotonic() + start - time.time())
         self.schedule_faults(start)
+        for key in active_nodes:
+            deploy(self.nodes[key], self.remotes[key], self.path, ["faults.json"])
         for lane_code, assigned in options["placement"].items():
             key, profile = lane_code
             if not assigned:
@@ -231,7 +235,8 @@ class Stage:
         command = ["/usr/bin/python3", "-u", f"{candidate}/frozen/soak_workers.py", "run", url, f"{root}/roster.json",
                    f"{candidate}/bin/qt_probe", f"{root}/clients", "--actors", *map(str, actors), "--platform", platform,
                    "--host", f"{key}-{suffix[1]}", "--interval", str(self.plan["interval"]), "--cycles", str(self.plan["cycles"]),
-                   "--start", str(start), "--seed", str(self.plan["seed"]), "--settle", str(self.plan["settle"]), "--files"]
+                   "--start", str(start), "--seed", str(self.plan["seed"]), "--settle", str(self.plan["settle"]),
+                   "--fault-plan", f"{root}/faults.json", "--files"]
         if login := self.plan["load"].get("initial_login"):
             command += ["--login-lead", str(login["lead_seconds"]), "--login-spacing", str(login["spacing_seconds"])]
         if self.plan["load"].get("interactions"):
@@ -276,14 +281,21 @@ class Stage:
         window = self.plan["duration_seconds"]
         if self.plan["network_profile"] == "smoke":
             schedule = [(53, "offline", 5), (167, "down-only", 30), (425, "offline", 5)]
-        elif self.plan.get("netem_delays_ms"):
+        elif window < 3600:
             schedule = [(int(window * fraction), mode, seconds) for fraction, mode, seconds in
                         ((.17, "offline", 5), (.46, "down-only", 30), (.76, "offline", 5))]
         else:
-            schedule = [(int(window * fraction), mode, seconds) for fraction, mode, seconds in
-                        ((.13, "offline", 5), (.29, "down-only", 30), (.44, "offline", 120),
-                         (.61, "offline", 30), (.79, "down-only", 120), (.91, "offline", 30))]
-        scheduled = [event for event in schedule if event[0] + event[2] < window]
+            modes = (("offline", 5), ("down-only", 30), ("offline", 120),
+                     ("down-only", 120), ("offline", 30), ("down-only", 5))
+            interval = self.plan["interval"]
+            # Leave the fixed workflows and periodic file selections intact. Outages
+            # start after a file cycle's download deadline, before the next text cycle.
+            slots = [n * interval - 6 for n in range(18 if interval == 60 else 2, window // interval, 4)]
+            if len(slots) < len(modes):
+                raise ValueError("not enough independent long-stage fault slots")
+            schedule = [(slots[i * (len(slots) - 1) // (len(modes) - 1)], mode, seconds)
+                        for i, (mode, seconds) in enumerate(modes)]
+        scheduled = [event for event in schedule if event[0] + event[2] + RECOVERY_MARGIN < window]
         if not scheduled:
             raise ValueError("no fault and restoration fit inside the load window")
         for index, (offset, mode, duration) in enumerate(scheduled, start=1):
@@ -470,27 +482,49 @@ class Stage:
         self.archive("b", backup, self.path / "snapshot", ["*.sqlite3", "*.sha256", "archive/*"])
 
     def check_network(self):
+        logs = {(node, lane): (self.path / f"network-{node}-{lane}.log").read_text().splitlines()
+                for node, lane, _ in self.networks}
+        traffic = {}
+        for (node, lane), lines in logs.items():
+            records = [line for line in lines if "event=traffic " in line]
+            if len(records) != 1:
+                raise ValueError(f"missing or duplicate traffic counters: {node}:{lane}")
+            counters = dict(field.split("=") for field in records[0].split()[4:])
+            if counters.keys() != {"chat_up", "chat_down", "silo_up", "silo_down"}:
+                raise ValueError(f"incomplete traffic counters: {node}:{lane}")
+            packets = {key: int(value) for key, value in counters.items()}
+            required = packets if self.plan["actual_clients"] >= 30 else ("chat_up", "chat_down")
+            if any(packets[key] <= 0 for key in required):
+                raise ValueError(f"no qualifying lane traffic: {node}:{lane} {packets}")
+            traffic[f"{node}:{lane}"] = packets
         observed = []
         for event in self.faults:
-            file = self.path / f"network-{event['node']}-{event['lane']}.log"
             times = {}
-            for line in file.read_text().splitlines():
+            for line in logs[event["node"], event["lane"]]:
                 if f"id={event['id']} " not in line or "event=" not in line:
                     continue
-                utc, mono, phase, *_ = line.split()
+                utc, mono, phase, _lane, *fields = line.split()
                 phase = phase.split("=")[1]
                 if phase not in ("applied", "restored"):
                     continue
                 if phase in times:
                     raise ValueError(f"duplicate network observation: {event}, {phase}")
+                properties = dict(field.split("=", 1) for field in fields)
+                expected = ("mode", event["mode"]) if phase == "applied" else (
+                    "profile", next(profile for node, lane, profile in self.networks
+                                    if (node, lane) == (event["node"], event["lane"])))
+                if properties.get(expected[0]) != expected[1]:
+                    raise ValueError(f"unexpected network shaping: {event}, {phase}, {properties}")
                 times[phase] = (datetime.fromisoformat(utc[:26] + "+00:00").timestamp(), float(mono.split("=")[1]))
             if not {"applied", "restored"} <= times.keys():
                 raise ValueError(f"missing fault observation {event}")
             delta = times["applied"][0] - event["utc"]
             duration = times["restored"][1] - times["applied"][1]
-            if abs(delta) > 1 or abs(duration - event["duration"]) > 1.5:
+            restored_delay = times["restored"][0] - times["applied"][0] - duration
+            if abs(delta) > 1 or abs(duration - event["duration"]) > 1.5 or abs(restored_delay) > 1.5:
                 raise ValueError(f"fault timing exceeded frozen tolerance: {event}, {delta}, {duration}")
             observed.append(dict(**event, actual_delay=delta, actual_duration=duration))
+        write(self.path / "network-traffic.json", traffic)
         return observed
 
     def reconcile(self):
@@ -567,9 +601,10 @@ class Stage:
             raise ValueError(f"search observations did not converge: {missing}")
         return dict(continuous_seconds=self.plan["duration_seconds"], actual_min_actor_seconds=elapsed,
                     reconciliation=read(result), network=network, hosts=self.plan["physical_hosts"],
-                    actors=actor_stats, searches=len(searches),
-                    final_pass=False,
-                    final_limitations=["current worker coverage is text/reply, attachments, search, restart and synchronization; full long-window business mix not yet qualified"])
+                    network_traffic=read(self.path / "network-traffic.json"),
+                    actors={str(actor): stats for actor, stats in actor_stats.items()}, searches=len(searches),
+                    verified_runtime_sha256=self.config["runtime_sha256"], evidence_complete=True,
+                    evidence_sha256={name: digest(self.path / name) for name in FINAL_EVIDENCE})
 
     def execute(self):
         result = "BLOCKED"
@@ -601,7 +636,11 @@ class Stage:
         except Exception as error:
             reason = reason or f"{type(error).__name__}: {error}"
             self.status_errors.append(str(error))
-        final = dict(self.state, state=result, reason=reason, updated_utc=time.time(), issues=self.status_errors, **details)
+        final = self.state | details | dict(state=result, reason=reason, updated_utc=time.time(),
+                                           issues=self.status_errors, candidate_sha256=self.spec["candidate_sha256"],
+                                           stage_sha256=digest(self.path / "manifest.json"))
+        final["final_limitations"] = final_issues(self.path, self.spec, self.config, final)
+        final["final_pass"] = not final["final_limitations"]
         write(self.path / "report.json", final)
         write(self.path / "status.json", final)
         return 0 if result == "PASSED" else 1

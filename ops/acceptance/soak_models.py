@@ -10,6 +10,8 @@ import json
 CLOCK_MARGIN = 5
 # After shaping is restored, allow one heartbeat detection/reconnect window.
 RECOVERY_MARGIN = 60
+HEALTH_INTERVAL = 10
+HEALTH_MAX_GAP = 40
 FRAMES = {"model", "before_planned_read", "revisit_model", "end_of_load", "final_model"}
 ROOM_FIELDS = ("direct", "group", "lifecycle_group", "unread_group", "rejoin_group")
 
@@ -34,8 +36,9 @@ def observation_mode(anchor, state):
 
 
 class ModelAudit:
-    def __init__(self, conn, body, people, faults):
+    def __init__(self, conn, body, people, faults, *, require_health=False):
         self.people = people
+        self.require_health = require_health
         self.rows = {}
         self.rooms = defaultdict(list)
         self.members = {(row[0], row[1]): row[2] for row in conn.execute(
@@ -68,10 +71,16 @@ class ModelAudit:
         cycle_rows = {}
         previous = None
         last_time = 0
+        health = []
+        started = finished = None
         with path.open() as stream:
             for entry in map(json.loads, stream):
                 event = entry["event"]
-                if event not in FRAMES:
+                if event == "ready":
+                    started = entry["load_start_monotonic"]
+                if event == "final_model":
+                    finished = entry.get("monotonic")
+                if event not in FRAMES and event != "model_health":
                     continue
                 current_actor = entry["actor"]
                 if actor is None:
@@ -89,12 +98,15 @@ class ModelAudit:
                     self.incomplete.add(actor)
                     return
                 observed = state["observed_utc"]
-                if observed < last_time - CLOCK_MARGIN:
-                    self.issues.append([actor, "model_clock_changed", observed])
-                last_time = observed
                 if actor in self.final_actors:
                     self.issues.append([actor, "observation_after_final_model", event])
                     return
+                if event == "model_health":
+                    health.append((entry["monotonic"], observed, state, entry["host"]))
+                    continue
+                if observed < last_time - CLOCK_MARGIN:
+                    self.issues.append([actor, "model_clock_changed", observed])
+                last_time = observed
                 if event == "final_model":
                     self.final_actors.add(actor)
                 current_scope = model_scope(state)
@@ -125,10 +137,49 @@ class ModelAudit:
                     mode = observation_mode(anchor, state)
                     if mode != entry["mode"] or anchor["observed_utc"] > observed:
                         self.issues.append([actor, "invalid_model_window", entry["operation"]])
-                if event == "revisit_model" and (not entry["at_latest"] or state["conversation"] != self.people[actor]["direct"]):
+                planned_recovery = any(begin <= observed <= end for begin, end in self.faults[entry["host"]])
+                if (event == "revisit_model"
+                        and (state["conversation"] != self.people[actor]["direct"] or not entry["at_latest"])
+                        and not planned_recovery):
                     self.issues.append([actor, "revisit_not_at_requested_tail", observed])
                 self.check(actor, entry["host"], event, state, rows, mode, anchor, previous)
                 previous = state
+        if actor is not None:
+            self.check_health(actor, health, started, finished)
+
+    def check_health(self, actor, observations, started, finished):
+        last = None
+        outage = None
+        reported = False
+        gap = False
+        for monotonic, utc, state, host in observations:
+            if last is not None:
+                if monotonic <= last[0] or abs((utc - last[1]) - (monotonic - last[0])) > CLOCK_MARGIN:
+                    self.issues.append([actor, "health_clock_changed", utc])
+                    return
+                gap |= monotonic - last[0] > HEALTH_MAX_GAP
+            last = monotonic, utc
+            problem = ("unexpected_disconnect_timeout" if not state["connected"]
+                       else "model_not_ready_timeout" if state["conversation"] and not state["ready"] else None)
+            if problem is None:
+                outage = None
+                reported = False
+                continue
+            if outage is None:
+                planned = max((end for begin, end in self.faults[host] if begin <= utc <= end + CLOCK_MARGIN), default=0)
+                allowance = planned + CLOCK_MARGIN - utc if planned else RECOVERY_MARGIN
+                outage = monotonic + allowance, utc, "planned_recovery_timeout" if planned else problem
+            deadline, since, reason = outage
+            if monotonic > deadline and not reported:
+                self.issues.append([actor, reason, since, utc, state["conversation"], state["visit"], state["connection"]])
+                reported = True
+        if self.require_health and (
+            not observations or started is None or finished is None or gap
+            or observations[0][0] > started + HEALTH_MAX_GAP
+            or finished - observations[-1][0] > HEALTH_MAX_GAP
+        ):
+            self.issues.append([actor, "model_health_evidence_incomplete"])
+            self.incomplete.add(actor)
 
     def check(self, actor, host, event, state, rows, mode, anchor, previous):
         person = self.people[actor]

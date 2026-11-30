@@ -32,7 +32,7 @@ from soak_rejoin import REJOIN_CYCLES, REJOIN_TITLE, reconcile_rejoin, rejoin_pl
 from soak_sidebar import FOLDER_NAME
 from soak_history import HISTORY_CYCLE, HistoryFault, history_slot
 from soak_message_mutations import MUTATION_CYCLES, MUTATION_ROLES, mutation_intent, mutation_slot, reconcile_mutations
-from soak_models import ModelAudit, model_scope, observation_mode
+from soak_models import HEALTH_INTERVAL, RECOVERY_MARGIN, ModelAudit, model_scope, observation_mode
 
 
 def digest(data):
@@ -183,6 +183,13 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
         (root / directory).mkdir(parents=True, exist_ok=True)
     ui = Desktop()
     rng = random.Random(args.seed + actor)
+    fault_windows = [(fault["utc"], fault["utc"] + fault["duration"] + RECOVERY_MARGIN)
+                     for fault in args.faults]
+
+    def fault_overlaps(seconds):
+        now = time.time()
+        return any(now <= end and now + seconds >= start for start, end in fault_windows)
+
     with ((root / "events.jsonl").open("a", buffering=1) as log,
           (root / "fixtures.jsonl").open("a", buffering=1) as fixtures,
           (root / "client.log").open("ab", buffering=0) as stderr):
@@ -195,6 +202,19 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
         async def observe(*, metadata_only=False):
             return dict(await ui.call("soak_state", metadataOnly=metadata_only), pid=ui.proc.pid, observed_utc=time.time())
 
+        health_guard = asyncio.Lock()
+        health_done = asyncio.Event()
+        health_task = None
+
+        async def sample_health():
+            while not health_done.is_set():
+                async with health_guard:
+                    write_record(log, "model_health", **data, model=await observe(metadata_only=True))
+                try:
+                    await asyncio.wait_for(health_done.wait(), HEALTH_INTERVAL)
+                except asyncio.TimeoutError:
+                    pass
+
         try:
             await ui.start(
                 args.probe, root, url, person["name"], person["user"], args.password,
@@ -204,6 +224,7 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                 raise RuntimeError(f"actor {actor} missed the scheduled ready time")
             write_record(log, "ready", **data, pid=ui.proc.pid, platform=args.platform,
                          load_start_monotonic=args.start_monotonic)
+            health_task = asyncio.create_task(sample_health())
             previous_rows = {}
             previous_scope = None
             observed_bundle = None
@@ -312,7 +333,10 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                                  sha256=digest(destination.read_bytes()) if destination.exists() else None)
                     await ui.call("dialogstate", close=True)
 
-                if row and not (mutation or bundle or bundle_gc or transfer or signals or group_phase or unread_phase or rejoin_phase) and not file and (number + actor) % 11 == 7 and time.monotonic() < start + args.interval * 0.73:
+                if (row and not (mutation or bundle or bundle_gc or transfer or signals or group_phase or unread_phase or rejoin_phase)
+                        and not file and (number + actor) % 11 == 7
+                        and time.monotonic() < start + args.interval * 0.73
+                        and not fault_overlaps(start + args.interval * 0.88 - time.monotonic())):
                     write_record(log, "search_intent", **data, operation=operation,
                                  conversation=conversation, message_id=row["id"])
                     await ui.call("history", conv=conversation, open=True)
@@ -371,11 +395,12 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                             await visit_latest(ui, conversation, start + args.interval * 0.92)
                     else:
                         async def restart_transfer():
-                            ui.proc.kill()
-                            if await asyncio.wait_for(ui.proc.wait(), timeout=8) != -signal.SIGKILL:
-                                raise RuntimeError(f"actor {actor} did not exit with SIGKILL")
-                            await ui.start(args.probe, root, url, person["name"], person["user"],
-                                           "", platform=args.platform, stderr=stderr)
+                            async with health_guard:
+                                ui.proc.kill()
+                                if await asyncio.wait_for(ui.proc.wait(), timeout=8) != -signal.SIGKILL:
+                                    raise RuntimeError(f"actor {actor} did not exit with SIGKILL")
+                                await ui.start(args.probe, root, url, person["name"], person["user"],
+                                               "", platform=args.platform, stderr=stderr)
                             if not await select_upload_conversation(ui, person["group"], deadline):
                                 raise RuntimeError(f"actor {actor} did not regain its upload conversation")
 
@@ -435,12 +460,13 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                     await ui.call("select", conv=conversation)
                 if not stop.is_set() and args.platform == "offscreen" and args.host.endswith("-A") and actor % 12 == 0 and number % 41 == 7:
                     installation = journal_state(root)["installation"]
-                    previous = ui.proc.pid
-                    await ui.call("quit")
-                    if await asyncio.wait_for(ui.proc.wait(), timeout=10):
-                        raise RuntimeError(f"actor {actor} failed to exit cleanly for device restart")
-                    await ui.start(args.probe, root, url, person["name"], person["user"],
-                                   "", platform=args.platform, stderr=stderr)
+                    async with health_guard:
+                        previous = ui.proc.pid
+                        await ui.call("quit")
+                        if await asyncio.wait_for(ui.proc.wait(), timeout=10):
+                            raise RuntimeError(f"actor {actor} failed to exit cleanly for device restart")
+                        await ui.start(args.probe, root, url, person["name"], person["user"],
+                                       "", platform=args.platform, stderr=stderr)
                     if installation != journal_state(root)["installation"]:
                         raise RuntimeError(f"actor {actor} changed installation during restart")
                     write_record(log, "restart", **data, previous_pid=previous, pid=ui.proc.pid)
@@ -448,6 +474,9 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
             write_record(log, "end_of_load", **data, interrupted=stop.is_set(), model=await observe())
             write_record(log, "end_of_load_journal", **data, **journal_state(root))
             await asyncio.sleep(args.settle)
+            health_done.set()
+            await health_task
+            health_task = None
             final = await observe()
             write_record(log, "final_model", **data, model=final)
             write_record(log, "final_journal", **data, **journal_state(root))
@@ -460,11 +489,20 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
             write_record(log, "actor_error", **data, category=type(error).__name__)
             raise
         finally:
-            if hasattr(ui, "proc"):
-                await ui.stop()
+            try:
+                if health_task is not None:
+                    health_done.set()
+                    await health_task
+            finally:
+                if hasattr(ui, "proc"):
+                    await ui.stop()
 
 
 async def run(args):
+    args.faults = []
+    if args.fault_plan:
+        args.faults = [fault for fault in json.loads(args.fault_plan.read_text())
+                       if args.host == f"{fault['node']}-" + {"1": "B", "2": "C", "3": "D"}[fault["lane"]]]
     # Convert the cross-Guest UTC rendezvous once. Local clock adjustments must
     # not extend, shorten or backfill the workload window after it starts.
     args.start_monotonic = time.monotonic() + (args.start - time.time())
@@ -600,7 +638,7 @@ def compare(args, conn, body):
 
     network = args.logs / "network-observed.json"
     observed_faults = json.loads(network.read_text()) if network.is_file() else []
-    audit = ModelAudit(conn, body, people, observed_faults)
+    audit = ModelAudit(conn, body, people, observed_faults, require_health=args.cycles is not None)
     for path in logs:
         audit.read(path)
     incomplete = audit.incomplete | (people.keys() - audit.seen_actors)
@@ -800,6 +838,7 @@ def main():
     load.add_argument("--seed", type=int, required=True)
     load.add_argument("--settle", type=int, default=0, help="seconds after load stops before exporting settled state")
     load.add_argument("--files", action="store_true")
+    load.add_argument("--fault-plan", type=Path)
     load.add_argument("--interactions", action="store_true")
     load.add_argument("--profile-avatar", action="store_true")
     load.add_argument("--mutations", action="store_true")

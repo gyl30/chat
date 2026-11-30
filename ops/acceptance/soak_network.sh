@@ -24,6 +24,9 @@ show() {
     tc -s qdisc show dev "$outside" >> "$log"
     ip netns exec "$ns" tc -s qdisc show dev "$inside" >> "$log"
 }
+lane_nft() {
+    ip netns exec "$ns" nft "$@"
+}
 shape() {
     local mode=$1
     local -a down=() up=()
@@ -50,13 +53,17 @@ case "$operation" in
     setup)
         profile=$4
         lifetime=$5
+        endpoint=$6
+        chat_port=$7
+        silo_port=$8
         [[ $profile =~ ^[BCD]$ && $lifetime =~ ^[0-9]{1,5}$ ]]
+        [[ $endpoint =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ && $chat_port =~ ^[0-9]{1,5}$ && $silo_port =~ ^[0-9]{1,5}$ ]]
         [[ ! -e /sys/class/net/$outside && ! -e /run/netns/$ns ]]
-        if (( $# != 5 )); then
-            [[ $# == 9 ]]
-            for value in "$6" "$7" "$8" "$9"; do [[ $value =~ ^[1-9][0-9]{0,2}$ ]]; done
-            (( $6 > $7 && $8 > $9 && $6 + $7 <= 350 && $8 + $9 <= 350 ))
-            printf '%s %s %s %s\n' "$6" "$7" "$8" "$9" > "$base/delay-$lane"
+        if (( $# != 8 )); then
+            [[ $# == 12 ]]
+            for value in "${@:9}"; do [[ $value =~ ^[1-9][0-9]{0,2}$ ]]; done
+            (( $9 > ${10} && ${11} > ${12} && $9 + ${10} <= 350 && ${11} + ${12} <= 350 ))
+            printf '%s %s %s %s\n' "${@:9}" > "$base/delay-$lane"
         fi
         ! ip route show exact "$address.0/30" | grep -q .
         # Ownership and cleanup are established before mutating networking.
@@ -74,6 +81,17 @@ case "$operation" in
         nft add table ip "cs_$id"
         nft add chain ip "cs_$id" outbound '{ type nat hook postrouting priority srcnat; policy accept; }'
         nft add rule ip "cs_$id" outbound ip saddr "$address.2/32" masquerade
+        lane_nft add table ip chat_traffic
+        lane_nft add chain ip chat_traffic up '{ type filter hook output priority filter; policy accept; }'
+        lane_nft add chain ip chat_traffic down '{ type filter hook input priority filter; policy accept; }'
+        for service in chat silo; do
+            port=$chat_port
+            if [[ $service == silo ]]; then port=$silo_port; fi
+            lane_nft add counter ip chat_traffic "${service}_up"
+            lane_nft add counter ip chat_traffic "${service}_down"
+            lane_nft add rule ip chat_traffic up oifname "$inside" ip daddr "$endpoint" tcp dport "$port" counter name "${service}_up"
+            lane_nft add rule ip chat_traffic down iifname "$inside" ip saddr "$endpoint" tcp sport "$port" counter name "${service}_down"
+        done
         shape "$profile"
         stamp setup "profile=$profile"
         show
@@ -103,12 +121,21 @@ case "$operation" in
             show
             shape "$profile"
             rm "$base/active-$lane"
-            stamp restored "id=$event source=$source"
+            stamp restored "id=$event profile=$profile source=$source"
+            show
         fi
         ;;
     recover)
         systemctl stop "$prefix-e*.timer" "$prefix-r*.timer" "$prefix-w*.timer" || :
         if [[ -e /run/netns/$ns ]]; then
+            if [[ ! -e $base/recovering-$lane ]]; then
+                counters=$(lane_nft -j list table ip chat_traffic | python3 -c '
+import json, sys
+values = [entry["counter"] for entry in json.load(sys.stdin)["nftables"] if "counter" in entry]
+print(" ".join("{name}={packets}".format(**counter) for counter in values))
+')
+                stamp traffic "$counters"
+            fi
             touch "$base/recovering-$lane"
             show
             shape A

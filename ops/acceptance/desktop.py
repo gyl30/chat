@@ -95,6 +95,9 @@ class Gate:
 
 
 class Desktop:
+    def __init__(self):
+        self.calls = asyncio.Lock()
+
     async def start(
         self,
         binary,
@@ -140,9 +143,10 @@ class Desktop:
         await self.wait("state", lambda r: r["user"] == user_id)
 
     async def call(self, op, **params):
-        self.proc.stdin.write((json.dumps(dict(op=op, **params)) + "\n").encode())
-        await self.proc.stdin.drain()
-        response = await asyncio.wait_for(self.proc.stdout.readline(), 8)
+        async with self.calls:
+            self.proc.stdin.write((json.dumps(dict(op=op, **params)) + "\n").encode())
+            await self.proc.stdin.drain()
+            response = await asyncio.wait_for(self.proc.stdout.readline(), 8)
         if not response:
             raise RuntimeError(f"Qt probe exited before replying to {op}")
         return json.loads(response)

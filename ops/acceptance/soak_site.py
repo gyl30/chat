@@ -54,12 +54,19 @@ def deploy(node, destination, source, names):
               stdin=bundle, timeout=90, stdout=subprocess.DEVNULL)
 
 
-def proof(unit, log):
-    result = local(["systemctl", "--user", "show", unit, "-p", "ActiveState", "-p", "Result", "-p", "ExecMainStatus"],
-                   capture_output=True, text=True).stdout
-    if not {"ActiveState=inactive", "Result=success", "ExecMainStatus=0"}.issubset(result.splitlines()):
-        raise ValueError(f"unverified terminal exit for {unit}")
-    return {"unit": unit, "status": result.splitlines(), "sha256": digest(log)}
+QUALIFICATION_ARTIFACTS = ("release/server", "release/qt/client", "release/libsdk.a", "qt_probe",
+                           "debug/server", "debug/qt/client", "debug/libsdk.a", "sdk-consumer-build/consumer")
+QUALIFICATION_LOGS = ("full-linux.log", "debug-build.log", "sdk-consumer.log", "probe-build.log")
+
+
+def qualification(evidence, head):
+    receipt = read(evidence / "qualification.json")
+    if receipt["head"] != head or receipt["exit_status"] != dict.fromkeys(QUALIFICATION_LOGS, 0):
+        raise ValueError("qualification does not prove successful runs on this HEAD")
+    for field, names in (("artifacts", QUALIFICATION_ARTIFACTS), ("logs", QUALIFICATION_LOGS)):
+        if receipt[field] != {name: digest(evidence / name) for name in names}:
+            raise ValueError(f"qualification {field} changed")
+    return receipt
 
 
 def inventory(site):
@@ -124,18 +131,14 @@ def prepare(args, candidate, configuration):
     site = read(configuration)
     evidence = Path(site["qualified_artifacts"])
     receipts = {}
-    if args.full_regression:
-        for target, file in (("full-linux", "full-linux.log"), ("debug", "debug-build.log"),
-                             ("sdk-consumer", "sdk-consumer.log")):
-            receipts[target] = proof(site["regression_units"][target], evidence / file)
-        for release_path in ("server", "qt/client", "libsdk.a"):
-            if digest(evidence / "full-linux-release" / release_path) != digest(evidence / "release" / release_path):
-                raise ValueError(f"full regression Release {release_path} differs from the qualified build")
     sha = local(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     if sha != (evidence / "source.txt").read_text().splitlines()[0]:
         raise ValueError("qualified Release artifacts do not correspond to current HEAD")
     dirty_product = local(["git", "-C", REPO, "status", "--porcelain", "--", ".", ":(exclude)ops/acceptance",
                            ":(exclude).idea"], capture_output=True, text=True).stdout
+    if args.full_regression:
+        local(["git", "-C", REPO, "diff", "--quiet", "HEAD", "--"])
+        receipts["qualification"] = qualification(evidence, sha)
     if args.qualified_ui and (not args.build_probe or args.full_regression):
         raise ValueError("a qualified UI rebuild requires --build-probe and separate regression evidence")
     if args.qualified_server and (not args.build_probe or args.full_regression):
@@ -245,8 +248,7 @@ def place_clients(lane_order, count, guest_limits=None):
 def plan(configured, invocation, inherited):
     duration = invocation["duration_seconds"]
     profile = (inherited or invocation)["network_profile"]
-    performance = profile == "client-performance"
-    rejoin = profile == "mixed-rejoin" or performance
+    rejoin = profile in ("mixed-rejoin", "client-performance")
     unread = profile == "mixed-unread" or rejoin
     group_lifecycle = profile == "mixed-group" or unread
     signals = profile == "mixed-signals" or group_lifecycle
@@ -265,7 +267,7 @@ def plan(configured, invocation, inherited):
         raise ValueError("mixed-bundle-gc requires qualified Silo audit dependencies")
     if mutations and (duration // interval <= max(MUTATION_CYCLES) or not configured.get("regressions", {}).get("rebuilt_probe")):
         raise ValueError("mixed-mutations requires a newly qualified probe and at least 13 cycles")
-    guest_limits = configured["site"].get("client_performance_guest_limits") if performance else None
+    guest_limits = configured["site"].get("client_performance_guest_limits") if rejoin else None
     if guest_limits is not None and (not isinstance(guest_limits, dict)
             or set(guest_limits) != set(configured["site"]["nodes"]) or set(guest_limits) != set("abc")
             or any(type(limit) is not int or limit < 10 for limit in guest_limits.values())):
@@ -278,10 +280,10 @@ def plan(configured, invocation, inherited):
         count -= count % 2
         if (not mixed and count != 4) or (mixed and count < 6):
             raise ValueError("smoke requires four clients; mixed requires an even count of at least six")
-        if jitter and not performance and (invocation["max_clients"] != 30 or count != 30):
+        if jitter and not rejoin and (invocation["max_clients"] != 30 or count != 30):
             raise ValueError("mixed-jitter requires exactly 30 qualified clients")
-        if performance and (count < 30 or count != invocation["max_clients"]):
-            raise ValueError("client-performance requires the exact qualified scale, at least 30 even clients")
+        if rejoin and (count < 30 or count != invocation["max_clients"] or (count > 30 and guest_limits is None)):
+            raise ValueError("full workload requires an exact even scale of at least 30 and per-Guest capacity above 30")
         lane_order = ("aA", "aB", "bA", "cD") if profile == "smoke" else ("aA", "aB", "bA", "bC", "cD", "cA")
         lane_order = tuple(lane for lane in lane_order if lane[0] in configured["site"]["nodes"])
         if mixed and {lane[1] for lane in lane_order} != set("ABCD"):
@@ -291,15 +293,10 @@ def plan(configured, invocation, inherited):
     if jitter:
         guest_counts = [sum(len(actors) for lane, actors in placement.items() if lane[0] == guest)
                         for guest in "abc"]
-        if not performance and guest_counts != [10, 10, 10]:
-            raise ValueError("mixed-jitter requires exactly ten clients on each of the three Guests")
-        if performance:
-            if min(guest_counts) < 10:
-                raise ValueError("client-performance requires at least ten clients per qualified Guest")
-            if guest_limits is None and max(guest_counts) - min(guest_counts) > 2:
-                raise ValueError("client-performance requires balanced placement without individual Guest limits")
-            if guest_limits is not None and any(n > guest_limits[key] for key, n in zip("abc", guest_counts)):
-                raise ValueError("client-performance placement exceeds qualified Guest capacity")
+        if min(guest_counts) < 10:
+            raise ValueError("mixed-jitter requires at least ten clients on each of the three Guests")
+        if guest_limits is not None and any(n > guest_limits[key] for key, n in zip("abc", guest_counts)):
+            raise ValueError("placement exceeds qualified Guest capacity")
     option = dict(network_profile=profile, actual_clients=count, placement=placement, seed=seed, interval=interval,
                   cycles=duration // interval, settle=150, duration_seconds=duration,
                   extra_devices=2 if count >= 8 else 0, group_size=8 if count >= 8 else 4,
@@ -313,7 +310,7 @@ def plan(configured, invocation, inherited):
                         "stable_offscreen_interactions": ["bookmark", "local draft and conversation switching",
                                                          "poll and vote", "read watermark", "single text forward"]
                         if mixed else []})
-    if performance and configured["site"].get("client_performance_stagger_login", False):
+    if rejoin and configured["site"].get("client_performance_stagger_login", False):
         # Keep the connected workload window unchanged; spread only the arrival of new sessions.
         option["load"]["initial_login"] = {"lead_seconds": 85, "spacing_seconds": 0.30}
     if jitter:

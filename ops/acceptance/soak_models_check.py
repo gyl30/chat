@@ -39,11 +39,26 @@ def message(actor, **overrides):
                 edited_at=0, markdown=False, reply=0, forwarded_user=0, content="message") | overrides
 
 
-def frame(actor, time, rows, *, room=10, visit=1, connection=1, history=1, floor=0, tail=True, connected=True):
+def frame(actor, time, rows, *, room=10, visit=1, connection=1, history=1, floor=0, tail=True, connected=True, ready=True):
     ids = [row["id"] for row in rows]
     return dict(user=actor + 1, conversation=room, first=min(ids, default=0), last=max(ids, default=0),
                 visit=visit, connection=connection, history=history, floor=floor, tail=tail,
-                ready=True, connected=connected, pid=actor + 400, observed_utc=time)
+                ready=ready, connected=connected, pid=actor + 400, observed_utc=time)
+
+
+def availability(kind, actor):
+    for second in range(10, 200, 10):
+        options = {}
+        if actor == 1 and 30 <= second <= 110:
+            if kind == "long-not-ready":
+                options = dict(ready=False, visit=second)
+            if kind in ("long-disconnect", "reconnect", "late-recovery"):
+                options = dict(connected=False)
+            if kind == "no-conversation":
+                options = dict(room=0, ready=False)
+        if actor == 1 and kind == "late-recovery" and second <= 150 and second > 110:
+            options = dict(connected=False)
+        yield dict(event="model_health", monotonic=second, model=frame(actor, second, [], **options))
 
 
 def observations(kind, actor):
@@ -90,7 +105,7 @@ def records(root, kind):
         folder.mkdir()
         planned = [] if actor else [dict(event="intent", operation="8-0-0", conversation=10, kind="text",
                                          expected=dict(sha256=CHECKSUM, reply=0, markdown=False))]
-        entries = planned + observations(kind, actor)
+        entries = planned + list(availability(kind, actor)) + observations(kind, actor)
         with (folder / "events.jsonl").open("w") as log:
             for entry in entries:
                 print(json.dumps(dict(entry, actor=actor, user=actor + 1, host="b-B" if actor == 1 else "a-A")), file=log)
@@ -101,7 +116,7 @@ def verify(compare_fn, root, kind, issue):
     with database(root) as conn:
         if kind == "clear":
             conn.execute("UPDATE conversation_members SET visible_after=1 WHERE user_id=2 AND conversation_id=10")
-        if kind == "reconnect":
+        if kind in ("reconnect", "late-recovery"):
             (root / "network-observed.json").write_text(json.dumps([
                 dict(utc=30, actual_delay=0, actual_duration=40, node="b", lane="1")
             ]))
@@ -133,6 +148,19 @@ def withdrawal(root):
     print("PASS withdrawal", flush=True)
 
 
+def complete_health(root):
+    root.mkdir()
+    with database(root) as conn:
+        audit = ModelAudit(conn, lambda row: row["body"], {p["actor"]: p for p in PEOPLE}, [], require_health=True)
+        states = [(second, second, frame(0, second, [], room=0, ready=False), "a-A")
+                  for second in range(10, 121, 10)]
+        audit.check_health(0, states, 10, 120)
+        assert not audit.issues, audit.issues
+        audit.check_health(0, states[:2] + states[-2:], 10, 120)
+        assert audit.issues == [[0, "model_health_evidence_incomplete"]]
+    print("PASS idle client without a room stays healthy; missing samples remain inconclusive", flush=True)
+
+
 def main():
     negative = {"wrong-room": "wrong_model_conversation_or_waterline", "lost-final": "missing_model_message",
                 "late-only": "missing_model_message", "foreign-row": "unexpected_model_message"}
@@ -147,9 +175,13 @@ def main():
                 verify(baseline["compare"], root / scenario, scenario, None)
             return
         for scenario, issue in (negative | {"duplicate": "duplicate_model_message",
-                                             "pagination": None, "switch": None, "clear": None, "reconnect": None}).items():
+                                             "pagination": None, "switch": None, "clear": None, "reconnect": None,
+                                             "no-conversation": None, "long-not-ready": "model_not_ready_timeout",
+                                             "long-disconnect": "unexpected_disconnect_timeout",
+                                             "late-recovery": "planned_recovery_timeout"}).items():
             verify(compare, root / scenario, scenario, issue)
         withdrawal(root)
+        complete_health(root / "health")
 
 
 if __name__ == "__main__":
