@@ -186,7 +186,29 @@ def recovery_deadline(root):
         audit = ModelAudit(conn, lambda row: row["body"], {}, [], require_health=True)
         audit.check_health(0, [], 100, 180)
         assert audit.issues == [[0, incomplete]]
+        audit = ModelAudit(conn, lambda row: row["body"], {}, planned, require_health=True)
+        audit.check_health(0, [(t, t, frame(0, t, [], ready=t != 180), "b-B")
+                               for t in (130, 150, 170, 180, 190)], 130, 190)
+        assert audit.issues == [], audit.issues
     print("PASS recovery deadline, planned faults and inconclusive sampling", flush=True)
+
+
+def fault_window_rows(root):
+    root.mkdir()
+    with database(root) as conn:
+        faults = [dict(utc=100, actual_delay=0, actual_duration=20, node="b", lane="1")]
+        for actor, client_id, valid in ((0, 0, True), (0, 100, True), (0, 101, False), (1, 100, False)):
+            audit = ModelAudit(conn, lambda row: row["body"], {p["actor"]: p for p in PEOPLE}, faults)
+            row = message(actor, client_id=client_id)
+            audit.check(actor, "b-B", "model", frame(actor, 150, [row]), {1: row}, "live", None, None)
+            assert bool(audit.issues) != valid, audit.issues
+            assert ((actor, 1) in audit.coverage) == valid, audit.coverage
+        audit = ModelAudit(conn, lambda row: row["body"], {p["actor"]: p for p in PEOPLE}, faults)
+        row = message(0, client_id=0, sha256="incorrect")
+        audit.check(0, "b-B", "model", frame(0, 150, [row]), {1: row}, "live", None, None)
+        assert [issue[1] for issue in audit.issues] == ["model_payload"]
+        assert not audit.coverage
+    print("PASS planned recovery counts verified rows and preserves message identity and payload checks", flush=True)
 
 
 def main():
@@ -210,6 +232,7 @@ def main():
         withdrawal(root)
         complete_health(root / "health")
         recovery_deadline(root / "deadline")
+        fault_window_rows(root / "fault-rows")
 
 
 if __name__ == "__main__":

@@ -147,6 +147,7 @@ class ModelAudit:
         outage = None
         reported = False
         gap = False
+        last_healthy = None
         for monotonic, utc, state, host in observations:
             if last is not None:
                 if monotonic <= last[0] or abs((utc - last[1]) - (monotonic - last[0])) > CLOCK_MARGIN:
@@ -162,9 +163,13 @@ class ModelAudit:
                 gap |= outage is not None and not reported and monotonic > outage[0]
                 outage = None
                 reported = False
+                last_healthy = utc
                 continue
             if outage is None:
-                planned = max((end for begin, end in self.faults[host] if begin <= utc <= end + CLOCK_MARGIN), default=0)
+                planned = max((end for begin, end in self.faults[host]
+                               if begin <= utc <= end + CLOCK_MARGIN
+                               and (last_healthy is None or last_healthy < end - RECOVERY_MARGIN + CLOCK_MARGIN)),
+                              default=0)
                 allowance = planned + CLOCK_MARGIN - utc if planned else RECOVERY_MARGIN
                 outage = monotonic + allowance, utc, "planned_recovery_timeout" if planned else problem
                 reported = False
@@ -214,8 +219,9 @@ class ModelAudit:
             if actual.get("conversation") != conversation or expected["conversation_id"] != conversation or ident <= floor:
                 self.issues.append([actor, "wrong_model_conversation_or_waterline", conversation, ident, when])
                 continue
-            structural = (expected["sender_id"], (expected["client_id"] or 0) if user == expected["sender_id"] else 0, expected["content"])
-            if tuple(actual.get(key) for key in ("sender", "client_id", "content")) != structural:
+            client_ids = (0, expected["client_id"] or 0) if user == expected["sender_id"] else (0,)
+            if (actual.get("sender") != expected["sender_id"] or actual.get("content") != expected["content"]
+                    or actual.get("client_id") not in client_ids):
                 self.issues.append([actor, "model_identity_or_structure", conversation, ident, when])
                 continue
             expected_version = expected["edited_at"] or 0
@@ -238,7 +244,7 @@ class ModelAudit:
                         or actual["forwarded_user"] != ((expected["original_sender"] or 0) if not deleted else 0)):
                     self.issues.append([actor, "model_payload", conversation, ident, when])
                     continue
-            if online:
+            if online or (ready(state) and same_payload):
                 self.coverage.add((actor, ident))
 
         if not online:
