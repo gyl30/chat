@@ -2272,11 +2272,22 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         out["floor"] = chat->history_floor(chat->active_conversation());
         out["first"] = chat->messages_->first_message_id();
         out["last"] = chat->messages_->last_message_id();
+        out["visit"] = qint64(chat->conversation_visit_);
+        out["connection"] = qint64(window.client_->connection_generation_.load());
+        out["history"] = qint64(window.client_->messages_generation_);
+        out["connected"] = chat->connection_available_ && !window.reconnecting_;
+        out["ready"] = chat->messages_ready();
+        out["tail"] = chat->tail_loaded_;
+        if (cmd["metadataOnly"].toBool())
+        {
+            return out;
+        }
         QJsonArray rows;
         auto append = [&rows](message_data const& m, int state)
         {
             auto const text = m.text.toUtf8();
             QJsonObject row{{"id", m.id},
+                            {"conversation", m.conversation},
                             {"client_id", m.client_id},
                             {"sender", m.from},
                             {"bytes", text.size()},

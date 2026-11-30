@@ -271,18 +271,20 @@ class Stage:
     def schedule_faults(self, start):
         if not self.networks:
             raise ValueError("no qualifying weak network group")
+        window = self.plan["duration_seconds"]
         if self.plan["network_profile"] == "smoke":
             schedule = [(53, "offline", 5), (167, "down-only", 30), (425, "offline", 5)]
         elif self.plan.get("netem_delays_ms"):
-            total = self.plan["duration_seconds"]
-            schedule = [(int(total * fraction), mode, seconds) for fraction, mode, seconds in
+            schedule = [(int(window * fraction), mode, seconds) for fraction, mode, seconds in
                         ((.17, "offline", 5), (.46, "down-only", 30), (.76, "offline", 5))]
         else:
-            duration = self.plan["duration_seconds"]
-            schedule = [(int(duration * fraction), mode, seconds) for fraction, mode, seconds in
+            schedule = [(int(window * fraction), mode, seconds) for fraction, mode, seconds in
                         ((.13, "offline", 5), (.29, "down-only", 30), (.44, "offline", 120),
                          (.61, "offline", 30), (.79, "down-only", 120), (.91, "offline", 30))]
-        for index, (offset, mode, duration) in enumerate(schedule, start=1):
+        scheduled = [event for event in schedule if event[0] + event[2] < window]
+        if not scheduled:
+            raise ValueError("no fault and restoration fit inside the load window")
+        for index, (offset, mode, duration) in enumerate(scheduled, start=1):
             key, lane, profile = self.networks[(index - 1) % len(self.networks)]
             event = dict(id=index, node=key, lane=lane, utc=start + offset, mode=mode, duration=duration)
             self.control(key, lane, "calendar", index, event["utc"], mode, duration, profile)
@@ -474,7 +476,12 @@ class Stage:
                 if f"id={event['id']} " not in line or "event=" not in line:
                     continue
                 utc, mono, phase, *_ = line.split()
-                times[phase.split("=")[1]] = (datetime.fromisoformat(utc[:26] + "+00:00").timestamp(), float(mono.split("=")[1]))
+                phase = phase.split("=")[1]
+                if phase not in ("applied", "restored"):
+                    continue
+                if phase in times:
+                    raise ValueError(f"duplicate network observation: {event}, {phase}")
+                times[phase] = (datetime.fromisoformat(utc[:26] + "+00:00").timestamp(), float(mono.split("=")[1]))
             if not {"applied", "restored"} <= times.keys():
                 raise ValueError(f"missing fault observation {event}")
             delta = times["applied"][0] - event["utc"]
@@ -487,6 +494,8 @@ class Stage:
     def reconcile(self):
         if self.status_errors:
             raise ValueError(f"unresolved runtime or evidence problems: {self.status_errors}")
+        network = self.check_network()
+        write(self.path / "network-observed.json", network)
         database = read(self.path / "final-db.json")
         active_sessions = sum(row["sessions"] for row in database["sessions"])
         installations = sum(row["installations"] for row in database["sessions"])
@@ -543,7 +552,7 @@ class Stage:
                     elif event["event"] == "model":
                         actor_stats[actor]["reads"] += 1
                     elif event["event"] in ("search_intent", "search_match", "search_unconfirmed"):
-                        searches[event["operation"]] = event["event"]
+                        searches.setdefault(event["operation"], []).append(event["event"])
                     elif event["event"] == "end_of_load" and not event["interrupted"]:
                         terms[actor] = event["monotonic"]
         expected = set(range(self.plan["actual_clients"]))
@@ -552,10 +561,10 @@ class Stage:
         elapsed = min(terms[actor] - load_starts[actor] for actor in expected)
         if elapsed < self.plan["duration_seconds"]:
             raise ValueError(f"continuous workload ended early: {elapsed}")
-        if missing := [operation for operation, outcome in searches.items() if outcome != "search_match"]:
+        if missing := [operation for operation, events in searches.items() if events != ["search_intent", "search_match"]]:
             raise ValueError(f"search observations did not converge: {missing}")
         return dict(continuous_seconds=self.plan["duration_seconds"], actual_min_actor_seconds=elapsed,
-                    reconciliation=read(result), network=self.check_network(), hosts=self.plan["physical_hosts"],
+                    reconciliation=read(result), network=network, hosts=self.plan["physical_hosts"],
                     actors=actor_stats, searches=len(searches),
                     final_pass=False,
                     final_limitations=["current worker coverage is text/reply, attachments, search, restart and synchronization; full long-window business mix not yet qualified"])

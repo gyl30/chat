@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+from collections import defaultdict
 from contextlib import AsyncExitStack, ExitStack, closing
 import hashlib
 import json
@@ -31,6 +32,7 @@ from soak_rejoin import REJOIN_CYCLES, REJOIN_TITLE, reconcile_rejoin, rejoin_pl
 from soak_sidebar import FOLDER_NAME
 from soak_history import HISTORY_CYCLE, HistoryFault, history_slot
 from soak_message_mutations import MUTATION_CYCLES, MUTATION_ROLES, mutation_intent, mutation_slot, reconcile_mutations
+from soak_models import ModelAudit, model_scope, observation_mode
 
 
 def digest(data):
@@ -39,6 +41,11 @@ def digest(data):
 
 def write_record(log, event, **fields):
     log.write(json.dumps(dict(event=event, utc=time.time(), monotonic=time.monotonic(), **fields)) + "\n")
+
+
+def read_records(path):
+    with path.open() as stream:
+        yield from map(json.loads, stream)
 
 
 def journal_state(root):
@@ -181,9 +188,12 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
           (root / "client.log").open("ab", buffering=0) as stderr):
         data = dict(actor=actor, user=person["user"], host=args.host)
 
-        def transfer_record(event, **fields):
-            write_record(log, event, **data, **fields)
+        def record_evidence(event, **fields):
+            write_record(log, event, **(data | fields))
             os.fsync(log.fileno())
+
+        async def observe(*, metadata_only=False):
+            return dict(await ui.call("soak_state", metadataOnly=metadata_only), pid=ui.proc.pid, observed_utc=time.time())
 
         try:
             await ui.start(
@@ -195,6 +205,7 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
             write_record(log, "ready", **data, pid=ui.proc.pid, platform=args.platform,
                          load_start_monotonic=args.start_monotonic)
             previous_rows = {}
+            previous_scope = None
             observed_bundle = None
             transfer_message = None
             transfer_download = None
@@ -203,9 +214,10 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                 if not await wait_for_load(start + rng.uniform(0, args.interval * 0.12), stop):
                     break
                 conversation = person["group" if number % 3 != 2 else "direct"]
-                if (await ui.call("soak_state"))["conversation"] != conversation:
+                anchor = await observe(metadata_only=True)
+                if anchor["conversation"] != conversation:
                     await ui.wait("select", lambda state: state["ok"], conv=conversation)
-                    previous_rows.clear()
+                    anchor = await observe(metadata_only=True)
                 operation = f"{args.seed}-{actor}-{number}"
                 file = None
                 reply = 0
@@ -325,54 +337,38 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                         await poll(ui, conversation, "下次什么时候讨论？ " + operation, record, deadline)
                     elif interaction == "forward_text":
                         await forward_text(ui, conversation, person["direct"], row, person["user"], record, deadline)
-                        previous_rows.clear()
                     elif interaction == "read_latest":
                         await read_peer_latest(ui, conversation, person["user"], record, deadline)
                     else:
                         alternate = person["direct"] if conversation == person["group"] else person["group"]
                         await draft_roundtrip(ui, conversation, alternate, "未发送草稿 " + operation,
                                               lambda: journal_state(root), record, deadline)
-                        write_record(log, "before_planned_read", **data, operation=operation, model=await ui.call("soak_state"))
+                        write_record(log, "before_planned_read", **data, operation=operation, model=await observe())
                         at_latest = await visit_latest(ui, conversation, deadline)
                         write_record(log, "planned_read", **data, operation=operation, conversation=conversation, at_latest=at_latest)
-                        previous_rows.clear()
 
                 slot = args.profile_slot
                 if slot and number == slot["cycle"] and actor in (slot["writer"]["actor"], slot["peer"]["actor"]) and not stop.is_set():
-                    def profile_record(event, **fields):
-                        write_record(log, event, **{**data, **fields})
-                        os.fsync(log.fileno())
-
-                    await run_profile_slot(ui, slot, actor, root / "profile-input.png", profile_record, start, args.interval)
+                    await run_profile_slot(ui, slot, actor, root / "profile-input.png", record_evidence, start, args.interval)
 
                 if mutation and not stop.is_set():
-                    def mutation_record(event, **fields):
-                        write_record(log, event, **data, **fields)
-                        os.fsync(log.fileno())
-
                     writer = args.mutation_writer
                     await mutation_slot(ui, mutation_intent(args.seed, number, writer), writer["user"],
-                                        actor == writer["actor"], mutation_record, start, args.interval)
+                                        actor == writer["actor"], record_evidence, start, args.interval)
 
                 if (bundle or bundle_gc) and not stop.is_set():
-                    def bundle_record(event, **fields):
-                        write_record(log, event, **data, **fields)
-                        os.fsync(log.fileno())
-
                     if bundle_gc:
-                        await bundle_gc_slot(ui, args.bundle_plan, actor, observed_bundle, bundle_record, start + args.interval * 0.88)
+                        await bundle_gc_slot(ui, args.bundle_plan, actor, observed_bundle, record_evidence, start + args.interval * 0.88)
                     else:
-                        observed_bundle = await bundle_slot(ui, args.bundle_plan, actor, root, bundle_record, start, args.interval)
-                    previous_rows.clear()
+                        observed_bundle = await bundle_slot(ui, args.bundle_plan, actor, root, record_evidence, start, args.interval)
 
                 if transfer and not stop.is_set():
                     deadline = start + args.interval * 0.88
                     if transfer == "download":
                         try:
-                            transfer_download = await download_slot(ui, root, person["group"], transfer_message, args.seed, transfer_record, deadline)
+                            transfer_download = await download_slot(ui, root, person["group"], transfer_message, args.seed, record_evidence, deadline)
                         finally:
                             await visit_latest(ui, conversation, start + args.interval * 0.92)
-                            previous_rows.clear()
                     else:
                         async def restart_transfer():
                             ui.proc.kill()
@@ -382,61 +378,51 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                                            "", platform=args.platform, stderr=stderr)
                             if not await select_upload_conversation(ui, person["group"], deadline):
                                 raise RuntimeError(f"actor {actor} did not regain its upload conversation")
-                            previous_rows.clear()
 
                         restart = restart_transfer if args.restart_paused_upload and transfer == "resume" else None
                         result = await upload_slot(ui, root, lambda: journal_state(root), person, args.seed, transfer,
-                                                   transfer_record, deadline, restart=restart)
+                                                   record_evidence, deadline, restart=restart)
                         if transfer == "resume":
                             transfer_message = result
 
                 if history_fault and number == HISTORY_CYCLE and not stop.is_set():
                     deadline = start + args.interval * 0.88
                     await history_slot(ui, history_fault, person["group"], transfer_message,
-                                       transfer_filename(args.seed, "resume"), transfer_record, deadline)
+                                       transfer_filename(args.seed, "resume"), record_evidence, deadline)
 
                 if signals and not stop.is_set():
-                    def signal_record(event, **fields):
-                        write_record(log, event, **data, **fields)
-                        os.fsync(log.fileno())
-
-                    await signal_slot(ui, args.signal_plan, actor == SIGNAL_WRITER, signal_record, start + args.interval * 0.88)
+                    await signal_slot(ui, args.signal_plan, actor == SIGNAL_WRITER, record_evidence, start + args.interval * 0.88)
 
                 if group_phase and not stop.is_set():
-                    def group_record(event, **fields):
-                        write_record(log, event, **data, **fields)
-                        os.fsync(log.fileno())
-
                     await group_slot(ui, args.group_plan, group_phase, actor == GROUP_ROLES["owner"],
-                                     group_record, start + args.interval * 0.88)
-                    previous_rows.clear()
+                                     record_evidence, start + args.interval * 0.88)
 
                 if unread_phase and not stop.is_set():
-                    def unread_record(event, **fields):
-                        write_record(log, event, **data, **fields)
-                        os.fsync(log.fileno())
-
-                    await unread_slot(ui, args.unread_plan, unread_phase, unread_record, start + args.interval * 0.88)
-                    previous_rows.clear()
+                    await unread_slot(ui, args.unread_plan, unread_phase, record_evidence, start + args.interval * 0.88)
 
                 if rejoin_phase and not stop.is_set():
-                    def membership_record(event, **fields):
-                        write_record(log, event, **data, **fields)
-                        os.fsync(log.fileno())
-
                     await rejoin_slot(ui, args.rejoin_plan, rejoin_phase, actor == GROUP_ROLES["owner"],
-                                      args.rejoin_invite, membership_record, start + args.interval * 0.88)
-                    previous_rows.clear()
+                                      args.rejoin_invite, record_evidence, start + args.interval * 0.88)
 
                 if transfer_download and not stop.is_set():
-                    transfer_download = await observe_retried_download(ui, transfer_download, transfer_record)
+                    transfer_download = await observe_retried_download(ui, transfer_download, record_evidence)
 
                 await at(start + args.interval * 0.90)
-                model = await ui.call("soak_state")
+                model = await observe()
                 rows = model.pop("rows")
+                scope = model_scope(model)
+                reset = scope != previous_scope
+                if reset:
+                    previous_rows.clear()
                 changed = [row for row in rows if not row["id"] or previous_rows.get(row["id"]) != row]
-                previous_rows = {row["id"]: row for row in rows if row["id"]}
-                write_record(log, "model", **data, model=model, rows=changed)
+                current = {row["id"]: row for row in rows if row["id"]}
+                # A reset carries a full snapshot. Normal frames state which previously loaded rows disappeared.
+                if len(current) != sum(bool(row["id"]) for row in rows):
+                    raise ValueError("duplicate persisted message in active Qt model")
+                write_record(log, "model", **data, operation=operation, model=model, anchor=anchor,
+                             mode=observation_mode(anchor, model), reset=reset, rows=changed,
+                             removed=sorted(previous_rows.keys() - current.keys()))
+                previous_rows, previous_scope = current, scope
                 if args.interactions and number > 0 and number % 3 == 0 and not stop.is_set():
                     # After each direct-chat cycle, the next group cycle includes
                     # a routine look back at the private thread. This also sees
@@ -444,10 +430,9 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                     direct = person["direct"]
                     write_record(log, "revisit_intent", **data, operation=operation, conversation=direct)
                     ready = await visit_latest(ui, direct, start + args.interval * 0.985)
-                    state = await ui.call("soak_state")
+                    state = await observe()
                     write_record(log, "revisit_model", **data, operation=operation, at_latest=ready, model=state)
                     await ui.call("select", conv=conversation)
-                    previous_rows.clear()
                 if not stop.is_set() and args.platform == "offscreen" and args.host.endswith("-A") and actor % 12 == 0 and number % 41 == 7:
                     installation = journal_state(root)["installation"]
                     previous = ui.proc.pid
@@ -459,12 +444,11 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                     if installation != journal_state(root)["installation"]:
                         raise RuntimeError(f"actor {actor} changed installation during restart")
                     write_record(log, "restart", **data, previous_pid=previous, pid=ui.proc.pid)
-                    previous_rows.clear()
             await wait_for_load(args.start_monotonic + args.interval * args.cycles, stop)
-            write_record(log, "end_of_load", **data, interrupted=stop.is_set(), model=await ui.call("soak_state"))
+            write_record(log, "end_of_load", **data, interrupted=stop.is_set(), model=await observe())
             write_record(log, "end_of_load_journal", **data, **journal_state(root))
             await asyncio.sleep(args.settle)
-            final = await ui.call("soak_state")
+            final = await observe()
             write_record(log, "final_model", **data, model=final)
             write_record(log, "final_journal", **data, **journal_state(root))
             await ui.call("quit")
@@ -542,25 +526,25 @@ def compare(args, conn, body):
     intents = {}
     results = {}
     downloads = {}
-    model = {}
-    revisited = {}
     people = {person["actor"]: person for person in roster}
     presence = {person["actor"]: dict(intents=0, reads=0) for person in roster}
+    planned_cycles, observed_cycles = defaultdict(set), defaultdict(set)
     installations = {}
     residual = {}
     interaction_intents = {}
     interaction_observations = {}
     profile_evidence, mutation_evidence, bundle_evidence, transfer_evidence = {}, {}, {}, {}
     signal_evidence, group_evidence, unread_evidence, rejoin_evidence = {}, {}, {}, {}
-    for path in args.logs.rglob("events.jsonl"):
-        for line in path.open():
-            entry = json.loads(line)
+    logs = sorted(args.logs.rglob("events.jsonl"))
+    for path in logs:
+        for entry in read_records(path):
             event = entry["event"]
             if event == "intent":
                 key = entry["operation"]
                 if key in intents:
                     raise ValueError(f"duplicate independent intent: {key}")
                 intents[key] = entry
+                planned_cycles[entry["actor"]].add(key)
                 presence[entry["actor"]]["intents"] += 1
             elif event in ("interaction_intent", "interaction_observed"):
                 records = interaction_intents if event == "interaction_intent" else interaction_observations
@@ -608,41 +592,33 @@ def compare(args, conn, body):
                 downloads[entry["operation"]] = entry["sha256"]
             elif event == "model":
                 presence[entry["actor"]]["reads"] += 1
-                for row in entry["rows"]:
-                    if row["id"]:
-                        model[entry["actor"], row["id"]] = row
-            elif event in ("end_of_load", "final_model", "before_planned_read", "revisit_model"):
-                state = entry["model"]
-                if event == "revisit_model":
-                    if not entry["at_latest"] or state["conversation"] != people[entry["actor"]]["direct"]:
-                        continue
-                    target = revisited
-                else:
-                    target = model
-                for row in state["rows"]:
-                    if row["id"]:
-                        target[entry["actor"], row["id"]] = row
+                observed_cycles[entry["actor"]].add(entry.get("operation"))
             elif event == "final_journal":
                 if installation := entry.get("installation"):
                     installations[entry["actor"]] = installation
                 residual[entry["actor"]] = {field: len(entry[field]) for field in ("outbox", "tasks", "drafts")}
 
-    query = """
-        SELECT m.id,m.client_id,m.sender_id,m.conversation_id,m.body,m.archive_key,
-               m.markdown,m.reply_to_id,f.filename,f.size,f.checksum
-        FROM messages m
-        LEFT JOIN message_attachments a ON a.message_id=m.id
-        LEFT JOIN files f ON f.object_key=a.object_key
-        WHERE m.conversation_id=? AND m.sender_id=? AND NOT m.deleted
-    """
-    def observation(actor, message, conversation):
-        primary = model.get((actor, message))
-        if primary is None and people[actor]["direct"] == conversation:
-            return revisited.get((actor, message))
-        return primary
-
+    network = args.logs / "network-observed.json"
+    observed_faults = json.loads(network.read_text()) if network.is_file() else []
+    audit = ModelAudit(conn, body, people, observed_faults)
+    for path in logs:
+        audit.read(path)
+    incomplete = audit.incomplete | (people.keys() - audit.seen_actors)
+    candidates = defaultdict(list)
+    for row, checksum in audit.rows.values():
+        if not row["deleted"]:
+            scope = row["conversation_id"], row["sender_id"]
+            candidates[(*scope, "text", checksum)].append(row)
+            if row["filename"] is not None:
+                candidates[(*scope, "attachment", row["filename"])].append(row)
     matched_ids = set()
     issues, added = reconcile_interactions(conn, interaction_intents, interaction_observations, roster, body)
+    issues.extend(audit.issues)
+    if (fault_plan := args.logs / "faults.json").is_file():
+        fields = ("id", "node", "lane", "utc", "mode", "duration")
+        planned_faults = json.loads(fault_plan.read_text())
+        if [tuple(e[key] for key in fields) for e in planned_faults] != [tuple(e[key] for key in fields) for e in observed_faults]:
+            issues.append(["model_network_evidence_insufficient"])
     if len(set(added.values())) != len(added):
         issues.append(["secondary_operations_reused_message_ids"])
     for operation, message in added.items():
@@ -652,9 +628,7 @@ def compare(args, conn, body):
         scope = "direct" if forwarded else "group"
         for peer in roster:
             if peer["actor"] != intent["actor"] and peer[scope] == target:
-                row = observation(peer["actor"], message, target) or {}
-                expected = ("message" if forwarded else "poll", intent["sha256"], intent["user"], intent["user"] if forwarded else 0)
-                if tuple(row.get(field) for field in ("content", "sha256", "sender", "forwarded_user")) != expected:
+                if peer["actor"] not in incomplete and (peer["actor"], message) not in audit.coverage:
                     issues.append([operation, "interaction_peer_model", peer["actor"]])
     planned = {key: item["interaction"] for key, item in intents.items() if item.get("interaction")}
     actual = {key: item["kind"] for key, item in interaction_intents.items()}
@@ -665,19 +639,19 @@ def compare(args, conn, body):
         for actor, counts in presence.items():
             if any(count != args.cycles for count in counts.values()):
                 issues.append(["actor", actor, "missing_activity", counts])
+            if actor not in incomplete and observed_cycles[actor] != planned_cycles[actor]:
+                issues.append(["actor", actor, "cycle_model_does_not_match_intents"])
             if actor not in installations or any(residual.get(actor, {}).values()):
                 issues.append(["actor", actor, "unexpected_or_missing_journal", residual.get(actor)])
+            if actor not in incomplete and actor not in audit.final_actors:
+                issues.append(["actor", actor, "missing_final_model"])
         if len(set(installations.values())) != len(roster):
             issues.append(["installation_count", len(set(installations.values())), len(roster)])
     for key, item in intents.items():
         conversation, user = item["conversation"], item["user"]
         expected = item["expected"]
         file = item["kind"] == "attachment"
-        candidates = conn.execute(query, (conversation, user)).fetchall()
-        true_rows = [row for row in candidates if (
-            row["filename"] == expected["name"] if file
-            else digest(body(row).encode()) == expected["sha256"]
-        )]
+        true_rows = candidates[conversation, user, item["kind"], expected["name"] if file else expected["sha256"]]
         if len(true_rows) != 1:
             issues.append([key, "server_count", len(true_rows)])
             continue
@@ -688,28 +662,22 @@ def compare(args, conn, body):
             if interaction_intents.get(key, {}).get(identifier) != stored["id"]:
                 issues.append([key, "interaction_target_differs_from_planned_message"])
         ack = results.get(key)
-        owner = observation(item["actor"], stored["id"], conversation)
-        if not ack and not owner:
+        if item["actor"] not in incomplete and (item["actor"], stored["id"]) not in audit.coverage:
             issues.append([key, "missing_from_sending_qt_model"])
-        elif (ack or owner)["client_id"] != stored["client_id"] or (ack or owner)["id"] != stored["id"]:
+        if ack and (ack["client_id"] != stored["client_id"] or ack["id"] != stored["id"] or
+                    ack.get("conversation", conversation if item["actor"] in incomplete else None) != conversation):
             issues.append([key, "sender_identifiers_differ"])
         if not file and (bool(stored["markdown"]) != expected.get("markdown", False)
                          or (stored["reply_to_id"] or 0) != expected.get("reply", 0)):
             issues.append([key, "server_text_metadata"])
         if file and (
-            stored["size"] != expected["size"] or stored["checksum"] != expected["sha256"]
+            stored["file_size"] != expected["size"] or stored["file_checksum"] != expected["sha256"]
             or downloads.get(key) != expected["sha256"]
         ):
             issues.append([key, "attachment_digest_or_size"])
         for peer in roster:
             if peer["actor"] != item["actor"] and conversation in (peer["direct"], peer["group"]):
-                observed = observation(peer["actor"], stored["id"], conversation)
-                if not observed or observed["sender"] != user or (
-                    observed.get("attachment", {}).get("name") != expected["name"] if file
-                    else (observed["sha256"] != expected["sha256"]
-                          or observed["markdown"] != expected.get("markdown", False)
-                          or observed["reply"] != expected.get("reply", 0))
-                ):
+                if peer["actor"] not in incomplete and (peer["actor"], stored["id"]) not in audit.coverage:
                     issues.append([key, "peer_model", peer["actor"]])
     mutation_ids = {}
     if args.mutation_seed is not None:
@@ -799,8 +767,9 @@ def compare(args, conn, body):
     elif profile_evidence:
         issues.append(["profile_avatar", "unplanned_evidence"])
     print(json.dumps(dict(intents=len(intents), committed=len(matched_ids), activity=presence,
-                          interactions=interactions, issues=issues), indent=2))
-    return int(not intents or bool(issues))
+                          interactions=interactions, observation_modes=audit.modes,
+                          insufficient_model_evidence=sorted(incomplete), issues=issues), indent=2))
+    return int(not intents or bool(issues) or bool(incomplete))
 
 
 def main():

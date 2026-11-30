@@ -1,0 +1,156 @@
+"""Short RED/GREEN fixture for the production soak reconciler."""
+
+from contextlib import redirect_stdout
+from hashlib import sha256
+from io import StringIO
+import json
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+from types import SimpleNamespace
+
+from soak_models import ModelAudit
+from soak_workers import compare
+
+PEOPLE = [{"actor": actor, "user": actor + 1, "group": 10, "direct": 20} for actor in (0, 1)]
+BODY = "稳定窗口内的消息"
+CHECKSUM = sha256(BODY.encode()).hexdigest()
+
+
+def database(root):
+    conn = sqlite3.connect(root / "snapshot.sqlite3")
+    conn.row_factory = sqlite3.Row
+    conn.executescript("""
+        CREATE TABLE messages(id,client_id,sender_id,conversation_id,body,archive_key,markdown,reply_to_id,
+                              deleted,edited_at,created_at,content,original_sender);
+        CREATE TABLE message_attachments(message_id,object_key);
+        CREATE TABLE files(object_key,filename,size,media_type,checksum);
+        CREATE TABLE message_bookmarks(user_id,message_id);
+        CREATE TABLE conversation_members(user_id,conversation_id,visible_after);
+        INSERT INTO conversation_members VALUES(1,10,0),(2,10,0),(1,20,0),(2,20,0);
+    """)
+    conn.execute("INSERT INTO messages VALUES(1,100,1,10,?,NULL,0,NULL,0,NULL,20000,'message',NULL)", (BODY,))
+    return conn
+
+
+def message(actor, **overrides):
+    return dict(id=1, conversation=10, sha256=CHECKSUM, client_id=100 if actor == 0 else 0, sender=1, deleted=False,
+                edited_at=0, markdown=False, reply=0, forwarded_user=0, content="message") | overrides
+
+
+def frame(actor, time, rows, *, room=10, visit=1, connection=1, history=1, floor=0, tail=True, connected=True):
+    ids = [row["id"] for row in rows]
+    return dict(user=actor + 1, conversation=room, first=min(ids, default=0), last=max(ids, default=0),
+                visit=visit, connection=connection, history=history, floor=floor, tail=tail,
+                ready=True, connected=connected, pid=actor + 400, observed_utc=time)
+
+
+def observations(kind, actor):
+    row = message(actor)
+    first, final = [row], [row]
+    initial = dict()
+    settled = dict()
+    if actor == 1:
+        if kind == "wrong-room":
+            initial.update(room=20)
+            settled.update(room=20)
+        if kind == "lost-final":
+            final = []
+        if kind in ("late-only", "pagination", "reconnect"):
+            first = []
+        if kind == "foreign-row":
+            first.append(message(actor, id=2, conversation=999))
+        if kind == "duplicate":
+            first += [row]
+        if kind == "pagination":
+            initial.update(tail=False)
+            settled.update(history=2)
+        if kind == "switch":
+            settled.update(room=20, visit=2)
+            final = []
+        if kind == "clear":
+            settled.update(floor=1)
+            final = []
+        if kind == "reconnect":
+            settled.update(connection=2, history=2)
+    state = frame(actor, 100, first, **initial)
+    anchor = dict(state, observed_utc=10)
+    return [
+        dict(event="model", operation=f"8-{actor}-0", anchor=anchor, mode="live" if state["tail"] else "history",
+             reset=True, removed=[], rows=first, model=state),
+        dict(event="final_model", model=dict(frame(actor, 200, final, **settled), rows=final)),
+        dict(event="final_journal", outbox=[], drafts=[], tasks=[], installation=f"installation-{actor}"),
+    ]
+
+
+def records(root, kind):
+    for actor in (0, 1):
+        folder = root / str(actor)
+        folder.mkdir()
+        planned = [] if actor else [dict(event="intent", operation="8-0-0", conversation=10, kind="text",
+                                         expected=dict(sha256=CHECKSUM, reply=0, markdown=False))]
+        entries = planned + observations(kind, actor)
+        with (folder / "events.jsonl").open("w") as log:
+            for entry in entries:
+                print(json.dumps(dict(entry, actor=actor, user=actor + 1, host="b-B" if actor == 1 else "a-A")), file=log)
+
+
+def verify(compare_fn, root, kind, issue):
+    root.mkdir()
+    with database(root) as conn:
+        if kind == "clear":
+            conn.execute("UPDATE conversation_members SET visible_after=1 WHERE user_id=2 AND conversation_id=10")
+        if kind == "reconnect":
+            (root / "network-observed.json").write_text(json.dumps([
+                dict(utc=30, actual_delay=0, actual_duration=40, node="b", lane="1")
+            ]))
+        roster = root / "roster.json"
+        roster.write_text(json.dumps(PEOPLE))
+        records(root, kind)
+        args = SimpleNamespace(roster=roster, logs=root, cycles=None, bundle_seed=None, bundle_gc_audit=None, signals=False,
+                               transfer_seed=None, mutation_seed=None, group_seed=None, unread_seed=None, rejoin_seed=None,
+                               profile_seed=None)
+        with redirect_stdout(StringIO()) as output:
+            result = compare_fn(args, conn, lambda row: row["body"])
+    findings = json.loads(output.getvalue())["issues"]
+    if issue:
+        assert result and any(issue in finding for finding in findings), (kind, findings)
+    else:
+        assert not result and not findings, (kind, findings)
+    print("PASS", kind, flush=True)
+
+
+def withdrawal(root):
+    with database(root) as conn:
+        conn.execute("UPDATE messages SET deleted=1,body='' WHERE id=1")
+        audit = ModelAudit(conn, lambda row: row["body"], {p["actor"]: p for p in PEOPLE}, [])
+        live = message(1)
+        audit.check(1, "b-A", "model", frame(1, 100, [live]), {1: live}, "live", None, None)
+        tombstone = message(1, deleted=True, sha256=sha256(b"").hexdigest())
+        audit.check(1, "b-A", "final_model", frame(1, 200, [tombstone]), {1: tombstone}, "settled", None, None)
+        assert not audit.issues, audit.issues
+    print("PASS withdrawal", flush=True)
+
+
+def main():
+    negative = {"wrong-room": "wrong_model_conversation_or_waterline", "lost-final": "missing_model_message",
+                "late-only": "missing_model_message", "foreign-row": "unexpected_model_message"}
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        if len(sys.argv) > 1:
+            # Read the frozen baseline from outside the worktree for the RED run.
+            source = Path(sys.argv[1])
+            baseline = {"__file__": str(source), "__name__": "baseline_soak_workers"}
+            exec(compile(source.read_bytes(), str(source), "exec"), baseline)
+            for scenario in negative:
+                verify(baseline["compare"], root / scenario, scenario, None)
+            return
+        for scenario, issue in (negative | {"duplicate": "duplicate_model_message",
+                                             "pagination": None, "switch": None, "clear": None, "reconnect": None}).items():
+            verify(compare, root / scenario, scenario, issue)
+        withdrawal(root)
+
+
+if __name__ == "__main__":
+    main()
