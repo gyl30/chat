@@ -275,13 +275,16 @@ def object_audit(hot, bucket, checksum):
     hot.execute("BEGIN")
     files = hot.execute("SELECT object_key,size,checksum FROM files").fetchall()
     queue = dict(hot.execute("SELECT object_key,reserved_at FROM attachment_cleanup"))
-    uploads = hot.execute("SELECT object_key,state,touched FROM attachment_uploads").fetchall()
+    uploads = hot.execute("SELECT object_key,size,checksum,touched FROM attachment_uploads").fetchall()
     hot.rollback()
-    protected = set(queue) | {key for key, _, _ in uploads}
+    # A completed multipart object can precede publishing its message. Its
+    # absence is valid before completion, but an existing object must match.
+    expected_objects = {key: (size, digest, False) for key, size, digest, _ in uploads}
+    expected_objects.update((key, (size, digest, queue.get(key) != 0)) for key, size, digest in files)
     issues = 0
-    for key, size, expected in files:
+    for key, (size, expected, required) in expected_objects.items():
         actual = sizes.pop(key, None)
-        if actual is None and queue.get(key) == 0:
+        if actual is None and not required:
             continue
         problem = None
         if actual is None:
@@ -300,10 +303,10 @@ def object_audit(hot, bucket, checksum):
         if problem:
             print(problem, key)
             issues += 1
-    for key in sorted(sizes.keys() - protected):
+    for key in sorted(sizes.keys() - queue.keys()):
         print("orphan candidate", key)
         issues += 1
-    expired = sum(touched <= int(time.time() * 1000) - 15 * 86400000 for _, _, touched in uploads)
+    expired = sum(touched <= int(time.time() * 1000) - 15 * 86400000 for _, _, _, touched in uploads)
     print(f"Silo reachable; files={len(files)} uploads={len(uploads)} expired={expired} "
           f"pending_deletes={sum(t == 0 for t in queue.values())} reservations={sum(t > 0 for t in queue.values())}")
     if issues:

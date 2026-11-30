@@ -209,7 +209,7 @@ struct active_object_write
 };
 }    // namespace
 s3_objects::s3_objects(s3_settings settings) : settings_(std::move(settings)) {}
-object_result<bool> s3_objects::ensure_bucket()
+object_result<bool> s3_objects::ensure_bucket(bool allow_create, std::string const& referenced_object)
 {
     bucket_client const client{settings_};
     auto check = [&client]() -> object_result<void>
@@ -232,9 +232,17 @@ object_result<bool> s3_objects::ensure_bucket()
     auto const existing = check();
     if (existing)
     {
+        if (!referenced_object.empty())
+        {
+            auto present = client.request("HEAD", referenced_object);
+            if (!present)
+            {
+                return std::unexpected(s3_error{present.error().status, "representative attachment unavailable"});
+            }
+        }
         return false;
     }
-    if (existing.error().status != 404 || existing.error().reason != "NoSuchBucket")
+    if (!allow_create || existing.error().status != 404 || existing.error().reason != "NoSuchBucket")
     {
         return std::unexpected(existing.error());
     }

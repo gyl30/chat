@@ -243,30 +243,49 @@ int main(int argc, char* argv[])
     }
     spdlog::info("SQLite ready");
     s3_objects objects(settings);
-    auto const bucket = objects.ensure_bucket();
-    if (bucket)
-    {
-        spdlog::info("Silo bucket {} {} ({})", settings.bucket, *bucket ? "created and ready" : "ready", settings.https ? "HTTPS" : "HTTP");
-    }
-    else
-    {
-        spdlog::warn("Silo bucket {} startup check failed (HTTP {}): {}", settings.bucket, bucket.error().status, bucket.error().reason);
-    }
     boost::corosio::io_context io_context;
-    boost::capy::run_async(io_context.get_executor())(recover_objects(**storage, objects));
-    io_context.run();
-    io_context.restart();
-
     boost::http::router<boost::http::route_params> router;
     router.add(boost::http::method::get, "/health", health_handler);
     router.use(not_found_handler);
-
     chat_server server(io_context, max_connections, std::move(router), **storage, objects, tls);
     if (auto const ec = server.bind(boost::corosio::endpoint(port)))
     {
         spdlog::error("bind failed: {}", ec.message());
         return EXIT_FAILURE;
     }
+
+    auto const attachment_storage = (*storage)->inspect_attachment_storage();
+    if (!attachment_storage)
+    {
+        spdlog::error("SQLite attachment startup check failed: {}", attachment_storage.error().message);
+        return EXIT_FAILURE;
+    }
+    auto const bucket = objects.ensure_bucket(!attachment_storage->required, attachment_storage->referenced_object);
+    if (bucket)
+    {
+        spdlog::info("Silo bucket {} {} ({})", settings.bucket, *bucket ? "created and ready" : "ready", settings.https ? "HTTPS" : "HTTP");
+    }
+    else
+    {
+        if (attachment_storage->required)
+        {
+            spdlog::error("Silo bucket {} does not match or cannot be verified for this SQLite database (HTTP {}): {}",
+                          settings.bucket,
+                          bucket.error().status,
+                          bucket.error().reason);
+            return EXIT_FAILURE;
+        }
+        spdlog::warn("Silo bucket {} startup check failed (HTTP {}): {}", settings.bucket, bucket.error().status, bucket.error().reason);
+    }
+    // The process owns the database lock. Validate storage before changing interrupted tasks.
+    if (auto error = (*storage)->pause_interrupted_uploads(); error)
+    {
+        spdlog::error("SQLite could not pause interrupted uploads: {}", error.message);
+        return EXIT_FAILURE;
+    }
+    boost::capy::run_async(io_context.get_executor())(recover_objects(**storage, objects));
+    io_context.run();
+    io_context.restart();
 
     boost::corosio::signal_set signals(io_context);
     if (auto const ec = signals.add(SIGINT))

@@ -29,13 +29,33 @@ std::expected<database::pointer, sqlite_error> database::open(std::string path)
     {
         return std::unexpected(std::move(error));
     }
-    // The process owns the database lock. Active transfers left by a prior process are resumable.
-    if (auto error = opened->exec("UPDATE attachment_uploads SET state='paused' WHERE state='active'"); error)
-    {
-        return std::unexpected(std::move(error));
-    }
     return pointer(new database(std::move(path), std::move(*opened)));
 }
+
+std::expected<database::attachment_storage, sqlite_error> database::inspect_attachment_storage()
+{
+    auto query = database_.prepare(R"SQL(
+        SELECT EXISTS(SELECT 1 FROM files)
+               OR EXISTS(SELECT 1 FROM attachment_uploads)
+               OR EXISTS(SELECT 1 FROM attachment_cleanup),
+               COALESCE((
+                   SELECT f.object_key FROM files f
+                   WHERE NOT EXISTS(SELECT 1 FROM attachment_cleanup c WHERE c.object_key=f.object_key AND c.reserved_at=0)
+                   LIMIT 1
+               ), '')
+    )SQL");
+    if (!query)
+    {
+        return std::unexpected(query.error());
+    }
+    if (auto row = query->step(); !row)
+    {
+        return std::unexpected(row.error());
+    }
+    return attachment_storage{query->column_int64(0) != 0, std::string(query->column_text(1))};
+}
+
+sqlite_error database::pause_interrupted_uploads() { return database_.exec("UPDATE attachment_uploads SET state='paused' WHERE state='active'"); }
 
 database::database(std::string path, sqlite_database connection) : path_(std::move(path)), database_(std::move(connection)) {}
 

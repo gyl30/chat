@@ -20,6 +20,16 @@ class database
     database(database const&) = delete;
     database& operator=(database const&) = delete;
 
+    struct attachment_storage
+    {
+        bool required;
+        std::string referenced_object;
+    };
+
+    // Startup checks run before any jobs access the writer connection.
+    std::expected<attachment_storage, sqlite_error> inspect_attachment_storage();
+    sqlite_error pause_interrupted_uploads();
+
     // A whole transaction must fit in one job so the connection never yields
     // while it owns the write lock.
     template <class F>
