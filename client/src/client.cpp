@@ -1849,6 +1849,44 @@ struct client::impl
                          accept_file_message(job, *r);
                      });
     }
+    struct upload_record
+    {
+        std::string checksum;
+        bool resuming;
+    };
+
+    std::expected<upload_record, char const*> prepare_upload_record(pending_attachment const& task, std::int64_t size, std::int64_t stamp)
+    {
+        if (journal_.exec("INSERT OR IGNORE INTO tasks(user,client,conversation,path,size,stamp,reply,checksum) VALUES(?,?,?,?,?,?,?,'')",
+                          account_,
+                          task.client_id,
+                          task.conversation,
+                          task.path,
+                          size,
+                          stamp,
+                          task.reply_to))
+        {
+            return std::unexpected("无法保存上传任务");
+        }
+        auto query =
+            journal_.prepare("SELECT path,conversation,size,stamp,checksum,part_size FROM tasks WHERE user=? AND client=?", account_, task.client_id);
+        if (!query)
+        {
+            return std::unexpected("无法读取上传记录");
+        }
+        auto row = query->step();
+        if (!row || !*row)
+        {
+            return std::unexpected("上传记录不可用");
+        }
+        if (query->column_text(0) != task.path || query->column_int64(1) != task.conversation || query->column_int64(2) != size ||
+            query->column_int64(3) != stamp)
+        {
+            return std::unexpected("原文件已变更，无法继续上传");
+        }
+        return upload_record{std::string(query->column_text(4)), query->column_int64(5) > 0};
+    }
+
     boost::capy::task<> send_file(pending_attachment task, message_result_handler handler, progress_handler progress)
     {
         if (!journal_.is_open())
@@ -1882,44 +1920,11 @@ struct client::impl
             fail(fp.error().message);
             co_return;
         }
-        if (journal_.exec("INSERT OR IGNORE INTO tasks(user,client,conversation,path,size,stamp,reply,checksum) VALUES(?,?,?,?,?,?,?,'')",
-                          account_,
-                          t.client_id,
-                          t.conversation,
-                          t.path,
-                          fp->first,
-                          fp->second,
-                          t.reply_to))
+        auto saved = prepare_upload_record(t, fp->first, fp->second);
+        if (!saved)
         {
-            fail("无法保存上传任务");
+            fail(saved.error());
             co_return;
-        }
-        std::string checksum;
-        bool resuming = false;
-        {
-            auto q = journal_.prepare(
-                "SELECT path,conversation,size,stamp,checksum,part_size FROM tasks WHERE user=? AND client=?",
-                account_,
-                t.client_id);
-            if (!q)
-            {
-                fail("无法读取上传记录");
-                co_return;
-            }
-            auto row = q->step();
-            if (!row || !*row)
-            {
-                fail("上传记录不可用");
-                co_return;
-            }
-            if (q->column_text(0) != t.path || q->column_int64(1) != t.conversation || q->column_int64(2) != fp->first ||
-                q->column_int64(3) != fp->second)
-            {
-                fail("原文件已变更，无法继续上传");
-                co_return;
-            }
-            checksum = q->column_text(4);
-            resuming = q->column_int64(5) > 0;
         }
         auto file = co_await file_worker_.run([&] { return detail::inspect_file(t.path, job->stop.get_token()); }, file_queue_error);
         if (job->stop.stop_requested() || suppress_callbacks_)
@@ -1931,7 +1936,7 @@ struct client::impl
             end_upload(job, std::unexpected(file.error()));
             co_return;
         }
-        if (file->size != fp->first || file->stamp != fp->second || (!checksum.empty() && file->checksum != checksum))
+        if (file->size != fp->first || file->stamp != fp->second || (!saved->checksum.empty() && file->checksum != saved->checksum))
         {
             fail("原文件已变更，无法继续上传");
             co_return;
@@ -1942,7 +1947,7 @@ struct client::impl
             fail("无法保存文件校验信息");
             co_return;
         }
-        if (resuming)
+        if (saved->resuming)
         {
             diagnostics::log("layer=sdk event=attachment_resume user={} conversation={} client_id={}", account_, t.conversation, t.client_id);
             send_request("resume_attachment", make_params("upload", t.client_id), [this, job](auto r) { on_grant(job, std::move(r)); });

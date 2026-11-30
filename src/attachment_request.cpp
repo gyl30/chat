@@ -61,6 +61,48 @@ std::expected<send_access, sqlite_error> active_upload(sqlite_database& db, mult
     }
     return *found ? can_send_to_conversation(db, upload.conversation, user) : std::expected<send_access, sqlite_error>(send_access::unavailable);
 }
+
+std::expected<send_access, sqlite_error> commit_part(
+    sqlite_database& db, multipart_upload const& upload, std::int64_t user, attachment_part const& part, std::string_view etag)
+{
+    auto tx = sqlite_transaction::begin_immediate(db);
+    if (!tx)
+    {
+        return std::unexpected(tx.error());
+    }
+    auto access = active_upload(db, upload, user);
+    if (!access || *access != send_access::allowed)
+    {
+        return access;
+    }
+    auto written = write_one(db,
+                             "UPDATE attachment_parts SET etag=?,confirmed_at=COALESCE(confirmed_at,?) "
+                             "WHERE upload=? AND number=? AND (etag IS NULL OR etag=?)",
+                             etag,
+                             epoch_milliseconds(),
+                             upload.id,
+                             part.number,
+                             etag);
+    if (!written)
+    {
+        return std::unexpected(written.error());
+    }
+    if (!*written)
+    {
+        return send_access::unavailable;
+    }
+    if (auto error = tx->commit(); error)
+    {
+        return std::unexpected(error);
+    }
+    chat::diagnostics::log("layer=server event=part_commit user={} client_id={} upload={} part={} bytes={}",
+                           user,
+                           upload.client_id,
+                           upload.id,
+                           part.number,
+                           part.length);
+    return send_access::allowed;
+}
 }    // namespace
 
 boost::capy::task<simdjson::error_code> chat_session::download_attachment(simdjson::ondemand::document& doc,
@@ -365,44 +407,7 @@ boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
         }
         if (matches)
         {
-            auto saved = co_await run_db(
-                [&](sqlite_database& db) -> std::expected<send_access, sqlite_error>
-                {
-                    auto tx = sqlite_transaction::begin_immediate(db);
-                    if (!tx)
-                    {
-                        return std::unexpected(tx.error());
-                    }
-                    auto access = active_upload(db, t, user);
-                    if (!access || *access != send_access::allowed)
-                    {
-                        return access;
-                    }
-                    auto const& tag = (**stored).second;
-                    auto written = write_one(db,
-                                             "UPDATE attachment_parts SET etag=?,confirmed_at=COALESCE(confirmed_at,?) "
-                                             "WHERE upload=? AND number=? AND (etag IS NULL OR etag=?)",
-                                             tag,
-                                             epoch_milliseconds(),
-                                             t.id,
-                                             part->number,
-                                             tag);
-                    if (!written)
-                    {
-                        return std::unexpected(written.error());
-                    }
-                    if (!*written)
-                    {
-                        return send_access::unavailable;
-                    }
-                    if (auto e = tx->commit(); e)
-                    {
-                        return std::unexpected(e);
-                    }
-                    chat::diagnostics::log("layer=server event=part_commit user={} client_id={} upload={} part={} bytes={}",
-                                           user, t.client_id, t.id, part->number, part->length);
-                    return send_access::allowed;
-                });
+            auto saved = co_await run_db([&](sqlite_database& db) { return commit_part(db, t, user, *part, (**stored).second); });
             if (!saved || *saved != send_access::allowed)
             {
                 co_return refused(saved);
