@@ -16,16 +16,21 @@ import tempfile
 import time
 from urllib.request import urlopen
 
-from soak import FINAL_EVIDENCE, command_env, digest, final_issues, read, write
+from soak import (SOURCE_CHECKSUMS, STAGE_CHECKSUMS, archive_files, command_env, digest,
+                  evidence_files, final_issues, read, write)
 from soak_models import RECOVERY_MARGIN
 from soak_site import deploy, inventory, local, root_ssh, runtime_digest, ssh
 
 SAMPLE = '''import json, os, pathlib, sys, time
 root=pathlib.Path(sys.argv[1]); actors={}
 space=os.statvfs(root.parent)
-mem=next(int(line.split()[1])*1024 for line in pathlib.Path('/proc/meminfo').read_text().splitlines() if line.startswith('MemAvailable:'))
+memory={line.split()[0]:int(line.split()[1])*1024 for line in pathlib.Path('/proc/meminfo').read_text().splitlines()
+        if line.startswith(('MemAvailable:', 'SwapFree:', 'SwapTotal:'))}
+swapped=int(next(line.split()[1] for line in pathlib.Path('/proc/vmstat').read_text().splitlines()
+                 if line.startswith('pswpout ')))*os.sysconf('SC_PAGE_SIZE')
 resources=dict(utc=time.time(), bytes_available=space.f_bavail*space.f_frsize, inodes_available=space.f_favail,
-               memory_available=mem, load=pathlib.Path('/proc/loadavg').read_text().split()[:3])
+               memory_available=memory['MemAvailable:'], swap_used=memory['SwapTotal:']-memory['SwapFree:'],
+               swap_written=swapped, cpu_count=os.cpu_count(), load=pathlib.Path('/proc/loadavg').read_text().split()[:3])
 for file in root.glob('actor*/events.jsonl'):
     events={}
     with file.open('rb') as source:
@@ -37,12 +42,34 @@ for file in root.glob('actor*/events.jsonl'):
             events[e['event']]=e['utc']
     actors[int(file.parent.name[5:])]=events
 print(json.dumps(dict(actors=actors, resources=resources)))'''
-COLLECT = '''import pathlib, sys, tarfile
-root=pathlib.Path(sys.argv[1])
+HOST_SAMPLE = SAMPLE[:SAMPLE.index("for file in root.glob")] + '''
+tmpfs=os.statvfs(root)
+resources["tmpfs_available"]=tmpfs.f_bavail*tmpfs.f_frsize
+root_disk=os.statvfs("/")
+resources["root_available"]=root_disk.f_bavail*root_disk.f_frsize
+print(json.dumps(resources))'''
+COLLECT = '''import hashlib, io, json, pathlib, sys, tarfile
+root = pathlib.Path(sys.argv[1])
+manifest_name = sys.argv[2]
+if not root.is_dir():
+    raise SystemExit(f'missing collection directory: {root}')
+files = {str(path.relative_to(root)): path for pattern in sys.argv[3:] for path in root.glob(pattern)
+         if path.is_file() and not path.is_symlink()}
+if manifest_name in files:
+    raise SystemExit(f'reserved evidence name: {manifest_name}')
+checksums = {}
 with tarfile.open(fileobj=sys.stdout.buffer, mode='w|') as bundle:
-    for pattern in sys.argv[2:]:
-        for path in sorted(root.glob(pattern)):
-            if path.is_file() and not path.is_symlink(): bundle.add(path, arcname=path.relative_to(root))'''
+    for relative, path in sorted(files.items()):
+        checksum = hashlib.sha256()
+        with path.open('rb') as source:
+            for block in iter(lambda: source.read(1024 * 1024), b''):
+                checksum.update(block)
+        checksums[relative] = checksum.hexdigest()
+        bundle.add(path, arcname=relative)
+    manifest = json.dumps(checksums).encode()
+    info = tarfile.TarInfo(manifest_name)
+    info.size = len(manifest)
+    bundle.addfile(info, io.BytesIO(manifest))'''
 PROTECTED = re.compile(rb"X-Amz-Signature=|Authorization:|RootPass|SILO_ROOT_PASSWORD", re.I)
 STOP_WORKER = '''import os, pathlib, signal, sys
 marker, unit = sys.argv[1:]
@@ -69,7 +96,8 @@ class Stage:
         self.site = self.config["site"]
         self.nodes = self.site["nodes"]
         self.id = hashlib.sha256(os.fsencode(path)).hexdigest()[:8]
-        self.backend = self.nodes["b"]
+        self.backend_key = self.site["backend_guest"]
+        self.backend = self.nodes[self.backend_key]
         self.remotes = {k: f"{node['candidate']}/stage-{self.id}" for k, node in self.nodes.items()}
         self.active = []
         self.networks = []
@@ -81,6 +109,7 @@ class Stage:
         self.silo_object_collected = False
         self.state = read(path / "status.json")
         self.status_errors = []
+        self.swap_baselines = {}
 
     def abort_if_requested(self):
         request = self.path / "stop.json"
@@ -113,11 +142,21 @@ class Stage:
     def check_budget(self):
         guard = self.site["storage_guard"]
         info = local(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", guard["host"],
-                      shlex.join(["df", "-PB1", guard["mount"]])], capture_output=True, text=True, timeout=10).stdout
-        available = int(info.splitlines()[-1].split()[3])
-        if available < guard["min_bytes"]:
-            raise ValueError(f"shared QEMU tmpfs crossed storage guard: {available}")
-        self.state["shared_tmpfs_available"] = available
+                      shlex.join(["/usr/bin/python3", "-c", HOST_SAMPLE, guard["mount"]])],
+                     capture_output=True, text=True, timeout=10).stdout
+        current = json.loads(info)
+        self.state["shared_tmpfs_available"] = current["tmpfs_available"]
+        self.host_resources = current
+        if (current["tmpfs_available"] < guard["min_bytes"] or
+                current["root_available"] < guard["min_root_bytes"] or
+                current["memory_available"] < guard["min_memory_bytes"]):
+            raise ValueError(f"physical host crossed resource guard: {current}")
+        self.check_swap("host", current, guard["max_swap_written_bytes"])
+
+    def check_swap(self, key, current, limit):
+        baseline = self.swap_baselines.setdefault(key, current["swap_written"])
+        if current["swap_written"] - baseline > limit:
+            raise ValueError(f"{key} crossed swap growth guard: {current}")
 
     def unit(self, key, suffix, command, *, namespace=None, environments=()):
         node = self.nodes[key]
@@ -144,7 +183,7 @@ class Stage:
         self.abort_if_requested()
         self.verify()
         options = self.plan
-        active_nodes = sorted({lane[0] for lane in options["placement"]} | {"b"})
+        active_nodes = options["guests"]
         password_file = self.path / "load.secret"
         with password_file.open("x") as stream:
             stream.write(secrets.token_hex(24) + "\n")
@@ -154,10 +193,10 @@ class Stage:
             ssh(node, "mkdir", "-m", "700", destination)
             ssh(node, "/bin/bash", "-ec", f"umask 077; tee {shlex.quote(destination + '/load.secret')} >/dev/null",
                 regular_input=password_file.read_bytes())
-        backend_dir = self.remotes["b"]
+        backend_dir = self.remotes[self.backend_key]
         candidate = self.backend["candidate"]
         endpoint = self.site["endpoint"]
-        self.unit("b", "backend", ["/usr/bin/python3", "-u", f"{candidate}/frozen/soak_stack.py", f"{backend_dir}/backend",
+        self.unit(self.backend_key, "backend", ["/usr/bin/python3", "-u", f"{candidate}/frozen/soak_stack.py", f"{backend_dir}/backend",
                                    self.backend["kit"], "0.0.0.0", endpoint["address"], "--server-binary", f"{candidate}/bin/server",
                                    "--workers", str(2 * options["actual_clients"] + 32), "--chat-port", str(endpoint["chat_port"]),
                                    "--silo-port", str(endpoint["silo_port"])], environments=["CHAT_DIAGNOSTICS=1"])
@@ -193,7 +232,7 @@ class Stage:
             if rejoin and key == rejoin["member_guest"]:
                 deploy(self.nodes[key], self.remotes[key], self.path, ["rejoin-invite.secret"])
         for lane_code in options["placement"]:
-            k, profile = lane_code
+            k, profile = lane_code[:-1], lane_code[-1]
             if profile == "A":
                 continue
             lane = {"B": "1", "C": "2", "D": "3"}[profile]
@@ -214,7 +253,7 @@ class Stage:
         for key in active_nodes:
             deploy(self.nodes[key], self.remotes[key], self.path, ["faults.json"])
         for lane_code, assigned in options["placement"].items():
-            key, profile = lane_code
+            key, profile = lane_code[:-1], lane_code[-1]
             if not assigned:
                 continue
             self.abort_if_requested()
@@ -234,7 +273,7 @@ class Stage:
         root = self.remotes[key]
         command = ["/usr/bin/python3", "-u", f"{candidate}/frozen/soak_workers.py", "run", url, f"{root}/roster.json",
                    f"{candidate}/bin/qt_probe", f"{root}/clients", "--actors", *map(str, actors), "--platform", platform,
-                   "--host", f"{key}-{suffix[1]}", "--interval", str(self.plan["interval"]), "--cycles", str(self.plan["cycles"]),
+                   "--host", f"{key}-{suffix.split('-')[0][-1]}", "--interval", str(self.plan["interval"]), "--cycles", str(self.plan["cycles"]),
                    "--start", str(start), "--seed", str(self.plan["seed"]), "--settle", str(self.plan["settle"]),
                    "--fault-plan", f"{root}/faults.json", "--files"]
         if login := self.plan["load"].get("initial_login"):
@@ -318,14 +357,16 @@ class Stage:
         actors = {}
         self.check_budget()
         resources = {}
-        for key in sorted({lane[0] for lane in self.plan["placement"]}):
+        for key in self.plan["guests"]:
             sample = json.loads(ssh(self.nodes[key], "/usr/bin/python3", "-c", SAMPLE, f"{self.remotes[key]}/clients"))
             actors.update(sample["actors"])
             current = resources[key] = sample["resources"]
-            if current["bytes_available"] < 5 * 1024**3 or current["memory_available"] < 512 * 1024**2:
-                raise ValueError(f"Guest {key} crossed storage or memory guard: {current}")
         with (self.path / "resources.jsonl").open("a") as stream:
-            stream.write(json.dumps(dict(guests=resources, shared_tmpfs_available=self.state["shared_tmpfs_available"])) + "\n")
+            stream.write(json.dumps(dict(guests=resources, physical_host=self.host_resources)) + "\n")
+        for key, current in resources.items():
+            if current["bytes_available"] < 5 * 1024**3 or current["memory_available"] < self.nodes[key]["min_memory_bytes"]:
+                raise ValueError(f"Guest {key} crossed storage or memory guard: {current}")
+            self.check_swap(key, current, self.site["storage_guard"]["max_swap_written_bytes"])
         self.actors.update(actors)
         fatal = [actor for actor, events in actors.items() if "actor_error" in events]
         if fatal:
@@ -406,32 +447,47 @@ class Stage:
             except (OSError, subprocess.SubprocessError) as error:
                 self.status_errors.append(f"stop {key}:{name}: {error}")
 
-    def archive(self, key, source, destination, patterns):
+    def archive(self, key, source, destination, patterns, *, required):
         host = self.nodes[key]
-        destination.mkdir(exist_ok=True)
-        with tempfile.TemporaryFile() as bundle:
-            command = shlex.join(["/usr/bin/python3", "-c", COLLECT, source, *patterns])
-            local([host["ssh"], command], stdout=bundle, timeout=180)
-            bundle.seek(0)
-            with tarfile.open(fileobj=bundle) as tar:
-                tar.extractall(destination, filter="data")
-        for file in destination.rglob("*.log*"):
+        with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".collect-") as folder:
+            staged = Path(folder) / "files"
+            staged.mkdir()
+            with tempfile.TemporaryFile() as bundle:
+                command = shlex.join(["/usr/bin/python3", "-c", COLLECT, source, SOURCE_CHECKSUMS, *patterns])
+                local([host["ssh"], command], stdout=bundle, timeout=180)
+                bundle.seek(0)
+                with tarfile.open(fileobj=bundle) as tar:
+                    tar.extractall(staged, filter="data")
+            expected = read(staged / SOURCE_CHECKSUMS)
+            received = archive_files(staged)
+            if missing := sorted(set(required) - received):
+                raise ValueError(f"missing collected evidence in {source}: {missing}")
+            if set(expected) != received or any(digest(staged / name) != sha for name, sha in expected.items()):
+                raise ValueError(f"archive file list or digest mismatch: {source}")
+            self.redact_logs(staged)
+            staged.rename(destination)
+
+    def redact_logs(self, folder):
+        for file in list(folder.rglob("*.log*")):
             if not file.is_file():
                 continue
             redacted = file.with_suffix(file.suffix + ".checked")
+            protected = False
             with file.open("rb") as source, redacted.open("wb") as output:
                 for line in source:
                     if PROTECTED.search(line):
-                        self.status_errors.append(f"protected trace line removed from {file.name}")
+                        protected = True
                     else:
                         output.write(line)
             redacted.replace(file)
+            if protected:
+                self.status_errors.append(f"protected trace line removed from {file.name}")
 
     def sample_bundle_object(self):
         kit = self.backend["kit"]
         candidate = self.backend["candidate"]
         command = ["/usr/bin/env", "-u", "OPENAI_API_KEY", f"LD_LIBRARY_PATH={kit}/lib", f"PYTHONPATH={candidate}/frozen/silo-audit-deps",
-                   "/usr/bin/python3", "-B", f"{candidate}/frozen/soak_silo_audit.py", f"{self.remotes['b']}/backend",
+                   "/usr/bin/python3", "-B", f"{candidate}/frozen/soak_silo_audit.py", f"{self.remotes[self.backend_key]}/backend",
                    f"{kit}/silo", f"127.0.0.1:{self.site['endpoint']['silo_port']}", f"bundle-{self.plan['seed']}.bin"]
         if self.silo_object_key:
             command += ["--key", self.silo_object_key]
@@ -448,14 +504,21 @@ class Stage:
         candidate = self.backend["candidate"]
         options = ["--final"] if final else []
         return json.loads(ssh(self.backend, "/usr/bin/env", f"LD_LIBRARY_PATH={kit}/lib", "/usr/bin/python3",
-                              f"{candidate}/frozen/soak_db_audit.py", f"{self.remotes['b']}/backend/chat.sqlite",
+                              f"{candidate}/frozen/soak_db_audit.py", f"{self.remotes[self.backend_key]}/backend/chat.sqlite",
                               *options, timeout=25))
 
     def collect(self):
         for key, _, _, _ in self.active:
             path = self.path / f"node-{key}"
             if not path.exists():
-                self.archive(key, self.remotes[key], path, ["*.log", "clients/*/*.jsonl", "clients/*/client.log"])
+                required = [f"clients/actor{actor:03}/{name}"
+                            for lane, actors in self.plan["placement"].items() if lane[:-1] == key
+                            for actor in actors for name in ("client.log", "events.jsonl", "fixtures.jsonl")]
+                try:
+                    self.archive(key, self.remotes[key], path, ["*.log", "clients/*/*.jsonl", "clients/*/client.log"],
+                                 required=required)
+                except (OSError, ValueError, subprocess.SubprocessError, tarfile.TarError) as error:
+                    self.status_errors.append(f"Guest {key} evidence: {error}")
         for key, lane, _ in self.networks:
             try:
                 self.control(key, lane, "cleanup")
@@ -469,8 +532,9 @@ class Stage:
                 self.status_errors.append(f"network evidence {key}:{lane}: {error}")
         if not self.active:
             return
-        backend = self.remotes["b"]
-        self.archive("b", f"{backend}/backend", self.path / "backend-logs", ["server.log*", "silo.log*"])
+        backend = self.remotes[self.backend_key]
+        self.archive(self.backend_key, f"{backend}/backend", self.path / "backend-logs", ["server.log*", "silo.log*"],
+                     required=("server.log", "silo.log"))
         write(self.path / "final-db.json", self.audit_database(final=True))
         kit = self.backend["kit"]
         admin = f"{self.backend['candidate']}/frozen/chat_admin.py"
@@ -479,7 +543,9 @@ class Stage:
             result = ssh(self.backend, "/usr/bin/env", f"LD_LIBRARY_PATH={kit}/lib", "/usr/bin/python3", admin,
                          "--db", f"{backend}/backend/chat.sqlite", subcommand, *args, timeout=120)
             (self.path / f"{subcommand}.log").write_bytes(result)
-        self.archive("b", backup, self.path / "snapshot", ["*.sqlite3", "*.sha256", "archive/*"])
+        self.archive(self.backend_key, backup, self.path / "snapshot",
+                     ["*.sqlite3", "*.sha256", "chat.sqlite3.archives/*.sqlite3"],
+                     required=("chat.sqlite3", "database.sha256"))
 
     def check_network(self):
         logs = {(node, lane): (self.path / f"network-{node}-{lane}.log").read_text().splitlines()
@@ -599,12 +665,30 @@ class Stage:
             raise ValueError(f"continuous workload ended early: {elapsed}")
         if missing := [operation for operation, events in searches.items() if events != ["search_intent", "search_match"]]:
             raise ValueError(f"search observations did not converge: {missing}")
+        roster = read(self.path / "roster.json")
+        if len(roster) != len(expected) or {client["actor"] for client in roster} != expected or set(actor_stats) != expected:
+            raise ValueError("client roster and observed instances differ")
+        native, offscreen = 0, 0
+        for lane, assigned in self.plan["placement"].items():
+            for index, actor in enumerate(assigned):
+                platform = "wayland" if lane.endswith("A") and index == 0 else "offscreen"
+                if actor_stats[actor]["platform"] != platform or actor_stats[actor]["host"] != f"{lane[:-1]}-{lane[-1]}":
+                    raise ValueError(f"actor {actor} differs from frozen platform or lane")
+                native += platform == "wayland"
+                offscreen += platform == "offscreen"
+        write(self.path / "client-instances.json", [
+            dict(person, **actor_stats[person["actor"]]) for person in roster])
+        files = evidence_files(self.path, self.plan)
+        manifest = self.path / STAGE_CHECKSUMS
+        write(manifest, {name: digest(self.path / name) for name in files})
         return dict(continuous_seconds=self.plan["duration_seconds"], actual_min_actor_seconds=elapsed,
                     reconciliation=read(result), network=network, hosts=self.plan["physical_hosts"],
+                    guests=self.plan["guests"], host_scope=self.plan["host_scope"],
+                    platforms=dict(wayland_probe=native, offscreen_probe=offscreen, formal_release=0, standalone_sdk=0),
                     network_traffic=read(self.path / "network-traffic.json"),
                     actors={str(actor): stats for actor, stats in actor_stats.items()}, searches=len(searches),
                     verified_runtime_sha256=self.config["runtime_sha256"], evidence_complete=True,
-                    evidence_sha256={name: digest(self.path / name) for name in FINAL_EVIDENCE})
+                    evidence_manifest_sha256=digest(manifest))
 
     def execute(self):
         result = "BLOCKED"

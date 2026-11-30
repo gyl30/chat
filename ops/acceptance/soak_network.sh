@@ -14,7 +14,9 @@ base=/run/chat-soak-$id
 self=$base/network.sh
 log=$base/network-$lane.log
 prefix=cs-$id-$lane
-exec 9>"$base/network-$lane.lock"
+nat_table=cs_${id}_$lane
+# ip_forward belongs to the Guest. Serialize setup and cleanup across its lanes.
+exec 9>"$base/network.lock"
 flock -x 9
 
 stamp() {
@@ -68,7 +70,9 @@ case "$operation" in
         ! ip route show exact "$address.0/30" | grep -q .
         # Ownership and cleanup are established before mutating networking.
         systemd-run --quiet --collect --unit="$prefix-cleanup" --on-active="${lifetime}s" --timer-property=AccuracySec=100ms /bin/bash "$self" cleanup "$id" "$lane"
-        sysctl -n net.ipv4.ip_forward > "$base/forward-$lane.original"
+        if [[ ! -e $base/forward.original ]]; then
+            sysctl -n net.ipv4.ip_forward > "$base/forward.original"
+        fi
         ip netns add "$ns"
         ip link add "$outside" type veth peer name "$inside" netns "$ns"
         ip address add "$address.1/30" dev "$outside"
@@ -78,9 +82,9 @@ case "$operation" in
         ip -n "$ns" link set lo up
         ip -n "$ns" route add default via "$address.1"
         sysctl -q -w net.ipv4.ip_forward=1
-        nft add table ip "cs_$id"
-        nft add chain ip "cs_$id" outbound '{ type nat hook postrouting priority srcnat; policy accept; }'
-        nft add rule ip "cs_$id" outbound ip saddr "$address.2/32" masquerade
+        nft add table ip "$nat_table"
+        nft add chain ip "$nat_table" outbound '{ type nat hook postrouting priority srcnat; policy accept; }'
+        nft add rule ip "$nat_table" outbound ip saddr "$address.2/32" masquerade
         lane_nft add table ip chat_traffic
         lane_nft add chain ip chat_traffic up '{ type filter hook output priority filter; policy accept; }'
         lane_nft add chain ip chat_traffic down '{ type filter hook input priority filter; policy accept; }'
@@ -146,9 +150,10 @@ print(" ".join("{name}={packets}".format(**counter) for counter in values))
         systemctl stop "$prefix-e*.timer" "$prefix-r*.timer" "$prefix-w*.timer" || :
         if [[ -e /sys/class/net/$outside ]]; then ip link del "$outside"; fi
         if [[ -e /run/netns/$ns ]]; then ip netns del "$ns"; fi
-        nft delete table ip "cs_$id" 2>/dev/null || :
-        if [[ -f $base/forward-$lane.original ]]; then
-            sysctl -q -w "net.ipv4.ip_forward=$(<"$base/forward-$lane.original")"
+        nft delete table ip "$nat_table" 2>/dev/null || :
+        if [[ -f $base/forward.original ]] && ! compgen -G "/run/netns/cs-$id-*" >/dev/null; then
+            sysctl -q -w "net.ipv4.ip_forward=$(<"$base/forward.original")"
+            rm -- "$base/forward.original"
         fi
         stamp cleanup
         ;;

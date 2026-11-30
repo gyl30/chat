@@ -161,6 +161,36 @@ def complete_health(root):
     print("PASS idle client without a room stays healthy; missing samples remain inconclusive", flush=True)
 
 
+def recovery_deadline(root):
+    root.mkdir()
+    planned = [dict(utc=100, actual_delay=0, actual_duration=20, node="b", lane="1")]
+    disconnected = "unexpected_disconnect_timeout"
+    incomplete = "model_health_evidence_incomplete"
+    with database(root) as conn:
+        for name, start, last_down, recovery, faults, gap, issue in (
+            ("before-deadline", 100, 145, 155, [], (), None),
+            ("healthy-at-deadline", 100, 150, 160, [], (), None),
+            ("down-at-deadline", 100, 160, None, [], (), disconnected),
+            ("recovery-after-deadline-sample", 100, 160, 170, [], (), disconnected),
+            ("down-past-deadline", 100, 170, 180, [], (160,), disconnected),
+            ("planned-recovery", 105, 175, 185, planned, (), None),
+            ("planned-timeout", 105, 185, 195, planned, (), "planned_recovery_timeout"),
+            ("recovery-between-samples", 100, 150, 170, [], (160,), incomplete),
+            ("long-gap", 100, 170, 180, [], tuple(range(110, 170, 10)), incomplete),
+        ):
+            audit = ModelAudit(conn, lambda row: row["body"], {}, faults, require_health=True)
+            ticks = [t for t in range(start, (recovery or last_down) + 1, 10) if t not in gap]
+            if recovery is not None and ticks[-1] != recovery:
+                ticks.append(recovery)
+            states = [(t, t, frame(0, t, [], connected=t > last_down), "b-B") for t in ticks]
+            audit.check_health(0, states, start, ticks[-1])
+            assert [entry[1] for entry in audit.issues] == ([issue] if issue else []), (name, audit.issues)
+        audit = ModelAudit(conn, lambda row: row["body"], {}, [], require_health=True)
+        audit.check_health(0, [], 100, 180)
+        assert audit.issues == [[0, incomplete]]
+    print("PASS recovery deadline, planned faults and inconclusive sampling", flush=True)
+
+
 def main():
     negative = {"wrong-room": "wrong_model_conversation_or_waterline", "lost-final": "missing_model_message",
                 "late-only": "missing_model_message", "foreign-row": "unexpected_model_message"}
@@ -182,6 +212,7 @@ def main():
             verify(compare, root / scenario, scenario, issue)
         withdrawal(root)
         complete_health(root / "health")
+        recovery_deadline(root / "deadline")
 
 
 if __name__ == "__main__":

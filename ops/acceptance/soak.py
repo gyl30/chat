@@ -1,7 +1,7 @@
 """Prepare and supervise a frozen multi-client Chat acceptance campaign."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import fcntl
 import hashlib
 import json
@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -23,7 +24,11 @@ FINAL_BUSINESS = {
     "search_pagination", "conversation_folder_visibility", "group_leave_rejoin",
 }
 FINAL_EVIDENCE = ("reconcile.json", "faults.json", "network-observed.json", "network-traffic.json",
-                  "final-db.json", "verify-backup.log", "snapshot/chat.sqlite3")
+                  "final-db.json", "backup.log", "verify-backup.log", "snapshot/chat.sqlite3", "snapshot/database.sha256",
+                  "roster.json", "client-instances.json", "resources.jsonl",
+                  "backend-logs/server.log", "backend-logs/silo.log")
+SOURCE_CHECKSUMS = "archive-source.sha256.json"
+STAGE_CHECKSUMS = "evidence.sha256.json"
 
 
 def name(raw):
@@ -106,18 +111,77 @@ def show_state(stage):
 
 
 def passed(stage):
-    report = stage / "report.json"
-    if not report.is_file():
+    try:
+        result = read(stage / "report.json")
+        manifest = stage / "manifest.json"
+        return (result.get("state") == "PASSED" and result.get("evidence_complete") is True and not result.get("issues")
+                and result.get("stage_sha256") == digest(manifest)
+                and result.get("candidate_sha256") == digest(stage.parents[1] / "manifest.json")
+                and intact_evidence(stage, read(manifest)["plan"], result))
+    except (ValueError, OSError):
         return False
-    result = read(report)
-    return (result.get("state") == "PASSED" and result.get("evidence_complete") is True and not result.get("issues")
-            and result.get("stage_sha256") == digest(stage / "manifest.json")
-            and result.get("candidate_sha256") == digest(stage.parents[1] / "manifest.json"))
 
 
-def intact_evidence(stage, report):
-    evidence = report.get("evidence_sha256", {})
-    return all((stage / name).is_file() and evidence.get(name) == digest(stage / name) for name in FINAL_EVIDENCE)
+def archive_files(folder):
+    return {str(file.relative_to(folder)) for file in folder.rglob("*")
+            if file.is_file() and not file.is_symlink() and file != folder / SOURCE_CHECKSUMS}
+
+
+def evidence_files(stage, plan):
+    required = set(FINAL_EVIDENCE)
+    for lane, actors in plan["placement"].items():
+        guest, profile = lane[:-1], lane[-1]
+        if profile != "A":
+            required.add(f"network-{guest}-{dict(B=1, C=2, D=3)[profile]}.log")
+        for actor in actors:
+            required.update(f"node-{guest}/clients/actor{actor:03}/{name}"
+                            for name in ("client.log", "events.jsonl", "fixtures.jsonl"))
+    roots = ["backend-logs", "snapshot", *(f"node-{guest}" for guest in plan["guests"])]
+    required.update(f"{folder}/{SOURCE_CHECKSUMS}" for folder in roots)
+    if plan["load"].get("bundle_gc"):
+        required.add("silo-object-audit.jsonl")
+    missing = sorted(name for name in required if not (stage / name).is_file() or (stage / name).is_symlink())
+    if missing:
+        raise ValueError(f"missing raw stage evidence: {missing}")
+
+    # The backup ledger determines which months must accompany the hot snapshot.
+    snapshot = stage / "snapshot/chat.sqlite3"
+    with closing(sqlite3.connect(snapshot.resolve().as_uri() + "?mode=ro", uri=True)) as database:
+        months = database.execute("SELECT object_key FROM archives WHERE sha256 IS NOT NULL").fetchall()
+    monthly = set()
+    for (key,) in months:
+        if not re.fullmatch(r"[0-9a-f]{32}", key):
+            raise ValueError(f"invalid backup archive key: {key}")
+        monthly.add(f"snapshot/chat.sqlite3.archives/{key}.sqlite3")
+
+    generated = set()
+    for folder in roots:
+        source = read(stage / folder / SOURCE_CHECKSUMS)
+        received = archive_files(stage / folder)
+        if not isinstance(source, dict) or set(source) != received:
+            raise ValueError(f"incomplete archive evidence: {folder}")
+        generated.update(f"{folder}/{name}" for name in received)
+    missing = sorted(monthly - generated)
+    if missing:
+        raise ValueError(f"missing monthly snapshot evidence: {missing}")
+    generated.update(path.name for path in stage.glob("live-db-*.json"))
+    return sorted(required | generated)
+
+
+def intact_evidence(stage, plan, report):
+    manifest = stage / STAGE_CHECKSUMS
+    try:
+        if report.get("evidence_manifest_sha256") != digest(manifest):
+            return False
+        expected = read(manifest)
+        if not isinstance(expected, dict) or set(expected) != set(evidence_files(stage, plan)):
+            return False
+        for folder in ("backend-logs", "snapshot", *(f"node-{guest}" for guest in plan["guests"])):
+            if any(expected[f"{folder}/{name}"] != sha for name, sha in read(stage / folder / SOURCE_CHECKSUMS).items()):
+                return False
+        return all(sha == digest(stage / name) for name, sha in expected.items())
+    except (ValueError, OSError, sqlite3.Error):
+        return False
 
 
 def final_issues(stage, spec, config, result):
@@ -138,7 +202,6 @@ def final_issues(stage, spec, config, result):
         timing = {"duration_seconds", "cycles"}
         if (prior_plan["duration_seconds"] < 14400 or prior["actual_min_actor_seconds"] < 14400
                 or digest(previous / "report.json") != spec.get("predecessor_sha256")
-                or not intact_evidence(previous, prior)
                 or any(prior_plan.get(key) != plan.get(key) for key in (plan.keys() | prior_plan.keys()) - timing)):
             issues.append("inherited_stage_identity_or_duration")
     if (result["state"] != "PASSED" or result.get("evidence_complete") is not True or result.get("issues")
@@ -146,12 +209,16 @@ def final_issues(stage, spec, config, result):
             or result.get("candidate_sha256") != digest(stage.parents[1] / "manifest.json")
             or result.get("stage_sha256") != digest(stage / "manifest.json")):
         issues.append("incomplete_or_failed_continuous_run")
-    if not intact_evidence(stage, result):
+    if not intact_evidence(stage, plan, result):
         issues.append("missing_or_changed_final_evidence")
-    hosts = {config["site"]["nodes"][lane[0]]["physical_host"] for lane in plan["placement"]}
+    guests = {lane[:-1] for lane in plan["placement"]}
+    hosts = {config["site"]["nodes"][guest]["physical_host"] for guest in guests}
+    host_scope = "single-host" if len(hosts) == 1 else "multi-host"
     actors = result.get("actors", {})
-    placement = {str(actor): f"{lane[0]}-{lane[1]}" for lane, assigned in plan["placement"].items() for actor in assigned}
-    if (len(hosts) < 2 or hosts != set(result.get("hosts", [])) or plan["actual_clients"] < 30
+    placement = {str(actor): f"{lane[:-1]}-{lane[-1]}" for lane, assigned in plan["placement"].items() for actor in assigned}
+    if (len(guests) < 2 or guests != set(result.get("guests", [])) or hosts != set(result.get("hosts", []))
+            or host_scope != result.get("host_scope") or host_scope != plan["host_scope"] or plan["actual_clients"] < 30
+            or plan["app_types"] != result.get("platforms")
             or len(placement) != plan["actual_clients"] or actors.keys() != placement.keys()
             or any(actors[actor]["host"] != lane or
                    (actors[actor]["reads"], actors[actor]["writes"]) != (plan["cycles"],) * 2
@@ -167,11 +234,12 @@ def final_issues(stage, spec, config, result):
         issues.append("reconciliation_or_business_coverage")
     faults = result.get("network", [])
     required_modes = {(mode, seconds) for mode in ("offline", "down-only") for seconds in (5, 30, 120)}
-    lanes = {f"{lane[0]}:{dict(B=1, C=2, D=3)[lane[1]]}" for lane in plan["placement"] if lane[1] != "A"}
+    lanes = {f"{lane[:-1]}:{dict(B=1, C=2, D=3)[lane[-1]]}" for lane in plan["placement"] if lane[-1] != "A"}
     traffic = result.get("network_traffic", {})
     if ({(fault["mode"], fault["duration"]) for fault in faults} != required_modes
             or {f"{fault['node']}:{fault['lane']}" for fault in faults} != lanes
-            or not any(lane.endswith("A") for lane in plan["placement"]) or traffic.keys() != lanes
+            or any(not all(plan["placement"].get(guest + profile) for profile in "ABCD") for guest in guests)
+            or traffic.keys() != lanes
             or any(not all(counts.get(flow, 0) > 0 for flow in ("chat_up", "chat_down", "silo_up", "silo_down"))
                    for counts in traffic.values())
             or any(abs(fault["actual_delay"]) > 1 or abs(fault["actual_duration"] - fault["duration"]) > 1.5
@@ -292,7 +360,7 @@ def report(args, candidate, stage):
                       if (result := read(path)).get("final_pass") is True
                       and not final_issues(path.parent, read(path.parent / "manifest.json"), config, result)]
         if not candidates:
-            print(json.dumps({"state": "INCONCLUSIVE", "reason": "no verified 28800-second multi-host final stage"}))
+            print(json.dumps({"state": "INCONCLUSIVE", "reason": "no verified 28800-second multi-Guest final stage"}))
             return 5 if args.require_pass else 0
         stage = candidates[-1].parent
     evidence = stage / "report.json"
@@ -302,6 +370,10 @@ def report(args, candidate, stage):
             stage, read(stage / "manifest.json"), read(candidate / "manifest.json"), result)
         result["final_pass"] = not result["final_limitations"]
     print(json.dumps(result, ensure_ascii=False, indent=2))
+    if args.require_pass and result["state"] == "PASSED" and not args.final:
+        if result.get("final_limitations") != ["not_an_eight_hour_stage"]:
+            return 0 if result.get("final_pass") is True else 5
+        return 0 if passed(stage) else 5
     return TERMINAL.get(result["state"], 3) if args.require_pass else 0
 
 

@@ -59,6 +59,24 @@ QUALIFICATION_ARTIFACTS = ("release/server", "release/qt/client", "release/libsd
 QUALIFICATION_LOGS = ("full-linux.log", "debug-build.log", "sdk-consumer.log", "probe-build.log")
 
 
+def site_layout(site):
+    nodes = site.get("nodes", {})
+    backend = site.get("backend_guest")
+    if backend not in nodes:
+        raise ValueError("backend_guest must name a configured Guest")
+    limits = site.get("guest_client_limits", {})
+    if set(nodes) != set(limits) or len(nodes) < 2 or any(
+        type(limit) is not int or limit < 4 for limit in limits.values()
+    ):
+        raise ValueError("invalid per-Guest capacity")
+    if any(not node.get("physical_host") for node in nodes.values()):
+        raise ValueError("every Guest requires a physical_host")
+    capacity = site.get("initial_capacity_limit")
+    if type(capacity) is not int or not 4 <= capacity <= min(200, sum(limits.values())):
+        raise ValueError("initial_capacity_limit must fit the configured Guest capacity and 200-client ceiling")
+    return [backend, *sorted(set(nodes) - {backend})]
+
+
 def qualification(evidence, head):
     receipt = read(evidence / "qualification.json")
     if receipt["head"] != head or receipt["exit_status"] != dict.fromkeys(QUALIFICATION_LOGS, 0):
@@ -129,6 +147,7 @@ find -L silo lib plugins pydeps -name __pycache__ -prune -o -type f -print0 |
 
 def prepare(args, candidate, configuration):
     site = read(configuration)
+    site_layout(site)
     evidence = Path(site["qualified_artifacts"])
     receipts = {}
     sha = local(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
@@ -157,9 +176,8 @@ def prepare(args, candidate, configuration):
         product_patches.append("server.patch")
     checked = inventory(site)
     write(candidate / "inventory.json", checked)
-    if "b" not in checked or checked["b"]["state"] != "PASS":
-        raise ValueError("no qualified Guest for the configured backend")
-    site["nodes"] = {label: node for label, node in site["nodes"].items() if checked[label]["state"] == "PASS"}
+    if any(node["state"] != "PASS" for node in checked.values()):
+        raise ValueError(f"configured Guests did not qualify: {checked}")
     frozen = candidate / "frozen"
     shutil.copytree(SOURCE, frozen, ignore=shutil.ignore_patterns("__pycache__", "results"))
     shutil.copyfile(REPO / "ops/chat_admin.py", frozen / "chat_admin.py")
@@ -207,7 +225,7 @@ def prepare(args, candidate, configuration):
         checked_binary = ssh(node, "/bin/bash", "-ec", f"cd {shlex.quote(node['candidate'])}; sha256sum -c -",
                              regular_input=payload, timeout=30)
         (candidate / f"deploy-{label}.log").write_bytes(checked_binary)
-        if args.silo_audit and label == "b":
+        if args.silo_audit and label == site["backend_guest"]:
             log = ssh(node, "/usr/bin/env", "-u", "OPENAI_API_KEY", f"PYTHONPATH={node['candidate']}/frozen/silo-audit-deps",
                       "/usr/bin/python3", "-B", "-c", "import boto3; import botocore; print(boto3.__version__, botocore.__version__)")
             (candidate / "silo-audit-qualification.log").write_bytes(log)
@@ -225,23 +243,21 @@ def jitter_delays(seed):
             for lane, (centre, spread) in ranges.items()}
 
 
-def place_clients(lane_order, count, guest_limits=None):
+def place_clients(lane_order, count, guest_limits):
     placement = {lane: [] for lane in lane_order}
-    if guest_limits is None:
-        for actor in range(count):
-            placement[lane_order[actor % len(lane_order)]].append(actor)
-        return placement
     if sum(guest_limits.values()) < count:
-        raise ValueError("client-performance request exceeds the sum of qualified Guest limits")
-    remaining = dict(guest_limits)
-    actor = 0
-    while actor < count:
-        for lane in lane_order:
-            guest = lane[0]
-            if remaining[guest] and actor < count:
-                placement[lane].append(actor)
-                remaining[guest] -= 1
-                actor += 1
+        raise ValueError("client request exceeds the configured Guest limits")
+    guest_counts = dict.fromkeys(guest_limits, 0)
+    for actor in range(count):
+        if actor < len(lane_order):
+            # Prove every lane even at the smallest scale for this profile.
+            lane = lane_order[actor]
+        else:
+            guest = min((key for key, limit in guest_limits.items() if guest_counts[key] < limit),
+                        key=lambda key: guest_counts[key] / guest_limits[key])
+            lane = min((key for key in lane_order if key[:-1] == guest), key=lambda key: len(placement[key]))
+        guest_counts[lane[:-1]] += 1
+        placement[lane].append(actor)
     return placement
 
 
@@ -267,35 +283,35 @@ def plan(configured, invocation, inherited):
         raise ValueError("mixed-bundle-gc requires qualified Silo audit dependencies")
     if mutations and (duration // interval <= max(MUTATION_CYCLES) or not configured.get("regressions", {}).get("rebuilt_probe")):
         raise ValueError("mixed-mutations requires a newly qualified probe and at least 13 cycles")
-    guest_limits = configured["site"].get("client_performance_guest_limits") if rejoin else None
-    if guest_limits is not None and (not isinstance(guest_limits, dict)
-            or set(guest_limits) != set(configured["site"]["nodes"]) or set(guest_limits) != set("abc")
-            or any(type(limit) is not int or limit < 10 for limit in guest_limits.values())):
-        raise ValueError("invalid qualified client-performance per-Guest capacity")
+    site = configured["site"]
+    guests = site_layout(site)
+    guest_limits = site["guest_client_limits"]
     if inherited:
         placement = inherited["placement"]
         count = inherited["actual_clients"]
     else:
-        count = min(invocation["max_clients"], configured["max_clients"], configured["site"]["initial_capacity_limit"])
+        count = min(invocation["max_clients"], configured["max_clients"], site["initial_capacity_limit"])
         count -= count % 2
-        if (not mixed and count != 4) or (mixed and count < 6):
-            raise ValueError("smoke requires four clients; mixed requires an even count of at least six")
+        if (not mixed and (count != 4 or len(guests) != 2)) or (mixed and count < 4 * len(guests)):
+            raise ValueError("smoke needs two Guests and four clients; mixed needs one client per lane on every Guest")
         if jitter and not rejoin and (invocation["max_clients"] != 30 or count != 30):
             raise ValueError("mixed-jitter requires exactly 30 qualified clients")
-        if rejoin and (count < 30 or count != invocation["max_clients"] or (count > 30 and guest_limits is None)):
-            raise ValueError("full workload requires an exact even scale of at least 30 and per-Guest capacity above 30")
-        lane_order = ("aA", "aB", "bA", "cD") if profile == "smoke" else ("aA", "aB", "bA", "bC", "cD", "cA")
-        lane_order = tuple(lane for lane in lane_order if lane[0] in configured["site"]["nodes"])
-        if mixed and {lane[1] for lane in lane_order} != set("ABCD"):
-            raise ValueError("the qualified Guests cannot reproduce all mixed-profile network groups")
+        if rejoin and (count < 30 or count != invocation["max_clients"]):
+            raise ValueError("full workload requires an exact even scale of at least 30")
+        lane_order = [guest + lane for lane in "ABCD" for guest in guests] if mixed else [
+            guests[0] + "A", guests[1] + "A", guests[0] + "B", guests[1] + "D"]
         placement = place_clients(lane_order, count, guest_limits)
+        if transfer:
+            # The attachment scenario requires a D lane, independent of which Guest owns it.
+            current = next(lane for lane, actors in placement.items() if TRANSFER_ACTOR in actors)
+            weak = next(lane for lane in reversed(lane_order) if lane.endswith("D"))
+            if not current.endswith("D"):
+                index = placement[current].index(TRANSFER_ACTOR)
+                placement[current][index], placement[weak][0] = placement[weak][0], TRANSFER_ACTOR
     seed = configured["seed"]
     if jitter:
-        guest_counts = [sum(len(actors) for lane, actors in placement.items() if lane[0] == guest)
-                        for guest in "abc"]
-        if min(guest_counts) < 10:
-            raise ValueError("mixed-jitter requires at least ten clients on each of the three Guests")
-        if guest_limits is not None and any(n > guest_limits[key] for key, n in zip("abc", guest_counts)):
+        if any(sum(len(actors) for lane, actors in placement.items() if lane[:-1] == guest) > guest_limits[guest]
+               for guest in guests):
             raise ValueError("placement exceeds qualified Guest capacity")
     option = dict(network_profile=profile, actual_clients=count, placement=placement, seed=seed, interval=interval,
                   cycles=duration // interval, settle=150, duration_seconds=duration,
@@ -310,7 +326,7 @@ def plan(configured, invocation, inherited):
                         "stable_offscreen_interactions": ["bookmark", "local draft and conversation switching",
                                                          "poll and vote", "read watermark", "single text forward"]
                         if mixed else []})
-    if rejoin and configured["site"].get("client_performance_stagger_login", False):
+    if rejoin and site.get("stagger_login", False):
         # Keep the connected workload window unchanged; spread only the arrival of new sessions.
         option["load"]["initial_login"] = {"lead_seconds": 85, "spacing_seconds": 0.30}
     if jitter:
@@ -324,7 +340,7 @@ def plan(configured, invocation, inherited):
     if bundle_gc:
         option["load"]["bundle_gc"] = {"cycle": BUNDLE_GC_CYCLE, "head_period_seconds": 45}
     if transfer:
-        if TRANSFER_ACTOR not in placement.get("cD", ()):
+        if not any(lane.endswith("D") and TRANSFER_ACTOR in actors for lane, actors in placement.items()):
             raise ValueError("transfer slot requires the qualified D lane")
         option["load"]["transfer"] = {"actor": TRANSFER_ACTOR, "cycles": {str(k): v for k, v in TRANSFER_CYCLES.items()},
                                       "download_retry_seconds": DOWNLOAD_RETRY_SECONDS}
@@ -340,13 +356,15 @@ def plan(configured, invocation, inherited):
             option["load"]["restart_paused_upload"] = True
             option["load"]["shared_file_search"] = {"actor": TRANSFER_ACTOR, "cycle": HISTORY_CYCLE, "fault": "one scoped synthetic RPC response"}
     if rejoin:
-        member_guest = next(lane[0] for lane, actors in placement.items() if GROUP_ROLES["member"] in actors)
+        member_guest = next(lane[:-1] for lane, actors in placement.items() if GROUP_ROLES["member"] in actors)
         option["load"]["group_rejoin"] = {"roles": GROUP_ROLES, "member_guest": member_guest,
                                           "cycles": {str(k): v for k, v in REJOIN_CYCLES.items()}}
     if not inherited and count < invocation["max_clients"]:
         option["scale_reason"] = "limited by qualified-capacity/candidate ceilings and even account pairing"
-    option["physical_hosts"] = sorted({configured["site"]["nodes"][lane[0]]["physical_host"] for lane in placement})
-    inherited_keys = ("placement", "physical_hosts", "actual_clients", "network_profile", "seed", "interval", "settle", "load")
+    option["guests"] = sorted({lane[:-1] for lane in placement})
+    option["physical_hosts"] = sorted({site["nodes"][key]["physical_host"] for key in option["guests"]})
+    option["host_scope"] = "single-host" if len(option["physical_hosts"]) == 1 else "multi-host"
+    inherited_keys = ("placement", "guests", "physical_hosts", "host_scope", "actual_clients", "network_profile", "seed", "interval", "settle", "load")
     if jitter:
         inherited_keys += ("netem_delays_ms",)
     if inherited and any(option[key] != inherited.get(key) for key in inherited_keys):

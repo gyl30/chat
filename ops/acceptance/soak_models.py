@@ -157,11 +157,15 @@ class ModelAudit:
                 if monotonic <= last[0] or abs((utc - last[1]) - (monotonic - last[0])) > CLOCK_MARGIN:
                     self.issues.append([actor, "health_clock_changed", utc])
                     return
-                gap |= monotonic - last[0] > HEALTH_MAX_GAP
+                if monotonic - last[0] > HEALTH_MAX_GAP:
+                    gap = True
+                    outage = None
             last = monotonic, utc
             problem = ("unexpected_disconnect_timeout" if not state["connected"]
                        else "model_not_ready_timeout" if state["conversation"] and not state["ready"] else None)
             if problem is None:
+                # If recovery straddles the deadline, its exact timing is unknown.
+                gap |= outage is not None and not reported and monotonic > outage[0]
                 outage = None
                 reported = False
                 continue
@@ -169,8 +173,9 @@ class ModelAudit:
                 planned = max((end for begin, end in self.faults[host] if begin <= utc <= end + CLOCK_MARGIN), default=0)
                 allowance = planned + CLOCK_MARGIN - utc if planned else RECOVERY_MARGIN
                 outage = monotonic + allowance, utc, "planned_recovery_timeout" if planned else problem
+                reported = False
             deadline, since, reason = outage
-            if monotonic > deadline and not reported:
+            if monotonic >= deadline and not reported:
                 self.issues.append([actor, reason, since, utc, state["conversation"], state["visit"], state["connection"]])
                 reported = True
         if self.require_health and (
