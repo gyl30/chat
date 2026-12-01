@@ -65,6 +65,7 @@ class ModelAudit:
         scope = None
         cycle_rows = {}
         previous = None
+        revisit = None
         last_time = 0
         health = []
         started = finished = None
@@ -75,7 +76,7 @@ class ModelAudit:
                     started = entry["load_start_monotonic"]
                 if event == "final_model":
                     finished = entry.get("monotonic")
-                if event not in FRAMES and event != "model_health":
+                if event not in FRAMES and event not in {"model_health", "revisit_intent"}:
                     continue
                 current_actor = entry["actor"]
                 if actor is None:
@@ -87,6 +88,12 @@ class ModelAudit:
                 if current_actor != actor:
                     self.issues.append([actor, "mixed_observers"])
                     return
+                if event == "revisit_intent":
+                    if revisit is not None or actor in self.final_actors:
+                        self.issues.append([actor, "unpaired_revisit", entry["operation"]])
+                        return
+                    revisit = entry
+                    continue
                 state = entry["model"]
                 if not {"visit", "history", "connection", "pid", "ready", "connected", "tail", "observed_utc"} <= state.keys():
                     self.issues.append([actor, "model_evidence_insufficient"])
@@ -133,12 +140,21 @@ class ModelAudit:
                     if mode != entry["mode"] or anchor["observed_utc"] > observed:
                         self.issues.append([actor, "invalid_model_window", entry["operation"]])
                 planned_recovery = any(begin <= observed <= end for begin, end in self.faults[entry["host"]])
-                if (event == "revisit_model"
-                        and (state["conversation"] != self.people[actor]["direct"] or not entry["at_latest"])
-                        and not planned_recovery):
-                    self.issues.append([actor, "revisit_not_at_requested_tail", observed])
-                self.check(actor, entry["host"], event, state, rows, mode, anchor, previous)
+                requested_at = None
+                if event == "revisit_model":
+                    direct = self.people[actor]["direct"]
+                    if (revisit is None or revisit["operation"] != entry["operation"] or revisit["host"] != entry["host"]
+                            or revisit["conversation"] != direct or revisit["utc"] > observed):
+                        self.issues.append([actor, "unpaired_revisit", entry["operation"]])
+                        return
+                    requested_at = revisit["utc"]
+                    revisit = None
+                    if (state["conversation"] != direct or not entry["at_latest"]) and not planned_recovery:
+                        self.issues.append([actor, "revisit_not_at_requested_tail", observed])
+                self.check(actor, entry["host"], event, state, rows, mode, anchor, previous, requested_at=requested_at)
                 previous = state
+        if revisit is not None:
+            self.issues.append([actor, "unpaired_revisit", revisit["operation"]])
         if actor is not None:
             self.check_health(actor, health, started, finished)
 
@@ -185,7 +201,7 @@ class ModelAudit:
             self.issues.append([actor, "model_health_evidence_incomplete"])
             self.incomplete.add(actor)
 
-    def check(self, actor, host, event, state, rows, mode, anchor, previous):
+    def check(self, actor, host, event, state, rows, mode, anchor, previous, *, requested_at=None):
         person = self.people[actor]
         user, conversation, floor = (state[key] for key in ("user", "conversation", "floor"))
         when = state["observed_utc"]
@@ -256,7 +272,8 @@ class ModelAudit:
         ids = self.rooms[conversation]
         start = bisect_left(ids, max(floor + 1, first))
         end = len(ids) if state["tail"] else bisect_right(ids, last)
+        visible_before = past if requested_at is None else (requested_at - CLOCK_MARGIN) * 1000
         for ident in ids[start:end]:
             expected, _ = self.rows[ident]
-            if ident not in rows and expected["created_at"] <= past:
+            if ident not in rows and expected["created_at"] <= visible_before:
                 self.issues.append([actor, "missing_model_message", mode, conversation, ident, when])

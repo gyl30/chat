@@ -211,6 +211,31 @@ def fault_window_rows(root):
     print("PASS planned recovery counts verified rows and preserves message identity and payload checks", flush=True)
 
 
+def revisit_snapshot_boundary(root):
+    root.mkdir()
+    with database(root) as conn:
+        conn.execute("UPDATE messages SET conversation_id=20 WHERE id=1")
+        log = root / "events.jsonl"
+        for intent_at, operation, issues in (
+            (19, "return", []),
+            (26, "return", ["missing_model_message"]),
+            (19, "different", ["unpaired_revisit"]),
+        ):
+            intent = dict(event="revisit_intent", operation=operation, conversation=20, utc=intent_at)
+            revisit = dict(event="revisit_model", operation="return", at_latest=True,
+                           model=dict(frame(0, 30, [], room=20), rows=[]))
+            settled = dict(event="final_model", model=dict(
+                frame(0, 31, [message(0, conversation=20)], room=20), rows=[message(0, conversation=20)]))
+            log.write_text("".join(json.dumps(dict(event, actor=0, host="b-A")) + "\n"
+                                   for event in (intent, revisit, settled)))
+            audit = ModelAudit(conn, lambda row: row["body"], {p["actor"]: p for p in PEOPLE}, [])
+            audit.read(log)
+            assert [issue[1] for issue in audit.issues] == issues, audit.issues
+            if not issues:
+                assert (0, 1) in audit.coverage
+    print("PASS history snapshot respects the paired request start and still detects older missing rows", flush=True)
+
+
 def main():
     negative = {"wrong-room": "wrong_model_conversation_or_waterline", "lost-final": "missing_model_message",
                 "late-only": "missing_model_message", "foreign-row": "unexpected_model_message"}
@@ -233,6 +258,7 @@ def main():
         complete_health(root / "health")
         recovery_deadline(root / "deadline")
         fault_window_rows(root / "fault-rows")
+        revisit_snapshot_boundary(root / "revisit")
 
 
 if __name__ == "__main__":
