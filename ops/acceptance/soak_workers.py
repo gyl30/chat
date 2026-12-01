@@ -19,7 +19,7 @@ from desktop import Desktop
 from fixture import Client, connect
 from avatars import JPEG
 from group_profiles import png
-from soak_interactions import bookmark, draft_roundtrip, emit, forward_text, poll, read_peer_latest, reconcile_interactions, visit_latest
+from soak_interactions import at_latest, bookmark, draft_roundtrip, emit, forward_text, poll, read_peer_latest, reconcile_interactions, visit_latest
 from soak_profile import check_profile, run_profile_slot, scheduled_profile
 from soak_bundle import BUNDLE_GC_CYCLE, BUNDLE_SLOT, bundle_gc_slot, bundle_plan, bundle_slot, reconcile_bundle
 from soak_transfer import TRANSFER_ACTOR, TRANSFER_CYCLES, TRANSFER_DOWNLOAD_CYCLE, download_slot, filename as transfer_filename
@@ -237,11 +237,17 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                     break
                 conversation = person["group" if number % 3 != 2 else "direct"]
                 operation = f"{args.seed}-{actor}-{number}"
+                revisit = None
                 if args.interactions and number % 3 == 2:
+                    requested = time.monotonic()
                     write_record(log, "revisit_intent", **data, operation=operation, conversation=conversation)
-                    ready = await visit_latest(ui, conversation, time.monotonic() + args.interval / 4)
-                    state = await observe()
-                    write_record(log, "revisit_model", **data, operation=operation, at_latest=ready, model=state)
+                    ready = await visit_latest(ui, conversation, requested + args.interval / 4)
+                    state = await observe(metadata_only=not ready)
+                    if ready:
+                        write_record(log, "revisit_model", **data, operation=operation, at_latest=True, model=state)
+                    else:
+                        revisit = (requested + RECOVERY_MARGIN, state["visit"], state["pid"])
+                        write_record(log, "revisit_waiting", **data, operation=operation, model=state)
                 anchor = await observe(metadata_only=True)
                 if anchor["conversation"] != conversation:
                     await ui.wait("select", lambda state: state["ok"], conv=conversation)
@@ -448,6 +454,13 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                 if transfer_client and not transfer_message and number < TRANSFER_DOWNLOAD_CYCLE:
                     transfer_message = await observe_upload_publication(
                         ui, lambda: journal_state(root), person["group"], args.seed, transfer_client, record_evidence)
+                if revisit:
+                    deadline, visit, pid = revisit
+                    ready = await at_latest(ui)
+                    state = await observe()
+                    recovered = (time.monotonic() <= deadline and ready and state["connected"] and state["ready"]
+                                 and state["tail"] and (state["conversation"], state["visit"], state["pid"]) == (conversation, visit, pid))
+                    write_record(log, "revisit_model", **data, operation=operation, at_latest=recovered, model=state)
                 model = await observe()
                 rows = model.pop("rows")
                 scope = model_scope(model)

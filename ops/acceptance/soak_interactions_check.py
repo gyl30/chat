@@ -12,7 +12,7 @@ from websockets.asyncio.server import serve
 
 from desktop import Desktop, Gate
 from fixture import fixture
-from soak_interactions import bookmark, draft_roundtrip, forward_text, poll, read_latest, read_peer_latest, reconcile_interactions, visit_latest
+from soak_interactions import at_latest, bookmark, draft_roundtrip, forward_text, poll, read_latest, read_peer_latest, reconcile_interactions, visit_latest
 from soak_workers import journal_state
 
 
@@ -148,12 +148,21 @@ async def delayed_interactions(probe):
                             await asyncio.sleep(6)
                             await gate.release(method)
 
-                        ready, _ = await asyncio.gather(
-                            visit_latest(ui, direct, time.monotonic() + budget), release_history())
-                        return ready
+                        async def first_observation():
+                            ready = await visit_latest(ui, direct, time.monotonic() + budget)
+                            return ready, await ui.call("soak_state")
 
-                    assert not await delayed_revisit(60 * (0.985 - 0.90))
-                    assert await delayed_revisit(60 / 4)
+                        result, _ = await asyncio.gather(first_observation(), release_history())
+                        return result
+
+                    ready, waiting = await delayed_revisit(60 * (0.985 - 0.90))
+                    assert not ready
+                    await ui.wait("reading", lambda state: state["ready"] and state["tailLoaded"] and state["scroll"] == state["maximum"])
+                    recovered = await ui.call("soak_state")
+                    assert await at_latest(ui)
+                    assert (waiting["conversation"], waiting["visit"]) == (direct, recovered["visit"])
+                    ready, _ = await delayed_revisit(60 / 4)
+                    assert ready
                     await ui.wait("soak_state", lambda state: state["conversation"] == direct and state["tail"])
                     print("PASS direct-thread revisit with a six-second history response and bounded in-cycle budget", flush=True)
                 finally:

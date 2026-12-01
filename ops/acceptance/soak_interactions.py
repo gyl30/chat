@@ -74,17 +74,18 @@ async def draft_roundtrip(ui, conversation, other, original, journal, record, de
         await ui.call("draft", text="", markdown=False)
 
 
+async def at_latest(ui):
+    state = await ui.call("reading")
+    return state["ready"] and state["tailLoaded"] and state["scroll"] == state["maximum"]
+
+
 async def visit_latest(ui, conversation, deadline):
     if (await ui.call("soak_state"))["conversation"] != conversation:
         if not (await ui.call("select", conv=conversation))["ok"]:
             return False
     await ui.call("reading", latest=True, activate=True)
 
-    async def ready():
-        state = await ui.call("reading")
-        return state["ready"] and state["tailLoaded"] and state["scroll"] == state["maximum"]
-
-    return await observe(ready, deadline)
+    return await observe(lambda: at_latest(ui), deadline)
 
 
 async def read_peer_latest(ui, conversation, user, record, deadline):
