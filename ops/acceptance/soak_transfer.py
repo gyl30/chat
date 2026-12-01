@@ -2,11 +2,12 @@ import asyncio
 import hashlib
 import time
 
-from soak_interactions import observe, visit_latest
+from soak_interactions import observe
 
 
 TRANSFER_ACTOR = 10
 TRANSFER_CYCLES = {7: "resume", 9: "download", 10: "cancel"}
+TRANSFER_DOWNLOAD_CYCLE = next(cycle for cycle, action in TRANSFER_CYCLES.items() if action == "download")
 DOWNLOAD_RETRY_SECONDS = 180
 
 
@@ -102,26 +103,23 @@ async def upload_slot(ui, root, journal, person, seed, purpose, record, deadline
         if not (await ui.call("transfers", label=label, action="继续上传")).get("triggered"):
             return None
     record("transfer_upload_continued", client=client)
-    if restart and not await visit_latest(ui, conversation, deadline):
+    return client
+
+
+async def observe_upload_publication(ui, journal, conversation, seed, client, record):
+    state = await ui.call("soak_state")
+    if state["conversation"] != conversation or any(t["client"] == client for t in journal()["tasks"]):
         return None
-    message = None
-
-    async def published():
-        nonlocal message
-        state = await ui.call("soak_state")
-        message = next((r["id"] for r in state["rows"] if r["id"] and r["client_id"] == client and
-                        r.get("attachment", {}).get("name") == path.name), None)
-        return message is not None and not any(t["client"] == client for t in journal()["tasks"])
-
-    if not await observe(published, deadline):
+    name = filename(seed, "resume")
+    message = next((row["id"] for row in state["rows"] if row["id"] and row["conversation"] == conversation
+                    and row["client_id"] == client and row.get("attachment", {}).get("name") == name), None)
+    if message is None:
         return None
     record("transfer_upload_published", client=client, message=message)
     return message
 
 
 async def download_slot(ui, root, conversation, message, seed, record, deadline):
-    if not message or not await visit_latest(ui, conversation, deadline):
-        return
     name = filename(seed, "resume")
     destination = root / "download" / name
 
@@ -224,7 +222,8 @@ def reconcile_transfer(conn, person, seed, evidence, restart=False, history=Fals
     expected_data = payload(seed, "resume")
     if not row or tuple(row) != (person["user"], client, group, 0, filename(seed, "resume"), len(expected_data), checksum(expected_data)):
         return None, [["transfer", "published_upload_snapshot"]]
-    if any(evidence["transfer_download_" + key]["message"] != message for key in ("intent", "cancelled", "retry_intent", "retried")):
+    if (any(evidence["transfer_download_" + key]["message"] != message for key in ("intent", "cancelled", "retry_intent", "retried"))
+            or published["monotonic"] > evidence["transfer_download_intent"]["monotonic"]):
         return None, [["transfer", "download_message_identity"]]
     if history:
         timeline = [evidence["transfer_history_" + key]["monotonic"] for key in ("search_intent", "error", "retried", "empty")]

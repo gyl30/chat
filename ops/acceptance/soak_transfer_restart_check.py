@@ -14,8 +14,8 @@ from isolated import Store, chat, login
 from s3_transport import proxy
 from soak_history import HistoryFault, history_slot
 from soak_interactions import observe, visit_latest
-from soak_transfer import (checksum, filename, payload, resume_disconnected_attachment, select_upload_conversation,
-                           upload_slot)
+from soak_transfer import (checksum, filename, observe_upload_publication, payload, resume_disconnected_attachment,
+                           select_upload_conversation, upload_slot)
 from soak_workers import journal_state
 
 
@@ -82,10 +82,22 @@ async def check(probe):
                             print("observed login before delayed conversation roster; natural selection recovered", flush=True)
 
                         faults["PUT multipart"] = "stall-response"
-                        mid = await upload_slot(ui, home, lambda: journal_state(home), {"group": group}, seed,
-                                                "resume", record, deadline, restart=restart)
+                        gate.hold.add("finish_attachment")
+                        client = await upload_slot(ui, home, lambda: journal_state(home), {"group": group}, seed,
+                                                   "resume", record, deadline, restart=restart)
+                        assert client == entries["transfer_upload_continued"]["client"]
                         assert release_history is not None
                         await release_history
+                        assert await visit_latest(ui, group, deadline)
+                        await gate.caught("finish_attachment")
+
+                        async def publication():
+                            return await observe_upload_publication(ui, lambda: journal_state(home), group, seed, client, record)
+
+                        assert await publication() is None and "transfer_upload_published" not in entries
+                        await gate.release("finish_attachment")
+                        assert await observe(publication, deadline)
+                        mid = entries["transfer_upload_published"]["message"]
                         assert mid, entries
                         print("PASS same-install resume issued before the delayed history reply", flush=True)
                         old, new = (entries[f"transfer_restart_{key}"] for key in ("intent", "observed"))

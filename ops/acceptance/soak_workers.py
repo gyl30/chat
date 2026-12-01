@@ -22,8 +22,8 @@ from group_profiles import png
 from soak_interactions import bookmark, draft_roundtrip, emit, forward_text, poll, read_peer_latest, reconcile_interactions, visit_latest
 from soak_profile import check_profile, run_profile_slot, scheduled_profile
 from soak_bundle import BUNDLE_GC_CYCLE, BUNDLE_SLOT, bundle_gc_slot, bundle_plan, bundle_slot, reconcile_bundle
-from soak_transfer import TRANSFER_ACTOR, TRANSFER_CYCLES, download_slot, filename as transfer_filename
-from soak_transfer import (observe_retried_download, reconcile_transfer, resume_disconnected_attachment,
+from soak_transfer import TRANSFER_ACTOR, TRANSFER_CYCLES, TRANSFER_DOWNLOAD_CYCLE, download_slot, filename as transfer_filename
+from soak_transfer import (observe_retried_download, observe_upload_publication, reconcile_transfer, resume_disconnected_attachment,
                            select_upload_conversation, upload_slot)
 from soak_signals import SIGNAL_CYCLE, SIGNAL_PEER, SIGNAL_WRITER, reconcile_signals, signal_plan, signal_slot
 from soak_group_lifecycle import GROUP_CYCLES, GROUP_ROLES, GROUP_TITLE, group_plan, group_slot, reconcile_group
@@ -228,6 +228,7 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
             previous_rows = {}
             previous_scope = None
             observed_bundle = None
+            transfer_client = None
             transfer_message = None
             transfer_download = None
             for number in range(args.cycles):
@@ -395,7 +396,13 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                     deadline = start + args.interval * 0.88
                     if transfer == "download":
                         try:
-                            transfer_download = await download_slot(ui, root, person["group"], transfer_message, args.seed, record_evidence, deadline)
+                            if transfer_client and await visit_latest(ui, person["group"], deadline):
+                                if not transfer_message:
+                                    transfer_message = await observe_upload_publication(
+                                        ui, lambda: journal_state(root), person["group"], args.seed, transfer_client, record_evidence)
+                                if transfer_message:
+                                    transfer_download = await download_slot(
+                                        ui, root, person["group"], transfer_message, args.seed, record_evidence, deadline)
                         finally:
                             await visit_latest(ui, conversation, start + args.interval * 0.92)
                     else:
@@ -413,7 +420,7 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                         result = await upload_slot(ui, root, lambda: journal_state(root), person, args.seed, transfer,
                                                    record_evidence, deadline, restart=restart)
                         if transfer == "resume":
-                            transfer_message = result
+                            transfer_client = result
 
                 if history_fault and number == HISTORY_CYCLE and not stop.is_set():
                     deadline = start + args.interval * 0.88
@@ -438,6 +445,9 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                     transfer_download = await observe_retried_download(ui, transfer_download, record_evidence)
 
                 await at(start + args.interval * 0.90)
+                if transfer_client and not transfer_message and number < TRANSFER_DOWNLOAD_CYCLE:
+                    transfer_message = await observe_upload_publication(
+                        ui, lambda: journal_state(root), person["group"], args.seed, transfer_client, record_evidence)
                 model = await observe()
                 rows = model.pop("rows")
                 scope = model_scope(model)
