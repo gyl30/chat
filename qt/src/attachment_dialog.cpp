@@ -272,7 +272,6 @@ void attachment_dialog::set_data(qint64 conversation, qint64 message, QByteArray
     }
     QBuffer buffer(&data);
     buffer.open(QIODevice::ReadOnly);
-    QImageReader::setAllocationLimit(64);
     QImageReader reader(&buffer);
     reader.setAutoTransform(true);
     auto const size = reader.size();

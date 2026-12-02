@@ -59,7 +59,6 @@ void message_images::receive(qint64 conversation, qint64 message, QByteArray byt
         if (value->bytes.size() <= static_cast<qsizetype>(chat::max_image_preview_size) && (format == "png" || format == "jpeg" || format == "jpg") &&
             size.width() > 0 && size.height() > 0 && qint64(size.width()) * size.height() <= 16 * 1024 * 1024)
         {
-            QImageReader::setAllocationLimit(64);
             reader.setScaledSize(size.scaled(QSize(640, 480), Qt::KeepAspectRatio));
             value->image = QPixmap::fromImage(reader.read());
         }
