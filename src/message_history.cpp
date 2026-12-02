@@ -21,7 +21,7 @@ std::string_view category_predicate(chat::message_category kind)
         case files:
             return " AND a.object_key IS NOT NULL AND instr(a.media_type,'image/')<>1";
         case links:
-            return " AND (instr(m.body,'http://')>0 OR instr(m.body,'https://')>0)";
+            return " AND (m.body LIKE '%http://%' OR m.body LIKE '%https://%')";
         case all:
             return "";
     }

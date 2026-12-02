@@ -88,7 +88,7 @@ async def check(root, probe):
                         "edit_message",
                         conversation=group,
                         message=plain,
-                        text="Added https://example.com",
+                        text="Added HTTPS://example.com",
                     )
                     await media("图片", "链接")
                     file = (await upload(b, group, 83, "application/octet-stream"))[

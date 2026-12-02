@@ -366,6 +366,7 @@ class Stage:
         self.actors.update(actors)
         fatal = [actor for actor, events in actors.items() if "actor_error" in events]
         if fatal:
+            self.update(self.state["state"], healthy_clients=len(actors) - len(fatal))
             raise ValueError(f"Qt actors failed; stopped before continuing unsupervised: {fatal}")
         for item in self.active:
             self.status_of(item, require_running=True)

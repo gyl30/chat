@@ -170,8 +170,10 @@ def archive_month(db, hot, month):
 def archive_status(db, hot, verify=False):
     for month, key, state, digest, first, last, count, updated, error in hot.execute(
             "SELECT month,object_key,state,sha256,first_id,last_id,message_count,updated_at,error FROM archives ORDER BY month"):
-        if verify and state == "complete" and not digest:
-            raise ValueError(f"{month}: missing archive checksum")
+        if verify and not digest:
+            referenced = hot.execute("SELECT 1 FROM messages WHERE archive_key=? LIMIT 1", (key,)).fetchone()
+            if state == "complete" or referenced:
+                raise ValueError(f"{month}: missing archive checksum")
         if verify and digest:
             _, actual = verify_month(archive_path(db, key), month, key, digest)
             if actual != (first, last, count):

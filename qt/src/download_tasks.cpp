@@ -94,7 +94,7 @@ QString download_tasks::saved_file(download_source const& source) const
     return item != tasks_.cend() && item->status == state::completed && available_file(*item) ? item->path : QString{};
 }
 
-bool download_tasks::available_file(task const& value) const { return !path_busy(value.path) && QFileInfo::exists(value.path); }
+bool download_tasks::available_file(task const& value) const { return !path_busy(value.path) && QFileInfo(value.path).isFile(); }
 
 bool download_tasks::activate(download_source const& source, QWidget* parent)
 {
@@ -197,12 +197,12 @@ void download_tasks::add_actions(QMenu& menu, download_source const& source)
                             [this, id]
                             {
                                 auto current = tasks_.constFind(id);
-                                if (current != tasks_.cend() && current->status == state::completed && !path_busy(current->path))
+                                if (current != tasks_.cend() && current->status == state::completed && available_file(*current))
                                 {
                                     QDesktopServices::openUrl(QUrl::fromLocalFile(current->path));
                                 }
                             })
-                ->setEnabled(!path_busy(it->path));
+                ->setEnabled(available_file(it.value()));
         }
         if (it->status == state::completed || it->status == state::replaced)
         {

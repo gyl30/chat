@@ -380,8 +380,8 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                         await draft_roundtrip(ui, conversation, alternate, "未发送草稿 " + operation,
                                               lambda: journal_state(root), record, deadline)
                         write_record(log, "before_planned_read", **data, operation=operation, model=await observe())
-                        at_latest = await visit_latest(ui, conversation, deadline)
-                        write_record(log, "planned_read", **data, operation=operation, conversation=conversation, at_latest=at_latest)
+                        read_tail = await visit_latest(ui, conversation, deadline)
+                        write_record(log, "planned_read", **data, operation=operation, conversation=conversation, at_latest=read_tail)
 
                 slot = args.profile_slot
                 if slot and number == slot["cycle"] and actor in (slot["writer"]["actor"], slot["peer"]["actor"]) and not stop.is_set():

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset PYTHONOPTIMIZE
 build=$(realpath -m "${1:?usage: linux.sh RELEASE_BUILD_DIRECTORY}")
 cd "$(dirname "$0")/../.."
 if [[ -f "$build/CMakeCache.txt" ]] && ! grep -Fxq 'CMAKE_BUILD_TYPE:STRING=Release' "$build/CMakeCache.txt"; then

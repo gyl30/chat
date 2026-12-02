@@ -238,7 +238,7 @@ void profile_media::on_message(message_data const& message, bool updated)
         return;
     }
 
-    bool const link = message.text.contains(u"http://") || message.text.contains(u"https://");
+    bool const link = message.text.contains(u"http://", Qt::CaseInsensitive) || message.text.contains(u"https://", Qt::CaseInsensitive);
     auto& links = entries_[2];
     if (updated && links.head == message.id && !link)
     {

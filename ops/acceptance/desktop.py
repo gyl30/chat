@@ -144,7 +144,10 @@ class Desktop:
         async with self.calls:
             self.proc.stdin.write((json.dumps(dict(op=op, **params)) + "\n").encode())
             await self.proc.stdin.drain()
-            response = await asyncio.wait_for(self.proc.stdout.readline(), 8)
+            try:
+                response = await asyncio.wait_for(self.proc.stdout.readline(), 8)
+            except asyncio.TimeoutError as error:
+                raise asyncio.TimeoutError(f"Qt probe did not reply to {op}") from error
         if not response:
             raise RuntimeError(f"Qt probe exited before replying to {op}")
         return json.loads(response)

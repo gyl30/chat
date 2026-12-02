@@ -38,7 +38,7 @@ async def main(root, probe, baseline):
                         await b.ok(
                             "send_message",
                             conversation=conv,
-                            text='中  文 https://archive.test %_"',
+                            text='中  文 HtTpS://archive.test %_"',
                             client_id=61,
                         )
                     )["id"]

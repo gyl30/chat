@@ -28,6 +28,11 @@ async def run():
                     (direct,),
                 )
             ]
+            uppercase = conn.execute(
+                "SELECT id FROM messages WHERE conversation_id=? AND body=?",
+                (direct, "only uppercase HTTPS://example"),
+            ).fetchone()[0]
+        global_ids = [uppercase, *ids]
         await a.ok("hide_conversation", conversation=direct)
         scopes = await a.ok("message_search_scopes")
         assert any(row["id"] == direct and row["name"] == "b" for row in scopes)
@@ -39,12 +44,12 @@ async def run():
             end=start + 86400000,
         )
         first = await a.ok("search_all_messages", **filters)
-        assert [r["id"] for r in first["messages"]] == ids[:50]
-        assert first["next_before"] == ids[49]
+        assert [r["id"] for r in first["messages"]] == global_ids[:50]
+        assert first["next_before"] == global_ids[49]
         second = await a.ok(
             "search_all_messages", before=first["next_before"], **filters
         )
-        assert [r["id"] for r in second["messages"]] == ids[50:] and not second.get(
+        assert [r["id"] for r in second["messages"]] == global_ids[50:] and not second.get(
             "next_before"
         )
         history = await a.ok(
@@ -77,7 +82,7 @@ async def run():
         assert ids[0] not in [
             r["id"] for r in (await a.ok("search_all_messages", **filters))["messages"]
         ]
-        await a.ok("clear_history", conversation=direct, through=ids[0])
+        await a.ok("clear_history", conversation=direct, through=uppercase)
         assert not (await a.ok("search_all_messages", **filters))["messages"]
         await b.ok("invite_group_members", conversation=group, members=[1])
         assert not (await a.ok("get_messages", conversation=group, category="links"))[
@@ -105,7 +110,7 @@ async def run():
         ]
         assert "error" in await a.ask("get_messages", conversation=group, around=fresh)
         print(
-            "PASS combined and filter-only global search, literal spaces/%/_/quotes, hidden scope, dates, 50/51 and permission",
+            "PASS combined and filter-only global search, mixed-case schemes, literal spaces/%/_/quotes, hidden scope, dates, pagination and permission",
             flush=True,
         )
 

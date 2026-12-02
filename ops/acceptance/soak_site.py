@@ -1,6 +1,5 @@
 import json
 from hashlib import sha256
-import os
 from pathlib import Path
 from random import Random
 import shlex

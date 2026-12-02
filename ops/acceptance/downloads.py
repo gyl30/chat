@@ -356,6 +356,18 @@ async def run(root, probe, stalls=False, baseline=False, diagnostics=False):
                             assert (
                                 await ui.call("downloads", row=2, enabled="打开文件")
                             )["enabled"]
+                            saved = root / "b.bin"
+                            held = root / "held.bin"
+                            saved.rename(held)
+                            try:
+                                saved.mkdir()
+                                assert not (
+                                    await ui.call("downloads", row=6, enabled="打开文件")
+                                )["enabled"]
+                            finally:
+                                if saved.is_dir():
+                                    saved.rmdir()
+                                held.rename(saved)
                             print(
                                 "PASS isolated SDK downloads, failed/cancelled overwrite preserves original, successful overwrite transfers ownership",
                                 flush=True,

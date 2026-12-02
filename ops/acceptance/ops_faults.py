@@ -14,7 +14,6 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-import time
 from urllib.request import urlopen
 
 from websockets.asyncio.server import serve
@@ -223,6 +222,11 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             history = await sender.ok("get_messages", conversation=conv)
             assert {"跨月前🎈", "新正文", "下一月", "WAL 中已提交"} <= {m["text"] for m in history["messages"]}
         success(admin("--db", restored_db, "check"))
+        with sqlite3.connect(restored_db) as sqlite:
+            sqlite.execute("UPDATE archives SET state='failed',sha256=NULL WHERE object_key=?", (rows[0][1],))
+        failure(admin("--db", restored_db, "check"), "missing archive checksum")
+        failure(admin("--db", restored_db, "backup", root / "unverifiable"), "missing archive checksum")
+        assert not (root / "unverifiable").exists()
         saved_cold = final / "chat.sqlite3.archives" / cold.name
         with saved_cold.open("r+b") as file:
             file.write(b"corrupt")
