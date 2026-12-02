@@ -40,6 +40,26 @@ for file in root.glob('actor*/events.jsonl'):
             events[e['event']]=e['utc']
     actors[int(file.parent.name[5:])]=events
 print(json.dumps(dict(actors=actors, resources=resources)))'''
+LIVE_EVENTS = '''import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+offsets = json.load(sys.stdin)
+selected = {"intent", "settled", "download", "attachment_deadline", "attachment_identity_changed", "actor_error", "model_health"}
+events = []
+for actor, offset in offsets.items():
+    path = root / f"actor{int(actor):03}" / "events.jsonl"
+    with path.open("rb") as source:
+        source.seek(0, 2)
+        if source.tell() < offset:
+            raise ValueError(f"event stream shrank for actor {actor}")
+        source.seek(offset)
+        while line := source.readline():
+            if not line.endswith(bytes([10])):
+                break
+            row = json.loads(line)
+            if row["event"] in selected:
+                events.append(row)
+            offsets[actor] = source.tell()
+print(json.dumps([offsets, events]))'''
 HOST_SAMPLE = SAMPLE[:SAMPLE.index("for file in root.glob")] + '''
 tmpfs=os.statvfs(root)
 resources["tmpfs_available"]=tmpfs.f_bavail*tmpfs.f_frsize
@@ -103,6 +123,10 @@ class Stage:
         self.clocks = None
         self.faults = []
         self.last_audit = -1
+        self.last_intents = 0
+        self.live_offsets = dict.fromkeys((actor for actors in self.plan["placement"].values() for actor in actors), 0)
+        self.live_pending = {}
+        self.live_issues = []
         self.silo_object_key = None
         self.silo_object_collected = False
         self.state = read(path / "status.json")
@@ -396,6 +420,9 @@ class Stage:
                 self.last_audit = point
                 if result["references_without_file"]:
                     raise ValueError("live database has attachment references without metadata")
+            if ready and (point := elapsed // 1800) > self.last_intents:
+                self.audit_intents(point)
+                self.last_intents = point
             self.update("RUNNING" if now >= start else "PREPARING", healthy_clients=len(current),
                         continuous_seconds=elapsed, elapsed_seconds=elapsed,
                         planned_offline=sum(fault["utc"] <= time.time() < fault["utc"] + fault["duration"] for fault in self.faults))
@@ -503,6 +530,46 @@ class Stage:
         return json.loads(ssh(self.backend, "/usr/bin/env", f"LD_LIBRARY_PATH={kit}/lib", "/usr/bin/python3",
                               f"{candidate}/frozen/soak_db_audit.py", f"{self.remotes[self.backend_key]}/backend/chat.sqlite",
                               *options, timeout=25))
+
+    def audit_intents(self, point):
+        issues, actors = [], set()
+        for guest, node in self.nodes.items():
+            actors_at_node = {actor: self.live_offsets[actor] for lane, members in self.plan["placement"].items()
+                              if lane[:-1] == guest for actor in members}
+            if not actors_at_node:
+                continue
+            offsets, events = json.loads(ssh(node, "/usr/bin/python3", "-c", LIVE_EVENTS, f"{self.remotes[guest]}/clients",
+                                            regular_input=json.dumps(actors_at_node).encode(), timeout=30))
+            self.live_offsets.update({int(actor): offset for actor, offset in offsets.items()})
+            for event in events:
+                kind = event["event"]
+                if kind == "model_health":
+                    actors.add(event["actor"])
+                elif kind == "intent":
+                    operation = event["operation"]
+                    if operation in self.live_pending:
+                        issues.append([operation, "duplicate_independent_intent"])
+                    self.live_pending[operation] = [event, None, None]
+                elif kind in ("actor_error", "attachment_deadline", "attachment_identity_changed"):
+                    issues.append([event["actor"], kind, event.get("operation"), event.get("phase")])
+                elif (operation := event["operation"]) in self.live_pending:
+                    item = self.live_pending[operation]
+                    item[1 if kind == "settled" else 2] = event["row" if kind == "settled" else "sha256"]
+        cutoff = time.time() - 600
+        mature = [item for item in self.live_pending.values() if item[0]["utc"] <= cutoff]
+        for item in mature:
+            del self.live_pending[item[0]["operation"]]
+        kit = self.backend["kit"]
+        frozen = f"{self.backend['candidate']}/frozen"
+        result = json.loads(ssh(self.backend, "/usr/bin/env", f"LD_LIBRARY_PATH={kit}/lib",
+                                f"PYTHONPATH={kit}/pydeps", "/usr/bin/python3", "-B", f"{frozen}/soak_workers.py",
+                                "live-intents", f"{self.remotes[self.backend_key]}/backend/chat.sqlite",
+                                regular_input=json.dumps(mature).encode(), timeout=45))
+        result["issues"].extend(issues)
+        result["healthy_evidence_missing"] = sorted(self.live_offsets.keys() - actors)
+        result["in_flight"] = len(self.live_pending)
+        write(self.path / f"live-reconcile-{point:02}.json", result)
+        self.live_issues.extend(result["issues"])
 
     def collect(self):
         for key, _, _, _ in self.active:
@@ -630,6 +697,8 @@ class Stage:
             command += ["--rejoin-seed", str(self.plan["seed"])]
         with result.open("w") as output:
             subprocess.run(command, env=env, stdout=output, check=True, timeout=300)
+        if self.live_issues:
+            raise ValueError(f"confirmed during incremental reconciliation: {self.live_issues[:20]}")
         load_starts = {}
         terms = {}
         searches = {}

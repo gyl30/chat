@@ -15,7 +15,7 @@ from unittest.mock import patch
 import soak
 import soak_release
 import soak_site
-from soak_supervisor import COLLECT, Stage
+from soak_supervisor import COLLECT, LIVE_EVENTS, Stage
 
 
 def git(repo, *command):
@@ -227,6 +227,30 @@ def collect_archive(root):
     print("PASS real evidence tar, SHA-256, unusual names, empty collection, and failure without publication")
 
 
+def live_events(root):
+    actor = root / "actor000"
+    actor.mkdir(parents=True)
+    log = actor / "events.jsonl"
+    first = b'{"event":"intent","operation":"sample"}' + bytes([10])
+    second = b'{"event":"settled","operation":"sample","row":{"id":100}}' + bytes([10])
+    log.write_bytes(first + second[:-1])
+    command = [sys.executable, "-c", LIVE_EVENTS, root]
+
+    def collect(offset):
+        return json.loads(subprocess.check_output(command, input=json.dumps({"0": offset}).encode()))
+
+    offsets, events = collect(0)
+    assert offsets == {"0": len(first)} and [row["event"] for row in events] == ["intent"]
+    with log.open("ab") as output:
+        output.write(second[-1:])
+    offsets, events = collect(offsets["0"])
+    assert offsets == {"0": len(first) + len(second)} and [row["event"] for row in events] == ["settled"]
+    assert collect(offsets["0"]) == [offsets, []]
+    log.write_bytes(first)
+    assert subprocess.run(command, input=json.dumps(offsets).encode(), capture_output=True).returncode
+    print("PASS incremental event reads ignore unfinished records and detect truncation")
+
+
 ARCHIVE_KEY = "a" * 32
 MONTH_PATH = f"snapshot/chat.sqlite3.archives/{ARCHIVE_KEY}.sqlite3"
 
@@ -239,6 +263,8 @@ def stage_evidence(folder, plan):
             names.add(f"network-{guest}-{dict(B=1, C=2, D=3)[profile]}.log")
         names.update(f"node-{guest}/clients/actor{actor:03}/{name}" for actor in actors
                      for name in ("client.log", "events.jsonl", "fixtures.jsonl"))
+    if plan.get("incremental_reconciliation"):
+        names.update(f"live-reconcile-{point:02}.json" for point in range(1, (plan["duration_seconds"] - 1) // 1800 + 1))
     if plan["load"].get("bundle_gc"):
         names.add("silo-object-audit.jsonl")
     for name in names - {"snapshot/chat.sqlite3"}:
@@ -345,7 +371,7 @@ def final_gate(root):
     (root / "open-defects.json").unlink()
 
     missing = {
-        "verify-backup.log", "resources.jsonl", "client-instances.json", "roster.json",
+        "verify-backup.log", "resources.jsonl", "client-instances.json", "roster.json", "live-reconcile-01.json",
         "network-observed.json", "network-b-1.log", MONTH_PATH, "backend-logs/server.log.1",
         *(f"node-b/clients/actor000/{name}" for name in ("events.jsonl", "client.log", "fixtures.jsonl")),
     }
@@ -430,6 +456,7 @@ def main():
         short_network_plan(root)
         long_network_plan(root)
         collect_archive(root)
+        live_events(root / "live")
         final_gate(root / "final")
         qualification_receipt(root / "qualification")
 

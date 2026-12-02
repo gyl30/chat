@@ -120,7 +120,7 @@ def qualify_probe(candidate, build, site):
                        PATH=f"{kit}:{command_env()['PATH']}")
             env.pop("PYTHONOPTIMIZE", None)
             for check in ("soak_message_mutations_check.py", "soak_signals_check.py", "soak_rejoin_check.py",
-                          "soak_unread_check.py", "soak_transfer_restart_check.py"):
+                          "soak_unread_check.py", "soak_transfer_restart_check.py", "soak_interactions_check.py"):
                 subprocess.run(["dbus-run-session", "--", sys.executable, frozen / check, probe],
                                env=env, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=100)
         shutil.copy2(probe, candidate / "bin/qt_probe")
@@ -309,7 +309,7 @@ def plan(configured, invocation, inherited):
                for guest in guests):
             raise ValueError("placement exceeds qualified Guest capacity")
     option = dict(network_profile=profile, actual_clients=count, placement=placement, seed=seed, interval=interval,
-                  cycles=duration // interval, settle=150, duration_seconds=duration,
+                  cycles=duration // interval, settle=150, duration_seconds=duration, incremental_reconciliation=True,
                   extra_devices=2 if count >= 8 else 0, group_size=8 if count >= 8 else 4,
                   app_types={"wayland_probe": sum(lane.endswith("A") for lane in placement),
                              "offscreen_probe": count - sum(lane.endswith("A") for lane in placement),

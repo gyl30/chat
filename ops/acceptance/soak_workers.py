@@ -152,15 +152,18 @@ async def wait_for_load(deadline, stop):
     return not stop.is_set()
 
 
-async def wait_row(ui, accept, deadline, on_pending=None):
+async def wait_row(ui, accept, deadline):
     while time.monotonic() < deadline:
         model = await ui.call("soak_state")
         if row := next((row for row in model["rows"] if row["id"] and accept(row)), None):
             return row
-        if on_pending is not None and time.monotonic() < deadline and await on_pending():
-            on_pending = None
         await asyncio.sleep(0.4)
     return None
+
+
+def attachment_budget(size, host, *, download=False):
+    rate = (5 if download else 1) if host.endswith("-D") else (20 if download else 5)
+    return RECOVERY_MARGIN + 120 + (size * 8 + rate * 1_000_000 - 1) // (rate * 1_000_000)
 
 
 async def use_client(args, person, stop):
@@ -226,18 +229,91 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                          load_start_monotonic=args.start_monotonic)
             health_task = asyncio.create_task(sample_health())
             previous_rows = {}
+            attachments = {}
+            revisits = {}
             previous_scope = None
             observed_bundle = None
             transfer_client = None
             transfer_message = None
             transfer_download = None
+
+            async def inspect_attachments():
+                model = await observe() if any("message" not in item for item in attachments.values()) else None
+                for operation, item in list(attachments.items()):
+                    if time.monotonic() >= item["deadline"]:
+                        record_evidence("attachment_deadline", operation=operation, phase="download" if "message" in item else "upload")
+                        del attachments[operation]
+                        continue
+                    path = item["path"]
+                    destination = root / "download" / path.name
+                    if "message" in item:
+                        if destination.is_file():
+                            checksum = digest(destination.read_bytes())
+                            record_evidence("download", operation=operation, sha256=checksum)
+                            if checksum == item["sha256"]:
+                                path.unlink()
+                                destination.unlink()
+                            del attachments[operation]
+                        continue
+                    conversation = item["conversation"]
+                    if model["conversation"] != conversation:
+                        continue
+                    row = next((r for r in model["rows"] if r["id"] and r["sender"] == person["user"] and
+                                r.get("attachment", {}).get("name") == path.name), None)
+                    if row is None:
+                        if "client" not in item:
+                            tasks = journal_state(root)["tasks"]
+                            if task := next((task for task in tasks if task["conversation"] == conversation and
+                                            task["checksum"] == item["sha256"]), None):
+                                item["client"] = task["client"]
+                                record_evidence("attachment_task", operation=operation, client_id=task["client"])
+                        if await resume_disconnected_attachment(ui, path.name):
+                            record_evidence("attachment_continued_after_disconnect", operation=operation)
+                        continue
+                    if item.get("client", row["client_id"]) != row["client_id"]:
+                        record_evidence("attachment_identity_changed", operation=operation, row=row, client_id=item["client"])
+                    record_evidence("settled", operation=operation, row=row)
+                    await ui.call("preview", conv=conversation, id=row["id"], filename=path.name, inline=False)
+                    await ui.wait("dialogstate", lambda info: info["shown"])
+                    await ui.call("dialogstate", save=True, destination=str(destination))
+                    await ui.call("dialogstate", close=True)
+                    record_evidence("attachment_download_started", operation=operation, row=row)
+                    item["message"] = row["id"]
+                    item["deadline"] = time.monotonic() + attachment_budget(item["size"], args.host, download=True)
+
+            async def inspect_revisits():
+                if not revisits:
+                    return
+                state = await observe(metadata_only=True)
+                for operation, (deadline, conversation, visit, pid) in list(revisits.items()):
+                    same_visit = (state["conversation"], state["visit"], state["pid"]) == (conversation, visit, pid)
+                    now = time.monotonic()
+                    ready = same_visit and state["connected"] and state["ready"] and state["tail"] and await at_latest(ui)
+                    if ready or now >= deadline or not same_visit:
+                        model = await observe()
+                        record_evidence("revisit_model", operation=operation, at_latest=ready and now < deadline, model=model)
+                        del revisits[operation]
+
+            async def observe_until(deadline, *, stop_early=False):
+                while time.monotonic() < deadline:
+                    await inspect_revisits()
+                    if attachments:
+                        await inspect_attachments()
+                    if not attachments and not revisits:
+                        break
+                    if stop_early and stop.is_set():
+                        return False
+                    await at(min(deadline, time.monotonic() + 0.4))
+                if stop_early:
+                    return await wait_for_load(deadline, stop)
+                await at(deadline)
+
             for number in range(args.cycles):
                 start = args.start_monotonic + number * args.interval
-                if not await wait_for_load(start + rng.uniform(0, args.interval * 0.12), stop):
+                if not await observe_until(start + rng.uniform(0, args.interval * 0.12), stop_early=True):
                     break
                 conversation = person["group" if number % 3 != 2 else "direct"]
                 operation = f"{args.seed}-{actor}-{number}"
-                revisit = None
                 if args.interactions and number % 3 == 2:
                     requested = time.monotonic()
                     write_record(log, "revisit_intent", **data, operation=operation, conversation=conversation)
@@ -246,12 +322,13 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                     if ready:
                         write_record(log, "revisit_model", **data, operation=operation, at_latest=True, model=state)
                     else:
-                        revisit = (requested + RECOVERY_MARGIN, state["visit"], state["pid"])
+                        revisits[operation] = (requested + RECOVERY_MARGIN, conversation, state["visit"], state["pid"])
                         write_record(log, "revisit_waiting", **data, operation=operation, model=state)
                 anchor = await observe(metadata_only=True)
                 if anchor["conversation"] != conversation:
                     await ui.wait("select", lambda state: state["ok"], conv=conversation)
                     anchor = await observe(metadata_only=True)
+                await inspect_revisits()
                 file = None
                 reply = 0
                 markdown = False
@@ -309,6 +386,10 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                              kind="attachment" if file else "text", expected=expected, interaction=interaction)
                 os.fsync(log.fileno())
                 if file:
+                    budget = attachment_budget(expected["size"], args.host)
+                    attachments[operation] = dict(path=file, conversation=conversation, size=expected["size"],
+                                                  sha256=expected["sha256"], deadline=time.monotonic() + budget)
+                    record_evidence("attachment_queued", operation=operation, budget_seconds=budget)
                     await ui.call("queue_file", conv=conversation, path=str(file))
                 else:
                     await ui.call("draft", text=original, markdown=markdown)
@@ -317,33 +398,15 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                         write_record(log, "send_disabled", **data, operation=operation)
 
                 def matches(row):
-                    return row["sender"] == person["user"] and (
-                        row.get("attachment", {}).get("name") == file.name if file
-                        else row["sha256"] == expected["sha256"]
-                    )
+                    return row["sender"] == person["user"] and row["sha256"] == expected["sha256"]
 
-                async def resume_after_disconnect():
-                    if not await resume_disconnected_attachment(ui, file.name):
-                        return False
-                    write_record(log, "attachment_continued_after_disconnect", **data, operation=operation)
-                    return True
-
-                row = await wait_row(ui, matches, start + args.interval * 0.67,
-                                     on_pending=resume_after_disconnect if file else None)
-                write_record(log, "settled" if row else "pending", **data,
-                             operation=operation, row=row)
-                if file and row:
-                    destination = root / "download" / file.name
-                    await ui.call("preview", conv=conversation, id=row["id"], filename=file.name,
-                                  inline=False)
-                    await ui.wait("dialogstate", lambda info: info["shown"])
-                    await ui.call("dialogstate", save=True, destination=str(destination))
-                    end = start + args.interval * 0.87
-                    while not destination.exists() and time.monotonic() < end:
-                        await asyncio.sleep(0.4)
-                    write_record(log, "download", **data, operation=operation,
-                                 sha256=digest(destination.read_bytes()) if destination.exists() else None)
-                    await ui.call("dialogstate", close=True)
+                row = None
+                if file:
+                    await inspect_attachments()
+                else:
+                    row = await wait_row(ui, matches, start + args.interval * 0.67)
+                    write_record(log, "settled" if row else "pending", **data,
+                                 operation=operation, row=row)
 
                 if (row and not (mutation or bundle or bundle_gc or transfer or signals or group_phase or unread_phase or rejoin_phase)
                         and not file and (number + actor) % 11 == 7
@@ -450,17 +513,10 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                 if transfer_download and not stop.is_set():
                     transfer_download = await observe_retried_download(ui, transfer_download, record_evidence)
 
-                await at(start + args.interval * 0.90)
+                await observe_until(start + args.interval * 0.90)
                 if transfer_client and not transfer_message and number < TRANSFER_DOWNLOAD_CYCLE:
                     transfer_message = await observe_upload_publication(
                         ui, lambda: journal_state(root), person["group"], args.seed, transfer_client, record_evidence)
-                if revisit:
-                    deadline, visit, pid = revisit
-                    ready = await at_latest(ui)
-                    state = await observe()
-                    recovered = (time.monotonic() <= deadline and ready and state["connected"] and state["ready"]
-                                 and state["tail"] and (state["conversation"], state["visit"], state["pid"]) == (conversation, visit, pid))
-                    write_record(log, "revisit_model", **data, operation=operation, at_latest=recovered, model=state)
                 model = await observe()
                 rows = model.pop("rows")
                 scope = model_scope(model)
@@ -487,10 +543,16 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                     if installation != journal_state(root)["installation"]:
                         raise RuntimeError(f"actor {actor} changed installation during restart")
                     write_record(log, "restart", **data, previous_pid=previous, pid=ui.proc.pid)
-            await wait_for_load(args.start_monotonic + args.interval * args.cycles, stop)
+            await observe_until(args.start_monotonic + args.interval * args.cycles, stop_early=True)
             write_record(log, "end_of_load", **data, interrupted=stop.is_set(), model=await observe())
             write_record(log, "end_of_load_journal", **data, **journal_state(root))
-            await asyncio.sleep(args.settle)
+            settle_end = time.monotonic() + args.settle
+            await observe_until(settle_end)
+            await inspect_revisits()
+            if attachments:
+                await inspect_attachments()
+            for operation in attachments:
+                record_evidence("attachment_unobserved", operation=operation)
             health_done.set()
             await health_task
             health_task = None
@@ -550,6 +612,51 @@ async def run(args):
     return int(bool(failures))
 
 
+def intent_checks(item, row, ack, downloaded):
+    expected = item["expected"]
+    operation = item["operation"]
+    if ack and (ack["client_id"] != row["client_id"] or ack["id"] != row["id"] or
+                ack.get("conversation") != item["conversation"]):
+        yield [operation, "sender_identifiers_differ"]
+    if item["kind"] == "attachment":
+        if (row["file_size"], row["file_checksum"], downloaded) != (expected["size"], expected["sha256"], expected["sha256"]):
+            yield [operation, "attachment_digest_or_size"]
+    elif bool(row["markdown"]) != expected.get("markdown", False) or (row["reply_to_id"] or 0) != expected.get("reply", 0):
+        yield [operation, "server_text_metadata"]
+
+
+def check_live_intents(conn, items):
+    issues, needs_evidence = [], []
+    conn.row_factory = sqlite3.Row
+    for item, ack, downloaded in items:
+        file = item["kind"] == "attachment"
+        rows = conn.execute("""
+            SELECT m.*, f.size AS file_size, f.checksum AS file_checksum, f.filename
+            FROM messages m LEFT JOIN message_attachments a ON a.message_id=m.id
+            LEFT JOIN files f ON f.object_key=a.object_key
+            WHERE m.conversation_id=? AND m.sender_id=? AND NOT m.deleted
+            AND (instr(m.body, ?) > 0 OR f.filename=? OR m.archive_key IS NOT NULL)
+        """, (item["conversation"], item["user"], item["operation"],
+              item["expected"].get("name"))).fetchall()
+        if any(row["archive_key"] and not file for row in rows):
+            needs_evidence.append([item["operation"], "archive_requires_final_snapshot"])
+            continue
+        matched = [row for row in rows if (row["filename"] == item["expected"]["name"] if file
+                   else digest(row["body"].encode()) == item["expected"]["sha256"])]
+        if len(matched) != 1:
+            issues.append([item["operation"], "server_count", len(matched)])
+            continue
+        for issue in intent_checks(item, matched[0], ack, downloaded):
+            if issue[1] == "attachment_digest_or_size" and downloaded is None and (
+                    matched[0]["file_size"], matched[0]["file_checksum"]) == (item["expected"]["size"], item["expected"]["sha256"]):
+                needs_evidence.append(issue)
+            else:
+                issues.append(issue)
+        if not ack:
+            needs_evidence.append([item["operation"], "no_sender_confirmation_in_batch"])
+    return dict(issues=issues, needs_evidence=needs_evidence, checked=len(items))
+
+
 def reconcile(args):
     sys.path.append(str(Path(__file__).resolve().parents[1]))
     from chat_admin import archive_path, connect as sqlite_connect
@@ -578,6 +685,7 @@ def compare(args, conn, body):
     intents = {}
     results = {}
     downloads = {}
+    attachment_issues = []
     people = {person["actor"]: person for person in roster}
     presence = {person["actor"]: dict(intents=0, reads=0) for person in roster}
     planned_cycles, observed_cycles = defaultdict(set), defaultdict(set)
@@ -640,6 +748,8 @@ def compare(args, conn, body):
                 records[event] = entry
             elif event == "settled":
                 results[entry["operation"]] = entry["row"]
+            elif event in ("attachment_deadline", "attachment_unobserved", "attachment_identity_changed"):
+                attachment_issues.append([entry["operation"], event, entry.get("phase")])
             elif event == "download":
                 downloads[entry["operation"]] = entry["sha256"]
             elif event == "model":
@@ -666,6 +776,7 @@ def compare(args, conn, body):
     matched_ids = set()
     issues, added = reconcile_interactions(conn, interaction_intents, interaction_observations, roster, body)
     issues.extend(audit.issues)
+    issues.extend(attachment_issues)
     if (fault_plan := args.logs / "faults.json").is_file():
         fields = ("id", "node", "lane", "utc", "mode", "duration")
         planned_faults = json.loads(fault_plan.read_text())
@@ -716,17 +827,9 @@ def compare(args, conn, body):
         ack = results.get(key)
         if item["actor"] not in incomplete and (item["actor"], stored["id"]) not in audit.coverage:
             issues.append([key, "missing_from_sending_qt_model"])
-        if ack and (ack["client_id"] != stored["client_id"] or ack["id"] != stored["id"] or
-                    ack.get("conversation", conversation if item["actor"] in incomplete else None) != conversation):
-            issues.append([key, "sender_identifiers_differ"])
-        if not file and (bool(stored["markdown"]) != expected.get("markdown", False)
-                         or (stored["reply_to_id"] or 0) != expected.get("reply", 0)):
-            issues.append([key, "server_text_metadata"])
-        if file and (
-            stored["file_size"] != expected["size"] or stored["file_checksum"] != expected["sha256"]
-            or downloads.get(key) != expected["sha256"]
-        ):
-            issues.append([key, "attachment_digest_or_size"])
+        if ack and item["actor"] in incomplete and "conversation" not in ack:
+            ack = dict(ack, conversation=conversation)
+        issues.extend(intent_checks(item, stored, ack, downloads.get(key)))
         for peer in roster:
             if peer["actor"] != item["actor"] and conversation in (peer["direct"], peer["group"]):
                 if peer["actor"] not in incomplete and (peer["actor"], stored["id"]) not in audit.coverage:
@@ -866,6 +969,8 @@ def main():
     load.add_argument("--unread-navigation", action="store_true")
     load.add_argument("--rejoin", action="store_true")
     load.add_argument("--invite-file", type=Path)
+    live = commands.add_parser("live-intents")
+    live.add_argument("snapshot", type=Path)
     check = commands.add_parser("reconcile")
     check.add_argument("logs", type=Path)
     check.add_argument("roster", type=Path)
@@ -883,6 +988,11 @@ def main():
     check.add_argument("--unread-seed", type=int)
     check.add_argument("--rejoin-seed", type=int)
     args = parser.parse_args()
+    if args.action == "live-intents":
+        with closing(sqlite3.connect(args.snapshot.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+            conn.execute("BEGIN")
+            print(json.dumps(check_live_intents(conn, json.load(sys.stdin))))
+        return 0
     if args.action == "reconcile":
         return reconcile(args)
     password_file = os.environ.get("CHAT_SOAK_PASSWORD_FILE")

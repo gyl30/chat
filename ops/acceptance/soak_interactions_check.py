@@ -2,18 +2,23 @@
 
 import argparse
 import asyncio
-from contextlib import closing
+from contextlib import AsyncExitStack, closing, nullcontext
+import os
 from pathlib import Path
 import sqlite3
 import tempfile
 import time
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from websockets.asyncio.server import serve
 
-from desktop import Desktop, Gate
+from desktop import Desktop, Gate, until
 from fixture import fixture
+from isolated import Store, chat, login
 from soak_interactions import at_latest, bookmark, draft_roundtrip, forward_text, poll, read_latest, read_peer_latest, reconcile_interactions, visit_latest
-from soak_workers import journal_state
+from soak_workers import check_live_intents, journal_state, read_records, use_client_connection
+from soak_models import ModelAudit
 
 
 async def run(probe):
@@ -73,7 +78,7 @@ async def run(probe):
                 assert forwarded["ok"], forwarded
                 await peer.wait("soak_state", lambda state: any(row["id"] == forwarded["message"] and row["forwarded_user"] == 1
                                                                 for row in state["rows"]))
-                with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as sql:
+                with closing(sqlite3.connect(database)) as sql:
                     sql.row_factory = sqlite3.Row
                     roster = [{"actor": 0, "user": 1, "direct": direct, "group": group}]
                     issues, ids = reconcile_interactions(sql, intents, observations, roster)
@@ -170,9 +175,120 @@ async def delayed_interactions(probe):
                         await ui.stop()
 
 
+async def staged_interactions(probe, *, recover=True):
+    os.environ["CHAT_TEST_WIDGET_FILE_DIALOGS"] = "1"
+    with tempfile.TemporaryDirectory(prefix="chat-stage-gate-") as path:
+        root = Path(path)
+        database = root / "chat.sqlite3"
+        with Store().node(root / "silo") as (_, storage), chat(database, storage) as upstream:
+            async with AsyncExitStack() as stack:
+                a = await login(stack, upstream, "a", "a", register=True)
+                b = await login(stack, upstream, "b", "b", register=True)
+                await a.ok("send_friend_request", user=2)
+                await b.ok("respond_friend_request", user=1, accept=True)
+                direct = (await a.ok("open_direct_conversation", user=2))["conversation"]
+                group = (await a.ok("create_group", title="冻结门禁", members=[2]))["conversation"]
+                early = (await b.ok("send_message", conversation=direct, text="回访前提交", client_id=3101))["id"]
+                gate = Gate(upstream)
+                listener = await stack.enter_async_context(serve(gate.handle, "127.0.0.1", 0))
+                url = f"ws://127.0.0.1:{listener.sockets[0].getsockname()[1]}/ws"
+                person = dict(actor=4, user=1, name="a", direct=direct, group=group)
+                args = SimpleNamespace(
+                    probe=probe, output=root, seed=3601, faults=[], host="gate-C", platform="offscreen",
+                    password="pass", start_monotonic=time.monotonic() + 3, cycles=4, interval=5, settle=5,
+                    interactions=True, files=True, mutation_writer=None, bundle_plan=None, bundle_gc=False,
+                    transfer=False, signal_plan=None, group_plan=None, unread_plan=None, rejoin_plan=None,
+                    profile_slot=None,
+                )
+                log = root / "actor004/events.jsonl"
+
+                def events():
+                    return list(read_records(log)) if log.is_file() else []
+
+                async def staged_delivery():
+                    gate.hold_requests.update(("finish_attachment", "get_attachment"))
+                    await until(lambda: any(req["method"] == "finish_attachment" for _, req in gate.held_requests),
+                                "upload must reach finish_attachment")
+                    gate.hold.add("get_messages")
+                    await gate.caught("get_messages")
+                    await until(lambda: any(row["event"] == "revisit_waiting" for row in events()),
+                                "the worker must enter its slow revisit branch")
+                    if not recover:
+                        await until(lambda: any(row["event"] == "revisit_model" for row in events()),
+                                    "the worker must resolve the unready visit before hiding it")
+                        await gate.release_requests("finish_attachment")
+                        await gate.release("get_messages")
+                        await gate.release_requests("get_attachment")
+                        return None
+                    late = (await b.ok("send_message", conversation=direct, text="快照后提交", client_id=3102))["id"]
+                    gate.hold.add("finish_attachment")
+                    await gate.release_requests("finish_attachment")
+                    await gate.caught("finish_attachment")
+                    await gate.release("get_messages")
+                    await until(lambda: any(row["event"] == "attachment_download_started" for row in events()),
+                                "publication must be observed without the held confirmation")
+                    await gate.release("finish_attachment")
+                    await until(lambda: any(row["event"] == "end_of_load" for row in events()),
+                                "the load window must end with the original download in flight")
+                    await gate.release_requests("get_attachment")
+                    return late
+
+                with patch("soak_workers.attachment_budget", return_value=4) if not recover else nullcontext():
+                    _, late = await asyncio.gather(use_client_connection(args, person, asyncio.Event(), url), staged_delivery())
+                records = events()
+                upload = next(row for row in records if row["event"] == "intent" and row["kind"] == "attachment")
+                if not recover:
+                    assert any(row["event"] == "attachment_deadline" and row["operation"] == upload["operation"]
+                               and row["phase"] == "upload" for row in records)
+                    assert not any(row["event"] == "download" for row in records)
+                    with closing(sqlite3.connect(database)) as sql:
+                        sql.row_factory = sqlite3.Row
+                        audit = ModelAudit(sql, lambda row: row["body"], {4: person}, [])
+                        audit.read(log)
+                        assert any("revisit_not_at_requested_tail" in issue for issue in audit.issues), audit.issues
+                    print("PASS real soak worker rejects an expired attachment and a revisit whose response misses the visit")
+                    return
+                download = next(row for row in records if row["event"] == "download")
+                revisit = next(row for row in records if row["event"] == "revisit_model")
+                waiting = next(row for row in records if row["event"] == "revisit_waiting")
+                assert download["operation"] == upload["operation"] and download["sha256"] == upload["expected"]["sha256"]
+                end = next(row for row in records if row["event"] == "end_of_load")
+                assert download["monotonic"] > end["monotonic"] > args.start_monotonic + 2 * args.interval
+                assert revisit["at_latest"] and revisit["model"]["visit"] == waiting["model"]["visit"]
+                assert early in {row["id"] for row in revisit["model"]["rows"]}
+                with closing(sqlite3.connect(database)) as sql:
+                    sql.row_factory = sqlite3.Row
+                    audit = ModelAudit(sql, lambda row: row["body"], {4: person}, [])
+                    audit.read(log)
+                    assert not audit.issues, audit.issues
+                    assert (4, late) in audit.coverage
+                    assert sql.execute("SELECT count(*) FROM files WHERE filename=?", (upload["expected"]["name"],)).fetchone()[0] == 1
+                    ack = next(row["row"] for row in records if row["event"] == "settled" and row["operation"] == upload["operation"])
+                    assert check_live_intents(sql, [(upload, ack, download["sha256"])]) == dict(
+                        checked=1, issues=[], needs_evidence=[])
+                    assert check_live_intents(sql, [(upload, ack, None)])["needs_evidence"]
+                    assert check_live_intents(sql, [(upload, ack, "corrupt")])["issues"] == [
+                        [upload["operation"], "attachment_digest_or_size"]]
+                    missing = dict(upload, conversation=-1)
+                    assert check_live_intents(sql, [(missing, None, None)])["issues"] == [[upload["operation"], "server_count", 0]]
+                    sql.execute("SAVEPOINT duplicate")
+                    original = sql.execute("SELECT * FROM messages WHERE id=?", (ack["id"],)).fetchone()
+                    columns = [key for key in original.keys() if key not in ("id", "client_id")]
+                    copy_id = sql.execute(
+                        f"INSERT INTO messages ({','.join(columns)},client_id) VALUES ({','.join('?' for _ in columns)},?)",
+                        (*(original[key] for key in columns), original["client_id"] + 1),
+                    ).lastrowid
+                    sql.execute("INSERT INTO message_attachments SELECT ?,object_key FROM message_attachments WHERE message_id=?", (copy_id, ack["id"]))
+                    assert check_live_intents(sql, [(upload, ack, download["sha256"])])["issues"] == [[upload["operation"], "server_count", 2]]
+                    sql.execute("ROLLBACK TO duplicate")
+                print("PASS real soak worker across cycles: delayed publication, held confirmation, natural slow revisit and history causality")
+
+
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("probe", type=Path)
     probe = cli.parse_args().probe
     asyncio.run(run(probe))
     asyncio.run(delayed_interactions(probe))
+    asyncio.run(staged_interactions(probe))
+    asyncio.run(staged_interactions(probe, recover=False))

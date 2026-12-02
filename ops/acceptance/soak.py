@@ -164,6 +164,11 @@ def evidence_files(stage, plan):
     if missing:
         raise ValueError(f"missing monthly snapshot evidence: {missing}")
     generated.update(path.name for path in stage.glob("live-db-*.json"))
+    if plan.get("incremental_reconciliation"):
+        required.update(f"live-reconcile-{point:02}.json" for point in range(1, (plan["duration_seconds"] - 1) // 1800 + 1))
+        missing = sorted(name for name in required if not (stage / name).is_file())
+        if missing:
+            raise ValueError(f"missing incremental evidence: {missing}")
     return sorted(required | generated)
 
 
