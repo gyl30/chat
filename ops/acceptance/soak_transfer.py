@@ -47,6 +47,16 @@ async def retry_interrupted_download(ui, destination):
     return index is not None and (await ui.call("downloads", row=index, action="重试")).get("triggered", False)
 
 
+async def continue_interrupted_attachment(ui, item, connection, restored):
+    after_fault = restored > item.get("resumed_after", 0)
+    reconnected = connection > item["resume_connection"]
+    if not await resume_disconnected_attachment(ui, item["path"].name, after_fault=after_fault or reconnected):
+        return False
+    item["resumed_after"] = max(restored, item.get("resumed_after", 0))
+    item["resume_connection"] = connection
+    return True
+
+
 async def upload_slot(ui, root, journal, person, seed, purpose, record, deadline, restart=None):
     data = payload(seed, purpose)
     path = root / filename(seed, purpose)

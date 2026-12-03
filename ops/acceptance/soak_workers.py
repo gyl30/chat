@@ -23,7 +23,7 @@ from soak_interactions import at_latest, bookmark, draft_roundtrip, emit, forwar
 from soak_profile import check_profile, run_profile_slot, scheduled_profile
 from soak_bundle import BUNDLE_GC_CYCLE, BUNDLE_SLOT, bundle_gc_slot, bundle_plan, bundle_slot, reconcile_bundle
 from soak_transfer import TRANSFER_ACTOR, TRANSFER_CYCLES, TRANSFER_DOWNLOAD_CYCLE, download_slot, filename as transfer_filename
-from soak_transfer import (observe_retried_download, observe_upload_publication, reconcile_transfer, resume_disconnected_attachment,
+from soak_transfer import (continue_interrupted_attachment, observe_retried_download, observe_upload_publication, reconcile_transfer,
                            retry_interrupted_download, select_upload_conversation, upload_slot)
 from soak_signals import SIGNAL_CYCLE, SIGNAL_PEER, SIGNAL_WRITER, reconcile_signals, signal_plan, signal_slot
 from soak_group_lifecycle import GROUP_CYCLES, GROUP_ROLES, GROUP_TITLE, group_plan, group_slot, reconcile_group
@@ -304,11 +304,10 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                         if model["connected"]:
                             restored = restored_fault(item["queued_utc"])
                             after_fault = restored > item.get("resumed_after", 0)
-                            if await resume_disconnected_attachment(ui, path.name, after_fault=after_fault):
-                                if after_fault:
-                                    item["resumed_after"] = restored
+                            if await continue_interrupted_attachment(ui, item, model["connection"], restored):
                                 record_evidence("attachment_continued_after_disconnect", operation=operation,
-                                                fault_ended_utc=restored if after_fault else None)
+                                                fault_ended_utc=restored if after_fault else None,
+                                                connection=model["connection"])
                         continue
                     if item.get("client", row["client_id"]) != row["client_id"]:
                         record_evidence("attachment_identity_changed", operation=operation, row=row, client_id=item["client"])
@@ -430,6 +429,7 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                     budget = attachment_budget(expected["size"], args.host)
                     attachments[operation] = dict(path=file, conversation=conversation, size=expected["size"],
                                                   sha256=expected["sha256"], queued_utc=time.time(),
+                                                  resume_connection=anchor["connection"],
                                                   deadline=time.monotonic() + budget)
                     record_evidence("attachment_queued", operation=operation, budget_seconds=budget)
                     await ui.call("queue_file", conv=conversation, path=str(file))

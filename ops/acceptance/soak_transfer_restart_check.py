@@ -14,8 +14,8 @@ from isolated import Store, chat, login
 from s3_transport import proxy, save
 from soak_history import HistoryFault, history_slot
 from soak_interactions import observe, visit_latest
-from soak_transfer import (checksum, filename, observe_upload_publication, payload, resume_disconnected_attachment,
-                           retry_interrupted_download, select_upload_conversation, upload_slot)
+from soak_transfer import (checksum, continue_interrupted_attachment, filename, observe_upload_publication, payload,
+                           resume_disconnected_attachment, retry_interrupted_download, select_upload_conversation, upload_slot)
 from soak_workers import journal_state
 
 
@@ -166,18 +166,26 @@ async def check(probe):
                         path = home / "paused-by-http-failure.bin"
                         path.write_bytes(b"resume after a transport pause with a different label")
                         faults["PUT multipart"] = "lose-two-responses"
+                        state = await ui.call("soak_state", metadataOnly=True)
+                        item = {"path": path, "resume_connection": state["connection"]}
                         await ui.call("queue_file", conv=group, path=str(path))
                         await ui.wait("transfers", lambda view: any(path.name in label for label in view["resumable"]))
                         task, = journal_state(home)["tasks"]
                         assert not await resume_disconnected_attachment(ui, path.name)
-                        assert await resume_disconnected_attachment(ui, path.name, after_fault=True)
+                        assert not await continue_interrupted_attachment(ui, item, state["connection"], 0)
+                        await gate.down.close(code=1012, reason="isolated reconnect outside the lane schedule")
+                        reconnected = await ui.wait("soak_state", lambda view: view["connected"] and view["ready"]
+                                                   and view["connection"] > state["connection"])
+                        assert await continue_interrupted_attachment(ui, item, reconnected["connection"], 0), (
+                            "an HTTP-paused upload remains resumable after an observed unscheduled reconnect")
+                        assert item["resume_connection"] == reconnected["connection"]
                         await ui.wait("soak_state", lambda view: any(row["id"] and row["client_id"] == task["client"]
                                                                      for row in view["rows"]))
                         assert await observe(task_retired, time.monotonic() + 8)
                         with closing(sqlite3.connect(root / "chat.sqlite3")) as db:
                             assert db.execute("SELECT count(*) FROM messages WHERE sender_id=? AND client_id=?",
                                               (author, task["client"])).fetchone() == (1,)
-                        print("PASS real Qt: explicit continue after an HTTP fault resumes the original paused task")
+                        print("PASS real Qt: HTTP pause followed by an observed reconnect resumes the original task")
 
                         mid = next(row["id"] for row in (await ui.call("soak_state"))["rows"]
                                    if row["id"] and row["client_id"] == task["client"])
