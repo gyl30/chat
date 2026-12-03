@@ -246,7 +246,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
             co_return invalid();
         }
         task = co_await run_db([&](sqlite_database& db) { return read_upload(db, user, device_, p.upload); });
-        if (task && !*task && request.method == "resume_attachment")
+        if (task && !*task && (request.method == "resume_attachment" || request.method == "query_attachment"))
         {
             auto sent = co_await find_sent_message(p.upload);
             if (!sent)

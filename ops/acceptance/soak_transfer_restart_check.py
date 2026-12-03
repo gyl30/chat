@@ -178,6 +178,38 @@ async def check(probe):
                             assert db.execute("SELECT count(*) FROM messages WHERE sender_id=? AND client_id=?",
                                               (author, task["client"])).fetchone() == (1,)
                         print("PASS real Qt: explicit continue after an HTTP fault resumes the original paused task")
+
+                        for case in ("recall", "cleared"):
+                            path = home / (case + "-after-lost-receipt.bin")
+                            path.write_bytes(case.encode())
+                            gate.hold.update(("begin_attachment", "finish_attachment"))
+                            await ui.call("queue_file", conv=group, path=str(path))
+                            await gate.caught("begin_attachment")
+                            task, = journal_state(home)["tasks"]
+                            await gate.release("begin_attachment")
+                            await gate.caught("finish_attachment")
+                            with closing(sqlite3.connect(root / "chat.sqlite3")) as db:
+                                mid, = db.execute("SELECT id FROM messages WHERE sender_id=? AND client_id=?",
+                                                  (author, task["client"])).fetchone()
+                            ui.proc.kill()
+                            assert await asyncio.wait_for(ui.proc.wait(), 5) == -signal.SIGKILL
+                            gate.hold.discard("finish_attachment")
+                            gate.held = [(method, reply) for method, reply in gate.held if method != "finish_attachment"]
+                            path.unlink()
+                            if case == "recall":
+                                await a.ok("delete_message", conversation=group, message=mid)
+                            else:
+                                await a.ok("clear_history", conversation=group, through=mid)
+                            await ui.start(probe, home, qt_url, "a", author, "", platform="offscreen")
+                            assert await select_upload_conversation(ui, group, time.monotonic() + 10)
+                            view = await ui.wait("soak_state", lambda state: state["ready"])
+                            messages = [row for row in view["rows"] if row["id"] == mid]
+                            if case == "recall":
+                                assert len(messages) == 1 and messages[0]["deleted"]
+                            else:
+                                assert not messages
+                            assert await observe(task_retired, time.monotonic() + 8)
+                        print("PASS real Qt: withdrawn and hidden attachment receipts retire tasks without the original file")
                     finally:
                         await ui.stop()
 

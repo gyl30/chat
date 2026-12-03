@@ -1694,7 +1694,7 @@ struct client::impl
     };
     using job_ptr = std::shared_ptr<upload_job>;
     static error file_queue_error(blocking_worker::unavailable) { return make_error(error_kind::file_transfer, "附件工作线程繁忙，请稍后继续"); }
-    void retire_published_attachment(message const& receipt, std::optional<std::int64_t> size = std::nullopt)
+    bool retire_published_attachment(message const& receipt, std::optional<std::int64_t> size = std::nullopt)
     {
         if (!size && receipt.attachment)
         {
@@ -1702,7 +1702,7 @@ struct client::impl
         }
         if (account_ == 0 || receipt.from != account_ || !receipt.client_id || !size || !journal_.is_open())
         {
-            return;
+            return false;
         }
 
         if (auto e = journal_.exec("DELETE FROM tasks WHERE user=? AND client=? AND conversation=? AND size=?",
@@ -1712,12 +1712,14 @@ struct client::impl
             diagnostics::log("layer=sdk event=attachment_task_removal_failed user={} client_id={} message_id={} code={}",
                              account_, *receipt.client_id, receipt.id, e.code);
             report_error(make_error(error_kind::file_transfer, "无法清理已发送的本地上传记录"));
+            return false;
         }
         else if (journal_.changes() != 0)
         {
             diagnostics::log("layer=sdk event=attachment_task_removed user={} client_id={} message_id={}",
                              account_, *receipt.client_id, receipt.id);
         }
+        return true;
     }
 
     void end_upload(job_ptr const& job, std::expected<message, error> result)
@@ -1986,6 +1988,7 @@ struct client::impl
     boost::capy::task<> restore_attachments(pending_attachments_handler handler)
     {
         std::vector<pending_attachment> records;
+        std::vector<std::size_t> awaiting_receipts;
         if (!account_)
         {
             handler(std::unexpected(make_error(error_kind::transport, "Not authenticated")));
@@ -1997,7 +2000,7 @@ struct client::impl
             co_return;
         }
         auto q = journal_.prepare(
-            "SELECT client,conversation,path,size,reply,confirmed FROM tasks WHERE user=? ORDER BY client",
+            "SELECT client,conversation,path,size,reply,confirmed,part_size>0 AND number=0 AND confirmed=size FROM tasks WHERE user=? ORDER BY client",
             account_);
         if (!q)
         {
@@ -2018,6 +2021,10 @@ struct client::impl
             }
             auto path = std::string(q->column_text(2));
             auto name = std::filesystem::path(path).filename().string();
+            if (q->column_int64(6))
+            {
+                awaiting_receipts.push_back(records.size());
+            }
             records.push_back({q->column_int64(0),
                                q->column_int64(1),
                                q->column_int64(3),
@@ -2026,7 +2033,47 @@ struct client::impl
                                std::move(path),
                                std::move(name)});
         }
-        handler(std::move(records));
+        if (awaiting_receipts.empty())
+        {
+            handler(std::move(records));
+            co_return;
+        }
+
+        struct restore_result
+        {
+            std::vector<pending_attachment> records;
+            std::size_t outstanding;
+            pending_attachments_handler handler;
+        };
+        auto restored = std::make_shared<restore_result>(
+            restore_result{std::move(records), awaiting_receipts.size(), std::move(handler)});
+        auto const user = account_;
+        for (auto const index : awaiting_receipts)
+        {
+            send_request("query_attachment",
+                         make_params("upload", restored->records[index].client_id),
+                         [this, restored, index, user](auto response)
+                         {
+                             auto& task = restored->records[index];
+                             if (response && account_ == user)
+                             {
+                                 message receipt;
+                                 auto wrapped = response->is_object() ? find_field(response->get_object().value_unsafe(), "message") : std::nullopt;
+                                 if (wrapped && wrapped->is_object() && parse_receipt(wrapped->get_object().value_unsafe(), receipt) &&
+                                     receipt.from == user && receipt.client_id == task.client_id && receipt.conversation == task.conversation &&
+                                     (receipt.acknowledgement_only || receipt.deleted || (receipt.attachment && receipt.attachment->size == task.size)) &&
+                                     retire_published_attachment(receipt, task.size))
+                                 {
+                                     task.client_id = 0;
+                                 }
+                             }
+                             if (--restored->outstanding == 0)
+                             {
+                                 std::erase_if(restored->records, [](auto const& item) { return item.client_id == 0; });
+                                 restored->handler(std::move(restored->records));
+                             }
+                         });
+        }
         co_return;
     }
     boost::capy::task<> interrupt_attachment(std::int64_t id, bool cancel, group_action_handler handler)
