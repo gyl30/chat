@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -34,6 +35,7 @@ namespace
 {
 
 constexpr std::uint64_t kMaxWebSocketMessageSize = 8 * 1024 * 1024;
+constexpr auto kConnectTimeout = std::chrono::seconds{10};
 
 std::error_code websocket_protocol_error() { return std::make_error_code(std::errc::protocol_error); }
 
@@ -68,10 +70,11 @@ websocket_client::websocket_client(boost::corosio::io_context& io_context, webso
 boost::capy::io_task<> websocket_client::connect(std::string_view url)
 {
     close();
-    interrupt_requested_ = false;
-    reading_ = false;
-    messages_.clear();
+    co_return co_await boost::corosio::timeout(open_transport(url), kConnectTimeout);
+}
 
+boost::capy::io_task<> websocket_client::open_transport(std::string_view url)
+{
     auto parsed = parse_server_url(url);
     if (!parsed)
     {

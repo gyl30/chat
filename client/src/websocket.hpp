@@ -62,6 +62,7 @@ class websocket_client
 
     using context_ptr = std::unique_ptr<wslay_event_context, context_deleter>;
 
+    boost::capy::io_task<> open_transport(std::string_view url);
     boost::capy::io_task<> handshake(std::string_view target, std::string_view host_header);
     boost::capy::io_task<> flush();
     boost::capy::io_task<> read_input();
