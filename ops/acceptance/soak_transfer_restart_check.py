@@ -135,6 +135,49 @@ async def check(probe):
                             assert db.execute("SELECT count(*) FROM messages WHERE sender_id=? AND client_id=?",
                                               (author, pending["client"])).fetchone() == (1,)
                         print("PASS real Qt: lost begin reply, connection restored, same task continued once and published once")
+
+                        path = home / "published-without-receipt.bin"
+                        path.write_bytes(b"publication must retire the durable local task")
+                        gate.hold.update(("begin_attachment", "finish_attachment"))
+                        await ui.call("queue_file", conv=group, path=str(path))
+                        await gate.caught("begin_attachment")
+                        task, = journal_state(home)["tasks"]
+                        await gate.release("begin_attachment")
+                        await gate.caught("finish_attachment")
+                        with closing(sqlite3.connect(root / "chat.sqlite3")) as db:
+                            mid, = db.execute("SELECT id FROM messages WHERE sender_id=? AND client_id=?",
+                                              (author, task["client"])).fetchone()
+                        await gate.down.close(code=1012, reason="committed attachment receipt lost")
+                        gate.hold.discard("finish_attachment")
+                        gate.held = [(method, reply) for method, reply in gate.held if method != "finish_attachment"]
+                        await ui.wait("soak_state", lambda view: view["connected"] and view["ready"]
+                                      and any(row["id"] == mid for row in view["rows"]))
+                        async def task_retired():
+                            return not journal_state(home)["tasks"]
+
+                        assert await observe(task_retired, time.monotonic() + 8), (
+                            "committed attachment is in the Qt model but its local task still exists")
+                        assert not (await ui.call("transfers"))["resumable"]
+                        with closing(sqlite3.connect(root / "chat.sqlite3")) as db:
+                            assert db.execute("SELECT count(*) FROM messages WHERE sender_id=? AND client_id=?",
+                                              (author, task["client"])).fetchone() == (1,)
+                        print("PASS real Qt: recovered committed attachment retires the original local task without resending")
+
+                        path = home / "paused-by-http-failure.bin"
+                        path.write_bytes(b"resume after a transport pause with a different label")
+                        faults["PUT multipart"] = "lose-two-responses"
+                        await ui.call("queue_file", conv=group, path=str(path))
+                        await ui.wait("transfers", lambda view: any(path.name in label for label in view["resumable"]))
+                        task, = journal_state(home)["tasks"]
+                        assert not await resume_disconnected_attachment(ui, path.name)
+                        assert await resume_disconnected_attachment(ui, path.name, after_fault=True)
+                        await ui.wait("soak_state", lambda view: any(row["id"] and row["client_id"] == task["client"]
+                                                                     for row in view["rows"]))
+                        assert await observe(task_retired, time.monotonic() + 8)
+                        with closing(sqlite3.connect(root / "chat.sqlite3")) as db:
+                            assert db.execute("SELECT count(*) FROM messages WHERE sender_id=? AND client_id=?",
+                                              (author, task["client"])).fetchone() == (1,)
+                        print("PASS real Qt: explicit continue after an HTTP fault resumes the original paused task")
                     finally:
                         await ui.stop()
 

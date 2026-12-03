@@ -30,10 +30,11 @@ async def select_upload_conversation(ui, conversation, deadline):
     return await observe(selectable, deadline)
 
 
-async def resume_disconnected_attachment(ui, filename):
+async def resume_disconnected_attachment(ui, filename, *, after_fault=False):
     suffix = f" · {filename} · 连接已断开，上传已暂停"
     state = await ui.call("transfers")
-    labels = [label for label in state["resumable"] if label.endswith(suffix)]
+    labels = [label for label in state["resumable"]
+              if label.endswith(suffix) or (after_fault and f" · {filename} · " in label)]
     if len(labels) != 1:
         return False
     return (await ui.call("transfers", label=labels[0], action="继续上传")).get("triggered", False)

@@ -208,8 +208,8 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
         (root / directory).mkdir(parents=True, exist_ok=True)
     ui = Desktop()
     rng = random.Random(args.seed + actor)
-    fault_windows = [(fault["utc"], fault["utc"] + fault["duration"] + RECOVERY_MARGIN)
-                     for fault in args.faults]
+    faults = [(fault["utc"], fault["utc"] + fault["duration"]) for fault in args.faults]
+    fault_windows = [(start, end + RECOVERY_MARGIN) for start, end in faults]
 
     def fault_overlaps(seconds):
         now = time.time()
@@ -289,8 +289,16 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                                             task["checksum"] == item["sha256"]), None):
                                 item["client"] = task["client"]
                                 record_evidence("attachment_task", operation=operation, client_id=task["client"])
-                        if await resume_disconnected_attachment(ui, path.name):
-                            record_evidence("attachment_continued_after_disconnect", operation=operation)
+                        if model["connected"]:
+                            now = time.time()
+                            restored = max((end for _, end in faults if item["queued_utc"] <= end <= now), default=0)
+                            after_fault = restored > item.get("resumed_after", 0) and not any(
+                                begin <= now < end for begin, end in faults)
+                            if await resume_disconnected_attachment(ui, path.name, after_fault=after_fault):
+                                if after_fault:
+                                    item["resumed_after"] = restored
+                                record_evidence("attachment_continued_after_disconnect", operation=operation,
+                                                fault_ended_utc=restored if after_fault else None)
                         continue
                     if item.get("client", row["client_id"]) != row["client_id"]:
                         record_evidence("attachment_identity_changed", operation=operation, row=row, client_id=item["client"])
@@ -410,7 +418,8 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                 if file:
                     budget = attachment_budget(expected["size"], args.host)
                     attachments[operation] = dict(path=file, conversation=conversation, size=expected["size"],
-                                                  sha256=expected["sha256"], deadline=time.monotonic() + budget)
+                                                  sha256=expected["sha256"], queued_utc=time.time(),
+                                                  deadline=time.monotonic() + budget)
                     record_evidence("attachment_queued", operation=operation, budget_seconds=budget)
                     await ui.call("queue_file", conv=conversation, path=str(file))
                 else:

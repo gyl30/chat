@@ -222,6 +222,7 @@ struct client::impl
             }
             diagnostics::log("layer=sdk event=notification_decoded method={} connection={} user={} conversation={} sender={} message_id={} bytes={}",
                              method_name, connection_id_, account_, notification.conversation, notification.from, notification.id, notification.text.size());
+            retire_published_attachment(notification);
             notify(method_name == "message_updated" ? message_updated_handler_ : message_handler_, std::move(notification));
             return;
         }
@@ -1285,6 +1286,13 @@ struct client::impl
                              return;
                          }
                          auto page = parse_message_page(*response, conversation);
+                         if (page)
+                         {
+                             for (auto const& item : page->messages)
+                             {
+                                 retire_published_attachment(item);
+                             }
+                         }
                          diagnostics::log("layer=sdk event=history_decoded connection={} user={} conversation={} before={} after={} around={} category={} rows={} ok={}",
                                           connection_id_,
                                           account_,
@@ -1686,6 +1694,32 @@ struct client::impl
     };
     using job_ptr = std::shared_ptr<upload_job>;
     static error file_queue_error(blocking_worker::unavailable) { return make_error(error_kind::file_transfer, "附件工作线程繁忙，请稍后继续"); }
+    void retire_published_attachment(message const& receipt, std::optional<std::int64_t> size = std::nullopt)
+    {
+        if (!size && receipt.attachment)
+        {
+            size = receipt.attachment->size;
+        }
+        if (account_ == 0 || receipt.from != account_ || !receipt.client_id || !size || !journal_.is_open())
+        {
+            return;
+        }
+
+        if (auto e = journal_.exec("DELETE FROM tasks WHERE user=? AND client=? AND conversation=? AND size=?",
+                                   account_, *receipt.client_id, receipt.conversation, *size);
+            e)
+        {
+            diagnostics::log("layer=sdk event=attachment_task_removal_failed user={} client_id={} message_id={} code={}",
+                             account_, *receipt.client_id, receipt.id, e.code);
+            report_error(make_error(error_kind::file_transfer, "无法清理已发送的本地上传记录"));
+        }
+        else if (journal_.changes() != 0)
+        {
+            diagnostics::log("layer=sdk event=attachment_task_removed user={} client_id={} message_id={}",
+                             account_, *receipt.client_id, receipt.id);
+        }
+    }
+
     void end_upload(job_ptr const& job, std::expected<message, error> result)
     {
         auto it = uploads_.find(job->task.client_id);
@@ -1700,17 +1734,7 @@ struct client::impl
         }
         if (result)
         {
-            if (auto e = journal_.exec("DELETE FROM tasks WHERE user=? AND client=?", account_, job->task.client_id); e)
-            {
-                diagnostics::log("layer=sdk event=attachment_task_removal_failed user={} client_id={} message_id={} code={}",
-                                 account_, job->task.client_id, result->id, e.code);
-                report_error(make_error(error_kind::file_transfer, "无法清理已发送的本地上传记录"));
-            }
-            else
-            {
-                diagnostics::log("layer=sdk event=attachment_task_removed user={} client_id={} message_id={}",
-                                 account_, job->task.client_id, result->id);
-            }
+            retire_published_attachment(*result, job->file.size);
         }
         else if (!job->stop.stop_requested() && state_ == connection_state::connected && !closing_)
         {
