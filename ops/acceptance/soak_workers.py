@@ -427,6 +427,7 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                         write_record(log, "search_unconfirmed", **data, operation=operation, status=dialog["status"])
                     await ui.call("history", close=True)
 
+                return_from_forward = False
                 if interaction and row and not stop.is_set():
                     record = emit(write_record, log, actor, person["user"], operation)
                     deadline = start + args.interval * 0.88
@@ -435,7 +436,9 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                     elif interaction == "poll":
                         await poll(ui, conversation, "下次什么时候讨论？ " + operation, record, deadline)
                     elif interaction == "forward_text":
+                        write_record(log, "before_forward", **data, operation=operation, anchor=anchor, model=await observe())
                         await forward_text(ui, conversation, person["direct"], row, person["user"], record, deadline)
+                        return_from_forward = True
                     elif interaction == "read_latest":
                         await read_peer_latest(ui, conversation, person["user"], record, deadline)
                     else:
@@ -531,6 +534,9 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                              mode=observation_mode(anchor, model), reset=reset, rows=changed,
                              removed=sorted(previous_rows.keys() - current.keys()))
                 previous_rows, previous_scope = current, scope
+                if return_from_forward and not stop.is_set():
+                    read_tail = await visit_latest(ui, conversation, start + args.interval * 0.98)
+                    record_evidence("forward_source_read", operation=operation, at_latest=read_tail, model=await observe())
                 if not stop.is_set() and args.platform == "offscreen" and args.host.endswith("-A") and actor % 12 == 0 and number % 41 == 7:
                     installation = journal_state(root)["installation"]
                     async with health_guard:

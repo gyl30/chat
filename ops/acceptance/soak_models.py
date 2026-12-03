@@ -7,7 +7,7 @@ CLOCK_MARGIN = 5
 RECOVERY_MARGIN = 60
 HEALTH_INTERVAL = 10
 HEALTH_MAX_GAP = 40
-FRAMES = {"model", "before_planned_read", "revisit_model", "end_of_load", "final_model"}
+FRAMES = {"model", "before_planned_read", "before_forward", "forward_source_read", "revisit_model", "end_of_load", "final_model"}
 ROOM_FIELDS = ("direct", "group", "lifecycle_group", "unread_group", "rejoin_group")
 
 
@@ -139,8 +139,18 @@ class ModelAudit:
                     mode = observation_mode(anchor, state)
                     if mode != entry["mode"] or anchor["observed_utc"] > observed:
                         self.issues.append([actor, "invalid_model_window", entry["operation"]])
+                if event == "before_forward":
+                    anchor = entry["anchor"]
+                    mode = observation_mode(anchor, state)
+                    if anchor["observed_utc"] > observed:
+                        self.issues.append([actor, "invalid_model_window", entry["operation"]])
+                if event == "forward_source_read":
+                    mode = "history"
                 planned_recovery = any(begin <= observed <= end for begin, end in self.faults[entry["host"]])
                 requested_at = None
+                if event == "forward_source_read" and (
+                        state["conversation"] != self.people[actor]["group"] or not entry["at_latest"]) and not planned_recovery:
+                    self.issues.append([actor, "forward_source_read_not_at_tail", entry["operation"]])
                 if event == "revisit_model":
                     direct = self.people[actor]["direct"]
                     if (revisit is None or revisit["operation"] != entry["operation"] or revisit["host"] != entry["host"]

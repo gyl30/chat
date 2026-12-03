@@ -121,8 +121,9 @@ def qualify_probe(candidate, build, site):
             env.pop("PYTHONOPTIMIZE", None)
             for check in ("soak_message_mutations_check.py", "soak_signals_check.py", "soak_rejoin_check.py",
                           "soak_unread_check.py", "soak_transfer_restart_check.py", "soak_interactions_check.py"):
+                timeout = 130 if check == "soak_interactions_check.py" else 100
                 subprocess.run(["dbus-run-session", "--", sys.executable, frozen / check, probe],
-                               env=env, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=100)
+                               env=env, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=timeout)
         shutil.copy2(probe, candidate / "bin/qt_probe")
     return {"source_sha256": digest(frozen / "qt_probe.cpp"), "artifact_sha256": digest(candidate / "bin/qt_probe"),
             "test_log_sha256": digest(candidate / "probe-qualification.log")}

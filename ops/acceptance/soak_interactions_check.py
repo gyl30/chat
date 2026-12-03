@@ -284,6 +284,56 @@ async def staged_interactions(probe, *, recover=True):
                 print("PASS real soak worker across cycles: delayed publication, held confirmation, natural slow revisit and history causality")
 
 
+async def forward_near_end(probe):
+    async with fixture() as (database, _login, a, b, direct, _pid):
+        group = (await a.ok("create_group", title="末周期转发", members=[2]))["conversation"]
+        oldest = None
+        for i in range(120):
+            message = (await b.ok("send_message", conversation=group, text=f"历史 {i}", client_id=4000 + i))["id"]
+            if oldest is None:
+                oldest = message
+        url = f"ws://127.0.0.1:{a.ws.remote_address[1]}/ws"
+        person = dict(actor=3, user=1, name="a", direct=direct, group=group)
+        late = None
+
+        async def return_to_old_page(ui, conversation, target, source, user, record, deadline):
+            nonlocal late
+            await forward_text(ui, conversation, target, source, user, record, deadline)
+            await ui.call("reading", loadAround=oldest)
+            await ui.wait("soak_state", lambda state: state["conversation"] == group and state["ready"]
+                          and not state["tail"] and state["first"] == oldest)
+            late = (await b.ok("send_message", conversation=group, text="转发期间未覆盖的同群消息", client_id=5000))["id"]
+
+        with tempfile.TemporaryDirectory(prefix="chat-forward-tail-") as path:
+            root = Path(path)
+            args = SimpleNamespace(
+                probe=probe, output=root, seed=3602, faults=[], host="gate-A", platform="offscreen",
+                password="pass", start_monotonic=time.monotonic() + 3, cycles=3, interval=6, settle=1,
+                interactions=True, files=False, mutation_writer=None, bundle_plan=None, bundle_gc=False,
+                transfer=False, signal_plan=None, group_plan=None, unread_plan=None, rejoin_plan=None,
+                profile_slot=None,
+            )
+            with patch("soak_workers.forward_text", side_effect=return_to_old_page):
+                await use_client_connection(args, person, asyncio.Event(), url)
+            log = root / "actor003/events.jsonl"
+            records = list(read_records(log))
+            turn = "3602-3-1"
+            natural = next(row["model"] for row in records if row["event"] == "model" and row["operation"] == turn)
+            assert not natural["tail"] and natural["last"] < late, natural
+            with closing(sqlite3.connect(database)) as sql:
+                sql.row_factory = sqlite3.Row
+                audit = ModelAudit(sql, lambda row: row["body"], {3: person}, [])
+                audit.read(log)
+                assert not audit.issues, audit.issues
+                assert (3, late) in audit.coverage, "peer message falls outside the restored old page before the last switch"
+                row = next(row for row in records if row["event"] == "forward_source_read")
+                assert row["at_latest"] and row["operation"] == turn
+                phases = [entry["event"] for entry in records if entry.get("operation") == turn]
+                assert phases.index("before_forward") < phases.index("model") < phases.index("forward_source_read")
+                assert next(row for row in records if row["event"] == "final_model")["model"]["conversation"] == direct
+            print("PASS real worker keeps the old page evidence and separately confirms the source tail before the final switch")
+
+
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("probe", type=Path)
@@ -292,3 +342,4 @@ if __name__ == "__main__":
     asyncio.run(delayed_interactions(probe))
     asyncio.run(staged_interactions(probe))
     asyncio.run(staged_interactions(probe, recover=False))
+    asyncio.run(forward_near_end(probe))
