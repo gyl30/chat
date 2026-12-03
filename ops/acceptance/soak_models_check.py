@@ -224,14 +224,16 @@ def revisit_snapshot_boundary(root):
     with database(root) as conn:
         conn.execute("UPDATE messages SET conversation_id=20 WHERE id=1")
         log = root / "events.jsonl"
-        for intent_at, operation, issues in (
-            (19, "return", []),
-            (26, "return", ["missing_model_message"]),
-            (19, "different", ["unpaired_revisit"]),
+        for intent_at, observed_at, response_monotonic, operation, issues in (
+            (19, 30, 2, "return", []),
+            (19, 18.8, 2, "return", []),
+            (26, 30, 2, "return", ["missing_model_message"]),
+            (19, 30, 0, "return", ["unpaired_revisit"]),
+            (19, 30, 2, "different", ["unpaired_revisit"]),
         ):
-            intent = dict(event="revisit_intent", operation=operation, conversation=20, utc=intent_at)
+            intent = dict(event="revisit_intent", operation=operation, conversation=20, utc=intent_at, monotonic=1)
             revisit = dict(event="revisit_model", operation="return", at_latest=True,
-                           model=dict(frame(0, 30, [], room=20), rows=[]))
+                           monotonic=response_monotonic, model=dict(frame(0, observed_at, [], room=20), rows=[]))
             settled = dict(event="final_model", model=dict(
                 frame(0, 31, [message(0, conversation=20)], room=20), rows=[message(0, conversation=20)]))
             log.write_text("".join(json.dumps(dict(event, actor=0, host="b-A")) + "\n"

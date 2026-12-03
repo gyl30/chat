@@ -160,7 +160,7 @@ class ModelAudit:
                 if event == "revisit_model":
                     direct = self.people[actor]["direct"]
                     if (revisit is None or revisit["operation"] != entry["operation"] or revisit["host"] != entry["host"]
-                            or revisit["conversation"] != direct or revisit["utc"] > observed):
+                            or revisit["conversation"] != direct or revisit["monotonic"] >= entry["monotonic"]):
                         self.issues.append([actor, "unpaired_revisit", entry["operation"]])
                         return
                     requested_at = revisit["utc"]
