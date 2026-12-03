@@ -17,7 +17,7 @@ from desktop import Desktop, Gate, until
 from fixture import fixture
 from isolated import Store, chat, login
 from soak_interactions import at_latest, bookmark, draft_roundtrip, forward_text, poll, read_latest, read_peer_latest, reconcile_interactions, visit_latest
-from soak_workers import check_live_intents, journal_state, read_records, use_client_connection
+from soak_workers import check_live_intents, journal_state, observe_cycle_search, read_records, use_client_connection
 from soak_models import ModelAudit
 
 
@@ -334,6 +334,42 @@ async def forward_near_end(probe):
             print("PASS real worker keeps the old page evidence and separately confirms the source tail before the final switch")
 
 
+async def search_disconnected(probe):
+    async with fixture() as (_database, _login, a, _b, direct, _pid):
+        text = "断线时历史搜索"
+        message = (await a.ok("send_message", conversation=direct, client_id=7001, text=text))["id"]
+        gate = Gate(f"ws://127.0.0.1:{a.ws.remote_address[1]}/ws")
+        async with serve(gate.handle, "127.0.0.1", 0) as listener:
+            url = f"ws://127.0.0.1:{listener.sockets[0].getsockname()[1]}/ws"
+            with tempfile.TemporaryDirectory(prefix="chat-search-disconnect-") as directory:
+                ui = Desktop()
+                try:
+                    await ui.start(probe, Path(directory), url, "a", 1, "pass", platform="offscreen")
+                    assert await visit_latest(ui, direct, time.monotonic() + 10)
+                    found, _ = await observe_cycle_search(ui, direct, text, message, time.monotonic() + 8)
+                    assert found
+                    gate.hold_requests.add("get_messages")
+
+                    async def disconnect():
+                        await until(lambda: any(request["params"].get("query") == text for _, request in gate.held_requests),
+                                    "Qt history search request was held before delivery")
+                        await gate.down.close(code=1011)
+                        gate.hold_requests.clear()
+                        gate.held_requests.clear()
+
+                    result, _ = await asyncio.gather(
+                        observe_cycle_search(ui, direct, text, message, time.monotonic() + 8), disconnect())
+                    assert result == (False, "dialog_closed"), result
+                    await ui.wait("soak_state", lambda state: state["connected"] and state["ready"])
+                    assert await visit_latest(ui, direct, time.monotonic() + 10)
+                    found, _ = await observe_cycle_search(ui, direct, text, message, time.monotonic() + 8)
+                    assert found
+                    print("PASS disconnected Qt history search is explicitly unconfirmed; a new search succeeds after reconnect")
+                finally:
+                    if hasattr(ui, "proc"):
+                        await ui.stop()
+
+
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("probe", type=Path)
@@ -343,3 +379,4 @@ if __name__ == "__main__":
     asyncio.run(staged_interactions(probe))
     asyncio.run(staged_interactions(probe, recover=False))
     asyncio.run(forward_near_end(probe))
+    asyncio.run(search_disconnected(probe))

@@ -161,6 +161,28 @@ async def wait_row(ui, accept, deadline):
     return None
 
 
+async def observe_cycle_search(ui, conversation, operation, message, deadline):
+    await ui.call("history", conv=conversation, open=True)
+    try:
+        while time.monotonic() < deadline:
+            if (await ui.call("history"))["open"]:
+                break
+            await asyncio.sleep(0.05)
+        else:
+            return False, "dialog_not_opened"
+        await ui.call("history", query=operation)
+        while time.monotonic() < deadline:
+            dialog = await ui.call("history")
+            if not dialog["open"]:
+                return False, "dialog_closed"
+            if any(hit["id"] == message for hit in dialog["rows"]):
+                return True, dialog["status"]
+            await asyncio.sleep(0.4)
+        return False, "search_deadline"
+    finally:
+        await ui.call("history", close=True)
+
+
 def attachment_budget(size, host, *, download=False):
     rate = (5 if download else 1) if host.endswith("-D") else (20 if download else 5)
     return RECOVERY_MARGIN + 120 + (size * 8 + rate * 1_000_000 - 1) // (rate * 1_000_000)
@@ -414,18 +436,12 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                         and not fault_overlaps(start + args.interval * 0.88 - time.monotonic())):
                     write_record(log, "search_intent", **data, operation=operation,
                                  conversation=conversation, message_id=row["id"])
-                    await ui.call("history", conv=conversation, open=True)
-                    await ui.wait("history", lambda dialog: dialog["open"])
-                    dialog = await ui.call("history", query=operation)
-                    while time.monotonic() < start + args.interval * 0.88:
-                        dialog = await ui.call("history")
-                        if any(hit["id"] == row["id"] for hit in dialog["rows"]):
-                            write_record(log, "search_match", **data, operation=operation, message_id=row["id"])
-                            break
-                        await asyncio.sleep(0.4)
+                    matched, status = await observe_cycle_search(
+                        ui, conversation, operation, row["id"], start + args.interval * 0.88)
+                    if matched:
+                        write_record(log, "search_match", **data, operation=operation, message_id=row["id"])
                     else:
-                        write_record(log, "search_unconfirmed", **data, operation=operation, status=dialog["status"])
-                    await ui.call("history", close=True)
+                        write_record(log, "search_unconfirmed", **data, operation=operation, status=status)
 
                 return_from_forward = False
                 if interaction and row and not stop.is_set():
