@@ -64,8 +64,8 @@ def proxy(storage, tls=None, *, listen_host="127.0.0.1", listen_port=0, before_f
             fault = faults.pop(fault_key, None)
             if fault == "lose-two-responses":
                 faults[fault_key] = fault = "lose-response"
-            if fault == "deny":
-                self.send_error(403)
+            if fault in ("deny", "unavailable"):
+                self.send_error(403 if fault == "deny" else 503)
                 return
             if fault == "200-error":
                 body = b'  \r\n<?xml version="1.0"?><Error><Code>InvalidPart</Code></Error>'
@@ -239,6 +239,11 @@ async def protocol(root, store, api, storage):
                 assert args["X-Amz-Expires"] == ["900"]
                 assert args["uploadId"] == [saved] and args["partNumber"] == ["1"]
                 tag = await asyncio.to_thread(put, part["url"], body)
+                faults["GET multipart"] = "unavailable"
+                assert "error" in await a.ask("resume_attachment", upload=31)
+                assert "GET multipart" not in faults and upload_row(db, 31) == (key, saved)
+                with sqlite3.connect(db) as conn:
+                    assert conn.execute("SELECT confirmed_at FROM attachment_parts").fetchall() == [(None,)]
                 state = await a.ok("resume_attachment", upload=31)
                 assert state["number"] == 0
                 assert (
@@ -260,6 +265,11 @@ async def protocol(root, store, api, storage):
                     head["ContentLength"] == len(body)
                     and head["Metadata"]["sha256"] == hashlib.sha256(body).hexdigest()
                 )
+                faults["HEAD"] = "unavailable"
+                assert "error" in await a.ask("finish_attachment", upload=31)
+                assert "HEAD" not in faults and upload_row(db, 31) == (key, saved)
+                with sqlite3.connect(db) as conn:
+                    assert not conn.execute("SELECT id FROM messages WHERE client_id=31").fetchone()
                 completed = await a.ok("finish_attachment", upload=31)
                 assert (await a.ok("finish_attachment", upload=31))["id"] == completed[
                     "id"
@@ -277,6 +287,7 @@ async def protocol(root, store, api, storage):
                     )
                     == body
                 )
+                faults["DELETE"] = "unavailable"
                 await a.ok("delete_message", conversation=conv, message=completed["id"])
                 receipt = await a.ok("finish_attachment", upload=31)
                 assert receipt["id"] == completed["id"] and receipt["deleted"] and not receipt.get("attachment")
@@ -292,9 +303,9 @@ async def protocol(root, store, api, storage):
             assert not api.list_objects_v2(Bucket=store.bucket, Prefix=key).get(
                 "Contents"
             )
-            assert seen["DELETE"] >= 1
+            assert "DELETE" not in faults and seen["DELETE"] >= 2
     print(
-        "PASS real Silo: lost Initiate, PUT without confirmation, 200 Error, lost Complete (HEAD before replay), idempotent publish, Abort/Delete, 900/120s"
+        "PASS real Silo: lost Initiate, unconfirmed PUT, ListParts/HEAD/Delete 503, lost Complete, idempotent publish and cleanup"
     )
 
 
