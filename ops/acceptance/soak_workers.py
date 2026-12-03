@@ -23,8 +23,8 @@ from soak_interactions import at_latest, bookmark, draft_roundtrip, emit, forwar
 from soak_profile import check_profile, run_profile_slot, scheduled_profile
 from soak_bundle import BUNDLE_GC_CYCLE, BUNDLE_SLOT, bundle_gc_slot, bundle_plan, bundle_slot, reconcile_bundle
 from soak_transfer import TRANSFER_ACTOR, TRANSFER_CYCLES, TRANSFER_DOWNLOAD_CYCLE, download_slot, filename as transfer_filename
-from soak_transfer import (continue_interrupted_attachment, observe_retried_download, observe_upload_publication, reconcile_transfer,
-                           retry_interrupted_download, select_upload_conversation, upload_slot)
+from soak_transfer import (continue_interrupted_attachment, observe_retried_download, observe_upload_publication, own_attachment_receipt,
+                           reconcile_transfer, retry_interrupted_download, save_observed_attachment, select_upload_conversation, upload_slot)
 from soak_signals import SIGNAL_CYCLE, SIGNAL_PEER, SIGNAL_WRITER, reconcile_signals, signal_plan, signal_slot
 from soak_group_lifecycle import GROUP_CYCLES, GROUP_ROLES, GROUP_TITLE, group_plan, group_slot, reconcile_group
 from soak_unread import UNREAD_CYCLES, UNREAD_ROLES, UNREAD_TITLE, reconcile_unread, unread_plan, unread_slot
@@ -272,6 +272,8 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                 for operation, item in list(attachments.items()):
                     if time.monotonic() >= item["deadline"]:
                         record_evidence("attachment_deadline", operation=operation, phase="download" if "message" in item else "upload")
+                        if "message" not in item:
+                            await ui.call("attachment_receipt", filename=item["path"].name, discard=True)
                         del attachments[operation]
                         continue
                     path = item["path"]
@@ -290,10 +292,7 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                                 record_evidence("attachment_download_retried", operation=operation, fault_ended_utc=restored)
                         continue
                     conversation = item["conversation"]
-                    if model["conversation"] != conversation:
-                        continue
-                    row = next((r for r in model["rows"] if r["id"] and r["sender"] == person["user"] and
-                                r.get("attachment", {}).get("name") == path.name), None)
+                    row = await own_attachment_receipt(ui, model, person["user"], conversation, path.name)
                     if row is None:
                         if "client" not in item:
                             tasks = journal_state(root)["tasks"]
@@ -309,13 +308,13 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                                                 fault_ended_utc=restored if after_fault else None,
                                                 connection=model["connection"])
                         continue
+                    if not model["connected"]:
+                        continue
+                    await ui.call("attachment_receipt", filename=path.name, discard=True)
                     if item.get("client", row["client_id"]) != row["client_id"]:
                         record_evidence("attachment_identity_changed", operation=operation, row=row, client_id=item["client"])
                     record_evidence("settled", operation=operation, row=row)
-                    await ui.call("preview", conv=conversation, id=row["id"], filename=path.name, inline=False)
-                    await ui.wait("dialogstate", lambda info: info["shown"])
-                    await ui.call("dialogstate", save=True, destination=str(destination))
-                    await ui.call("dialogstate", close=True)
+                    await save_observed_attachment(ui, conversation, row["id"], destination)
                     record_evidence("attachment_download_started", operation=operation, row=row)
                     item["message"] = row["id"]
                     item["download_utc"] = time.time()
@@ -432,7 +431,7 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                                                   resume_connection=anchor["connection"],
                                                   deadline=time.monotonic() + budget)
                     record_evidence("attachment_queued", operation=operation, budget_seconds=budget)
-                    await ui.call("queue_file", conv=conversation, path=str(file))
+                    await ui.call("queue_file", conv=conversation, path=str(file), trackReceipt=True)
                 else:
                     await ui.call("draft", text=original, markdown=markdown)
                     result = await ui.call("send")

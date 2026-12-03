@@ -57,6 +57,21 @@ async def continue_interrupted_attachment(ui, item, connection, restored):
     return True
 
 
+async def own_attachment_receipt(ui, model, user, conversation, filename):
+    if model["conversation"] == conversation:
+        if row := next((row for row in model["rows"] if row["id"] and row["sender"] == user and
+                       row.get("attachment", {}).get("name") == filename), None):
+            return row
+    return (await ui.call("attachment_receipt", filename=filename)).get("row")
+
+
+async def save_observed_attachment(ui, conversation, message, destination):
+    await ui.call("preview", conv=conversation, id=message, filename=destination.name, inline=False)
+    await ui.wait("dialogstate", lambda info: info["shown"])
+    await ui.call("dialogstate", save=True, destination=str(destination))
+    await ui.call("dialogstate", close=True)
+
+
 async def upload_slot(ui, root, journal, person, seed, purpose, record, deadline, restart=None):
     data = payload(seed, purpose)
     path = root / filename(seed, purpose)

@@ -21,6 +21,8 @@
 #include <QLabel>
 #include <QAbstractButton>
 #include <QFileDialog>
+#include <QFileInfo>
+#include <QHash>
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QJsonArray>
@@ -130,6 +132,7 @@ struct completion_barrier
 struct probe_controls
 {
     QJsonObject deliveries;
+    QHash<QString, QJsonObject> attachment_receipts;
     bool trace_receipts = false;
     QJsonArray receipt_changes;
     completion_barrier<qint64, QString> text_save;
@@ -743,7 +746,26 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
     }
     else if (op == "queue_file")
     {
-        chat->send_files(cmd["conv"].toInteger(), {cmd["path"].toString()});
+        auto const path = cmd["path"].toString();
+        auto const conversation = cmd["conv"].toInteger();
+        if (cmd["trackReceipt"].toBool())
+        {
+            controls.attachment_receipts.insert(QFileInfo(path).fileName(), QJsonObject{{"conversation", conversation}});
+        }
+        chat->send_files(conversation, {path});
+    }
+    else if (op == "attachment_receipt")
+    {
+        auto const filename = cmd["filename"].toString();
+        auto const receipt = controls.attachment_receipts.value(filename);
+        if (cmd["discard"].toBool())
+        {
+            controls.attachment_receipts.remove(filename);
+        }
+        if (receipt.contains("id"))
+        {
+            out["row"] = receipt;
+        }
     }
     else if (op == "upload")
     {
@@ -2458,6 +2480,22 @@ int main(int argc, char** argv)
     observe(&client_bridge::reaction_changed, "reaction");
     observe(&client_bridge::messages_received, "history");
     observe(&client_bridge::message_received, "new");
+    QObject::connect(bridge,
+                     &client_bridge::send_finished,
+                     &window,
+                     [&](qint64 conversation, qint64 client_id, message_data const& message)
+                     {
+                         if (!message.attachment || message.deleted || !message.id || message.from != chat->self_user())
+                         {
+                             return;
+                         }
+                         auto receipt = controls.attachment_receipts.find(message.attachment->filename);
+                         if (receipt != controls.attachment_receipts.end() && receipt->value("conversation").toInteger() == conversation)
+                         {
+                             receipt->insert("id", message.id);
+                             receipt->insert("client_id", client_id);
+                         }
+                     });
     auto* downloads = &bridge->downloads();
     QObject::disconnect(bridge, &client_bridge::text_saved, chat, &chat_widget::finish_text_save);
     QObject::connect(
