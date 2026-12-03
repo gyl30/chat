@@ -24,7 +24,7 @@ from soak_profile import check_profile, run_profile_slot, scheduled_profile
 from soak_bundle import BUNDLE_GC_CYCLE, BUNDLE_SLOT, bundle_gc_slot, bundle_plan, bundle_slot, reconcile_bundle
 from soak_transfer import TRANSFER_ACTOR, TRANSFER_CYCLES, TRANSFER_DOWNLOAD_CYCLE, download_slot, filename as transfer_filename
 from soak_transfer import (observe_retried_download, observe_upload_publication, reconcile_transfer, resume_disconnected_attachment,
-                           select_upload_conversation, upload_slot)
+                           retry_interrupted_download, select_upload_conversation, upload_slot)
 from soak_signals import SIGNAL_CYCLE, SIGNAL_PEER, SIGNAL_WRITER, reconcile_signals, signal_plan, signal_slot
 from soak_group_lifecycle import GROUP_CYCLES, GROUP_ROLES, GROUP_TITLE, group_plan, group_slot, reconcile_group
 from soak_unread import UNREAD_CYCLES, UNREAD_ROLES, UNREAD_TITLE, reconcile_unread, unread_plan, unread_slot
@@ -211,6 +211,12 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
     faults = [(fault["utc"], fault["utc"] + fault["duration"]) for fault in args.faults]
     fault_windows = [(start, end + RECOVERY_MARGIN) for start, end in faults]
 
+    def restored_fault(started):
+        now = time.time()
+        if any(begin <= now < end for begin, end in faults):
+            return 0
+        return max((end for _, end in faults if started <= end <= now), default=0)
+
     def fault_overlaps(seconds):
         now = time.time()
         return any(now <= end and now + seconds >= start for start, end in fault_windows)
@@ -235,8 +241,10 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
             while not health_done.is_set():
                 async with health_guard:
                     write_record(log, "model_health", **data, model=await observe(metadata_only=True))
+                now = time.time()
+                interval = 1 if any(end <= now <= end + RECOVERY_MARGIN * 2 for _, end in faults) else HEALTH_INTERVAL
                 try:
-                    await asyncio.wait_for(health_done.wait(), HEALTH_INTERVAL)
+                    await asyncio.wait_for(health_done.wait(), interval)
                 except asyncio.TimeoutError:
                     pass
 
@@ -276,6 +284,10 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                                 path.unlink()
                                 destination.unlink()
                             del attachments[operation]
+                        elif (restored := restored_fault(item["download_utc"])) > item.get("retried_after", 0):
+                            if (await observe(metadata_only=True))["connected"] and await retry_interrupted_download(ui, destination):
+                                item["retried_after"] = restored
+                                record_evidence("attachment_download_retried", operation=operation, fault_ended_utc=restored)
                         continue
                     conversation = item["conversation"]
                     if model["conversation"] != conversation:
@@ -290,10 +302,8 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                                 item["client"] = task["client"]
                                 record_evidence("attachment_task", operation=operation, client_id=task["client"])
                         if model["connected"]:
-                            now = time.time()
-                            restored = max((end for _, end in faults if item["queued_utc"] <= end <= now), default=0)
-                            after_fault = restored > item.get("resumed_after", 0) and not any(
-                                begin <= now < end for begin, end in faults)
+                            restored = restored_fault(item["queued_utc"])
+                            after_fault = restored > item.get("resumed_after", 0)
                             if await resume_disconnected_attachment(ui, path.name, after_fault=after_fault):
                                 if after_fault:
                                     item["resumed_after"] = restored
@@ -309,6 +319,7 @@ async def use_client_connection(args, person, stop, url, history_fault=None):
                     await ui.call("dialogstate", close=True)
                     record_evidence("attachment_download_started", operation=operation, row=row)
                     item["message"] = row["id"]
+                    item["download_utc"] = time.time()
                     item["deadline"] = time.monotonic() + attachment_budget(item["size"], args.host, download=True)
 
             async def inspect_revisits():

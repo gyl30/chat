@@ -49,10 +49,16 @@ class ModelAudit:
             self.rows[row["id"]] = (row, sha256(body(row).encode()).hexdigest())
             self.rooms[row["conversation_id"]].append(row["id"])
         self.faults = defaultdict(list)
+        self.interruptions = defaultdict(list)
         for fault in faults:
             started = fault["utc"] + fault["actual_delay"]
             host = fault["node"] + "-" + {"1": "B", "2": "C", "3": "D"}[fault["lane"]]
-            self.faults[host].append((started - CLOCK_MARGIN, started + fault["actual_duration"] + RECOVERY_MARGIN))
+            ended = started + fault["actual_duration"]
+            self.faults[host].append((started - CLOCK_MARGIN, ended + RECOVERY_MARGIN))
+            if fault.get("mode") in ("offline", "down-only"):
+                self.interruptions[host].append((started, ended))
+        for spans in self.interruptions.values():
+            spans.sort()
         self.issues = []
         self.coverage = set()
         self.seen_actors = set()
@@ -196,7 +202,17 @@ class ModelAudit:
                                if begin <= utc <= end + CLOCK_MARGIN
                                and (last_healthy is None or last_healthy < end - RECOVERY_MARGIN + CLOCK_MARGIN)),
                               default=0)
-                allowance = planned + CLOCK_MARGIN - utc if planned else RECOVERY_MARGIN
+                allowance = RECOVERY_MARGIN
+                if planned:
+                    deadline = planned + CLOCK_MARGIN
+                    reachable_since = planned - RECOVERY_MARGIN
+                    for begin, end in self.interruptions[host]:
+                        if begin >= deadline:
+                            break
+                        if end > reachable_since:
+                            deadline += end - max(begin, reachable_since)
+                            reachable_since = end
+                    allowance = deadline - utc
                 outage = monotonic + allowance, utc, "planned_recovery_timeout" if planned else problem
                 reported = False
             deadline, since, reason = outage

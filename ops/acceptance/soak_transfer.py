@@ -40,6 +40,13 @@ async def resume_disconnected_attachment(ui, filename, *, after_fault=False):
     return (await ui.call("transfers", label=labels[0], action="继续上传")).get("triggered", False)
 
 
+async def retry_interrupted_download(ui, destination):
+    tasks = (await ui.call("downloads"))["rows"]
+    index = next((i for i, task in enumerate(tasks) if task["path"] == str(destination)
+                  and task["status"].startswith("失败")), None)
+    return index is not None and (await ui.call("downloads", row=index, action="重试")).get("triggered", False)
+
+
 async def upload_slot(ui, root, journal, person, seed, purpose, record, deadline, restart=None):
     data = payload(seed, purpose)
     path = root / filename(seed, purpose)

@@ -9,13 +9,13 @@ import time
 
 from websockets.asyncio.server import serve
 
-from desktop import Desktop, Gate
+from desktop import Desktop, Gate, until
 from isolated import Store, chat, login
-from s3_transport import proxy
+from s3_transport import proxy, save
 from soak_history import HistoryFault, history_slot
 from soak_interactions import observe, visit_latest
 from soak_transfer import (checksum, filename, observe_upload_publication, payload, resume_disconnected_attachment,
-                           select_upload_conversation, upload_slot)
+                           retry_interrupted_download, select_upload_conversation, upload_slot)
 from soak_workers import journal_state
 
 
@@ -178,6 +178,24 @@ async def check(probe):
                             assert db.execute("SELECT count(*) FROM messages WHERE sender_id=? AND client_id=?",
                                               (author, task["client"])).fetchone() == (1,)
                         print("PASS real Qt: explicit continue after an HTTP fault resumes the original paused task")
+
+                        mid = next(row["id"] for row in (await ui.call("soak_state"))["rows"]
+                                   if row["id"] and row["client_id"] == task["client"])
+                        destination = home / "retry-after-disconnect.bin"
+                        expected = path.read_bytes()
+                        gate.hold_requests.add("get_attachment")
+                        await save(ui, home, group, mid, destination.name)
+                        await until(lambda: any(request["method"] == "get_attachment" for _, request in gate.held_requests),
+                                    "real download authorization request is in flight")
+                        await gate.down.close(code=1012, reason="isolated download interruption")
+                        gate.hold_requests.clear()
+                        gate.held_requests.clear()
+                        await ui.wait("soak_state", lambda state: state["connected"] and state["ready"])
+                        assert not destination.exists()
+                        assert await observe(lambda: retry_interrupted_download(ui, destination), time.monotonic() + 8)
+                        await until(destination.is_file, "original download path was retried after reconnect")
+                        assert destination.read_bytes() == expected
+                        print("PASS interrupted download retry obtains a new authorization and preserves the file digest")
 
                         for case in ("recall", "cleared"):
                             path = home / (case + "-after-lost-receipt.bin")
