@@ -256,7 +256,7 @@ std::expected<std::optional<chat::messages_result>, sqlite_error> read_message_h
     auto read_page = [&](std::string_view range, std::int64_t cursor, std::size_t limit) -> std::expected<bool, sqlite_error>
     {
         std::string query(kMessageColumns);
-        query += "WHERE m.conversation_id=?2 AND (?5='' OR (m.deleted=0 AND instr(chat_lower(m.body),chat_lower(?5))>0))";
+        query += "WHERE m.conversation_id=?2 AND (?5='' OR (m.deleted=0 AND chat_search_contains(m.body,chat_lower(?5),chat_search_literal(chat_lower(?5)))))";
         if (category)
         {
             query += " AND m.deleted=0";
@@ -483,7 +483,7 @@ std::expected<chat::message_search_page, sqlite_error> search_all_messages(sqlit
     }
     if (!filter.query.empty())
     {
-        sql += " AND instr(chat_lower(m.body),chat_lower(?2))>0";
+        sql += " AND chat_search_contains(m.body,chat_lower(?2),chat_search_literal(chat_lower(?2)))";
     }
     sql += category_predicate(filter.category);
     sql += filter.mentions_me ? " ORDER BY mention.message_id DESC LIMIT ?4)" : " ORDER BY m.id DESC LIMIT ?4)";
@@ -617,7 +617,7 @@ std::expected<chat::bookmark_page, sqlite_error> read_message_bookmarks(sqlite_d
         LEFT JOIN message_attachments ref ON ref.message_id=m.id
         LEFT JOIN files a ON a.object_key=ref.object_key
         WHERE b.user_id=?1 AND b.id<=coalesce(?3-1,9223372036854775807)
-          AND (?2='' OR (m.id IS NOT NULL AND instr(chat_lower(m.body),chat_lower(?2))>0))
+          AND (?2='' OR (m.id IS NOT NULL AND chat_search_contains(m.body,chat_lower(?2),chat_search_literal(chat_lower(?2)))))
         ORDER BY b.id DESC LIMIT ?4
     )SQL",
                            user,

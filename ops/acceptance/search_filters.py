@@ -76,6 +76,17 @@ async def run():
         assert not (
             await a.ok("search_all_messages", conversation=group, category="links")
         )["messages"]
+        folded_id = (
+            await b.ok("send_message", conversation=direct, text="前缀 KÄ中—İ，尾", client_id=919)
+        )["id"]
+        for query in ("kÄ中—i", "Kä中", "KÄ中—İ，尾", "中—i，尾", "前缀"):
+            found = await a.ok("search_all_messages", conversation=direct, query=query)
+            assert [row["id"] for row in found["messages"]] == [folded_id], query
+            history_match = await a.ok("search_messages", conversation=direct, query=query)
+            assert [row["id"] for row in history_match["messages"]] == [folded_id], query
+        for query in ("kÄ文—i", "ä中，i", "前綴"):
+            found = await a.ok("search_all_messages", conversation=direct, query=query)
+            assert not found["messages"], query
         assert "error" in await a.ask("search_all_messages", query="")
         assert "error" in await a.ask("search_all_messages")
         await b.ok("delete_message", conversation=direct, message=ids[0])

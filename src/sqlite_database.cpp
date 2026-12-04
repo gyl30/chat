@@ -2,6 +2,9 @@
 #include <spdlog/spdlog.h>
 #include <utf8proc.h>
 
+#include <bitset>
+#include <optional>
+#include <string_view>
 #include <utility>
 
 #include <boost/locale/utf.hpp>
@@ -39,31 +42,117 @@ sqlite_error make_error(sqlite3_stmt* statement)
     return make_error(database, code);
 }
 
-void unicode_lower(sqlite3_context* context, int, sqlite3_value** arguments)
+std::optional<std::string_view> lowercase(std::string_view input, std::string& lowered)
 {
-    auto const* text = reinterpret_cast<char const*>(sqlite3_value_text(arguments[0]));
-    if (!text)
-    {
-        sqlite3_result_null(context);
-        return;
-    }
-    auto const size = sqlite3_value_bytes(arguments[0]);
-    auto const* end = text + size;
-    std::string lowered;
-    lowered.reserve(size);
+    auto const* text = input.data();
+    auto const* end = text + input.size();
+    auto const* unchanged = text;
     while (text != end)
     {
-        auto value = boost::locale::utf::utf_traits<char>::decode(text, end);
+        auto const* character = text;
+        auto const byte = static_cast<unsigned char>(*text);
+        auto const value = byte < 0x80 ? static_cast<unsigned char>(*text++) : boost::locale::utf::utf_traits<char>::decode(text, end);
         if (value > 0x10ffff)
         {
-            sqlite3_result_null(context);
-            return;
+            return std::nullopt;
         }
+        auto const lower = static_cast<unsigned>(utf8proc_tolower(static_cast<utf8proc_int32_t>(value)));
+        if (lower == value)
+        {
+            continue;
+        }
+        if (unchanged == input.data())
+        {
+            lowered.reserve(input.size());
+        }
+        lowered.append(unchanged, character);
         utf8proc_uint8_t encoded[4];
-        auto const length = utf8proc_encode_char(utf8proc_tolower(static_cast<utf8proc_int32_t>(value)), encoded);
+        auto const length = utf8proc_encode_char(static_cast<utf8proc_int32_t>(lower), encoded);
         lowered.append(reinterpret_cast<char const*>(encoded), length);
+        unchanged = text;
     }
-    sqlite3_result_text64(context, lowered.data(), lowered.size(), SQLITE_TRANSIENT, SQLITE_UTF8);
+    if (unchanged == input.data())
+    {
+        return input;
+    }
+    lowered.append(unchanged, end);
+    return lowered;
+}
+
+std::optional<std::string_view> sql_text(sqlite3_value* value)
+{
+    auto const* text = reinterpret_cast<char const*>(sqlite3_value_text(value));
+    return text ? std::optional(std::string_view(text, sqlite3_value_bytes(value))) : std::nullopt;
+}
+
+void unicode_lower(sqlite3_context* context, int, sqlite3_value** arguments)
+{
+    auto const input = sql_text(arguments[0]);
+    if (input)
+    {
+        std::string buffer;
+        if (auto const lowered = lowercase(*input, buffer))
+        {
+            sqlite3_result_text64(context, lowered->data(), lowered->size(), SQLITE_TRANSIENT, SQLITE_UTF8);
+        }
+    }
+}
+
+void search_literal(sqlite3_context* context, int, sqlite3_value** arguments)
+{
+    static auto const case_targets = []
+    {
+        std::bitset<0x110000> targets;
+        for (utf8proc_int32_t codepoint = 0; codepoint < 0x110000; ++codepoint)
+        {
+            auto const lower = utf8proc_tolower(codepoint);
+            if (lower != codepoint)
+            {
+                targets.set(lower);
+            }
+        }
+        return targets;
+    }();
+    auto const needle = sql_text(arguments[0]);
+    if (!needle)
+    {
+        return;
+    }
+    auto const* begin = needle->data();
+    auto const* position = begin;
+    auto const* end = position + needle->size();
+    std::string_view longest(begin, 0);
+    while (position != end)
+    {
+        auto const codepoint = boost::locale::utf::utf_traits<char>::decode(position, end);
+        if (codepoint > 0x10ffff || case_targets.test(codepoint))
+        {
+            begin = position;
+            continue;
+        }
+        if (auto const size = static_cast<std::size_t>(position - begin); size > longest.size())
+        {
+            longest = {begin, size};
+        }
+    }
+    sqlite3_result_text64(context, longest.data(), longest.size(), SQLITE_TRANSIENT, SQLITE_UTF8);
+}
+
+void search_contains(sqlite3_context* context, int, sqlite3_value** arguments)
+{
+    auto const body = sql_text(arguments[0]);
+    auto const needle = sql_text(arguments[1]);
+    auto const literal = sql_text(arguments[2]);
+    if (body && needle && literal && body->contains(*literal))
+    {
+        std::string buffer;
+        auto const lower = lowercase(*body, buffer);
+        sqlite3_result_int(context, lower && lower->contains(*needle));
+    }
+    else
+    {
+        sqlite3_result_int(context, 0);
+    }
 }
 
 }
@@ -97,11 +186,22 @@ std::expected<sqlite_database, sqlite_error> sqlite_database::open(std::string c
     }
 
     sqlite3_extended_result_codes(handle, 1);
-    if (auto code = sqlite3_create_function_v2(
-            handle, "chat_lower", 1, SQLITE_UTF8 | SQLITE_DETERMINISTIC, nullptr, unicode_lower, nullptr, nullptr, nullptr);
-        code != SQLITE_OK)
+    struct sql_function
     {
-        return std::unexpected(make_error(handle, code));
+        char const* name;
+        int arguments;
+        void (*callback)(sqlite3_context*, int, sqlite3_value**);
+    };
+    for (auto const& function : {sql_function{"chat_lower", 1, unicode_lower},
+                                 sql_function{"chat_search_literal", 1, search_literal},
+                                 sql_function{"chat_search_contains", 3, search_contains}})
+    {
+        auto const code = sqlite3_create_function_v2(handle, function.name, function.arguments, SQLITE_UTF8 | SQLITE_DETERMINISTIC,
+                                                     nullptr, function.callback, nullptr, nullptr, nullptr);
+        if (code != SQLITE_OK)
+        {
+            return std::unexpected(make_error(handle, code));
+        }
     }
 
     if (access == open_mode::incremental_vacuum)
