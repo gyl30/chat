@@ -82,20 +82,21 @@ async def check(probe):
                             print("observed login before delayed conversation roster; natural selection recovered", flush=True)
 
                         faults["PUT multipart"] = "stall-response"
-                        gate.hold.add("finish_attachment")
+                        gate.hold_requests.add("finish_attachment")
                         client = await upload_slot(ui, home, lambda: journal_state(home), {"group": group}, seed,
                                                    "resume", record, deadline, restart=restart)
                         assert client == entries["transfer_upload_continued"]["client"]
                         assert release_history is not None
                         await release_history
                         assert await visit_latest(ui, group, deadline)
-                        await gate.caught("finish_attachment")
+                        await until(lambda: any(request["method"] == "finish_attachment" for _, request in gate.held_requests),
+                                    "completion request waits before publication")
 
                         async def publication():
                             return await observe_upload_publication(ui, lambda: journal_state(home), group, seed, client, record)
 
                         assert await publication() is None and "transfer_upload_published" not in entries
-                        await gate.release("finish_attachment")
+                        await gate.release_requests("finish_attachment")
                         assert await observe(publication, deadline)
                         mid = entries["transfer_upload_published"]["message"]
                         assert mid, entries
@@ -122,15 +123,28 @@ async def check(probe):
                         await ui.call("queue_file", conv=group, path=str(path))
                         await gate.caught("begin_attachment")
                         pending, = [task for task in journal_state(home)["tasks"] if task["checksum"] == checksum(body)]
+                        connection = (await ui.call("soak_state", metadataOnly=True))["connection"]
+                        retry_from = len(gate.messages)
                         await gate.down.close(code=1012, reason="isolated test disconnect")
                         gate.hold.discard("begin_attachment")
                         gate.held = [(method, reply) for method, reply in gate.held if method != "begin_attachment"]
                         deadline = time.monotonic() + 18
-                        assert await observe(lambda: resume_disconnected_attachment(ui, path.name), deadline)
+                        async def continue_after_reconnect():
+                            state = await ui.call("soak_state", metadataOnly=True)
+                            if not state["connected"] or state["connection"] <= connection:
+                                return False
+                            return await resume_disconnected_attachment(ui, path.name, after_fault=True)
+
+                        assert await observe(continue_after_reconnect, deadline)
                         published = await ui.wait("soak_state", lambda view: any(
                             row["id"] and row["client_id"] == pending["client"] and
                             row.get("attachment", {}).get("name") == path.name for row in view["rows"]))
                         assert published and not journal_state(home)["tasks"]
+                        assert any(
+                            (request["method"] == "begin_attachment" and request["params"]["client_id"] == pending["client"])
+                            or (request["method"] == "resume_attachment" and request["params"]["upload"] == pending["client"])
+                            for request in gate.messages[retry_from:]
+                        )
                         with closing(sqlite3.connect(root / "chat.sqlite3")) as db:
                             assert db.execute("SELECT count(*) FROM messages WHERE sender_id=? AND client_id=?",
                                               (author, pending["client"])).fetchone() == (1,)
