@@ -10,6 +10,8 @@
 #include <string_view>
 #include <system_error>
 
+#include <boost/capy/when_all.hpp>
+
 #include "chat_session.hpp"
 #include "message_payload.hpp"
 #include "invite_attempts.hpp"
@@ -203,8 +205,8 @@ boost::capy::task<chat_session::notification_result> chat_session::publish_conve
                 continue;
             }
             auto const queued = session->enqueue_message(omit_quote ? quote->without_quote : notification, conversation, message);
-            chat::diagnostics::log("layer=server event=notification_enqueue connection={} user={} conversation={} message_id={} queued={}",
-                                   session->connection_id_, recipient, conversation, message, queued);
+            chat::diagnostics::log("layer=server event=notification_enqueue connection={} user={} conversation={} message_id={} queued={} depth={}",
+                                   session->connection_id_, recipient, conversation, message, queued, session->outgoing_messages_.size());
             realtime = queued || realtime;
         }
     }
@@ -248,6 +250,31 @@ boost::capy::task<void> chat_session::run()
     }
 }
 
+boost::capy::io_task<> chat_session::send_notification()
+{
+    auto message = std::move(outgoing_messages_.front());
+    outgoing_messages_.pop_front();
+    auto [ec] = co_await connection_.send_text(message.payload);
+    chat::diagnostics::log("layer=server event=notification_write connection={} user={} conversation={} message_id={} code={}",
+                           connection_id_, user_id_.value_or(0), message.conversation, message.message_id, ec.value());
+    co_return ec;
+}
+
+boost::capy::io_task<bool> chat_session::service_connection_during_request()
+{
+    while (exchanging_request_ && !revoked_)
+    {
+        auto operation = outgoing_messages_.empty() ? connection_.wait_for_activity() : send_notification();
+        auto [ec] = co_await std::move(operation);
+        if (ec)
+        {
+            connection_.close();
+            co_return {std::error_code{}, false};
+        }
+    }
+    co_return {std::error_code{}, true};
+}
+
 boost::capy::task<void> chat_session::exchange_messages()
 {
     std::string response;
@@ -261,13 +288,8 @@ boost::capy::task<void> chat_session::exchange_messages()
         }
         while (!outgoing_messages_.empty() && !revoked_)
         {
-            auto message = std::move(outgoing_messages_.front());
-            outgoing_messages_.pop_front();
-
-            auto [send_ec] = co_await connection_.send_text(message.payload);
-            chat::diagnostics::log("layer=server event=notification_write connection={} user={} conversation={} message_id={} code={}",
-                                   connection_id_, user_id_.value_or(0), message.conversation, message.message_id, send_ec.value());
-            if (send_ec)
+            auto [notification_ec] = co_await send_notification();
+            if (notification_ec)
             {
                 co_return;
             }
@@ -310,8 +332,27 @@ boost::capy::task<void> chat_session::exchange_messages()
         if (response.empty())
         {
             exchanging_request_ = true;
-            rpc_error = co_await dispatch_request(request, response);
-            exchanging_request_ = false;
+            if (user_id_)
+            {
+                auto dispatch = [&]() -> boost::capy::io_task<simdjson::error_code>
+                {
+                    auto const result = co_await dispatch_request(request, response);
+                    exchanging_request_ = false;
+                    connection_.interrupt_receive();
+                    co_return {std::error_code{}, result};
+                };
+                auto [join_error, result, connected] = co_await boost::capy::when_all(dispatch(), service_connection_during_request());
+                if (join_error || !connected)
+                {
+                    break;
+                }
+                rpc_error = result;
+            }
+            else
+            {
+                rpc_error = co_await dispatch_request(request, response);
+                exchanging_request_ = false;
+            }
         }
 
         if (revoked_ && request.method != "logout_session")

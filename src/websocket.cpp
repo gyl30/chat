@@ -23,6 +23,7 @@ namespace
 {
 
 using chat::detail::websocket_heartbeat;
+constexpr std::size_t kMaxBufferedRequests = 64;
 
 bool valid_websocket_key(std::string_view key)
 {
@@ -106,12 +107,37 @@ boost::capy::io_task<websocket_message> websocket_connection::receive()
             interrupt_requested_ = false;
             co_return boost::capy::io_result<websocket_message>{std::make_error_code(std::errc::interrupted), {}};
         }
-        auto [ec] = co_await read_input();
-        if (ec)
-        {
-            deferred_read_error_ = ec;
-        }
+        co_await wait_for_activity();
     }
+}
+
+boost::capy::io_task<> websocket_connection::wait_for_activity()
+{
+    if (deferred_read_error_)
+    {
+        co_return *deferred_read_error_;
+    }
+    if (interrupt_requested_ && !heartbeat_.pending())
+    {
+        interrupt_requested_ = false;
+        co_return {};
+    }
+    if (messages_.size() >= kMaxBufferedRequests && !heartbeat_.pending())
+    {
+        input_interrupt_.clear();
+        auto [ec] = co_await input_interrupt_.wait();
+        if (!ec && !socket_.is_open())
+        {
+            ec = std::make_error_code(std::errc::not_connected);
+        }
+        co_return ec;
+    }
+    auto [ec] = co_await read_input();
+    if (ec)
+    {
+        deferred_read_error_ = ec;
+    }
+    co_return ec;
 }
 
 boost::capy::io_task<> websocket_connection::read_input()
@@ -219,6 +245,7 @@ std::error_code websocket_connection::poll_heartbeat()
 void websocket_connection::interrupt_receive() noexcept
 {
     interrupt_requested_ = true;
+    input_interrupt_.set();
     if (reading_ && !heartbeat_.pending())
     {
         socket_.cancel();
@@ -330,6 +357,11 @@ void websocket_connection::message_callback(wslay_event_context_ptr, wslay_event
     websocket_message result;
     if (message->opcode == WSLAY_TEXT_FRAME)
     {
+        if (self.messages_.size() >= kMaxBufferedRequests + self.input_buffer_.size() / 6 + 1)
+        {
+            self.deferred_read_error_ = std::make_error_code(std::errc::no_buffer_space);
+            return;
+        }
         result.message_type = websocket_message::type::text;
         if (message->msg_length != 0)
         {
@@ -353,4 +385,8 @@ void websocket_connection::message_callback(wslay_event_context_ptr, wslay_event
     self.messages_.push_back(std::move(result));
 }
 
-void websocket_connection::close() noexcept { socket_.close(); }
+void websocket_connection::close() noexcept
+{
+    socket_.close();
+    input_interrupt_.set();
+}

@@ -10,6 +10,7 @@
 #include <string_view>
 
 #include <wslay/wslay.h>
+#include <boost/capy/ex/async_event.hpp>
 #include <boost/capy/io_task.hpp>
 #include <boost/capy/io/any_stream.hpp>
 #include <boost/http/request_base.hpp>
@@ -41,6 +42,7 @@ class websocket_connection
     websocket_connection& operator=(websocket_connection&&) = delete;
 
     boost::capy::io_task<websocket_message> receive();
+    boost::capy::io_task<> wait_for_activity();
 
     void interrupt_receive() noexcept;
 
@@ -74,6 +76,7 @@ class websocket_connection
     std::array<std::uint8_t, 4096> input_buffer_{};
     std::span<std::uint8_t const> input_;
     std::deque<websocket_message> messages_;
+    boost::capy::async_event input_interrupt_;
     bool reading_ = false;
     bool interrupt_requested_ = false;
 };
