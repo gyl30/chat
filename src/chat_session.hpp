@@ -74,6 +74,8 @@ class chat_session
                 return job(db);
             });
     }
+    static std::error_code password_queue_error(blocking_worker::unavailable reason);
+    static simdjson::error_code password_failure(std::error_code error, json_rpc_request& request, std::string& response);
     boost::capy::task<simdjson::error_code> handle_authenticate(json_rpc_request& request, std::string& response);
 
     boost::capy::task<simdjson::error_code> handle_contact_change(json_rpc_request& request, std::string& response);

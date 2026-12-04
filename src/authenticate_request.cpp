@@ -59,7 +59,21 @@ bool parse_params(json_rpc_request& request, T& value)
     return request.params.present && !parser.iterate(request.params.json).get(document) && !document.get(value) && document.at_end();
 }
 
-auto password_queue_error(blocking_worker::unavailable) { return std::make_error_code(std::errc::resource_unavailable_try_again); }
+}
+
+std::error_code chat_session::password_queue_error(blocking_worker::unavailable reason)
+{
+    return std::make_error_code(reason == blocking_worker::unavailable::full ? std::errc::resource_unavailable_try_again
+                                                                              : std::errc::operation_canceled);
+}
+
+simdjson::error_code chat_session::password_failure(std::error_code error, json_rpc_request& request, std::string& response)
+{
+    if (error == std::errc::resource_unavailable_try_again)
+    {
+        return serialize_json_rpc_error(chat::password_service_busy, "Password service is busy", std::move(request.id), response);
+    }
+    return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
 }
 
 boost::capy::task<simdjson::error_code> chat_session::handle_authenticate(json_rpc_request& request, std::string& response)
@@ -108,7 +122,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_authenticate(json_r
         auto matches = co_await passwords_.run([&] { return check_password(params.password, hash); }, password_queue_error);
         if (!matches)
         {
-            co_return fail(-32000, "Server error");
+            co_return password_failure(matches.error(), request, response);
         }
         if (!*account || !*matches)
         {
@@ -220,7 +234,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_login_management(js
         auto matches = co_await passwords_.run([&] { return check_password(params.current_password, previous); }, password_queue_error);
         if (!matches)
         {
-            co_return fail(-32000, "Server error");
+            co_return password_failure(matches.error(), request, response);
         }
         if (!*matches)
         {
@@ -229,7 +243,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_login_management(js
         auto replacement = co_await passwords_.run([&] { return hash_password(params.new_password); }, password_queue_error);
         if (!replacement)
         {
-            co_return fail(-32000, "Server error");
+            co_return password_failure(replacement.error(), request, response);
         }
         auto changed = co_await run_db([&](sqlite_database& db)
                                        { return change_login_password(db, *user_id_, login_id_, previous, *replacement, epoch_milliseconds()); });

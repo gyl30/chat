@@ -10,6 +10,8 @@
 chat_admin() { ops/with-sqlite-runtime.sh "$SQLITE_PREFIX" /usr/bin/python3 ops/chat_admin.py "$@"; }
 ```
 
+热库、月档和客户端的 Outbox 与上传任务数据库应位于持久存储。热库建议使用 SSD/NVMe，保留 WAL 和完整同步。按实测峰值连接数核对服务进程的文件描述符限额，给数据库、月档和对象请求预留余量。Silo 对象卷应单独规划容量和磁盘性能，并计入未完成的分片上传。
+
 ## 备份与恢复
 
 ```sh

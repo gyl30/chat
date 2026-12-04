@@ -1,13 +1,11 @@
 #include <cstdint>
 #include <string>
 #include <utility>
-#include <system_error>
 
 #include <simdjson.h>
 #include <chat/text.hpp>
 
 #include "chat_session.hpp"
-#include "blocking_worker.hpp"
 #include "password_hash.hpp"
 #include "database.hpp"
 #include "user_store.hpp"
@@ -40,14 +38,12 @@ boost::capy::task<simdjson::error_code> chat_session::handle_register(json_rpc_r
         co_return simdjson::SUCCESS;
     }
 
-    auto password_hash =
-        co_await passwords_.run([&] { return hash_password(params.password); },
-                                [](blocking_worker::unavailable) { return std::make_error_code(std::errc::resource_unavailable_try_again); });
+    auto password_hash = co_await passwords_.run([&] { return hash_password(params.password); }, password_queue_error);
     if (!password_hash)
     {
         if (request.id.present)
         {
-            co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+            co_return password_failure(password_hash.error(), request, response);
         }
         co_return simdjson::SUCCESS;
     }
