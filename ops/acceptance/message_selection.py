@@ -274,6 +274,22 @@ async def cases(ui, gate, peer, db, group, target, seeded, mixed, image, file, t
         )
     )["id"]
     await ui.wait("state", lambda r: any(x["id"] == menu_message for x in r["rows"]))
+    gate.hold_requests.add("resume_session")
+    await gate.down.close()
+    await ui.wait("multi", lambda state: not state["connected"])
+    await ui.call("message_menu", open=menu_message)
+    offline_menu = await ui.wait("message_menu", lambda state: state.get("open"))
+    assert offline_menu["actions"] == ["复制"], offline_menu
+    await ui.call("message_menu", action="复制")
+    copied = await ui.wait("message_menu", lambda state: not state.get("open"))
+    assert copied["clipboard"] == "菜单原正文", copied
+    await until(
+        lambda: any(request["method"] == "resume_session" for _, request in gate.held_requests),
+        "held reconnect after local copy",
+    )
+    await gate.release_requests("resume_session")
+    await ui.wait("multi", lambda state: state["connected"])
+    print("PASS offline message right-click copies loaded text locally", flush=True)
     await ui.call("message_menu", open=menu_message)
     await ui.wait("message_menu", lambda r: r.get("open"))
     await peer.ok(

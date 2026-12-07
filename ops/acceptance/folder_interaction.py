@@ -80,7 +80,7 @@ async def run(probe):
                 assert state["conv"] == dm and state["draft"] == "保留草稿", state
                 for cid, scope, action in [
                     (1, {"conversation": g}, "标为已读"),
-                    (2, {"folder": f}, "全部标为已读"),
+                    (2, {"folder": f}, "本分组标为已读"),
                     (3, {}, "所有会话标为已读"),
                 ]:
                     await b.ok(

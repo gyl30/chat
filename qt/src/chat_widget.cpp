@@ -775,10 +775,16 @@ void chat_widget::show_conversation_menu(QPoint point)
         mentions->setChecked(room->notifications == chat::notification_level::mentions);
         all->setChecked(!muted && !mentions->isChecked());
         permanent->setChecked(muted && !room->mute_until);
+        auto const check = svg_icon(u"check", themed("text_secondary"));
+        auto const bell = svg_icon(u"bell", themed("text_secondary"));
+        all->setIcon(all->isChecked() ? check : bell);
+        mentions->setIcon(mentions->isChecked() ? check : bell);
+        permanent->setIcon(permanent->isChecked() ? check : svg_icon(u"bell-off", themed("text_secondary")));
         until->setVisible(muted && room->mute_until > 0);
         if (until->isVisible())
         {
             until->setChecked(true);
+            until->setIcon(check);
             until->setText(QStringLiteral("免打扰至 %1").arg(QDateTime::fromMSecsSinceEpoch(room->mute_until).toString("MM-dd HH:mm")));
         }
     };
@@ -2164,7 +2170,7 @@ void chat_widget::show_message_menu(QPoint position)
         show_outgoing_menu(index, position);
         return;
     }
-    if (!index.isValid() || !connection_available_ || index.data(message_model::deleted_role).toBool())
+    if (!index.isValid() || index.data(message_model::deleted_role).toBool())
     {
         return;
     }
@@ -2186,6 +2192,32 @@ void chat_widget::show_message_menu(QPoint position)
                      : nullptr;
     auto* delegate = static_cast<message_delegate*>(messages_view_->itemDelegate());
     auto* copy_selection = delegate->selected_text(index, *messages_view_).isEmpty() ? nullptr : menu.addAction(QStringLiteral("复制选中文字"));
+    auto copy_to_clipboard = [&](QAction* selected)
+    {
+        if (selected != copy_selection && selected != copy)
+        {
+            return false;
+        }
+        auto const text = selected == copy_selection ? delegate->selected_text(target_index, *messages_view_)
+                                                     : target_index.data(message_model::text_role).toString();
+        if (!text.isEmpty())
+        {
+            QGuiApplication::clipboard()->setText(text);
+        }
+        return true;
+    };
+    if (!connection_available_)
+    {
+        if (!menu.isEmpty())
+        {
+            auto* selected = menu.exec(messages_view_->viewport()->mapToGlobal(position));
+            if (selected && valid_target())
+            {
+                copy_to_clipboard(selected);
+            }
+        }
+        return;
+    }
     auto* forward = ordinary ? menu.addAction(QStringLiteral("转发")) : nullptr;
     auto* picker = can_send() ? menu.addMenu(QStringLiteral("表情回应")) : nullptr;
     auto const own_reaction = index.data(message_model::own_reaction_role).toString();
@@ -2352,22 +2384,8 @@ void chat_widget::show_message_menu(QPoint position)
         }
         return;
     }
-    if (copy_selection && selected == copy_selection)
+    if (copy_to_clipboard(selected))
     {
-        const auto text = delegate->selected_text(target_index, *messages_view_);
-        if (!text.isEmpty())
-        {
-            QGuiApplication::clipboard()->setText(text);
-        }
-        return;
-    }
-    if (copy && selected == copy)
-    {
-        auto const text = target_index.data(message_model::text_role).toString();
-        if (!text.isEmpty())
-        {
-            QGuiApplication::clipboard()->setText(text);
-        }
         return;
     }
     if (!connection_available_)
@@ -4257,8 +4275,13 @@ void chat_widget::edit_folder_name(qint64 folder, QString current)
 {
     bool ok = false;
     auto name = prompt_text(this, QStringLiteral("会话分组"), QStringLiteral("分组名称（最多 32 个字符）"), current, ok).trimmed();
-    if (!ok || name.isEmpty())
+    if (!ok)
     {
+        return;
+    }
+    if (name.isEmpty() || name.toUcs4().size() > 32 || name == QStringLiteral("未分组"))
+    {
+        set_error(QStringLiteral("请输入 1–32 个字符的分组名称，「未分组」为系统保留名称。"));
         return;
     }
     if (folder)
@@ -4276,7 +4299,7 @@ void chat_widget::folder_menu(QPoint point, QModelIndex const& index)
     auto name = index.data().toString();
     QMenu menu(this);
     resume_reading_after_menu(menu);
-    menu.addAction(QStringLiteral("全部标为已读"), this, [this, id] { emit mark_read_scope(0, id); });
+    menu.addAction(QStringLiteral("本分组标为已读"), this, [this, id] { emit mark_read_scope(0, id); });
     menu.addSeparator();
     add_list_actions(menu);
     if (id)
