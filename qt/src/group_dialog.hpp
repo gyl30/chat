@@ -88,6 +88,7 @@ class group_dialog final : public QDialog
     void filter_members();
     void refresh_speech();
     void update_actions();
+    void update_announcement_preview();
     void update_title();
     void show_page(QWidget* page);
 
@@ -156,7 +157,7 @@ class group_dialog final : public QDialog
     QLineEdit* member_search_;
     QLabel* members_heading_;
     empty_state* members_empty_;
-    QLabel* overview_announcement_;
+    QLabel* overview_announcement_ = nullptr;
     QPushButton* read_announcement_button_;
     QPushButton* overview_pin_;
     QLabel* overview_invite_;

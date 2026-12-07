@@ -259,13 +259,15 @@ void group_dialog::setup_overview(client_bridge& client)
     overview_announcement_->setVisible(!announcement_.isEmpty());
     overview_announcement_->setTextFormat(Qt::PlainText);
     overview_announcement_->setWordWrap(true);
+    overview_announcement_->setMinimumWidth(1);
     overview_announcement_->setMaximumHeight(120);
     overview_announcement_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     details_layout->addWidget(overview_announcement_);
     read_announcement_button_ = new QPushButton(QStringLiteral("查看完整公告"), details_);
     read_announcement_button_->setObjectName(QStringLiteral("groupReadAnnouncementButton"));
-    read_announcement_button_->setVisible(!announcement_.isEmpty());
+    read_announcement_button_->hide();
     details_layout->addWidget(read_announcement_button_, 0, Qt::AlignLeft);
+    overview_announcement_->installEventFilter(this);
     connect(read_announcement_button_,
             &QPushButton::clicked,
             this,
@@ -1015,8 +1017,32 @@ void group_dialog::connect_group_settings()
             });
 }
 
+void group_dialog::update_announcement_preview()
+{
+    read_announcement_button_->setVisible(
+        !announcement_.isEmpty() &&
+        (overview_announcement_->heightForWidth(overview_announcement_->width()) > overview_announcement_->height() ||
+         overview_announcement_->minimumSizeHint().width() > overview_announcement_->width()));
+}
+
 bool group_dialog::eventFilter(QObject* object, QEvent* event)
 {
+    if (object == overview_announcement_)
+    {
+        switch (event->type())
+        {
+        case QEvent::Resize:
+        case QEvent::Show:
+        case QEvent::FontChange:
+        case QEvent::StyleChange:
+        case QEvent::ContentsRectChange:
+            QTimer::singleShot(0, this, &group_dialog::update_announcement_preview);
+            break;
+        default:
+            break;
+        }
+        return QDialog::eventFilter(object, event);
+    }
     if (event->type() == QEvent::Resize)
     {
         for (auto* list : {list_, requests_})
@@ -1217,11 +1243,11 @@ void group_dialog::set_conversations(QList<conversation_data> conversations, QSt
         {
             announcement_edit_->setPlainText(announcement_);
         }
+        overview_announcement_->setText(announcement_);
+        overview_announcement_->setVisible(!announcement_.isEmpty());
+        announcement_heading_->setVisible(!announcement_.isEmpty());
+        QTimer::singleShot(0, this, &group_dialog::update_announcement_preview);
     }
-    overview_announcement_->setText(announcement_);
-    overview_announcement_->setVisible(!announcement_.isEmpty());
-    announcement_heading_->setVisible(!announcement_.isEmpty());
-    read_announcement_button_->setVisible(!announcement_.isEmpty());
     pin_id_ = found->pinned_message.id;
     const bool has_pin = pin_id_ > cleared_through_;
     const auto preview = found->pinned_message.deleted ? QStringLiteral("消息已撤回") : found->pinned_message.text.simplified();
@@ -1435,9 +1461,16 @@ void group_dialog::update_actions()
     management_button_->setVisible(can_manage);
     requests_button_->setVisible(can_manage);
     notification_->setEnabled(enabled && self != members_.end());
-    overview_invite_->setVisible(manager && !invite_edit_->text().isEmpty());
+    if (!manager)
+    {
+        invite_edit_->clear();
+        copy_after_create_ = false;
+    }
+    auto const has_invite = !invite_edit_->text().isEmpty();
+    overview_invite_->setVisible(manager && has_invite);
     overview_invite_->setText(QStringLiteral("邀请码 · ") + invite_edit_->text());
     overview_copy_invite_->setVisible(manager);
+    overview_copy_invite_->setText(has_invite ? QStringLiteral("复制邀请码") : QStringLiteral("生成并复制邀请码"));
     overview_copy_invite_->setEnabled(enabled && manager);
     if (!can_manage)
     {
@@ -1459,14 +1492,13 @@ void group_dialog::update_actions()
     reject_request_button_->setVisible(can_manage && requests_->count() > 0);
     more_requests_button_->setVisible(can_manage && next_request_ > 0);
     requests_status_->setVisible(can_manage && !requests_status_->text().isEmpty());
-    if (!manager)
+    create_invite_button_->setVisible(!has_invite);
+    copy_invite_button_->setVisible(has_invite);
+    revoke_invite_button_->setVisible(has_invite);
+    for (auto* button : {create_invite_button_, copy_invite_button_, revoke_invite_button_})
     {
-        invite_edit_->clear();
-        copy_after_create_ = false;
+        button->setEnabled(enabled && manager);
     }
-    create_invite_button_->setEnabled(enabled && manager && invite_edit_->text().isEmpty());
-    copy_invite_button_->setEnabled(enabled && manager && !invite_edit_->text().isEmpty());
-    revoke_invite_button_->setEnabled(enabled && manager && !invite_edit_->text().isEmpty());
     edit_description_->setEnabled(enabled && manager);
     change_avatar_->setEnabled(enabled && manager);
     clear_avatar_->setVisible(manager && avatars_ && avatars_->state(-conversation_).present);

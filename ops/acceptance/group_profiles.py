@@ -1,6 +1,8 @@
 import asyncio
 import base64
+import ctypes
 import struct
+import subprocess
 import sys
 import tempfile
 import zlib
@@ -8,6 +10,7 @@ from pathlib import Path
 
 from desktop import Desktop
 from fixture import fixture
+from isolated_x11 import run_x11
 
 
 def png(rgb, extent=256):
@@ -39,7 +42,107 @@ async def prepare_avatar(client, data, **scope):
     return key
 
 
-async def main(probe):
+def click(point):
+    x11 = ctypes.CDLL("libX11.so.6")
+    xtst = ctypes.CDLL("libXtst.so.6")
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    display = ctypes.c_void_p(x11.XOpenDisplay(None))
+    assert display
+    try:
+        xtst.XTestFakeMotionEvent(display, -1, *point, 0)
+        xtst.XTestFakeButtonEvent(display, 1, 1, 0)
+        xtst.XTestFakeButtonEvent(display, 1, 0, 0)
+        x11.XSync(display, 0)
+    finally:
+        x11.XCloseDisplay(display)
+
+
+async def check_announcement(gui, owner, group, screenshots):
+    async def preview(text, *, clipped=None):
+        await owner.ok("set_group_announcement", conversation=group, text=text)
+        return await gui.wait(
+            "group_profile",
+            lambda state: state["announcement"] == text
+            and (clipped is None or state["readAnnouncement"] == clipped),
+        )
+
+    def capture(name, state):
+        if screenshots:
+            subprocess.run(
+                ["import", "-window", hex(state["windowId"]), str(screenshots / f"{name}.png")],
+                check=True,
+            )
+
+    state = await gui.call("group_profile")
+    capture("01-short", state)
+    assert state["announcementHeading"] and state["announcementVisible"] and not state["readAnnouncement"], state
+    await gui.call("group_profile", manage=True)
+    state = await gui.wait("group_profile", lambda state: state["createInvite"])
+    assert not state["copyInvite"] and not state["revokeInvite"], state
+    capture("02-invite-absent", state)
+    await gui.call("group_profile", createInvite=True)
+    state = await gui.wait("group_profile", lambda state: state["copyInvite"])
+    assert state["revokeInvite"] and not state["createInvite"], state
+    capture("03-invite-present", state)
+    await gui.call("group_profile", revokeInvite=True)
+    state = await gui.wait("group_profile", lambda state: state["createInvite"])
+    assert not state["copyInvite"] and not state["revokeInvite"], state
+    await gui.call("group_profile", back=True)
+    state = await preview("", clipped=False)
+    assert not any(state[key] for key in ("announcementHeading", "announcementVisible", "readAnnouncement")), state
+    capture("04-empty", state)
+    await gui.call("group_profile", manage=True)
+    assert not (await gui.call("group_profile"))["clearAnnouncement"]
+    await gui.call("group_profile", back=True)
+
+    last_fitting = ""
+    for count in range(1, 17):
+        text = "\n".join(["公告预览边界"] * count)
+        state = await preview(text)
+        clipped = state["announcementNaturalHeight"] > state["announcementLimit"]
+        state = await gui.wait(
+            "group_profile",
+            lambda state: state["readAnnouncement"] == clipped
+            and state["announcementHeight"] == min(state["announcementNaturalHeight"], state["announcementLimit"]),
+        )
+        if clipped:
+            assert last_fitting, state
+            capture("06-first-clipped", state)
+            if screenshots:
+                click(state["readAnnouncementPoint"])
+            else:
+                await gui.call("group_profile", readAnnouncement=True)
+            await gui.wait("group_profile", lambda state: state.get("fullAnnouncement") == text)
+            await gui.call("group_profile", closeAnnouncement=True)
+            break
+        last_fitting = text
+    else:
+        raise AssertionError("announcement never exceeded the preview height")
+    capture("05-last-fitting", await preview(last_fitting, clipped=False))
+
+    await gui.call("group_profile", width=360)
+    responsive = "公告预览会根据窗口宽度重新换行。" * 15
+    state = await preview(responsive, clipped=True)
+    capture("07-narrow", state)
+    await gui.call("group_profile", dark=True)
+    state = await gui.call("group_profile")
+    assert state["readAnnouncement"], state
+    capture("08-narrow-dark", state)
+    await gui.call("group_profile", width=840)
+    state = await gui.wait("group_profile", lambda state: not state["readAnnouncement"])
+    capture("09-wide-dark", state)
+    await gui.call("group_profile", width=360)
+    await gui.wait("group_profile", lambda state: state["readAnnouncement"])
+    uninterrupted = "W" * 160
+    state = await preview(uninterrupted, clipped=True)
+    assert state["announcementWidth"] <= 360, state
+    capture("10-unbroken-text", state)
+    await gui.call("group_profile", width=464, dark=False)
+    await preview("独立公告", clipped=False)
+    print("PASS live announcement and invite changes, empty/short/limit/long, width and theme", flush=True)
+
+
+async def main(probe, screenshots=None):
     async with fixture() as (_, login, a, b, dm, _pid):
         outsider = await login("stranger", "c", True)
         g = (await a.ok("create_group", title="研发", members=[2]))["conversation"]
@@ -48,6 +151,7 @@ async def main(probe):
         await b.ok("finish_avatar_upload", upload=await prepare_avatar(b, red))
         await b.ok("set_user_profile", nickname="设计师", signature="")
         await a.ok("set_friend_remark", user=2, remark="采购")
+        owner_device = await login("a", "d")
         await a.ok("set_group_announcement", conversation=g, text="独立公告")
         for client in [b, outsider]:
             for method, args in [
@@ -63,12 +167,14 @@ async def main(probe):
             "set_group_description", conversation=g, text="🌏" * 257
         )
         await a.ok("set_group_description", conversation=g, text="🌏" * 256)
+        await a.ok("set_group_description", conversation=g, text="群资料验收")
         with tempfile.TemporaryDirectory() as home:
             root = Path(home)
             path = root / "group.png"
             path.write_bytes(png((0, 0, 255), 4))
             gui = Desktop()
-            await gui.start(probe, root, f"ws://127.0.0.1:{a.ws.remote_address[1]}/ws")
+            await gui.start(probe, root, f"ws://127.0.0.1:{a.ws.remote_address[1]}/ws",
+                            native=screenshots is not None, platform="xcb" if screenshots else None)
             try:
                 await gui.wait("filter", lambda r: "研发" in r["names"])
                 await gui.call("group", id=g)
@@ -76,6 +182,9 @@ async def main(probe):
                     "group_profile",
                     lambda r: r.get("editable") and "采购" in r["members"] and r.get("descriptionHeadingFirst"),
                 )
+                await check_announcement(gui, owner_device, g, screenshots)
+                if screenshots:
+                    return
                 await gui.call("group_profile", image=str(path))
                 await gui.wait(
                     "group_profile",
@@ -204,4 +313,10 @@ async def main(probe):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 2:
+        screenshots = Path(sys.argv[2]).resolve()
+        screenshots.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="chat-group-x11-") as root:
+            sys.exit(run_x11(Path(root), "from group_profiles import main; import asyncio; from pathlib import Path; "
+                             "asyncio.run(main(sys.argv[1], Path(sys.argv[2])))", Path(sys.argv[1]).resolve(), screenshots))
     asyncio.run(main(sys.argv[1]))

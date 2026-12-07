@@ -538,6 +538,67 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         {
             return out;
         }
+        if (cmd.contains("width"))
+        {
+            d->resize(cmd["width"].toInt(), d->height());
+        }
+        if (cmd.contains("dark"))
+        {
+            theme_manager::instance().set_appearance(cmd["dark"].toBool() ? chat_appearance::dark : chat_appearance::light);
+        }
+        auto* announcement = d->findChild<QLabel*>("groupOverviewAnnouncement");
+        auto* read_announcement = d->findChild<QPushButton*>("groupReadAnnouncementButton");
+        for (auto* heading : d->findChildren<QLabel*>("groupSectionHeading"))
+        {
+            if (heading->text() == QStringLiteral("群公告"))
+            {
+                out["announcementHeading"] = heading->isVisible();
+            }
+        }
+        out["announcement"] = announcement->text();
+        out["announcementVisible"] = announcement->isVisible();
+        out["readAnnouncement"] = read_announcement->isVisible();
+        auto const read_point = read_announcement->mapToGlobal(read_announcement->rect().center()) * d->devicePixelRatioF();
+        out["readAnnouncementPoint"] = QJsonArray{read_point.x(), read_point.y()};
+        out["announcementWidth"] = announcement->width();
+        out["announcementHeight"] = announcement->height();
+        out["announcementLimit"] = announcement->maximumHeight();
+        out["announcementNaturalHeight"] = announcement->heightForWidth(announcement->width());
+        out["windowId"] = static_cast<qint64>(d->winId());
+        if (cmd["readAnnouncement"].toBool() && read_announcement->isVisible())
+        {
+            QTimer::singleShot(0, read_announcement, &QPushButton::click);
+        }
+        if (auto* full = d->findChild<QDialog*>("groupAnnouncementDialog"))
+        {
+            out["fullAnnouncement"] = full->findChild<QPlainTextEdit*>()->toPlainText();
+            if (cmd["closeAnnouncement"].toBool())
+            {
+                full->reject();
+            }
+        }
+        if (cmd["manage"].toBool())
+        {
+            d->findChild<QToolButton*>("groupManageButton")->click();
+        }
+        if (cmd["back"].toBool())
+        {
+            d->findChild<QToolButton*>("groupProfileBack")->click();
+        }
+        auto* create_invite = d->findChild<QPushButton*>("groupCreateInviteButton");
+        auto* revoke_invite = d->findChild<QPushButton*>("groupRevokeInviteButton");
+        out["createInvite"] = create_invite->isVisible();
+        out["revokeInvite"] = revoke_invite->isVisible();
+        out["copyInvite"] = d->findChild<QPushButton*>("groupCopyInviteButton")->isVisible();
+        out["clearAnnouncement"] = d->findChild<QPushButton*>("groupClearAnnouncementButton")->isVisible();
+        if (cmd["createInvite"].toBool())
+        {
+            create_invite->click();
+        }
+        if (cmd["revokeInvite"].toBool())
+        {
+            revoke_invite->click();
+        }
         auto* description = d->findChild<QLabel*>("groupDescription");
         for (auto* heading : d->findChildren<QLabel*>("groupSectionHeading"))
         {
