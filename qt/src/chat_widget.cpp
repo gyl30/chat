@@ -555,7 +555,7 @@ void chat_widget::bind_client(client_bridge& client)
     client_ = &client;
     auto* rooms = findChild<QWidget*>(QStringLiteral("sidebarRooms"));
     auto* layout = qobject_cast<QVBoxLayout*>(rooms->parentWidget()->layout());
-    auto* panel = new sidebar_search(client, *conversation_search_, *contacts_, *conversations_, avatars_, rooms->parentWidget());
+    auto* panel = new sidebar_search(client, *this, *conversation_search_, *contacts_, *conversations_, avatars_, rooms->parentWidget());
     layout->addWidget(panel);
     connect(panel, &sidebar_search::more_requested, this, [this](QString query) { emit global_search_requested(std::move(query), true); });
     auto update = [this, rooms, panel]
@@ -3241,6 +3241,7 @@ void chat_widget::set_connection_available(bool available)
         finish_avatar_update(QStringLiteral("连接已断开，请重新上传头像。"));
     }
     connection_available_ = available;
+    emit connection_availability_changed();
     update_message_selection();
     emit friendship_updated();
     images_.retry();

@@ -4,6 +4,7 @@
 #include "empty_state.hpp"
 #include <QLabel>
 #include "message_preview.hpp"
+#include "chat_widget.hpp"
 #include "client_bridge.hpp"
 #include "conversation_model.hpp"
 #include "user_model.hpp"
@@ -22,9 +23,14 @@ bool directory_item(QListWidgetItem const& row)
 }
 }
 
-sidebar_search::sidebar_search(
-    client_bridge& client, QLineEdit& input, user_model& contacts, conversation_model& rooms, avatar_cache& avatars, QWidget* parent)
-    : QWidget(parent), client_(client), input_(input), contacts_(contacts), rooms_(rooms), avatars_(avatars)
+sidebar_search::sidebar_search(client_bridge& client,
+                               chat_widget const& chat,
+                               QLineEdit& input,
+                               user_model& contacts,
+                               conversation_model& rooms,
+                               avatar_cache& avatars,
+                               QWidget* parent)
+    : QWidget(parent), client_(client), chat_(chat), input_(input), contacts_(contacts), rooms_(rooms), avatars_(avatars)
 {
     setObjectName(QStringLiteral("sidebarSearchPanel"));
     auto* layout = new QVBoxLayout(this);
@@ -175,7 +181,7 @@ sidebar_search::sidebar_search(
                     restart();
                 }
             });
-    connect(&client_, &client_bridge::disconnected, &input_, &QLineEdit::clear);
+    connect(&chat_, &chat_widget::connection_availability_changed, this, &sidebar_search::restart);
 }
 void sidebar_search::refresh_directory()
 {
@@ -243,7 +249,7 @@ void sidebar_search::restart()
     {
         delete results_->takeItem(results_->count() - 1);
     }
-    if (!input_.text().trimmed().isEmpty())
+    if (chat_.connection_available() && !input_.text().trimmed().isEmpty())
     {
         debounce_.start();
     }
@@ -262,15 +268,16 @@ void sidebar_search::refresh_status()
     auto const active = !input_.text().trimmed().isEmpty();
     auto const has_rows = results_->count() != 0;
     auto const loading = debounce_.isActive() || request_;
-    status_->setText(active && has_rows ? error_ : QString{});
+    auto const message = chat_.connection_available() ? error_ : QStringLiteral("连接已断开，暂时无法搜索聊天记录");
+    status_->setText(active && has_rows ? message : QString{});
     status_->setVisible(!status_->text().isEmpty());
     if (!active || has_rows)
     {
         empty_->set_message();
     }
-    else if (!error_.isEmpty())
+    else if (!message.isEmpty())
     {
-        empty_->set_message(error_);
+        empty_->set_message(message);
     }
     else if (loading)
     {

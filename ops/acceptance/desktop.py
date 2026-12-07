@@ -233,6 +233,32 @@ async def sidebar_search_cases(ui, gate, reader, sender, conversation):
     print("PASS sidebar loading, real empty state and live friend refresh remain outside the result model")
     print("PASS sidebar preview limits, newest-first IDs, automatic full search and late-response isolation")
 
+    await ui.call("sidebar_search", query="侧栏6条")
+    await ui.wait("sidebar_search", lambda state: state["ids"] == buckets["侧栏6条"][:5] and state["more"])
+    gate.hold.add("resume_session")
+    start = len(gate.messages)
+    await gate.down.close()
+    offline = await ui.wait(
+        "sidebar_search",
+        lambda state: state["status"] == "连接已断开，暂时无法搜索聊天记录",
+    )
+    assert offline["query"] == "侧栏6条" and not offline["ids"] and not offline["more"], offline
+    await reader.ok("set_friend_remark", user=2, remark="侧栏4条")
+    changed = await ui.call("sidebar_search", query="侧栏4条")
+    assert changed["status"] == offline["status"] and not changed["ids"], changed
+    await gate.caught("resume_session")
+    assert not any(request["method"] == "search_all_messages" for request in gate.messages[start:])
+    await gate.release("resume_session")
+    await ui.wait("sidebar_search", lambda state: state["ids"] == buckets["侧栏4条"])
+    searches = [
+        request["params"]["query"] for request in gate.messages[start:]
+        if request["method"] == "search_all_messages"
+    ]
+    assert searches == ["侧栏4条"], searches
+    await ui.call("sidebar_search", query="")
+    await reader.ok("set_friend_remark", user=2, remark="")
+    print("PASS sidebar keeps the query offline, drops remote rows and searches the current text after authentication")
+
 
 async def search_cases(ui, gate, a, b, g):
     await sidebar_search_cases(ui, gate, a, b, g)

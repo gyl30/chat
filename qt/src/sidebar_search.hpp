@@ -8,6 +8,7 @@ class avatar_cache;
 class empty_state;
 class QLabel;
 class client_bridge;
+class chat_widget;
 class conversation_model;
 class user_model;
 class QLineEdit;
@@ -17,7 +18,13 @@ class sidebar_search final : public QWidget
 {
     Q_OBJECT
    public:
-    sidebar_search(client_bridge& client, QLineEdit& input, user_model& contacts, conversation_model& rooms, avatar_cache& avatars, QWidget* parent);
+    sidebar_search(client_bridge& client,
+                   chat_widget const& chat,
+                   QLineEdit& input,
+                   user_model& contacts,
+                   conversation_model& rooms,
+                   avatar_cache& avatars,
+                   QWidget* parent);
 
    signals:
     void contact_requested(qint64 user, QString username);
@@ -31,6 +38,7 @@ class sidebar_search final : public QWidget
     void search();
     void refresh_status();
     client_bridge& client_;
+    chat_widget const& chat_;
     QLineEdit& input_;
     user_model& contacts_;
     conversation_model& rooms_;

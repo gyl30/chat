@@ -170,6 +170,10 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
     }
     else if (op == "login")
     {
+        if (cmd.contains("server"))
+        {
+            window.findChild<QLineEdit*>("serverUrlEdit")->setText(cmd["server"].toString());
+        }
         window.findChild<QLineEdit*>("loginUsernameEdit")->setText(cmd["user"].toString());
         window.findChild<QLineEdit*>("loginPasswordEdit")->setText(cmd["password"].toString(QStringLiteral("pass")));
         button("loginButton")->click();
