@@ -363,6 +363,10 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         {
             chat->contacts_requests_button_->click();
         }
+        if (cmd["selectRequest"].toBool())
+        {
+            chat->incoming_friends_->setCurrentRow(0);
+        }
         if (cmd["accept"].toBool())
         {
             button("friendRequestAcceptButton")->click();
