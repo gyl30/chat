@@ -741,18 +741,22 @@ void chat_widget::show_conversation_menu(QPoint point)
             { emit notification_level_requested(conversation, level, duration ? QDateTime::currentMSecsSinceEpoch() + duration : 0); });
     };
     auto* all = add_level(QStringLiteral("全部通知"), chat::notification_level::all);
-    auto* mentions = add_level(item->group ? QStringLiteral("仅提及") : QStringLiteral("仅直接发给我"), chat::notification_level::mentions);
+    auto* mentions = item->group ? add_level(QStringLiteral("仅提及"), chat::notification_level::mentions) : nullptr;
     add_level(QStringLiteral("免打扰 1 小时"), chat::notification_level::muted, 3600000);
     add_level(QStringLiteral("免打扰 8 小时"), chat::notification_level::muted, 28800000);
     auto* permanent = add_level(QStringLiteral("永久免打扰"), chat::notification_level::muted);
     auto* until = levels->addAction(QString{});
     until->setEnabled(false);
-    for (auto* action : {all, mentions, permanent, until})
+    for (auto* action : {all, permanent, until})
     {
         action->setCheckable(true);
     }
+    if (mentions)
+    {
+        mentions->setCheckable(true);
+    }
     menu.addSeparator();
-    menu.addAction(QStringLiteral("标为已读"), this, [this, conversation] { emit mark_read_scope(conversation, -1); });
+    auto* mark_read = menu.addAction(QStringLiteral("标为已读"), this, [this, conversation] { emit mark_read_scope(conversation, -1); });
     auto* mark_unread = menu.addAction(QString{},
                                        [this, conversation]
                                        {
@@ -761,7 +765,7 @@ void chat_widget::show_conversation_menu(QPoint point)
                                                emit unread_mark_requested(conversation, !room->marked_unread);
                                            }
                                        });
-    auto refresh = [this, conversation, pin, mark_unread, all, mentions, permanent, until, &menu]
+    auto refresh = [this, conversation, pin, mark_read, mark_unread, all, mentions, permanent, until, &menu]
     {
         auto const* room = conversations_->conversation_at(conversations_->index_for_conversation(conversation));
         if (!room || room->hidden || !connection_available_)
@@ -770,15 +774,20 @@ void chat_widget::show_conversation_menu(QPoint point)
             return;
         }
         pin->setText(room->pinned ? QStringLiteral("取消置顶") : QStringLiteral("置顶"));
+        mark_read->setVisible(room->unread > 0);
         mark_unread->setText(room->marked_unread ? QStringLiteral("清除未读标记") : QStringLiteral("标记未读"));
         auto const muted = room->muted();
-        mentions->setChecked(room->notifications == chat::notification_level::mentions);
-        all->setChecked(!muted && !mentions->isChecked());
+        auto const mentions_only = mentions && room->notifications == chat::notification_level::mentions;
+        all->setChecked(!muted && !mentions_only);
         permanent->setChecked(muted && !room->mute_until);
         auto const check = svg_icon(u"check", themed("text_secondary"));
         auto const bell = svg_icon(u"bell", themed("text_secondary"));
         all->setIcon(all->isChecked() ? check : bell);
-        mentions->setIcon(mentions->isChecked() ? check : bell);
+        if (mentions)
+        {
+            mentions->setChecked(mentions_only);
+            mentions->setIcon(mentions_only ? check : bell);
+        }
         permanent->setIcon(permanent->isChecked() ? check : svg_icon(u"bell-off", themed("text_secondary")));
         until->setVisible(muted && room->mute_until > 0);
         if (until->isVisible())
@@ -1897,7 +1906,6 @@ void chat_widget::setup_composer(QVBoxLayout* chat_layout)
     connect(message_edit_, &QPlainTextEdit::updateRequest, this, resize_composer, Qt::QueuedConnection);
     attachment_button_ = new QToolButton(input_bar);
     attachment_button_->setObjectName(QStringLiteral("sendAttachmentButton"));
-    attachment_button_->setAccessibleName(QStringLiteral("附件"));
     attachment_button_->setIcon(svg_icon(u"attach", themed("text"), chat_theme::toolbar_icon));
     attachment_button_->setIconSize(chat_theme::toolbar_icon);
     attachment_button_->setToolButtonStyle(Qt::ToolButtonIconOnly);
@@ -4301,7 +4309,7 @@ void chat_widget::folder_menu(QPoint point, QModelIndex const& index)
     resume_reading_after_menu(menu);
     menu.addAction(QStringLiteral("本分组标为已读"), this, [this, id] { emit mark_read_scope(0, id); });
     menu.addSeparator();
-    add_list_actions(menu);
+    add_list_actions(*menu.addMenu(QStringLiteral("会话列表")));
     if (id)
     {
         menu.addAction(QStringLiteral("重命名"), this, [this, id, name] { edit_folder_name(id, name); });
@@ -5554,13 +5562,6 @@ void chat_widget::show_user_details(qint64 user, QString const& username, QWidge
         bookmarks->setObjectName(QStringLiteral("profileBookmarks"));
         info_layout->addWidget(bookmarks);
         connect(bookmarks, &QPushButton::clicked, &dialog, [this, &dialog] { emit profile_bookmarks_requested(&dialog); });
-        auto* devices = profile_entry(info, QStringLiteral("账号安全与登录设备"), u"monitor");
-        info_layout->addWidget(devices);
-        connect(devices, &QPushButton::clicked, &dialog, [this, &dialog] { emit profile_devices_requested(&dialog); });
-        auto* logout = profile_entry(info, QStringLiteral("退出登录"), u"logout", true);
-        logout->setObjectName(QStringLiteral("profileLogoutButton"));
-        info_layout->addWidget(logout);
-        connect(logout, &QPushButton::clicked, &dialog, [this, &dialog] { emit logout_requested(&dialog); });
     }
     body->addWidget(info);
     if (shared)
@@ -5738,7 +5739,9 @@ void chat_widget::setup_profile_avatar(QDialog& dialog, QVBoxLayout* info_layout
     auto update = [this, user, change, remove, status]
     {
         change->setEnabled(connection_available_ && !avatar_updating_);
-        remove->setEnabled(connection_available_ && !avatar_updating_ && avatars_.state(user).present);
+        auto const present = avatars_.state(user).present;
+        remove->setVisible(present);
+        remove->setEnabled(connection_available_ && !avatar_updating_ && present);
         if (avatar_updating_)
         {
             status->setText(QStringLiteral("正在更新头像…"));

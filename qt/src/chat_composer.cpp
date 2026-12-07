@@ -259,7 +259,9 @@ void chat_widget::update_compose_state()
     send_button_->setEnabled(item && !blocked && !saving_text_ && !message_edit_->toPlainText().isEmpty() && (!reply_to_ || !reply_bar_->isHidden()));
     attachment_button_->setEnabled(allowed);
     screenshot_button_->setEnabled(allowed);
-    attachment_button_->setToolTip(active_group_ ? QStringLiteral("附件") : QStringLiteral("选择文件"));
+    auto const attachment_label = active_group_ ? QStringLiteral("附件") : QStringLiteral("选择文件");
+    attachment_button_->setToolTip(attachment_label);
+    attachment_button_->setAccessibleName(attachment_label);
     if (!active_group_ || !allowed)
     {
         close_attachment_menu();

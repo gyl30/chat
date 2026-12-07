@@ -426,6 +426,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             {
                 auto* clear = profile->findChild<QPushButton*>("removeAvatarButton");
                 out["avatarEditable"] = avatar->isEnabled();
+                out["avatarRemovable"] = clear->isVisible();
                 out["avatarStatus"] = profile->findChild<QLabel*>("avatarUploadStatus")->text();
                 if (cmd.contains("avatar") && avatar->isEnabled())
                 {
@@ -536,6 +537,15 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         if (!d)
         {
             return out;
+        }
+        auto* description = d->findChild<QLabel*>("groupDescription");
+        for (auto* heading : d->findChildren<QLabel*>("groupSectionHeading"))
+        {
+            if (heading->text() == QStringLiteral("群简介") && heading->isVisible() && description->isVisible())
+            {
+                out["descriptionHeadingFirst"] = heading->y() < description->y();
+                break;
+            }
         }
         out["media"] = profile_media_rows(*d);
         if (cmd["close"].toBool())

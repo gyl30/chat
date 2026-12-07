@@ -123,22 +123,47 @@ async def run(probe):
                     and state["reply"]
                     and state["conv"] == dm
                 ), state
+                await gui.call("sidebar_action", folder=f, open=True)
+                folder_menu = await gui.wait("message_menu", lambda menu: menu.get("open"))
+                assert "会话列表" in folder_menu["actions"] and "所有会话标为已读" not in folder_menu["actions"], folder_menu
+                await gui.call("message_menu", action="本分组标为已读")
+                await gui.wait("message_menu", lambda menu: not menu.get("open"))
+
                 await gui.call("sidebar_action", conversation=g, open=True)
-                await gui.wait(
+                menu = await gui.wait(
                     "message_menu", lambda menu: "标记未读" in menu.get("actions", [])
                 )
+                assert "标为已读" not in menu["actions"], menu
                 await a.ok("set_unread_mark", conversation=g, marked=True)
                 await a.ok("set_conversation_pinned", conversation=g, pinned=True)
-                await gui.wait(
+                menu = await gui.wait(
                     "message_menu",
                     lambda menu: {"清除未读标记", "取消置顶"} <= set(menu.get("actions", [])),
+                )
+                assert "标为已读" not in menu["actions"], menu
+                await b.ok("send_message", conversation=g, text="真正的未读", client_id=4)
+                await gui.wait(
+                    "message_menu",
+                    lambda menu: {"标为已读", "清除未读标记"} <= set(menu.get("actions", [])),
                 )
                 await gui.call("message_menu", action="清除未读标记")
 
                 async def unmarked():
-                    return not (await room_state(g))["marked_unread"]
+                    state = await room_state(g)
+                    return not state["marked_unread"] and state["unread"] == 1
 
-                await until(unmarked, "visible menu clears the remote unread mark")
+                await until(unmarked, "manual marker clears without moving the read position")
+                await gui.call("sidebar_action", conversation=g, open=True)
+                await gui.wait(
+                    "message_menu",
+                    lambda menu: {"标为已读", "标记未读"} <= set(menu.get("actions", [])),
+                )
+                await gui.call("message_menu", action="标为已读")
+
+                async def read():
+                    return (await room_state(g))["unread"] == 0
+
+                await until(read, "mark as read advances the read position")
                 await gui.call("sidebar_action", conversation=g, action="取消置顶")
 
                 async def unpinned():

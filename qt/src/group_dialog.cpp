@@ -232,8 +232,8 @@ void group_dialog::setup_overview(client_bridge& client)
     description_->setWordWrap(true);
     description_heading_ = new QLabel(QStringLiteral("群简介"), details_);
     description_heading_->setObjectName(QStringLiteral("groupSectionHeading"));
-    details_layout->addWidget(description_);
     details_layout->addWidget(description_heading_);
+    details_layout->addWidget(description_);
     description_heading_->hide();
     description_->hide();
     if (avatars_)

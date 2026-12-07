@@ -74,7 +74,7 @@ async def main(probe):
                 await gui.call("group", id=g)
                 await gui.wait(
                     "group_profile",
-                    lambda r: r.get("editable") and "采购" in r["members"],
+                    lambda r: r.get("editable") and "采购" in r["members"] and r.get("descriptionHeadingFirst"),
                 )
                 await gui.call("group_profile", image=str(path))
                 await gui.wait(

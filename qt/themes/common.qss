@@ -428,7 +428,7 @@ QMainWindow {
             background: transparent;
             border: 2px solid transparent;
         }
-        QDialog#profileDialog QPushButton#profileLogoutButton, QDialog#profileDialog QPushButton#removeContactButton,
+        QDialog#profileDialog QPushButton#removeContactButton,
         QDialog#profileDialog QPushButton#rejectFriendRequestButton, QDialog#profileDialog QPushButton#cancelFriendRequestButton {
             color: ${danger};
         }
@@ -439,7 +439,7 @@ QMainWindow {
             border-color: ${focus};
         }
         QDialog#profileDialog QPushButton:disabled,
-        QDialog#profileDialog QPushButton#profileLogoutButton:disabled, QDialog#profileDialog QPushButton#removeContactButton:disabled,
+        QDialog#profileDialog QPushButton#removeContactButton:disabled,
         QDialog#profileDialog QPushButton#rejectFriendRequestButton:disabled, QDialog#profileDialog QPushButton#cancelFriendRequestButton:disabled {
             color: ${text_muted};
         }

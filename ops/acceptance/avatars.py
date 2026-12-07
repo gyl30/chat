@@ -198,8 +198,10 @@ async def qt_run(db, a, probe, root):
         await actor.stop()
         await profile(actor, root / "actor")
         await observed(actor, 1, lambda c: c == "#ff0000ff")
+        assert (await actor.call("contacts"))["avatarRemovable"]
         await actor.call("contacts", clearAvatar=True)
         await until(lambda: stored(db, 1) == (14, None, None), "Qt clears avatar")
+        await actor.wait("contacts", lambda state: state.get("avatarRemovable") is False)
         await observed(peer, 1, lambda c: c is None)
     finally:
         await actor.stop()
