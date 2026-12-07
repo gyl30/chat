@@ -333,6 +333,31 @@ async def search_cases(ui, gate, a, b, g):
     await ui.wait("searchui", lambda r: not r["ctx"] and not r["ids"])
     await gate.release("get_messages")
     assert not (await ui.call("searchui"))["count"]
+    await ui.call("searchui", dates="valid")
+    target = (await b.ok("send_message", conversation=unrelated, text="日期回包验证", client_id=3103))["id"]
+    gate.hold.add("search_all_messages")
+    await ui.call("searchui", query="日期回包验证")
+    await gate.caught("search_all_messages")
+    page = next(reply for method, reply in gate.held if method == "search_all_messages")
+    assert any(row["id"] == target for row in page["result"]["messages"]), page
+    invalid = await ui.call("searchui", dates="invalid")
+    assert invalid["filterError"] == "结束日不能早于起始日" and not invalid["ids"], invalid
+    count = (await ui.call("deliveries")).get("globalSearch", 0)
+    await gate.release("search_all_messages")
+    await ui.wait("deliveries", lambda counts: counts.get("globalSearch", 0) > count)
+    invalid = await ui.call("searchui")
+    assert invalid["filterError"] == "结束日不能早于起始日" and not invalid["ids"], invalid
+    print("PASS invalid date filter discards an earlier live search reply", flush=True)
+
+    gate.hold.add("search_users")
+    await ui.call("searchui", dates="valid", filters=True, findSender="b")
+    await gate.caught("search_users")
+    assert (await ui.call("searchui", sender=1))["sender"] == 1
+    count = (await ui.call("deliveries")).get("userSearch", 0)
+    await gate.release("search_users")
+    await ui.wait("deliveries", lambda counts: counts.get("userSearch", 0) > count)
+    assert (await ui.call("searchui"))["sender"] == 1
+    print("PASS explicit sender selection supersedes a pending sender lookup", flush=True)
     await ui.call("searchui", close=True)
     print("PASS Qt search: empty on edit/retract, pending/error/continuation, three pages, late around", flush=True)
 

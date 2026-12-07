@@ -1,3 +1,4 @@
+#include <QDateEdit>
 #include <QStackedWidget>
 #include "message_delegate.hpp"
 #include <iostream>
@@ -599,6 +600,27 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                                });
         }
     }
+    else if (op == "member_context")
+    {
+        auto* dialog = window.findChild<QDialog*>("groupDialog");
+        if (!dialog)
+        {
+            return out;
+        }
+        auto* list = dialog->findChild<QListWidget*>("groupMembersList");
+        for (int row = 0; row < list->count(); ++row)
+        {
+            if (list->item(row)->data(Qt::UserRole).toLongLong() == cmd["member"].toInteger())
+            {
+                auto* scroll = dialog->findChild<QScrollArea*>("groupOverviewScroll")->verticalScrollBar();
+                scroll->setValue(scroll->maximum());
+                auto const point = list->visualItemRect(list->item(row)).center();
+                QTimer::singleShot(0, list, [list, point] { emit list->customContextMenuRequested(point); });
+                out["openRequested"] = true;
+                break;
+            }
+        }
+    }
     else if (op == "moderate")
     {
         auto* dialog = window.findChild<QDialog*>("groupDialog");
@@ -765,6 +787,20 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         if (receipt.contains("id"))
         {
             out["row"] = receipt;
+        }
+    }
+    else if (op == "upload_dialog")
+    {
+        if (cmd["open"].toBool())
+        {
+            QTimer::singleShot(0, chat->attachment_button_, &QToolButton::click);
+        }
+        auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+        out["open"] = dialog != nullptr;
+        if (dialog && cmd.contains("path"))
+        {
+            dialog->selectFile(cmd["path"].toString());
+            QTimer::singleShot(0, dialog, [dialog] { QMetaObject::invokeMethod(dialog, "accept"); });
         }
     }
     else if (op == "upload")
@@ -1724,6 +1760,62 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                 {
                     mentions->setChecked(cmd["mentions"].toBool());
                 }
+                if (cmd.contains("dates"))
+                {
+                    auto mode = cmd["dates"].toString();
+                    if (mode == "valid")
+                    {
+                        d->findChild<QComboBox*>("searchPeriod")->setCurrentIndex(3);
+                    }
+                    auto* dates = d->findChild<QComboBox*>("searchPeriod")->parentWidget();
+                    for (auto* check : dates->findChildren<QCheckBox*>())
+                    {
+                        if (check->text() == "起始日" || check->text() == "结束日")
+                        {
+                            check->setChecked(true);
+                        }
+                    }
+                    auto edits = dates->findChildren<QDateEdit*>();
+                    if (mode == "valid")
+                    {
+                        edits[0]->setDate(QDate::currentDate().addDays(-3));
+                        edits[1]->setDate(QDate::currentDate());
+                    }
+                    else
+                    {
+                        edits[1]->setDate(QDate::currentDate().addDays(-7));
+                    }
+                }
+                out["filterError"] = d->findChild<QLabel*>("globalSearchFilterError")->text();
+                auto* sender = d->findChild<QComboBox*>("searchSender");
+                if (cmd.contains("sender"))
+                {
+                    int index = cmd["sender"].toInteger() == 0 ? 0 : sender->findData(cmd["sender"].toInteger());
+                    if (index >= 0)
+                    {
+                        sender->setCurrentIndex(index);
+                        emit sender->activated(index);
+                    }
+                }
+                if (cmd.contains("findSender"))
+                {
+                    auto const term = cmd["findSender"].toString();
+                    QTimer::singleShot(0, sender, [sender, term]
+                    {
+                        QTimer::singleShot(100, sender, [term]
+                        {
+                            if (auto* prompt = qobject_cast<QInputDialog*>(QApplication::activeModalWidget()))
+                            {
+                                prompt->setTextValue(term);
+                                prompt->accept();
+                            }
+                        });
+                        auto index = sender->findData(qint64(-1));
+                        sender->setCurrentIndex(index);
+                        emit sender->activated(index);
+                    });
+                }
+                out["sender"] = sender->currentData().toLongLong();
                 out["mentions"] = mentions->isChecked();
                 out["open"] = true;
                 out["status"] = d->findChild<QLabel*>("globalSearchStatus")->text();
@@ -1854,6 +1946,10 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             auto global = conv->viewport()->mapToGlobal(pos);
             out["point"] = QJsonArray{global.x(), global.y()};
             out["membership"] = index.data(conversation_model::folder_role).toLongLong();
+            if (cmd["open"].toBool())
+            {
+                QTimer::singleShot(0, conv, [conv, pos] { emit conv->customContextMenuRequested(pos); });
+            }
             if (!label.isEmpty())
             {
                 choose_menu_action(conv, pos, label, cmd["destination"].toString());
@@ -2501,6 +2597,8 @@ int main(int argc, char** argv)
     observe(&client_bridge::reaction_changed, "reaction");
     observe(&client_bridge::messages_received, "history");
     observe(&client_bridge::message_received, "new");
+    observe(&client_bridge::global_search_received, "globalSearch");
+    observe(&client_bridge::users_received, "userSearch");
     QObject::connect(bridge,
                      &client_bridge::send_finished,
                      &window,

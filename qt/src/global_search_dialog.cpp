@@ -84,6 +84,7 @@ global_search_dialog::global_search_dialog(
             this,
             [this](int index)
             {
+                sender_request_ = 0;
                 if (sender_->itemData(index).toLongLong() != -1)
                 {
                     return;
@@ -390,18 +391,17 @@ void global_search_dialog::set_filter_error(QString const& text)
 void global_search_dialog::filter_changed()
 {
     auto const filter = search_filter();
-    if (filter.start && filter.end && *filter.start >= *filter.end)
-    {
-        set_filter_error(QStringLiteral("结束日不能早于起始日"));
-        submit_->setEnabled(false);
-        return;
-    }
-    set_filter_error({});
+    auto const invalid_dates = filter.start && filter.end && *filter.start >= *filter.end;
     results_->clear();
     next_before_ = 0;
     submitted_ = false;
     mention_checks_.clear();
     show_results();
+    set_filter_error(invalid_dates ? QStringLiteral("结束日不能早于起始日") : QString{});
+    if (invalid_dates)
+    {
+        submit_->setEnabled(false);
+    }
 }
 
 void global_search_dialog::set_status(QString message, bool empty_result)

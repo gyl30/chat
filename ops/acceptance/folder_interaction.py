@@ -123,6 +123,29 @@ async def run(probe):
                     and state["reply"]
                     and state["conv"] == dm
                 ), state
+                await gui.call("sidebar_action", conversation=g, open=True)
+                await gui.wait(
+                    "message_menu", lambda menu: "标记未读" in menu.get("actions", [])
+                )
+                await a.ok("set_unread_mark", conversation=g, marked=True)
+                await a.ok("set_conversation_pinned", conversation=g, pinned=True)
+                await gui.wait(
+                    "message_menu",
+                    lambda menu: {"清除未读标记", "取消置顶"} <= set(menu.get("actions", [])),
+                )
+                await gui.call("message_menu", action="清除未读标记")
+
+                async def unmarked():
+                    return not (await room_state(g))["marked_unread"]
+
+                await until(unmarked, "visible menu clears the remote unread mark")
+                await gui.call("sidebar_action", conversation=g, action="取消置顶")
+
+                async def unpinned():
+                    return not (await room_state(g))["pinned"]
+
+                await until(unpinned, "menu clears the remote pin")
+                print("PASS open conversation menu follows cross-device read and pin changes", flush=True)
                 await gui.call("toggle_folder", folder=f)
                 await gui.stop()
                 await start()

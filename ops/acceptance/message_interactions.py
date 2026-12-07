@@ -365,6 +365,17 @@ async def run(root, probe, screenshots=None):
                     text="重新显示会话",
                 )
                 await select(direct)
+                await ui.call("upload_dialog", open=True)
+                await ui.wait("upload_dialog", lambda dialog: dialog["open"])
+                await other.ok("hide_conversation", conversation=direct)
+                await ui.wait("state", lambda state: state["conv"] == 0)
+                await ui.wait("upload_dialog", lambda dialog: not dialog["open"])
+                start = len(gate.messages)
+                await ui.call("upload_dialog", path=str(path))
+                assert not any(r["method"] == "begin_attachment" for r in gate.messages[start:])
+                print("PASS remote hide dismisses the attachment chooser before it can send", flush=True)
+                await peer.ok("send_message", conversation=direct, client_id=90399, text="再次显示会话")
+                await select(direct)
 
             await menu_cases()
             await edit_cases()

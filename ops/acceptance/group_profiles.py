@@ -101,6 +101,35 @@ async def main(probe):
                 assert rec["media_type"] == "image/png" and struct.unpack_from(
                     ">2I", stored, 16
                 ) == (256, 256)
+                assert (await gui.call("member_context", member=2))["openRequested"]
+                await gui.wait(
+                    "message_menu", lambda menu: "设为管理员" in menu.get("actions", [])
+                )
+                await a.ok("set_group_admin", conversation=g, user=2, admin=True)
+                await gui.wait(
+                    "moderate",
+                    lambda state: any(
+                        row["id"] == 2 and "管理员" in row["accessible"]
+                        for row in state.get("list", [])
+                    ),
+                    members=True,
+                )
+                await gui.call("message_menu", action="设为管理员")
+                await gui.wait("message_menu", lambda menu: not menu.get("open"))
+                assert (await gui.call("member_context", member=2))["openRequested"]
+                await gui.wait(
+                    "message_menu", lambda menu: "取消管理员" in menu.get("actions", [])
+                )
+                await gui.call("message_menu", action="取消管理员")
+                await gui.wait(
+                    "moderate",
+                    lambda state: any(
+                        row["id"] == 2 and "管理员" not in row["accessible"]
+                        for row in state.get("list", [])
+                    ),
+                    members=True,
+                )
+                print("PASS stale member menu cannot reverse the action named on it", flush=True)
                 await a.ok("set_group_admin", conversation=g, user=2, admin=True)
                 await b.ok("set_group_description", conversation=g, text="")
                 await b.ok(

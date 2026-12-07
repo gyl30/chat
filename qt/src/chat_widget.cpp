@@ -707,17 +707,16 @@ void chat_widget::show_conversation_menu(QPoint point)
     }
     auto const conversation = item->id;
 
-    auto const pinned = !item->pinned;
     QMenu menu(this);
     resume_reading_after_menu(menu);
-    menu.addAction(pinned ? QStringLiteral("置顶") : QStringLiteral("取消置顶"),
-                   [this, conversation, pinned]
-                   {
-                       if (connection_available_ && conversations_->index_for_conversation(conversation).isValid())
-                       {
-                           emit pin_requested(conversation, pinned);
-                       }
-                   });
+    auto* pin = menu.addAction(QString{},
+                               [this, conversation]
+                               {
+                                   if (auto room = this->conversation(conversation); connection_available_ && room && !room->hidden)
+                                   {
+                                       emit pin_requested(conversation, !room->pinned);
+                                   }
+                               });
     if (!conversations_->folders().isEmpty())
     {
         auto* move = menu.addMenu(QStringLiteral("移动到分组"));
@@ -752,14 +751,26 @@ void chat_widget::show_conversation_menu(QPoint point)
     {
         action->setCheckable(true);
     }
-    auto refresh_levels = [this, conversation, all, mentions, permanent, until, &menu]
+    menu.addSeparator();
+    menu.addAction(QStringLiteral("标为已读"), this, [this, conversation] { emit mark_read_scope(conversation, -1); });
+    auto* mark_unread = menu.addAction(QString{},
+                                       [this, conversation]
+                                       {
+                                           if (auto room = this->conversation(conversation); connection_available_ && room && !room->hidden)
+                                           {
+                                               emit unread_mark_requested(conversation, !room->marked_unread);
+                                           }
+                                       });
+    auto refresh = [this, conversation, pin, mark_unread, all, mentions, permanent, until, &menu]
     {
         auto const* room = conversations_->conversation_at(conversations_->index_for_conversation(conversation));
-        if (!room || !connection_available_)
+        if (!room || room->hidden || !connection_available_)
         {
             menu.close();
             return;
         }
+        pin->setText(room->pinned ? QStringLiteral("取消置顶") : QStringLiteral("置顶"));
+        mark_unread->setText(room->marked_unread ? QStringLiteral("清除未读标记") : QStringLiteral("标记未读"));
         auto const muted = room->muted();
         mentions->setChecked(room->notifications == chat::notification_level::mentions);
         all->setChecked(!muted && !mentions->isChecked());
@@ -771,16 +782,11 @@ void chat_widget::show_conversation_menu(QPoint point)
             until->setText(QStringLiteral("免打扰至 %1").arg(QDateTime::fromMSecsSinceEpoch(room->mute_until).toString("MM-dd HH:mm")));
         }
     };
-    connect(levels, &QMenu::aboutToShow, &menu, refresh_levels);
-    connect(mute_expiry_timer_, &QTimer::timeout, &menu, refresh_levels);
-    connect(conversations_, &QAbstractItemModel::modelReset, &menu, refresh_levels);
-    connect(conversations_, &QAbstractItemModel::dataChanged, &menu, refresh_levels);
-    menu.addSeparator();
-    menu.addAction(QStringLiteral("标为已读"), this, [this, conversation] { emit mark_read_scope(conversation, -1); });
-    auto const mark = !item->marked_unread;
-    menu.addAction(mark ? QStringLiteral("标记未读") : QStringLiteral("清除未读标记"),
-                   this,
-                   [this, conversation, mark] { emit unread_mark_requested(conversation, mark); });
+    refresh();
+    connect(levels, &QMenu::aboutToShow, &menu, refresh);
+    connect(mute_expiry_timer_, &QTimer::timeout, &menu, refresh);
+    connect(conversations_, &QAbstractItemModel::modelReset, &menu, refresh);
+    connect(conversations_, &QAbstractItemModel::dataChanged, &menu, refresh);
     menu.addSeparator();
     menu.addAction(QStringLiteral("隐藏会话"), [this, conversation] { emit history_view_requested(conversation, true); });
     style_menu_icons(menu, chat_theme::menu_icon_size);
@@ -3714,7 +3720,7 @@ void chat_widget::set_messages(qint64 user,
     {
         auto target = std::exchange(history_target_, std::nullopt)->position;
         auto index = messages_->message_index(target.message);
-        if (index.isValid() && !index.data(message_model::deleted_role).toBool())
+        if (index.isValid() && (target.offset || !index.data(message_model::deleted_role).toBool()))
         {
             restore_reading_position(target);
         }
@@ -4547,7 +4553,7 @@ void chat_widget::open_conversation(conversation_data conversation)
     images_.discard_queued();
     if (active_conversation_ && messages_loaded_)
     {
-        auto position = capture_reading_position();
+        auto position = capture_reading_position(true);
         if (position.message)
         {
             reading_positions_.insert(active_conversation_, position);
@@ -5000,10 +5006,24 @@ void chat_widget::add_upload_actions(QMenu& menu, qint64 id, std::optional<quint
 
 void chat_widget::choose_attachment(qint64 target)
 {
-    auto const paths = QFileDialog::getOpenFileNames(this, QStringLiteral("发送文件或图片"));
-    if (!paths.isEmpty())
+    auto const visit = conversation_visit_;
+    QFileDialog dialog(this, QStringLiteral("发送文件或图片"));
+    dialog.setFileMode(QFileDialog::ExistingFiles);
+    connect(messages_, &QAbstractItemModel::modelReset, &dialog,
+            [this, &dialog, visit]
+            {
+                if (visit != conversation_visit_)
+                {
+                    dialog.reject();
+                }
+            });
+    if (dialog.exec() == QDialog::Accepted && visit == conversation_visit_)
     {
-        send_files(target, paths);
+        auto const paths = dialog.selectedFiles();
+        if (!paths.isEmpty())
+        {
+            send_files(target, paths);
+        }
     }
 }
 

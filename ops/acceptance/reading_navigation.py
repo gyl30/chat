@@ -526,11 +526,17 @@ async def run(
                 await ui.wait(
                     "reading", lambda r: r["ready"] and r["boundary"] == second
                 )
+                await ui.call("reading", latest=True)
+                await ui.wait(
+                    "reading",
+                    lambda state: state["ready"] and state["tailLoaded"] and state["scroll"] == state["maximum"],
+                )
                 await select(other)
                 following = [await send(b, f"跨设备在途已读 {i}") for i in range(100)]
                 gate.hold.add("get_messages")
                 await ui.call("select", conv=group)
                 await gate.caught("get_messages")
+                assert requested("get_messages")[-1].get("capture_unread")
                 await a.ok("mark_read", conversation=group, message=following[55])
                 await ui.wait("reading", lambda r: r["read"] >= following[55])
                 await gate.release("get_messages")
@@ -545,6 +551,25 @@ async def run(
                     "PASS real Qt mention filter, live add/remove, 50/51 and next-page cursor, stale filters, permissions and late conversation reply",
                     flush=True,
                 )
+                history_room = (await b.ok("create_group", title="恢复撤回占位", members=[1]))["conversation"]
+                stored = [await send(b, f"阅读历史 {i}", history_room) for i in range(55)]
+                await a.ok("mark_read", conversation=history_room, message=stored[-1])
+                await select(history_room)
+                viewport_anchor = stored[29]
+                top = await ui.call("reading", inspect=viewport_anchor, atY=0)
+                assert top["topId"] == viewport_anchor, top
+                await b.ok("delete_message", conversation=history_room, message=viewport_anchor)
+                await ui.wait("multi", lambda row: row["deleted"], inspect=viewport_anchor)
+                recalled_top = await ui.call("reading")
+                assert recalled_top["topId"] == viewport_anchor, recalled_top
+                await select(other)
+                await select(history_room)
+                restored = await ui.call("reading")
+                assert (restored["topId"], restored["offset"]) == (
+                    viewport_anchor,
+                    recalled_top["offset"],
+                ), restored
+                print("PASS returning to a conversation preserves a visible recall placeholder as the reading anchor", flush=True)
             finally:
                 await ui.stop()
 

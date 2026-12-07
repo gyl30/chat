@@ -10,7 +10,7 @@
 #include <QScrollBar>
 #include <QTimer>
 
-chat_widget::reading_position chat_widget::capture_reading_position() const
+chat_widget::reading_position chat_widget::capture_reading_position(bool live_anchor) const
 {
     auto* bar = messages_view_->verticalScrollBar();
     if (tail_loaded_ && bar->value() == bar->maximum())
@@ -18,6 +18,21 @@ chat_widget::reading_position chat_widget::capture_reading_position() const
         return {};
     }
     auto top = messages_view_->indexAt({1, 0});
+    if (live_anchor && top.data(message_model::deleted_role).toBool())
+    {
+        for (int distance = 1; distance < messages_->rowCount(); ++distance)
+        {
+            for (int row : {top.row() + distance, top.row() - distance})
+            {
+                auto candidate = messages_->index(row, 0);
+                if (candidate.data(message_model::id_role).toLongLong() && !candidate.data(message_model::deleted_role).toBool())
+                {
+                    return {candidate.data(message_model::id_role).toLongLong(), messages_view_->visualRect(candidate).top()};
+                }
+            }
+        }
+        return {};
+    }
     const auto id = top.data(message_model::id_role).toLongLong();
     return {id, messages_view_->visualRect(top).top(), id ? 0 : top.data(message_model::client_id_role).toLongLong()};
 }

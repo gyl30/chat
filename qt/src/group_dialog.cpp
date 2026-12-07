@@ -701,8 +701,9 @@ void group_dialog::connect_member_actions()
                 {
                     if (button->isEnabled())
                     {
-                        menu.addAction(button->text(),
-                                       [this, target, button]
+                        auto const label = button->text();
+                        menu.addAction(label,
+                                       [this, target, button, label]
                                        {
                                            auto found = std::find_if(
                                                members_.begin(), members_.end(), [target](auto const& member) { return member.id == target; });
@@ -712,7 +713,7 @@ void group_dialog::connect_member_actions()
                                            }
                                            list_->setCurrentRow(static_cast<int>(std::distance(members_.begin(), found)));
                                            update_actions();
-                                           if (button->isEnabled())
+                                           if (button->isEnabled() && button->text() == label)
                                            {
                                                button->click();
                                            }

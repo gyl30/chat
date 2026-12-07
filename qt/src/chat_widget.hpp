@@ -500,7 +500,7 @@ class chat_widget final : public QWidget
     QList<reading_position> reply_returns_;
     void request_entry_history();
     void request_position(reading_position position);
-    reading_position capture_reading_position() const;
+    reading_position capture_reading_position(bool live_anchor = false) const;
     void restore_reading_position(reading_position position);
     void preserve_reading(const std::function<void()>& change);
     bool changing_layout_ = false;
