@@ -664,7 +664,7 @@ void chat_widget::add_local_content(QMenu& menu)
     }
     for (auto const& item : outgoing_)
     {
-        if (!item.path.isEmpty() && !conversation(item.conversation))
+        if (!item.path.isEmpty() && !listed(item.conversation))
         {
             auto* local = unavailable_texts->addMenu(QStringLiteral("会话 #%1 · %2").arg(item.conversation).arg(item.filename));
             add_upload_actions(*local, item.client_id);
@@ -2297,6 +2297,16 @@ void chat_widget::show_message_menu(QPoint position)
                     menu.close();
                 }
             });
+    auto close_invalid_menu = [&]
+    {
+        if (!valid_target())
+        {
+            menu.close();
+        }
+    };
+    connect(messages_, &QAbstractItemModel::dataChanged, &menu, close_invalid_menu);
+    connect(messages_, &QAbstractItemModel::rowsRemoved, &menu, close_invalid_menu);
+    connect(messages_, &QAbstractItemModel::modelReset, &menu, close_invalid_menu);
     auto* selected = menu.exec(messages_view_->viewport()->mapToGlobal(position));
     if (!selected || !valid_target())
     {
@@ -2430,60 +2440,9 @@ void chat_widget::show_message_menu(QPoint position)
     }
     if (edit && selected == edit)
     {
-        if (!can_send() || conversation != active_conversation_)
+        if (can_send())
         {
-            return;
-        }
-        QInputDialog dialog(this);
-        dialog.setObjectName(QStringLiteral("editMessageDialog"));
-        dialog.setWindowTitle(QStringLiteral("编辑消息"));
-        dialog.setLabelText(QStringLiteral("消息内容"));
-        dialog.setOption(QInputDialog::UsePlainTextEditForTextInput);
-        dialog.setInputMode(QInputDialog::TextInput);
-        connect(this,
-                &chat_widget::history_discarded,
-                &dialog,
-                [&dialog, conversation, message_id](qint64 id, qint64 through)
-                {
-                    if (id == conversation && message_id <= through)
-                    {
-                        dialog.reject();
-                    }
-                });
-        dialog.setTextValue(target_index.data(message_model::text_role).toString());
-        dialog.setOkButtonText(QStringLiteral("保存"));
-        dialog.setCancelButtonText(QStringLiteral("取消"));
-        dialog.layout()->setContentsMargins(
-            chat_theme::dialog_padding, chat_theme::dialog_padding, chat_theme::dialog_padding, chat_theme::dialog_padding);
-        dialog.layout()->setSpacing(chat_theme::dialog_spacing);
-        frame_dialog(dialog);
-        auto* editor = dialog.findChild<QPlainTextEdit*>();
-        editor->setObjectName(QStringLiteral("editMessageText"));
-        editor->setAccessibleName(QStringLiteral("消息内容"));
-        editor->setMinimumWidth(chat_theme::dialog_normal_width - 2 * chat_theme::dialog_padding);
-        editor->setMinimumHeight(200);
-        editor->setLineWrapMode(QPlainTextEdit::WidgetWidth);
-        editor->setTabChangesFocus(true);
-        editor->style()->unpolish(editor);
-        editor->style()->polish(editor);
-        new emoji_highlighter(editor);
-        auto* buttons = dialog.findChild<QDialogButtonBox*>();
-        buttons->button(QDialogButtonBox::Ok)->setObjectName(QStringLiteral("editMessageButton"));
-        buttons->button(QDialogButtonBox::Ok)->setProperty("primary", true);
-        for (auto* button : buttons->buttons())
-        {
-            button->setIcon({});
-            button->style()->unpolish(button);
-            button->style()->polish(button);
-        }
-        if (dialog.exec() != QDialog::Accepted)
-        {
-            return;
-        }
-        auto text = dialog.textValue();
-        if (!text.isEmpty() && can_send() && valid_target())
-        {
-            emit edit_message_requested(conversation, message_id, std::move(text));
+            edit_message(conversation, target_index);
         }
         return;
     }
@@ -2500,6 +2459,137 @@ void chat_widget::show_message_menu(QPoint position)
     draft_edited();
     show_reply(target);
     message_edit_->setFocus();
+}
+
+void chat_widget::edit_message(qint64 conversation, QPersistentModelIndex const& target)
+{
+    auto const message_id = target.data(message_model::id_role).toLongLong();
+    auto const visit = conversation_visit_;
+    auto const original_text = target.data(message_model::text_role).toString();
+    auto const original_edited_at = target.data(message_model::edited_at_role).toLongLong();
+
+    QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("editMessageDialog"));
+    dialog.setWindowTitle(QStringLiteral("编辑消息"));
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(chat_theme::dialog_padding, chat_theme::dialog_padding, chat_theme::dialog_padding, chat_theme::dialog_padding);
+    layout->setSpacing(chat_theme::dialog_spacing);
+
+    auto* label = new QLabel(QStringLiteral("消息内容"), &dialog);
+    layout->addWidget(label);
+    auto* editor = new QPlainTextEdit(original_text, &dialog);
+    auto const initial_input = editor->toPlainText();
+    editor->setObjectName(QStringLiteral("editMessageText"));
+    editor->setAccessibleName(label->text());
+    editor->setMinimumWidth(chat_theme::dialog_normal_width - 2 * chat_theme::dialog_padding);
+    editor->setMinimumHeight(200);
+    editor->setTabChangesFocus(true);
+    new emoji_highlighter(editor);
+    layout->addWidget(editor);
+
+    auto* status = new QLabel(&dialog);
+    status->setObjectName(QStringLiteral("editMessageStatus"));
+    status->setWordWrap(true);
+    status->hide();
+    layout->addWidget(status);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Close, &dialog);
+    auto* save = buttons->button(QDialogButtonBox::Save);
+    save->setText(QStringLiteral("保存"));
+    save->setObjectName(QStringLiteral("editMessageButton"));
+    save->setProperty("primary", true);
+    save->setDefault(true);
+    buttons->button(QDialogButtonBox::Close)->setText(QStringLiteral("关闭"));
+    for (auto* button : buttons->buttons())
+    {
+        button->setIcon({});
+    }
+    layout->addWidget(buttons);
+    frame_dialog(dialog);
+    editor->setFocus();
+
+    auto refresh_target = [&]
+    {
+        QString reason;
+        if (message_id <= history_floor(conversation))
+        {
+            reason = QStringLiteral("聊天记录已清空，无法保存此消息。");
+        }
+        else if (visit != conversation_visit_ || !this->conversation(conversation) || !target.isValid())
+        {
+            reason = QStringLiteral("此消息已不在当前可访问的会话中，无法保存。");
+        }
+        else if (target.data(message_model::deleted_role).toBool())
+        {
+            reason = QStringLiteral("此消息已撤回，无法保存。");
+        }
+        status->setText(reason);
+        status->setVisible(!reason.isEmpty());
+        save->setEnabled(reason.isEmpty());
+        if (!reason.isEmpty())
+        {
+            if (auto* confirmation = dialog.findChild<QMessageBox*>(QStringLiteral("confirmationDialog")))
+            {
+                confirmation->reject();
+            }
+        }
+        return reason.isEmpty();
+    };
+    connect(messages_, &QAbstractItemModel::dataChanged, &dialog, refresh_target);
+    connect(messages_, &QAbstractItemModel::rowsRemoved, &dialog, refresh_target);
+    connect(messages_, &QAbstractItemModel::modelReset, &dialog, refresh_target);
+    connect(this, &chat_widget::history_discarded, &dialog, refresh_target);
+
+    auto can_save = [&]
+    {
+        if (!refresh_target())
+        {
+            return false;
+        }
+        if (!can_send())
+        {
+            status->setText(connection_available_ ? QStringLiteral("当前会话不允许编辑消息。") : QStringLiteral("连接已断开，恢复后可重新保存。"));
+            status->show();
+            return false;
+        }
+        return true;
+    };
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog,
+            [&]
+            {
+                auto text = editor->toPlainText();
+                if (text == initial_input && refresh_target())
+                {
+                    dialog.accept();
+                    return;
+                }
+                if (!can_save())
+                {
+                    return;
+                }
+                if (text.isEmpty())
+                {
+                    status->setText(QStringLiteral("消息内容不能为空。"));
+                    status->show();
+                    return;
+                }
+                if ((target.data(message_model::text_role).toString() != original_text ||
+                     target.data(message_model::edited_at_role).toLongLong() != original_edited_at) &&
+                    !confirm_action(&dialog,
+                                    QStringLiteral("确认覆盖消息"),
+                                    QStringLiteral("此消息已在其他设备上修改。继续保存将覆盖最新内容。"),
+                                    QStringLiteral("继续保存"),
+                                    QStringLiteral("返回编辑")))
+                {
+                    return;
+                }
+                if (can_save())
+                {
+                    dialog.accept();
+                    emit edit_message_requested(conversation, message_id, std::move(text));
+                }
+            });
+    dialog.exec();
 }
 
 void chat_widget::connect_chat_controls()
@@ -4884,7 +4974,7 @@ void chat_widget::activate_upload(qint64 id, file_action action)
     }
 }
 
-void chat_widget::add_upload_actions(QMenu& menu, qint64 id)
+void chat_widget::add_upload_actions(QMenu& menu, qint64 id, std::optional<quint64> visit)
 {
     auto item = std::ranges::find(outgoing_, id, &outgoing::client_id);
     if (item == outgoing_.end() || item->path.isEmpty())
@@ -4895,10 +4985,17 @@ void chat_widget::add_upload_actions(QMenu& menu, qint64 id)
     auto paused = item->failed;
     auto* toggle = menu.addAction(paused ? QStringLiteral("继续上传") : QStringLiteral("暂停上传"));
     toggle->setEnabled(connection_available_ && (!paused || (!item->unavailable && room && !room->speech_blocked())));
-    connect(toggle, &QAction::triggered, this, [this, id, paused] { activate_upload(id, paused ? file_action::resume : file_action::pause); });
+    auto activate = [this, id, visit](file_action action)
+    {
+        if (!visit || *visit == conversation_visit_)
+        {
+            activate_upload(id, action);
+        }
+    };
+    connect(toggle, &QAction::triggered, this, [activate, paused] { activate(paused ? file_action::resume : file_action::pause); });
     auto* cancel = menu.addAction(QStringLiteral("取消上传"));
     cancel->setEnabled(connection_available_);
-    connect(cancel, &QAction::triggered, this, [this, id] { activate_upload(id, file_action::cancel); });
+    connect(cancel, &QAction::triggered, this, [activate] { activate(file_action::cancel); });
 }
 
 void chat_widget::choose_attachment(qint64 target)
@@ -5101,11 +5198,19 @@ void chat_widget::show_outgoing_menu(QModelIndex const& index, QPoint position)
     bool const attachment = !found->path.isEmpty();
     if (attachment)
     {
-        add_upload_actions(menu, client_id);
+        add_upload_actions(menu, client_id, visit);
     }
     auto* retry = !attachment && failed && can_send() ? menu.addAction(QStringLiteral("重新发送")) : nullptr;
     auto const* retry_plain = attachment && failed && can_send() && has_reply ? menu.addAction(QStringLiteral("不带回复重新发送")) : nullptr;
     auto* discard = !attachment && (failed || found->waiting) ? menu.addAction(QStringLiteral("删除待发消息")) : nullptr;
+    connect(messages_, &QAbstractItemModel::modelReset, &menu,
+            [this, &menu, visit]
+            {
+                if (visit != conversation_visit_)
+                {
+                    menu.close();
+                }
+            });
     auto* selected = menu.exec(messages_view_->viewport()->mapToGlobal(position));
     auto item = std::ranges::find(outgoing_, client_id, &outgoing::client_id);
     if (!selected || item == outgoing_.end() || visit != conversation_visit_)
@@ -5129,20 +5234,13 @@ void chat_widget::show_outgoing_menu(QModelIndex const& index, QPoint position)
         }
         return;
     }
-    if (!item->failed)
-    {
-        return;
-    }
-    if ((selected != retry && selected != retry_plain) || !can_send() || item->conversation != active_conversation_)
+    if (!item->failed || selected != retry_plain || !can_send() || item->conversation != active_conversation_)
     {
         return;
     }
     item->failed = false;
     item->error.clear();
-    if (selected == retry_plain)
-    {
-        item->reply = {};
-    }
+    item->reply = {};
     show_outgoing();
     submit(*item);
 }

@@ -88,6 +88,10 @@ void round_popups();
 void frame_dialog(QDialog& dialog, bool resizable = true);
 void style_search_field(QLineEdit& field);
 QString prompt_text(QWidget* parent, QString const& title, QString const& label, QString const& initial, bool& accepted, bool multiline = false);
-bool confirm_action(QWidget* parent, QString const& title, QString const& text, QString const& action);
+bool confirm_action(QWidget* parent,
+                    QString const& title,
+                    QString const& text,
+                    QString const& action,
+                    QString const& cancel = QStringLiteral("取消"));
 
 #endif

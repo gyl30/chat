@@ -848,13 +848,33 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         auto* editor = modal ? modal->findChild<QPlainTextEdit*>("editMessageText") : nullptr;
         auto* save = modal ? modal->findChild<QPushButton*>("editMessageButton") : nullptr;
         out["open"] = editor && save && editor->isVisible();
-        if (editor && save && editor->isVisible() && cmd.contains("text"))
+        if (editor && save && editor->isVisible())
         {
-            editor->setPlainText(cmd["text"].toString());
-            out["submitted"] = save->isEnabled();
-            if (save->isEnabled())
+            auto* status = modal->findChild<QLabel*>("editMessageStatus");
+            out["reason"] = status && status->isVisible() ? status->text() : QString{};
+            out["saveEnabled"] = save->isEnabled();
+            if (cmd.contains("text"))
             {
-                save->click();
+                editor->setPlainText(cmd["text"].toString());
+            }
+            out["text"] = editor->toPlainText();
+            if (cmd["copy"].toBool())
+            {
+                editor->selectAll();
+                editor->copy();
+                out["clipboard"] = QApplication::clipboard()->text();
+            }
+            if (cmd["close"].toBool())
+            {
+                modal->close();
+            }
+            else if (cmd["save"].toBool(cmd.contains("text")))
+            {
+                out["submitted"] = save->isEnabled();
+                if (save->isEnabled())
+                {
+                    QTimer::singleShot(0, save, &QPushButton::click);
+                }
             }
         }
     }
@@ -2108,6 +2128,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             out["emojiFirst"] = geometry(popup->findChild<QWidget*>("emojiChoice"));
         }
         out["focus"] = QApplication::focusWidget() ? QApplication::focusWidget()->objectName() : QString{};
+        out["windowFocus"] = window.focusWidget() ? window.focusWidget()->objectName() : QString{};
         out["colorScheme"] = static_cast<int>(QGuiApplication::styleHints()->colorScheme());
         out["themeCanvas"] = theme_manager::instance().color(QStringLiteral("canvas")).name();
         for (auto const* name : {"historyDownButton",

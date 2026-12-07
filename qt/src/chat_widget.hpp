@@ -59,7 +59,7 @@ class chat_widget final : public QWidget
     explicit chat_widget(QWidget* parent = nullptr);
 
     void activate_upload(qint64 id, file_action action);
-    void add_upload_actions(QMenu& menu, qint64 id);
+    void add_upload_actions(QMenu& menu, qint64 id, std::optional<quint64> visit = std::nullopt);
     void set_downloads(download_tasks& downloads);
     void bind_client(client_bridge& client);
     bool connection_available() const { return connection_available_; }
@@ -345,6 +345,7 @@ class chat_widget final : public QWidget
     void settle(message_data const& message);
     void drop_outgoing(qint64 conversation);
     void leave_conversation(qint64 conversation);
+    void edit_message(qint64 conversation, QPersistentModelIndex const& target);
     void show_outgoing_menu(QModelIndex const& index, QPoint position);
     quoted_message_data quote(qint64 message) const;
     void show_read_details(qint64 conversation, qint64 message);

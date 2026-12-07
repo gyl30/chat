@@ -324,14 +324,14 @@ QString prompt_text(QWidget* parent, QString const& title, QString const& label,
     return dialog.textValue();
 }
 
-bool confirm_action(QWidget* parent, QString const& title, QString const& text, QString const& action)
+bool confirm_action(QWidget* parent, QString const& title, QString const& text, QString const& action, QString const& cancel)
 {
     QMessageBox dialog(QMessageBox::NoIcon, title, text, QMessageBox::Yes | QMessageBox::No, parent);
     dialog.setObjectName(QStringLiteral("confirmationDialog"));
     dialog.setTextFormat(Qt::PlainText);
     dialog.button(QMessageBox::Yes)->setText(action);
     dialog.button(QMessageBox::Yes)->setObjectName(QStringLiteral("confirmationActionButton"));
-    dialog.button(QMessageBox::No)->setText(QStringLiteral("取消"));
+    dialog.button(QMessageBox::No)->setText(cancel);
     dialog.button(QMessageBox::No)->setObjectName(QStringLiteral("confirmationCancelButton"));
     for (auto* button : dialog.buttons())
     {

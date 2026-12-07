@@ -38,6 +38,7 @@ python3 ops/acceptance/group_profiles.py "$work/probe"
 python3 ops/acceptance/profile_media.py "$work/probe"
 python3 ops/acceptance/folder_interaction.py "$work/probe"
 python3 ops/acceptance/message_selection.py "$work/probe"
+python3 ops/acceptance/message_interactions.py "$work/probe"
 python3 ops/acceptance/avatars.py "$work/probe"
 python3 ops/acceptance/bookmarks.py --probe "$work/probe"
 python3 ops/acceptance/build_probe.py "$build" "$work/content-probe" ops/acceptance/message_content_probe.cpp
