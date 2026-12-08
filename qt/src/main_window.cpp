@@ -71,9 +71,9 @@ void close_with_children(QDialog& dialog)
     auto const children = dialog.findChildren<QDialog*>();
     for (auto* child : children | std::views::reverse)
     {
-        child->reject();
+        child->done(QDialog::Rejected);
     }
-    dialog.reject();
+    dialog.done(QDialog::Rejected);
 }
 
 #if defined(Q_OS_LINUX)
@@ -2566,7 +2566,7 @@ void main_window::return_to_login(QString message)
     {
         if (dialog->isVisible())
         {
-            dialog->reject();
+            dialog->done(QDialog::Rejected);
         }
     }
     pending_notifications_.clear();
