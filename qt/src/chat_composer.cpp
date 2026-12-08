@@ -269,7 +269,7 @@ void chat_widget::update_compose_state()
     emit poll_creation_availability(active_conversation_, active_group_ && allowed);
     mention_button_->setVisible(active_group_);
     mention_button_->setEnabled(allowed);
-    emoji_button_->setEnabled(allowed);
+    emoji_button_->setEnabled(item && !blocked);
     message_edit_->setPlaceholderText(QStringLiteral("输入消息…"));
     if (!allowed)
     {
@@ -361,7 +361,7 @@ void chat_widget::restore_drafts(qint64 user, std::vector<chat::compose_draft> c
 
 void chat_widget::load_draft_reply()
 {
-    if (!reply_to_ || active_conversation_ <= 0 || !reply_bar_->isHidden())
+    if (!reply_to_ || active_conversation_ <= 0 || reply_snapshot_.id == reply_to_)
     {
         return;
     }
@@ -372,6 +372,15 @@ void chat_widget::load_draft_reply()
     else if (connection_available_)
     {
         emit draft_reply_requested(active_conversation_, reply_to_, ++draft_reply_request_);
+    }
+    else if (auto known = quote(reply_to_); !known.username.isEmpty())
+    {
+        show_reply(std::move(known));
+    }
+    else
+    {
+        reply_preview_->setText(QStringLiteral("回复一条消息"));
+        reply_bar_->show();
     }
 }
 

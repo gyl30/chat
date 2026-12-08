@@ -4396,7 +4396,7 @@ void chat_widget::update_main_menu()
 
 void chat_widget::show_emoji_picker()
 {
-    if (!can_send())
+    if (!can_queue_text())
     {
         return;
     }
@@ -5131,7 +5131,7 @@ void chat_widget::submit(outgoing const& item)
 
 void chat_widget::show_outgoing()
 {
-    if (!tail_loaded_)
+    if (messages_loaded_ && !tail_loaded_)
     {
         messages_->set_pending({});
         return;
