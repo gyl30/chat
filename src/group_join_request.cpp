@@ -93,27 +93,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_join_request(
         {
             co_return group_error(*rejected);
         }
-        auto& page = std::get<chat::group_join_requests_result>(*requests);
-        struct applicant
-        {
-            std::int64_t id;
-            std::string username;
-            std::int64_t avatar_revision;
-            bool has_avatar;
-            std::int64_t created_at;
-        };
-        struct result
-        {
-            std::vector<applicant> requests;
-            std::optional<std::int64_t> next;
-        };
-        result payload{{}, page.next};
-        for (auto& item : page.requests)
-        {
-            auto& user = item.applicant;
-            payload.requests.push_back({user.id, std::move(user.username), user.avatar.revision, user.avatar.present, item.created_at});
-        }
-        co_return serialize_json_rpc_value(payload, std::move(request.id), response);
+        co_return serialize_json_rpc_value(std::get<chat::group_join_requests_result>(*requests), std::move(request.id), response);
     }
     auto updated = co_await run_db(
         [=](sqlite_database& db)

@@ -16,7 +16,6 @@
 #include <thread>
 #include <stop_token>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 
 #include <boost/capy/ex/run_async.hpp>
@@ -25,14 +24,12 @@
 #include <boost/corosio/io_context.hpp>
 
 #include <chat/client.hpp>
-#include <chat/invite.hpp>
 #include <chat/detail/base64.hpp>
 
 #include "websocket.hpp"
 #include "attachment_files.hpp"
 #include "blocking_worker.hpp"
 #include "diagnostic_log.hpp"
-#include "rpc_decode.hpp"
 #include "rpc_payload.hpp"
 #include <filesystem>
 
@@ -53,19 +50,10 @@ using detail::find_field;
 using detail::make_params;
 using detail::integer_field;
 using detail::make_error;
-using detail::parse_avatar_state;
-using detail::parse_conversation;
-using detail::parse_friendship_state;
-using detail::parse_message;
-using detail::parse_message_page;
-using detail::parse_presence;
-using detail::parse_reaction_update;
-using detail::parse_receipt;
-using detail::parse_user;
-using detail::object_of;
+using detail::read_fields;
+using detail::read_member;
 using detail::read_payload;
 using detail::request_params;
-using detail::string_field;
 
 using response_handler = std::function<void(std::expected<dom::element, error>)>;
 
@@ -99,6 +87,35 @@ struct client::impl
 
         work_.reset();
         network_thread_.join();
+    }
+
+    static avatar_state read_avatar(dom::element response)
+    {
+        avatar_state value;
+        dom::object fields;
+        if (!response.get(fields))
+        {
+            detail::read_flat_avatar(fields, value);
+        }
+        return value;
+    }
+
+    static message read_receipt(dom::element response)
+    {
+        message value;
+        read_payload(response, value);
+        bool hidden = false;
+        read_member(find_field(response, "hidden"), hidden);
+        value.acknowledgement_only = hidden;
+        return value;
+    }
+
+    template <class T>
+    static T read_params(dom::object fields)
+    {
+        T value{};
+        read_fields(fields, value);
+        return value;
     }
 
     template <class Handler, class... Args>
@@ -169,13 +186,6 @@ struct client::impl
             return;
         }
 
-        auto version = find_field(object, "jsonrpc");
-        if (!version || !version->is_string() || version->get_string().value_unsafe() != "2.0")
-        {
-            report_error(make_error(error_kind::protocol, "Invalid JSON-RPC message"));
-            return;
-        }
-
         auto id_value = find_field(object, "id");
         if (!id_value)
         {
@@ -188,15 +198,13 @@ struct client::impl
 
     void receive_notification(dom::object object)
     {
-        auto method = find_field(object, "method");
-        auto params = find_field(object, "params");
-        if (!method || !method->is_string() || !params || !params->is_object())
+        std::string_view method_name;
+        dom::object fields;
+        if (object["method"].get(method_name) || object["params"].get(fields))
         {
             report_error(make_error(error_kind::protocol, "Invalid JSON-RPC notification"));
             return;
         }
-
-        auto const method_name = method->get_string().value_unsafe();
         if (method_name == "login_session_revoked" || method_name == "login_sessions_changed")
         {
             auto const revoked = method_name == "login_session_revoked";
@@ -214,108 +222,48 @@ struct client::impl
 
         if (method_name == "message" || method_name == "message_updated")
         {
-            message notification;
-            if (!parse_message(params->get_object().value_unsafe(), notification))
-            {
-                report_error(make_error(error_kind::protocol, "Invalid message notification"));
-                return;
-            }
+            auto notification = read_params<message>(fields);
             diagnostics::log("layer=sdk event=notification_decoded method={} connection={} user={} conversation={} sender={} message_id={} bytes={}",
                              method_name, connection_id_, account_, notification.conversation, notification.from, notification.id, notification.text.size());
             retire_published_attachment(notification);
             notify(method_name == "message_updated" ? message_updated_handler_ : message_handler_, std::move(notification));
             return;
         }
-
         if (method_name == "message_bookmark_changed")
         {
-            auto value = find_field(*params, "message");
-            if (!value || !value->is_int64() || value->get_int64().value_unsafe() <= 0)
-            {
-                report_error(make_error(error_kind::protocol, "Invalid bookmark notification"));
-                return;
-            }
-            notify(bookmark_changed_handler_, value->get_int64().value_unsafe());
+            notify(bookmark_changed_handler_, integer_field(fields, "message").value_or(0));
             return;
         }
-
         if (method_name == "poll_updated")
         {
-            auto update = read_payload<poll_update>(*params);
-            if (update)
-            {
-                notify(poll_change_handler_, std::move(*update));
-            }
-            else
-            {
-                report_error(make_error(error_kind::protocol, "Invalid poll update"));
-            }
+            notify(poll_change_handler_, read_params<poll_update>(fields));
             return;
         }
         if (method_name == "reaction")
         {
-            reaction_update notification;
-            if (!parse_reaction_update(params->get_object().value_unsafe(), notification))
-            {
-                report_error(make_error(error_kind::protocol, "Invalid reaction notification"));
-                return;
-            }
-            notify(reaction_handler_, std::move(notification));
+            notify(reaction_handler_, read_params<reaction_update>(fields));
             return;
         }
-
         if (method_name == "read")
         {
-            auto conversation_value = find_field(*params, "conversation");
-            auto user_value = find_field(*params, "user");
-            auto message_value = find_field(*params, "message");
-            if (!conversation_value || !user_value || !message_value)
+            struct read_event
             {
-                report_error(make_error(error_kind::protocol, "Invalid read notification"));
-                return;
-            }
-            auto conversation = read_payload<std::int64_t>(*conversation_value);
-            auto user = read_payload<std::int64_t>(*user_value);
-            auto read_message = read_payload<std::int64_t>(*message_value);
-            if (!conversation || *conversation <= 0 || !user || *user <= 0 || !read_message || *read_message <= 0)
-            {
-                report_error(make_error(error_kind::protocol, "Invalid read notification"));
-                return;
-            }
-            notify(read_handler_, *conversation, *user, *read_message);
+                std::int64_t conversation = 0, user = 0, message = 0;
+            };
+            auto const event = read_params<read_event>(fields);
+            notify(read_handler_, event.conversation, event.user, event.message);
             return;
         }
-
         if (method_name == "typing")
         {
-            auto fields = params->get_object().value_unsafe();
-            auto conversation = integer_field(fields, "conversation");
-            auto user = integer_field(fields, "user");
-            auto username = find_field(fields, "username");
-            auto typing = find_field(fields, "typing");
-            if (!conversation || *conversation <= 0 || !user || *user <= 0 || !username || !username->is_string() ||
-                username->get_string().value_unsafe().empty() || !typing || !typing->is_bool())
-            {
-                report_error(make_error(error_kind::protocol, "Invalid typing notification"));
-                return;
-            }
-            notify(typing_handler_,
-                   typing_event{*conversation, *user, std::string(username->get_string().value_unsafe()), typing->get_bool().value_unsafe()});
+            notify(typing_handler_, read_params<typing_event>(fields));
             return;
         }
-
         if (method_name == "presence")
         {
-            presence notification;
-            if (!parse_presence(params->get_object().value_unsafe(), notification))
-            {
-                report_error(make_error(error_kind::protocol, "Invalid presence notification"));
-                return;
-            }
-            notify(presence_handler_, std::move(notification));
+            notify(presence_handler_, read_params<presence>(fields));
             return;
         }
-
         if (method_name == "contacts_changed" || method_name == "friendship")
         {
             notify(method_name == "friendship" ? friendship_handler_ : contacts_changed_handler_);
@@ -323,44 +271,28 @@ struct client::impl
         }
         if (method_name == "profile_changed")
         {
-            auto user = integer_field(*params, "user");
-            if (!user || *user <= 0)
-            {
-                report_error(make_error(error_kind::protocol, "Invalid profile notification"));
-                return;
-            }
-            notify(profile_handler_, *user);
+            notify(profile_handler_, integer_field(fields, "user").value_or(0));
             return;
         }
-
         if (method_name == "conversation_view")
         {
-            auto view = read_payload<conversation_view_event>(*params);
-            if (!view || (view->action == "clear" && view->through.value_or(-1) < 0) ||
-                (view->action == "notifications" && (!view->level || *view->level < 0 || *view->level > 2 || !view->until)))
-            {
-                report_error(make_error(error_kind::protocol, "Invalid personal conversation state"));
-                return;
-            }
-            notify(view_handler_, std::move(*view));
+            notify(view_handler_, read_params<conversation_view_event>(fields));
             return;
         }
         if (method_name == "conversation")
         {
-            auto id = integer_field(*params, "conversation");
-            auto removed = find_field(*params, "removed");
-            if (!id || *id <= 0 || (removed && !removed->is_bool()))
+            struct conversation_event
             {
-                report_error(make_error(error_kind::protocol, "Invalid conversation notification"));
-                return;
-            }
-            auto const unavailable = removed && removed->get_bool().value_unsafe();
-            if (unavailable && outbox_account_ && journal_.is_open())
+                std::int64_t conversation = 0;
+                bool removed = false;
+            };
+            auto const event = read_params<conversation_event>(fields);
+            if (event.removed && outbox_account_ && journal_.is_open())
             {
                 if (auto e = journal_.exec("UPDATE text_outbox SET rejection=?,reply=NULL WHERE user=? AND conversation=?",
                                            conversation_unavailable,
                                            outbox_account_,
-                                           *id);
+                                           event.conversation);
                     e)
                 {
                     report_error(outbox_error("无法更新不可用会话的待发送消息"));
@@ -369,49 +301,30 @@ struct client::impl
                 {
                     for (auto& item : *items)
                     {
-                        if (item.conversation == *id)
+                        if (item.conversation == event.conversation)
                         {
                             notify(outbox_handler_, std::move(item));
                         }
                     }
                 }
             }
-            notify(conversation_handler_, *id, unavailable);
+            notify(conversation_handler_, event.conversation, event.removed);
             return;
         }
-
         if (method_name == "join_request")
         {
-            auto object = params->get_object().value_unsafe();
-            auto id = integer_field(object, "conversation");
-            auto applicant = integer_field(object, "user");
-            auto state = find_field(object, "state");
-            if (!id || *id <= 0 || !applicant || *applicant <= 0 || !state || !state->is_string() ||
-                (state->get_string().value_unsafe() != "pending" && state->get_string().value_unsafe() != "accepted" &&
-                 state->get_string().value_unsafe() != "rejected"))
-            {
-                report_error(make_error(error_kind::protocol, "Invalid join request notification"));
-                return;
-            }
-            notify(join_request_handler_,
-                   group_join_request_event{*id,
-                                            *applicant,
-                                            state->get_string().value_unsafe() == "pending"    ? group_join_request_state::pending
-                                            : state->get_string().value_unsafe() == "accepted" ? group_join_request_state::accepted
-                                                                                               : group_join_request_state::rejected});
+            notify(join_request_handler_, read_params<group_join_request_event>(fields));
             return;
         }
-
         if (method_name == "avatar")
         {
-            auto user = integer_field(*params, "user");
-            avatar_state state;
-            if (!user || *user <= 0 || !parse_avatar_state(params->get_object().value_unsafe(), state))
+            struct avatar_event
             {
-                report_error(make_error(error_kind::protocol, "Invalid avatar notification"));
-                return;
-            }
-            notify(avatar_handler_, *user, state);
+                std::int64_t user = 0;
+                avatar_state avatar;
+            };
+            auto const event = read_params<avatar_event>(fields);
+            notify(avatar_handler_, event.user, event.avatar);
             return;
         }
         report_error(make_error(error_kind::protocol, "Invalid JSON-RPC notification"));
@@ -419,17 +332,10 @@ struct client::impl
 
     void receive_response(dom::object object, dom::element const& id_value)
     {
-        auto id = read_payload<std::int64_t>(id_value);
-        if (!id)
-        {
-            report_error(make_error(error_kind::protocol, "Invalid JSON-RPC response id"));
-            return;
-        }
-
-        auto pending = pending_.find(*id);
+        auto const id = read_payload<std::int64_t>(id_value).value_or(0);
+        auto pending = pending_.find(id);
         if (pending == pending_.end())
         {
-            report_error(make_error(error_kind::protocol, "Unknown JSON-RPC response id"));
             return;
         }
 
@@ -440,41 +346,24 @@ struct client::impl
             return;
         }
 
-        auto result = find_field(object, "result");
-        auto error_value = find_field(object, "error");
-        if (result.has_value() == error_value.has_value())
+        if (auto result = find_field(object, "result"))
         {
-            diagnostics::log("layer=sdk event=response_parse connection={} request_id={} result=invalid", connection_id_, *id);
-            handler(std::unexpected(make_error(error_kind::protocol, "Invalid JSON-RPC response")));
-            return;
-        }
-
-        if (result)
-        {
-            diagnostics::log("layer=sdk event=response_parse connection={} request_id={} result=ok", connection_id_, *id);
+            diagnostics::log("layer=sdk event=response_parse connection={} request_id={} result=ok", connection_id_, id);
             handler(*result);
             return;
         }
-
-        if (!error_value->is_object())
+        struct rpc_error
         {
-            handler(std::unexpected(make_error(error_kind::protocol, "Invalid JSON-RPC error")));
-            return;
-        }
-
-        auto error_object = error_value->get_object().value_unsafe();
-        auto code = find_field(error_object, "code");
-        auto error_message = find_field(error_object, "message");
-        if (!code || !code->is_int64() || !error_message || !error_message->is_string())
+            std::int64_t code = 0;
+            std::string message;
+        };
+        rpc_error failure;
+        if (auto value = find_field(object, "error"))
         {
-            handler(std::unexpected(make_error(error_kind::protocol, "Invalid JSON-RPC error")));
-            return;
+            read_payload(*value, failure);
         }
-
-        diagnostics::log("layer=sdk event=response_parse connection={} request_id={} result=rpc_error code={}",
-                         connection_id_, *id, code->get_int64().value_unsafe());
-        handler(std::unexpected(make_error(
-            error_kind::rpc, std::string(error_message->get_string().value_unsafe()), static_cast<int>(code->get_int64().value_unsafe()))));
+        diagnostics::log("layer=sdk event=response_parse connection={} request_id={} result=rpc_error code={}", connection_id_, id, failure.code);
+        handler(std::unexpected(make_error(error_kind::rpc, std::move(failure.message), static_cast<int>(failure.code))));
     }
 
     boost::capy::task<> open(std::string url)
@@ -703,33 +592,13 @@ struct client::impl
                              handler(std::unexpected(std::move(response.error())));
                              return;
                          }
-                         auto object = object_of(*response);
-                         auto authenticated = object ? find_field(*object, "authenticated") : std::nullopt;
-                         auto user_value = object ? find_field(*object, "user") : std::nullopt;
-                         auto user = user_value ? read_payload<std::int64_t>(*user_value) : std::nullopt;
-                         if (!authenticated || !authenticated->is_bool() || !user)
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, "Invalid authenticate result")));
-                             return;
-                         }
-
-                         authentication_result value{authenticated->get_bool().value_unsafe(), *user, {}};
-                         if (!parse_avatar_state(*object, value.avatar))
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, "Invalid authenticate avatar")));
-                             return;
-                         }
+                         authentication_result value;
+                         read_payload(*response, value);
                          if (value.authenticated)
                          {
-                             auto token = find_field(*object, "token");
                              if (!resuming)
                              {
-                                 if (!token || !token->is_string() || token->get_string().value_unsafe().size() != 64)
-                                 {
-                                     handler(std::unexpected(make_error(error_kind::protocol, "Missing login token")));
-                                     return;
-                                 }
-                                 login_token_ = token->get_string().value_unsafe();
+                                 read_member(find_field(*response, "token"), login_token_);
                                  login_username_ = username;
                                  if (journal_.is_open())
                                  {
@@ -762,7 +631,6 @@ struct client::impl
     {
         co_await request_page<login_session_list>("list_login_sessions",
                                                   {},
-                                                  "Invalid login session list",
                                                   [handler = std::move(handler)](std::expected<login_session_list, error> result)
                                                   {
                                                       if (!result)
@@ -808,26 +676,7 @@ struct client::impl
                              handler(std::unexpected(std::move(response.error())));
                              return;
                          }
-                         if (!response->is_object())
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, "Invalid register result")));
-                             return;
-                         }
-
-                         auto user_value = find_field(*response, "user");
-                         if (!user_value)
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, "Invalid register result")));
-                             return;
-                         }
-
-                         auto user = read_payload<std::int64_t>(*user_value);
-                         if (!user || *user <= 0)
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, "Invalid register result")));
-                             return;
-                         }
-                         handler(*user);
+                         handler(integer_field(*response, "user").value_or(0));
                      });
 
         co_return;
@@ -844,71 +693,7 @@ struct client::impl
         {
             params.add("include_hidden", true);
         }
-        send_request("get_conversations",
-                     std::move(params),
-                     [handler = std::move(handler)](auto response) mutable
-                     {
-                         if (!response)
-                         {
-                             handler(std::unexpected(std::move(response.error())));
-                             return;
-                         }
-                         if (!response->is_object())
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, "Invalid conversations")));
-                             return;
-                         }
-                         auto list = find_field(*response, "conversations");
-                         auto next = find_field(*response, "next");
-                         if (!list || !list->is_array() || !next)
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, "Invalid conversations")));
-                             return;
-                         }
-                         conversations_result result;
-                         auto folders = find_field(*response, "folders");
-                         if (!folders)
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, "Missing conversation folders")));
-                             return;
-                         }
-                         auto values = read_payload<std::vector<conversation_folder>>(*folders);
-                         if (!values)
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, "Invalid conversation folders")));
-                             return;
-                         }
-                         result.folders = std::move(*values);
-                         for (auto value : list->get_array().value_unsafe())
-                         {
-                             auto item = parse_conversation(value);
-                             if (!item)
-                             {
-                                 handler(std::unexpected(std::move(item.error())));
-                                 return;
-                             }
-                             result.conversations.push_back(std::move(*item));
-                         }
-                         if (!next->is_null())
-                         {
-                             if (!next->is_object())
-                             {
-                                 handler(std::unexpected(make_error(error_kind::protocol, "Invalid cursor")));
-                                 return;
-                             }
-                             auto a = integer_field(*next, "activity");
-                             auto i = integer_field(*next, "id");
-                             auto pinned = find_field(*next, "pinned");
-                             if (!a || *a <= 0 || !i || *i <= 0 || !pinned || !pinned->is_bool())
-                             {
-                                 handler(std::unexpected(make_error(error_kind::protocol, "Invalid cursor")));
-                                 return;
-                             }
-                             result.next = conversation_cursor{*a, *i, pinned->get_bool().value_unsafe()};
-                         }
-                         handler(std::move(result));
-                     });
-        co_return;
+        co_await request_page<conversations_result>("get_conversations", std::move(params), std::move(handler));
     }
 
     boost::capy::task<> open_direct_conversation(std::int64_t user, conversation_handler handler)
@@ -922,13 +707,7 @@ struct client::impl
                              handler(std::unexpected(std::move(response.error())));
                              return;
                          }
-                         auto id = integer_field(*response, "conversation");
-                         if (!id || *id <= 0)
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, "Invalid direct conversation result")));
-                             return;
-                         }
-                         handler(*id);
+                         handler(integer_field(*response, "conversation").value_or(0));
                      });
         co_return;
     }
@@ -944,140 +723,24 @@ struct client::impl
                              handler(std::unexpected(std::move(response.error())));
                              return;
                          }
-                         auto id = integer_field(*response, "conversation");
-                         if (!id || *id <= 0)
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, "Invalid conversation result")));
-                             return;
-                         }
-                         handler(*id);
+                         handler(integer_field(*response, "conversation").value_or(0));
                      });
         co_return;
     }
 
     boost::capy::task<> get_members(std::int64_t conversation, members_handler handler)
     {
-        send_request("get_members",
-                     make_params("conversation", conversation),
-                     [handler = std::move(handler)](auto response) mutable
-                     {
-                         if (!response)
-                         {
-                             handler(std::unexpected(std::move(response.error())));
-                             return;
-                         }
-                         auto values = find_field(*response, "members");
-                         if (!values || !values->is_array())
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, "Invalid members result")));
-                             return;
-                         }
-                         std::vector<conversation_member> members;
-                         for (auto value : values->get_array().value_unsafe())
-                         {
-                             user person;
-                             auto role = find_field(value, "role");
-                             auto speech_until = find_field(value, "speech_until");
-                             auto joined = integer_field(value, "joined_message_id");
-                             if (!joined || *joined < 0 || !speech_until || !speech_until->is_int64() || !role || !role->is_string() ||
-                                 !parse_user(value.get_object().value_unsafe(), person) ||
-                                 (role->get_string().value_unsafe() != "owner" && role->get_string().value_unsafe() != "admin" &&
-                                  role->get_string().value_unsafe() != "member"))
-                             {
-                                 handler(std::unexpected(make_error(error_kind::protocol, "Invalid member")));
-                                 return;
-                             }
-                             members.push_back({person.id,
-                                                std::move(person.username),
-                                                role->get_string().value_unsafe() == "owner"   ? member_role::owner
-                                                : role->get_string().value_unsafe() == "admin" ? member_role::admin
-                                                                                               : member_role::member,
-                                                person.avatar,
-                                                speech_until->get_int64().value_unsafe(),
-                                                std::move(person.nickname),
-                                                string_field(value.get_object().value_unsafe(), "remark"),
-                                                *joined});
-                         }
-                         handler(std::move(members));
-                     });
-        co_return;
+        co_await request_field<std::vector<conversation_member>>("get_members", make_params("conversation", conversation), "members", std::move(handler));
     }
 
     boost::capy::task<> group_invite(std::string method, std::int64_t conversation, group_invite_handler handler)
     {
-        auto const creating = method == "create_group_invite";
-        auto const revoking = method == "revoke_group_invite";
-        send_request(
-            std::move(method),
-            make_params("conversation", conversation),
-            [creating, revoking, handler = std::move(handler)](auto response) mutable
-            {
-                if (!response)
-                {
-                    handler(std::unexpected(std::move(response.error())));
-                    return;
-                }
-                auto token = find_field(*response, "token");
-                if (!token || (!token->is_null() && !token->is_string()) || (creating && token->is_null()) || (revoking && !token->is_null()))
-                {
-                    handler(std::unexpected(make_error(error_kind::protocol, "Invalid group invite")));
-                    return;
-                }
-                std::optional<std::string> value;
-                if (token->is_string())
-                {
-                    value = std::string(token->get_string().value_unsafe());
-                    if (!valid_invite_token(*value))
-                    {
-                        handler(std::unexpected(make_error(error_kind::protocol, "Invalid invite token")));
-                        return;
-                    }
-                }
-                handler(std::move(value));
-            });
-        co_return;
+        co_await request_field<std::optional<std::string>>(std::move(method), make_params("conversation", conversation), "token", std::move(handler));
     }
 
     boost::capy::task<> join_group(std::string token, group_join_handler handler)
     {
-        send_request("join_group",
-                     make_params("token", std::move(token)),
-                     [handler = std::move(handler)](auto response) mutable
-                     {
-                         if (!response)
-                         {
-                             handler(std::unexpected(std::move(response.error())));
-                             return;
-                         }
-                         if (!response->is_object())
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, "Invalid group join result")));
-                             return;
-                         }
-                         auto object = response->get_object().value_unsafe();
-                         auto id = integer_field(object, "conversation");
-                         auto title = find_field(object, "title");
-                         auto count = find_field(object, "member_count");
-                         auto state = find_field(object, "state");
-                         auto members = count ? read_payload<std::uint64_t>(*count) : std::nullopt;
-                         if (!id || *id <= 0 || !title || !title->is_string() || title->get_string().value_unsafe().empty() ||
-                             title->get_string().value_unsafe().size() > 256 ||
-                             title->get_string().value_unsafe().find('\0') != std::string_view::npos || !members || *members == 0 || !state ||
-                             !state->is_string() ||
-                             (state->get_string().value_unsafe() != "joined" && state->get_string().value_unsafe() != "member" &&
-                              state->get_string().value_unsafe() != "pending"))
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, "Invalid group join result")));
-                             return;
-                         }
-                         handler(group_join_result{*id,
-                                                   std::string(title->get_string().value_unsafe()),
-                                                   *members,
-                                                   state->get_string().value_unsafe() == "joined"   ? group_join_state::joined
-                                                   : state->get_string().value_unsafe() == "member" ? group_join_state::member
-                                                                                                    : group_join_state::pending});
-                     });
-        co_return;
+        co_await request_page<group_join_result>("join_group", make_params("token", std::move(token)), std::move(handler));
     }
 
     boost::capy::task<> get_group_join_requests(std::int64_t conversation, std::optional<std::int64_t> before, group_join_requests_handler handler)
@@ -1087,152 +750,60 @@ struct client::impl
         {
             params.add("before", *before);
         }
-        send_request("get_group_join_requests",
-                     std::move(params),
-                     [before, handler = std::move(handler)](auto response) mutable
-                     {
-                         if (!response)
-                         {
-                             handler(std::unexpected(std::move(response.error())));
-                             return;
-                         }
-                         auto requests = find_field(*response, "requests");
-                         auto next = find_field(*response, "next");
-                         if (!requests || !requests->is_array() || requests->get_array().value_unsafe().size() > 50 || !next)
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, "Invalid join requests")));
-                             return;
-                         }
-                         group_join_requests_result result;
-                         for (auto value : requests->get_array().value_unsafe())
-                         {
-                             group_join_request item;
-                             auto time = integer_field(value, "created_at");
-                             if (!value.is_object() || !parse_user(value.get_object().value_unsafe(), item.applicant) || !time || *time <= 0 ||
-                                 (before && item.applicant.id >= *before) ||
-                                 (!result.requests.empty() && item.applicant.id >= result.requests.back().applicant.id))
-                             {
-                                 handler(std::unexpected(make_error(error_kind::protocol, "Invalid join request")));
-                                 return;
-                             }
-                             item.created_at = *time;
-                             result.requests.push_back(std::move(item));
-                         }
-                         if (!next->is_null())
-                         {
-                             auto cursor = read_payload<std::int64_t>(*next);
-                             if (!cursor || *cursor <= 0 || result.requests.size() != 50 || *cursor != result.requests.back().applicant.id)
-                             {
-                                 handler(std::unexpected(make_error(error_kind::protocol, "Invalid join request cursor")));
-                                 return;
-                             }
-                             result.next = cursor;
-                         }
-                         handler(std::move(result));
-                     });
-        co_return;
+        co_await request_page<group_join_requests_result>("get_group_join_requests", std::move(params), std::move(handler));
     }
 
-    boost::capy::task<> request_bool(std::string method,
-                                     request_params params,
-                                     char const* field,
-                                     char const* invalid_result,
-                                     std::function<void(std::expected<bool, error>)> handler)
+    boost::capy::task<> request_bool(std::string method, request_params params, char const* field, std::function<void(std::expected<bool, error>)> handler)
     {
-        send_request(std::move(method),
-                     std::move(params),
-                     [field, invalid_result, handler = std::move(handler)](auto response)
-                     {
-                         if (!response)
-                         {
-                             handler(std::unexpected(std::move(response.error())));
-                             return;
-                         }
-                         auto value = find_field(*response, field);
-                         if (!value || !value->is_bool())
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, invalid_result)));
-                             return;
-                         }
-                         handler(value->get_bool().value_unsafe());
-                     });
-        co_return;
+        co_await request_field<bool>(std::move(method), std::move(params), field, std::move(handler));
     }
 
     boost::capy::task<> group_action(std::string method, request_params params, group_action_handler handler)
     {
-        return request_bool(std::move(method), std::move(params), "changed", "Invalid group action result", std::move(handler));
+        return request_bool(std::move(method), std::move(params), "changed", std::move(handler));
     }
 
     template <class Page, class Handler>
-    boost::capy::task<> request_page(std::string method, request_params params, char const* invalid_result, Handler handler)
+    boost::capy::task<> request_page(std::string method, request_params params, Handler handler)
     {
         send_request(std::move(method),
                      std::move(params),
-                     [invalid_result, handler = std::move(handler)](auto r)
+                     [handler = std::move(handler)](auto r)
                      {
                          if (!r)
                          {
                              handler(std::unexpected(r.error()));
                              return;
                          }
-                         auto page = read_payload<Page>(*r);
-                         if (!page)
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, invalid_result)));
-                             return;
-                         }
-                         handler(std::move(*page));
+                         Page page{};
+                         read_payload(*r, page);
+                         handler(std::move(page));
                      });
         co_return;
     }
+
+    template <class Value, class Handler>
+    boost::capy::task<> request_field(std::string method, request_params params, char const* key, Handler handler)
+    {
+        send_request(std::move(method),
+                     std::move(params),
+                     [key, handler = std::move(handler)](auto r)
+                     {
+                         if (!r)
+                         {
+                             handler(std::unexpected(r.error()));
+                             return;
+                         }
+                         Value value{};
+                         read_member(find_field(*r, key), value);
+                         handler(std::move(value));
+                     });
+        co_return;
+    }
+
     boost::capy::task<> get_presence(presences_handler handler)
     {
-        send_request("get_presence",
-                     {},
-                     [handler = std::move(handler)](auto response) mutable
-                     {
-                         if (!response)
-                         {
-                             handler(std::unexpected(std::move(response.error())));
-                             return;
-                         }
-                         if (!response->is_object())
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, "Invalid get_presence result")));
-                             return;
-                         }
-
-                         auto users_value = find_field(*response, "users");
-                         if (!users_value || !users_value->is_array())
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, "Invalid get_presence result")));
-                             return;
-                         }
-
-                         std::vector<presence> users;
-                         users.reserve(users_value->get_array().value_unsafe().size());
-                         for (auto value : users_value->get_array().value_unsafe())
-                         {
-                             if (!value.is_object())
-                             {
-                                 handler(std::unexpected(make_error(error_kind::protocol, "Invalid presence")));
-                                 return;
-                             }
-
-                             presence item;
-                             if (!parse_presence(value.get_object().value_unsafe(), item))
-                             {
-                                 handler(std::unexpected(make_error(error_kind::protocol, "Invalid presence")));
-                                 return;
-                             }
-                             users.push_back(std::move(item));
-                         }
-
-                         handler(std::move(users));
-                     });
-
-        co_return;
+        co_await request_field<std::vector<presence>>("get_presence", {}, "users", std::move(handler));
     }
 
     boost::capy::task<> get_messages(std::int64_t conversation,
@@ -1285,15 +856,13 @@ struct client::impl
                              handler(std::unexpected(std::move(response.error())));
                              return;
                          }
-                         auto page = parse_message_page(*response);
-                         if (page)
+                         messages_result page;
+                         read_payload(*response, page);
+                         for (auto const& item : page.messages)
                          {
-                             for (auto const& item : page->messages)
-                             {
-                                 retire_published_attachment(item);
-                             }
+                             retire_published_attachment(item);
                          }
-                         diagnostics::log("layer=sdk event=history_decoded connection={} user={} conversation={} before={} after={} around={} category={} rows={} ok={}",
+                         diagnostics::log("layer=sdk event=history_decoded connection={} user={} conversation={} before={} after={} around={} category={} rows={}",
                                           connection_id_,
                                           account_,
                                           conversation,
@@ -1301,8 +870,7 @@ struct client::impl
                                           after.value_or(0),
                                           around.value_or(0),
                                           category ? category_name(*category) : "",
-                                          page ? page->messages.size() : 0,
-                                          bool(page));
+                                          page.messages.size());
                          handler(std::move(page));
                      });
 
@@ -1442,10 +1010,9 @@ struct client::impl
                      [this, user = account_, item = std::move(item)](auto response) mutable
                      {
                          sending_texts_.erase(item.conversation);
-                         message value;
-                         if (response && response->is_object() && parse_receipt(response->get_object().value_unsafe(), value) && value.from == user &&
-                             value.conversation == item.conversation && value.client_id == item.client_id && !value.attachment)
+                         if (response)
                          {
+                             auto value = read_receipt(*response);
                              if (!journal_.exec("DELETE FROM text_outbox WHERE user=? AND client=?", user, item.client_id))
                              {
                                  diagnostics::log("layer=sdk event=outbox_removed user={} conversation={} client_id={} message_id={}",
@@ -1458,7 +1025,7 @@ struct client::impl
                                               user, item.conversation, item.client_id, value.id);
                              report_error(outbox_error("服务器已确认消息，但无法清理本地待发送记录"));
                          }
-                         else if (!response && response.error().kind == error_kind::rpc)
+                         else if (response.error().kind == error_kind::rpc)
                          {
                              auto const code = response.error().code;
                              if (!journal_.exec(R"SQL(UPDATE text_outbox SET rejection=?1,
@@ -1489,9 +1056,9 @@ struct client::impl
                              }
                              report_error(outbox_error("无法保存消息的拒绝状态"));
                          }
-                         else if (response || response.error().kind != error_kind::transport)
+                         else if (response.error().kind != error_kind::transport)
                          {
-                             report_error(response ? make_error(error_kind::protocol, "Invalid send_message result") : response.error());
+                             report_error(response.error());
                          }
                          diagnostics::log("layer=sdk event=outbox_unknown user={} conversation={} client_id={}",
                                           user, item.conversation, item.client_id);
@@ -1625,7 +1192,6 @@ struct client::impl
         co_await request_page<std::vector<message_search_scope>>(
             "message_search_scopes",
             {},
-            "Invalid search scopes",
             message_search_scopes_handler{
                 [this, user = outbox_account_, items = std::move(*items), handler = std::move(handler)](auto scopes) mutable
                 {
@@ -1744,18 +1310,7 @@ struct client::impl
         }
         job->handler(std::move(result));
     }
-    void accept_file_message(job_ptr const& job, dom::element const& response)
-    {
-        message m;
-        if (!response.is_object() || !parse_receipt(response.get_object().value_unsafe(), m) || m.from != account_ ||
-            m.client_id != job->task.client_id || m.conversation != job->task.conversation ||
-            (!m.acknowledgement_only && !m.deleted && (!m.attachment || m.attachment->size != job->file.size)))
-        {
-            end_upload(job, std::unexpected(make_error(error_kind::protocol, "Invalid attachment acknowledgement")));
-            return;
-        }
-        end_upload(job, std::move(m));
-    }
+    void accept_file_message(job_ptr const& job, dom::element const& response) { end_upload(job, read_receipt(response)); }
     boost::capy::task<> transfer_part(job_ptr job, std::string url, int number, std::int64_t offset, std::int64_t length)
     {
         if (job->stop.stop_requested())
@@ -1793,31 +1348,19 @@ struct client::impl
             end_upload(job, std::unexpected(response.error()));
             return;
         }
-        auto obj = object_of(*response);
-        if (obj)
+        if (auto msg = find_field(*response, "message"))
         {
-            if (auto msg = find_field(*obj, "message"))
-            {
-                accept_file_message(job, *msg);
-                return;
-            }
-        }
-        auto integer = [&](char const* key)
-        {
-            auto v = obj ? find_field(*obj, key) : std::nullopt;
-            return v ? read_payload<std::int64_t>(*v).value_or(-1) : -1;
-        };
-        auto n = integer("number"), offset = integer("offset"), length = integer("length"), part_size = integer("part_size"),
-             count = integer("part_count");
-        auto url = obj ? find_field(*obj, "url") : std::nullopt;
-        if (integer("upload") != job->task.client_id || integer("size") != job->file.size || n < 0 || n > count ||
-            part_size != attachment_part_size || count != std::max<std::int64_t>(1, (job->file.size + part_size - 1) / part_size) ||
-            offset != (n == 0 ? job->file.size : (n - 1) * part_size) || length != (n == 0 ? 0 : std::min(part_size, job->file.size - offset)) ||
-            !url || !url->is_string())
-        {
-            end_upload(job, std::unexpected(make_error(error_kind::protocol, "Invalid multipart layout")));
+            accept_file_message(job, *msg);
             return;
         }
+        struct part_grant
+        {
+            std::int64_t number = 0, offset = 0, length = 0, part_size = 0, part_count = 0;
+            std::string url;
+        };
+        part_grant grant;
+        read_payload(*response, grant);
+        auto const n = grant.number, offset = grant.offset, length = grant.length, part_size = grant.part_size, count = grant.part_count;
         if (journal_.exec("UPDATE tasks SET touched=CAST(strftime('%s','now') AS INTEGER),part_size=?,count=?,number=?,confirmed=?,length=? WHERE "
                           "user=? AND client=?",
                           part_size,
@@ -1840,7 +1383,7 @@ struct client::impl
         if (n)
         {
             boost::capy::run_async(io_context_.get_executor())(
-                transfer_part(job, std::string(url->get_string().value_unsafe()), static_cast<int>(n), offset, length));
+                transfer_part(job, std::move(grant.url), static_cast<int>(n), offset, length));
             return;
         }
         request_params params = make_params("upload", job->task.client_id);
@@ -2055,17 +1598,10 @@ struct client::impl
                          [this, restored, index, user](auto response)
                          {
                              auto& task = restored->records[index];
-                             if (response && account_ == user)
+                             auto wrapped = response && account_ == user ? find_field(*response, "message") : std::nullopt;
+                             if (wrapped && !wrapped->is_null() && retire_published_attachment(read_receipt(*wrapped), task.size))
                              {
-                                 message receipt;
-                                 auto wrapped = response->is_object() ? find_field(response->get_object().value_unsafe(), "message") : std::nullopt;
-                                 if (wrapped && wrapped->is_object() && parse_receipt(wrapped->get_object().value_unsafe(), receipt) &&
-                                     receipt.from == user && receipt.client_id == task.client_id && receipt.conversation == task.conversation &&
-                                     (receipt.acknowledgement_only || receipt.deleted || (receipt.attachment && receipt.attachment->size == task.size)) &&
-                                     retire_published_attachment(receipt, task.size))
-                                 {
-                                     task.client_id = 0;
-                                 }
+                                 task.client_id = 0;
                              }
                              if (--restored->outstanding == 0)
                              {
@@ -2166,19 +1702,22 @@ struct client::impl
                     complete_download(trace, handler, std::unexpected(r.error()));
                     return;
                 }
-                auto obj = object_of(*r);
-                auto v = obj ? find_field(*obj, "size") : std::nullopt;
-                auto size = v ? read_payload<std::int64_t>(*v) : std::nullopt;
-                auto url = obj ? find_field(*obj, "url") : std::nullopt;
-                auto hash = obj ? find_field(*obj, "checksum") : std::nullopt;
-                if (!size || *size < 0 || *size > limit || !url || !url->is_string() || !hash || !hash->is_string())
+                struct download_grant
                 {
-                    complete_download(trace, handler, std::unexpected(make_error(error_kind::file_transfer, "附件过大或下载信息无效")));
+                    std::int64_t size = 0;
+                    std::string url, checksum;
+                };
+                download_grant grant;
+                read_payload(*r, grant);
+                if (grant.size > limit)
+                {
+                    complete_download(trace, handler, std::unexpected(make_error(error_kind::file_transfer, "附件过大")));
                     return;
                 }
-                boost::capy::run_async(io_context_.get_executor())(save_download(trace, std::string(url->get_string().value_unsafe()),
-                                                                                 std::string(hash->get_string().value_unsafe()),
-                                                                                 *size,
+                boost::capy::run_async(io_context_.get_executor())(save_download(trace,
+                                                                                 std::move(grant.url),
+                                                                                 std::move(grant.checksum),
+                                                                                 grant.size,
                                                                                  std::move(target),
                                                                                  std::move(handler),
                                                                                  std::move(stop),
@@ -2202,226 +1741,49 @@ struct client::impl
     }
     boost::capy::task<> set_message_reaction(std::int64_t conversation, std::int64_t id, std::string emoji, reaction_result_handler handler)
     {
-        send_request("set_message_reaction",
-                     make_params("conversation", conversation, "message", id, "emoji", std::move(emoji)),
-                     [conversation, id, handler = std::move(handler)](auto result) mutable
-                     {
-                         if (!result)
-                         {
-                             handler(std::unexpected(std::move(result.error())));
-                             return;
-                         }
-                         reaction_update value;
-                         if (!result->is_object() || !parse_reaction_update(result->get_object().value_unsafe(), value) ||
-                             value.conversation != conversation || value.message != id)
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, "Invalid reaction result")));
-                             return;
-                         }
-                         handler(std::move(value));
-                     });
-        co_return;
+        co_await request_page<reaction_update>(
+            "set_message_reaction", make_params("conversation", conversation, "message", id, "emoji", std::move(emoji)), std::move(handler));
     }
 
-    boost::capy::task<> request_message(
-        std::string method, request_params params, std::int64_t conversation, std::optional<std::int64_t> expected_id, message_result_handler handler)
+    boost::capy::task<> request_message(std::string method, request_params params, message_result_handler handler)
     {
         send_request(std::move(method),
                      std::move(params),
-                     [conversation, expected_id, handler = std::move(handler)](auto result) mutable
+                     [handler = std::move(handler)](auto result) mutable
                      {
                          if (!result)
                          {
                              handler(std::unexpected(std::move(result.error())));
                              return;
                          }
-                         message value;
-                         if (!result->is_object() ||
-                             !(expected_id ? parse_message(result->get_object().value_unsafe(), value)
-                                           : parse_receipt(result->get_object().value_unsafe(), value)) ||
-                             value.conversation != conversation || (expected_id && value.id != *expected_id))
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, "Invalid message result")));
-                             return;
-                         }
-                         handler(std::move(value));
+                         handler(read_receipt(*result));
                      });
         co_return;
     }
 
     boost::capy::task<> search_users(std::string query, users_handler handler)
     {
-        request_params params;
-        params.add("query", std::move(query));
-
-        send_request("search_users",
-                     std::move(params),
-                     [handler = std::move(handler)](auto response) mutable
-                     {
-                         if (!response)
-                         {
-                             handler(std::unexpected(std::move(response.error())));
-                             return;
-                         }
-                         if (!response->is_object())
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, "Invalid search_users result")));
-                             return;
-                         }
-
-                         auto users_value = find_field(*response, "users");
-                         if (!users_value || !users_value->is_array())
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, "Invalid search_users result")));
-                             return;
-                         }
-
-                         std::vector<user> users;
-                         users.reserve(users_value->get_array().value_unsafe().size());
-                         for (auto value : users_value->get_array().value_unsafe())
-                         {
-                             if (!value.is_object())
-                             {
-                                 handler(std::unexpected(make_error(error_kind::protocol, "Invalid user")));
-                                 return;
-                             }
-
-                             user item;
-                             if (!parse_user(value.get_object().value_unsafe(), item))
-                             {
-                                 handler(std::unexpected(make_error(error_kind::protocol, "Invalid user")));
-                                 return;
-                             }
-                             users.push_back(std::move(item));
-                         }
-
-                         handler(std::move(users));
-                     });
-
-        co_return;
+        co_await request_field<std::vector<user>>("search_users", make_params("query", std::move(query)), "users", std::move(handler));
     }
 
     boost::capy::task<> change_friendship(std::string method, request_params params, friendship_handler handler)
     {
-        send_request(std::move(method),
-                     std::move(params),
-                     [handler = std::move(handler)](auto response) mutable
-                     {
-                         if (!response)
-                         {
-                             handler(std::unexpected(std::move(response.error())));
-                             return;
-                         }
-                         auto user = find_field(*response, "user");
-                         auto state = parse_friendship_state(find_field(*response, "state"));
-                         friendship_result result;
-                         if (!user || !user->is_object() || !state || !parse_user(user->get_object().value_unsafe(), result.user))
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, "Invalid friendship result")));
-                             return;
-                         }
-                         result.state = *state;
-                         handler(std::move(result));
-                     });
-        co_return;
+        co_await request_page<friendship_result>(std::move(method), std::move(params), std::move(handler));
     }
 
     boost::capy::task<> get_friend_requests(friend_requests_handler handler)
     {
-        send_request("get_friend_requests",
-                     {},
-                     [handler = std::move(handler)](auto response) mutable
-                     {
-                         if (!response)
-                         {
-                             handler(std::unexpected(std::move(response.error())));
-                             return;
-                         }
-                         friend_requests_result result;
-                         auto parse = [&](char const* name, std::vector<friend_request>& output)
-                         {
-                             auto list = find_field(*response, name);
-                             if (!list || !list->is_array())
-                             {
-                                 return false;
-                             }
-                             std::unordered_set<std::int64_t> seen;
-                             for (auto entry : list->get_array().value_unsafe())
-                             {
-                                 auto user = find_field(entry, "user");
-                                 auto created = integer_field(entry, "created_at");
-                                 friend_request request;
-                                 if (!user || !user->is_object() || !created || *created < 0 ||
-                                     !parse_user(user->get_object().value_unsafe(), request.user) || !seen.insert(request.user.id).second)
-                                 {
-                                     return false;
-                                 }
-                                 request.created_at = *created;
-                                 output.push_back(std::move(request));
-                             }
-                             return true;
-                         };
-                         if (!parse("incoming", result.incoming) || !parse("outgoing", result.outgoing))
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, "Invalid friend requests result")));
-                             return;
-                         }
-                         for (auto const& incoming : result.incoming)
-                         {
-                             if (std::ranges::any_of(result.outgoing, [&](auto const& outgoing) { return incoming.user.id == outgoing.user.id; }))
-                             {
-                                 handler(std::unexpected(make_error(error_kind::protocol, "Conflicting friend requests")));
-                                 return;
-                             }
-                         }
-                         handler(std::move(result));
-                     });
-        co_return;
+        co_await request_page<friend_requests_result>("get_friend_requests", {}, std::move(handler));
     }
 
     boost::capy::task<> clear_history(std::int64_t conversation, std::int64_t through, mark_read_handler handler)
     {
-        send_request("clear_history",
-                     make_params("conversation", conversation, "through", through),
-                     [through, handler = std::move(handler)](auto r)
-                     {
-                         if (!r)
-                         {
-                             handler(std::unexpected(r.error()));
-                             return;
-                         }
-                         auto actual = integer_field(*r, "through");
-                         if (!actual || *actual < through)
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, "Invalid history boundary")));
-                             return;
-                         }
-                         handler(*actual);
-                     });
-        co_return;
+        co_await request_field<std::int64_t>("clear_history", make_params("conversation", conversation, "through", through), "through", std::move(handler));
     }
 
     boost::capy::task<> mark_read(std::int64_t conversation, std::int64_t message_id, mark_read_handler handler)
     {
-        send_request("mark_read",
-                     make_params("conversation", conversation, "message", message_id),
-                     [handler = std::move(handler)](auto response)
-                     {
-                         if (!response)
-                         {
-                             handler(std::unexpected(std::move(response.error())));
-                             return;
-                         }
-                         auto read_message = integer_field(*response, "message");
-                         if (!read_message || *read_message <= 0)
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, "Invalid mark_read result")));
-                             return;
-                         }
-                         handler(*read_message);
-                     });
-
-        co_return;
+        co_await request_field<std::int64_t>("mark_read", make_params("conversation", conversation, "message", message_id), "message", std::move(handler));
     }
 
     struct avatar_upload_job
@@ -2449,19 +1811,12 @@ struct client::impl
                          make_params("upload", job->upload),
                          [this, job](auto response)
                          {
-                             avatar_state state;
                              if (!response)
                              {
                                  fail_avatar_upload(job, std::move(response.error()));
+                                 return;
                              }
-                             else if (!response->is_object() || !parse_avatar_state(response->get_object().value_unsafe(), state) || !state.present)
-                             {
-                                 fail_avatar_upload(job, make_error(error_kind::protocol, "Invalid avatar upload result"));
-                             }
-                             else
-                             {
-                                 job->handler(state);
-                             }
+                             job->handler(read_avatar(*response));
                          });
             return;
         }
@@ -2475,12 +1830,6 @@ struct client::impl
                 if (!response)
                 {
                     fail_avatar_upload(job, std::move(response.error()));
-                    return;
-                }
-                auto offset = integer_field(*response, "offset");
-                if (!offset || *offset != static_cast<std::int64_t>(job->offset + count))
-                {
-                    fail_avatar_upload(job, make_error(error_kind::protocol, "Invalid avatar upload offset"));
                     return;
                 }
                 job->offset += count;
@@ -2516,13 +1865,7 @@ struct client::impl
                              fail_avatar_upload(job, std::move(response.error()));
                              return;
                          }
-                         auto upload = integer_field(*response, "upload");
-                         if (!upload || *upload <= 0)
-                         {
-                             fail_avatar_upload(job, make_error(error_kind::protocol, "Invalid avatar upload identity"));
-                             return;
-                         }
-                         job->upload = *upload;
+                         job->upload = integer_field(*response, "upload").value_or(0);
                          upload_avatar_next(job);
                      });
         co_return;
@@ -2531,7 +1874,6 @@ struct client::impl
     struct avatar_download_job
     {
         avatar value;
-        std::optional<std::int64_t> size;
         avatar_handler handler;
     };
 
@@ -2551,53 +1893,23 @@ struct client::impl
                              job->handler(std::unexpected(std::move(response.error())));
                              return;
                          }
-                         auto fields = object_of(*response);
-                         avatar_state state;
-                         auto user_field = fields ? find_field(*fields, job->value.conversation ? "conversation" : "user") : std::nullopt;
-                         auto size_field = fields ? find_field(*fields, "size") : std::nullopt;
-                         auto offset_field = fields ? find_field(*fields, "offset") : std::nullopt;
-                         auto data_field = fields ? find_field(*fields, "data") : std::nullopt;
-                         auto type_field = fields ? find_field(*fields, "media_type") : std::nullopt;
-                         auto more_field = fields ? find_field(*fields, "has_more") : std::nullopt;
-                         auto user = user_field ? read_payload<std::int64_t>(*user_field) : std::nullopt;
-                         auto size = size_field ? read_payload<std::int64_t>(*size_field) : std::nullopt;
-                         auto offset = offset_field ? read_payload<std::int64_t>(*offset_field) : std::nullopt;
-                         if (!fields || !parse_avatar_state(*fields, state) || !user ||
-                             *user != (job->value.conversation ? job->value.conversation : job->value.user) || !size || *size < 0 ||
-                             *size > static_cast<std::int64_t>(max_avatar_size) || !offset || *offset < 0 || !data_field ||
-                             !data_field->is_string() || !type_field || !type_field->is_string() || !more_field || !more_field->is_bool() ||
-                             data_field->get_string().value_unsafe().size() > 4 * ((avatar_chunk_size + 2) / 3))
+                         struct avatar_chunk
                          {
-                             job->handler(std::unexpected(make_error(error_kind::protocol, "Invalid avatar chunk")));
+                             avatar_state avatar;
+                             std::string data, media_type;
+                             bool has_more = false;
+                         };
+                         avatar_chunk chunk;
+                         read_payload(*response, chunk);
+                         if (chunk.avatar.revision != job->value.state.revision || !chunk.avatar.present)
+                         {
+                             job->handler(avatar{job->value.user, job->value.conversation, chunk.avatar, {}, {}});
                              return;
                          }
-                         if (state.revision != job->value.state.revision || !state.present)
-                         {
-                             if (*size != 0 || *offset != 0 || !data_field->get_string().value_unsafe().empty() ||
-                                 !type_field->get_string().value_unsafe().empty() || more_field->get_bool().value_unsafe())
-                             {
-                                 job->handler(std::unexpected(make_error(error_kind::protocol, "Invalid stale avatar metadata")));
-                                 return;
-                             }
-                             job->handler(avatar{job->value.user, job->value.conversation, state, {}, {}});
-                             return;
-                         }
-                         auto const type = std::string_view(type_field->get_string().value_unsafe());
-                         auto bytes = detail::decode_base64(std::string_view(data_field->get_string().value_unsafe()));
-                         if (*size == 0 || *offset != static_cast<std::int64_t>(job->value.data.size()) || *offset > *size ||
-                             (job->size && *job->size != *size) || (type != "image/png" && type != "image/jpeg") ||
-                             (!job->value.media_type.empty() && job->value.media_type != type) || !bytes ||
-                             bytes->size() != std::min(avatar_chunk_size, static_cast<std::size_t>(*size - *offset)) ||
-                             more_field->get_bool().value_unsafe() != (*offset + static_cast<std::int64_t>(bytes->size()) < *size))
-                         {
-                             job->handler(std::unexpected(make_error(error_kind::protocol, "Invalid avatar chunk data")));
-                             return;
-                         }
-                         job->value.state = state;
-                         job->value.media_type = type;
-                         job->size = size;
-                         job->value.data.append(*bytes);
-                         if (more_field->get_bool().value_unsafe())
+                         job->value.state = chunk.avatar;
+                         job->value.media_type = std::move(chunk.media_type);
+                         job->value.data.append(detail::decode_base64(chunk.data).value_or(std::string{}));
+                         if (chunk.has_more)
                          {
                              download_avatar_next(job);
                          }
@@ -2635,13 +1947,7 @@ struct client::impl
                              handler(std::unexpected(std::move(response.error())));
                              return;
                          }
-                         avatar_state state;
-                         if (!response->is_object() || !parse_avatar_state(response->get_object().value_unsafe(), state) || state.present)
-                         {
-                             handler(std::unexpected(make_error(error_kind::protocol, "Invalid clear avatar result")));
-                             return;
-                         }
-                         handler(state);
+                         handler(read_avatar(*response));
                      });
         co_return;
     }
@@ -2929,7 +2235,7 @@ void client::move_conversation_to_folder(std::int64_t conversation, std::int64_t
 void client::set_conversation_pinned(std::int64_t conversation, bool pinned, pin_handler handler)
 {
     boost::capy::run_async(impl_->io_context_.get_executor())(impl_->request_bool(
-        "set_conversation_pinned", make_params("conversation", conversation, "pinned", pinned), "pinned", "Invalid pin result", std::move(handler)));
+        "set_conversation_pinned", make_params("conversation", conversation, "pinned", pinned), "pinned", std::move(handler)));
 }
 
 void client::open_direct_conversation(std::int64_t user, conversation_handler handler)
@@ -3112,7 +2418,7 @@ void client::delete_friend_group(std::string group, group_action_handler handler
 void client::get_contacts(contacts_handler handler)
 {
     boost::capy::run_async(impl_->io_context_.get_executor())(
-        impl_->request_page<contact_book>("get_contacts", {}, "Invalid contacts result", std::move(handler)));
+        impl_->request_page<contact_book>("get_contacts", {}, std::move(handler)));
 }
 
 void client::get_presence(presences_handler handler)
@@ -3185,19 +2491,19 @@ void client::search_all_messages(message_search_filter const& filter, std::optio
         params.add("before", *before);
     }
     boost::capy::run_async(impl_->io_context_.get_executor())(
-        impl_->request_page<message_search_page>("search_all_messages", std::move(params), "Invalid global message search page", std::move(handler)));
+        impl_->request_page<message_search_page>("search_all_messages", std::move(params), std::move(handler)));
 }
 
 void client::set_message_bookmark(std::int64_t message, bool bookmarked, bookmark_state_handler handler)
 {
     boost::capy::run_async(impl_->io_context_.get_executor())(impl_->request_page<bookmark_state>(
-        "set_message_bookmark", make_params("message", message, "bookmarked", bookmarked), "Invalid bookmark state", std::move(handler)));
+        "set_message_bookmark", make_params("message", message, "bookmarked", bookmarked), std::move(handler)));
 }
 
 void client::get_message_bookmark(std::int64_t message, bookmark_state_handler handler)
 {
     boost::capy::run_async(impl_->io_context_.get_executor())(
-        impl_->request_page<bookmark_state>("get_message_bookmark", make_params("message", message), "Invalid bookmark state", std::move(handler)));
+        impl_->request_page<bookmark_state>("get_message_bookmark", make_params("message", message), std::move(handler)));
 }
 
 void client::list_message_bookmarks(std::string query, std::optional<std::int64_t> before, bookmark_page_handler handler)
@@ -3212,13 +2518,13 @@ void client::list_message_bookmarks(std::string query, std::optional<std::int64_
         params.add("before", *before);
     }
     boost::capy::run_async(impl_->io_context_.get_executor())(
-        impl_->request_page<bookmark_page>("list_message_bookmarks", std::move(params), "Invalid bookmark page", std::move(handler)));
+        impl_->request_page<bookmark_page>("list_message_bookmarks", std::move(params), std::move(handler)));
 }
 
 void client::get_message_search_scopes(message_search_scopes_handler handler)
 {
     boost::capy::run_async(impl_->io_context_.get_executor())(
-        impl_->request_page<std::vector<message_search_scope>>("message_search_scopes", {}, "Invalid search scopes", std::move(handler)));
+        impl_->request_page<std::vector<message_search_scope>>("message_search_scopes", {}, std::move(handler)));
 }
 
 void client::search_messages(std::int64_t conversation, std::string query, std::optional<std::int64_t> before, messages_handler handler)
@@ -3323,7 +2629,6 @@ void client::get_forwarded_messages(std::int64_t conversation,
     boost::capy::run_async(impl_->io_context_.get_executor())(
         impl_->request_page<forwarded_page>("get_forwarded_messages",
                                             make_params("conversation", conversation, "message", message, "after", after),
-                                            "Invalid forwarded messages",
                                             std::move(handler)));
 }
 void client::create_poll(std::int64_t room,
@@ -3336,24 +2641,22 @@ void client::create_poll(std::int64_t room,
     boost::capy::run_async(impl_->io_context_.get_executor())(impl_->request_message(
         "send_message",
         make_params("conversation", room, "text", question, "poll_options", options, "poll_settings", settings, "client_id", id),
-        room,
-        {},
         std::move(handler)));
 }
 void client::get_poll(std::int64_t room, std::int64_t message, poll_handler handler)
 {
     boost::capy::run_async(impl_->io_context_.get_executor())(
-        impl_->request_page<poll_state>("get_poll", make_params("conversation", room, "message", message), "Invalid poll", std::move(handler)));
+        impl_->request_page<poll_state>("get_poll", make_params("conversation", room, "message", message), std::move(handler)));
 }
 void client::vote_poll(std::int64_t room, std::int64_t message, std::int64_t choices, poll_handler handler)
 {
     boost::capy::run_async(impl_->io_context_.get_executor())(impl_->request_page<poll_state>(
-        "vote_poll", make_params("conversation", room, "message", message, "choices", choices), "Invalid poll", std::move(handler)));
+        "vote_poll", make_params("conversation", room, "message", message, "choices", choices), std::move(handler)));
 }
 void client::close_poll(std::int64_t room, std::int64_t message, poll_handler handler)
 {
     boost::capy::run_async(impl_->io_context_.get_executor())(
-        impl_->request_page<poll_state>("close_poll", make_params("conversation", room, "message", message), "Invalid poll", std::move(handler)));
+        impl_->request_page<poll_state>("close_poll", make_params("conversation", room, "message", message), std::move(handler)));
 }
 void client::get_poll_voters(
     std::int64_t room, std::int64_t message, std::int64_t choice, std::int64_t after, std::function<void(std::expected<poll_voters, error>)> handler)
@@ -3361,23 +2664,22 @@ void client::get_poll_voters(
     boost::capy::run_async(impl_->io_context_.get_executor())(
         impl_->request_page<poll_voters>("get_poll_voters",
                                          make_params("conversation", room, "message", message, "choice", choice, "after", after),
-                                         "Invalid poll voters",
                                          std::move(handler)));
 }
 void client::forward_bundle(std::int64_t conversation, std::vector<std::int64_t> messages, std::int64_t client_id, message_result_handler handler)
 {
     boost::capy::run_async(impl_->io_context_.get_executor())(impl_->request_message(
-        "send_message", make_params("conversation", conversation, "bundle", messages, "client_id", client_id), conversation, {}, std::move(handler)));
+        "send_message", make_params("conversation", conversation, "bundle", messages, "client_id", client_id), std::move(handler)));
 }
 void client::forward_message(std::int64_t conversation, std::int64_t source, std::int64_t client_id, message_result_handler handler)
 {
     boost::capy::run_async(impl_->io_context_.get_executor())(impl_->request_message(
-        "send_message", make_params("conversation", conversation, "forward", source, "client_id", client_id), conversation, {}, std::move(handler)));
+        "send_message", make_params("conversation", conversation, "forward", source, "client_id", client_id), std::move(handler)));
 }
 void client::delete_message(std::int64_t conversation, std::int64_t message, message_result_handler handler)
 {
     boost::capy::run_async(impl_->io_context_.get_executor())(impl_->request_message(
-        "delete_message", make_params("conversation", conversation, "message", message), conversation, message, std::move(handler)));
+        "delete_message", make_params("conversation", conversation, "message", message), std::move(handler)));
 }
 
 void client::set_message_reaction(std::int64_t conversation, std::int64_t message, std::string emoji, reaction_result_handler handler)
@@ -3391,8 +2693,6 @@ void client::edit_message(std::int64_t conversation, std::int64_t message, std::
     boost::capy::run_async(impl_->io_context_.get_executor())(
         impl_->request_message("edit_message",
                                make_params("conversation", conversation, "message", message, "text", std::move(text)),
-                               conversation,
-                               message,
                                std::move(handler)));
 }
 
@@ -3404,7 +2704,7 @@ void client::search_users(std::string query, users_handler handler)
 void client::get_user_profile(std::int64_t user, profile_handler handler)
 {
     boost::capy::run_async(impl_->io_context_.get_executor())(
-        impl_->request_page<user_profile>("get_user_profile", make_params("user", user), "Invalid user profile", std::move(handler)));
+        impl_->request_page<user_profile>("get_user_profile", make_params("user", user), std::move(handler)));
 }
 void client::set_user_profile(std::string nickname, std::string signature, group_action_handler handler)
 {
@@ -3448,7 +2748,7 @@ void client::cancel_friend_request(std::int64_t user, friendship_handler handler
 void client::remove_contact(std::int64_t user, remove_contact_handler handler)
 {
     boost::capy::run_async(impl_->io_context_.get_executor())(
-        impl_->request_bool("remove_contact", make_params("user", user), "removed", "Invalid remove_contact result", std::move(handler)));
+        impl_->request_bool("remove_contact", make_params("user", user), "removed", std::move(handler)));
 }
 
 void client::mark_read(std::int64_t user, std::int64_t message, mark_read_handler handler)
@@ -3459,7 +2759,7 @@ void client::mark_read(std::int64_t user, std::int64_t message, mark_read_handle
 void client::set_typing(std::int64_t conversation, bool typing, typing_result_handler handler)
 {
     boost::capy::run_async(impl_->io_context_.get_executor())(impl_->request_bool(
-        "set_typing", make_params("conversation", conversation, "typing", typing), "realtime", "Invalid set_typing result", std::move(handler)));
+        "set_typing", make_params("conversation", conversation, "typing", typing), "realtime", std::move(handler)));
 }
 
 }

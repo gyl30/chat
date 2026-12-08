@@ -108,12 +108,6 @@ std::optional<dom::element> find_field(Object object, std::string_view key)
     return object.at_key(key).get(value) ? std::nullopt : std::optional(value);
 }
 
-inline std::optional<dom::object> object_of(dom::element value)
-{
-    dom::object object;
-    return value.get(object) ? std::nullopt : std::optional(object);
-}
-
 template <class T>
 bool read_payload(dom::element value, T& result);
 
