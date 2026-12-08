@@ -506,7 +506,7 @@ void websocket_client::message_callback(wslay_event_context_ptr, wslay_event_on_
     websocket_message result;
     if (message->opcode == WSLAY_TEXT_FRAME)
     {
-        result.message_type = websocket_message::type::text;
+        result.message_type = websocket_message::type::kText;
         if (message->msg_length != 0)
         {
             result.payload.assign(reinterpret_cast<char const*>(message->msg), message->msg_length);
@@ -519,7 +519,7 @@ void websocket_client::message_callback(wslay_event_context_ptr, wslay_event_on_
     }
     else if (message->opcode == WSLAY_CONNECTION_CLOSE)
     {
-        result.message_type = websocket_message::type::close;
+        result.message_type = websocket_message::type::kClose;
     }
     else
     {

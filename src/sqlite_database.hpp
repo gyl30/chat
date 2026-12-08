@@ -45,26 +45,26 @@ class sqlite_database
 
     enum class open_mode
     {
-        read_write,
-        incremental_vacuum,
-        read_only,
+        kReadWrite,
+        kIncrementalVacuum,
+        kReadOnly,
     };
-    static std::expected<sqlite_database, sqlite_error> open(std::string const& path, open_mode mode = open_mode::read_write);
+    static std::expected<sqlite_database, sqlite_error> open(std::string const& path, open_mode mode = open_mode::kReadWrite);
 
     [[nodiscard]] sqlite3* native_handle() const noexcept { return database_.get(); }
     [[nodiscard]] bool is_open() const noexcept { return database_ != nullptr; }
 
     std::expected<sqlite_statement, sqlite_error> prepare(std::string_view sql);
 
-    template <class... Args>
-        requires(sizeof...(Args) > 0)
-    std::expected<sqlite_statement, sqlite_error> prepare(std::string_view sql, Args const&... args);
+    template <class... TArgs>
+        requires(sizeof...(TArgs) > 0)
+    std::expected<sqlite_statement, sqlite_error> prepare(std::string_view sql, TArgs const&... args);
 
     sqlite_error exec(std::string_view sql);
 
-    template <class... Args>
-        requires(sizeof...(Args) > 0)
-    sqlite_error exec(std::string_view sql, Args const&... args);
+    template <class... TArgs>
+        requires(sizeof...(TArgs) > 0)
+    sqlite_error exec(std::string_view sql, TArgs const&... args);
 
     [[nodiscard]] std::int64_t last_insert_rowid() const noexcept;
     [[nodiscard]] int changes() const noexcept;
@@ -109,9 +109,9 @@ class sqlite_statement
     std::unique_ptr<sqlite3_stmt, sqlite3_stmt_deleter> statement_;
 };
 
-template <class... Args>
-    requires(sizeof...(Args) > 0)
-std::expected<sqlite_statement, sqlite_error> sqlite_database::prepare(std::string_view sql, Args const&... args)
+template <class... TArgs>
+    requires(sizeof...(TArgs) > 0)
+std::expected<sqlite_statement, sqlite_error> sqlite_database::prepare(std::string_view sql, TArgs const&... args)
 {
     auto statement = prepare(sql);
     if (!statement)
@@ -128,9 +128,9 @@ std::expected<sqlite_statement, sqlite_error> sqlite_database::prepare(std::stri
     return statement;
 }
 
-template <class... Args>
-    requires(sizeof...(Args) > 0)
-sqlite_error sqlite_database::exec(std::string_view sql, Args const&... args)
+template <class... TArgs>
+    requires(sizeof...(TArgs) > 0)
+sqlite_error sqlite_database::exec(std::string_view sql, TArgs const&... args)
 {
     auto statement = prepare(sql, args...);
     if (!statement)

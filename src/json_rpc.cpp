@@ -121,8 +121,8 @@ void json_rpc_result_adapter::serialize(simdjson::builder::string_builder& build
 namespace simdjson
 {
 
-template <typename value_type>
-error_code tag_invoke(deserialize_tag, value_type& value, json_rpc_params& params)
+template <typename TValue>
+error_code tag_invoke(deserialize_tag, TValue& value, json_rpc_params& params)
 {
     ondemand::json_type type;
     auto error = value.type().get(type);

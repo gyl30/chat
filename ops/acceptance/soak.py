@@ -1,5 +1,3 @@
-"""Prepare and supervise a frozen multi-client Chat acceptance campaign."""
-
 import argparse
 from contextlib import closing, contextmanager
 import fcntl
@@ -381,7 +379,7 @@ def report(args, candidate, stage):
 
 
 def parser():
-    cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    cli = argparse.ArgumentParser(description="Prepare and supervise a frozen multi-client Chat acceptance campaign.", allow_abbrev=False)
     cli.add_argument("--run-dir", type=Path, required=True)
     commands = cli.add_subparsers(dest="action", required=True)
     for action in ("prepare", "run", "status", "stop", "report"):

@@ -23,20 +23,20 @@ T wait(std::future<T> result)
     return result.get();
 }
 
-template <class T, class Invoke>
-auto request(Invoke invoke)
+template <class T, class TInvoke>
+auto request(TInvoke invoke)
 {
     std::promise<std::expected<T, chat::error>> result;
     invoke([&](auto value) { result.set_value(std::move(value)); });
     return wait(result.get_future());
 }
 
-constexpr std::string_view sample = "中\"反\\\n👩🏽‍💻éÄΣ";
-constexpr std::string_view escaped = "中\\\"反\\\\\\n👩🏽‍💻éÄΣ";
+constexpr std::string_view kSample = "中\"反\\\n👩🏽‍💻éÄΣ";
+constexpr std::string_view kEscaped = "中\\\"反\\\\\\n👩🏽‍💻éÄΣ";
 
 std::string message_text(std::size_t total, std::string const& envelope)
 {
-    return std::string(total - envelope.size() - escaped.size(), 'x') + std::string(sample);
+    return std::string(total - envelope.size() - kEscaped.size(), 'x') + std::string(kSample);
 }
 
 void unicode()
@@ -65,7 +65,7 @@ int main(int argc, char** argv)
     sdk.set_message_handler(
         [&](chat::message value)
         {
-            if (value.from == 2 && value.text == sample)
+            if (value.from == 2 && value.text == kSample)
             {
                 event.set_value(std::move(value));
             }
@@ -83,15 +83,15 @@ int main(int argc, char** argv)
         auto result = request<chat::message>([&](auto cb) { sdk.edit_message(conv, mid, text, std::move(cb)); });
         if (bytes == 65537)
         {
-            assert(!result && result.error().kind == chat::error_kind::protocol);
+            assert(!result && result.error().kind == chat::error_kind::kProtocol);
         }
         else
         {
-            assert(!result && result.error().kind == chat::error_kind::rpc && result.error().code == -32602);
+            assert(!result && result.error().kind == chat::error_kind::kRpc && result.error().code == -32602);
         }
     }
-    auto edited = request<chat::message>([&](auto cb) { sdk.edit_message(conv, mid, std::string(sample), std::move(cb)); });
-    assert(edited && edited->text == sample);
+    auto edited = request<chat::message>([&](auto cb) { sdk.edit_message(conv, mid, std::string(kSample), std::move(cb)); });
+    assert(edited && edited->text == kSample);
 
     for (std::size_t bytes : {65535, 65536, 65537})
     {
@@ -101,7 +101,7 @@ int main(int argc, char** argv)
         auto result = request<void>([&](auto cb) { sdk.send_message(conv, message_text(bytes, send), std::move(cb), {}, cid); });
         if (bytes == 65537)
         {
-            assert(!result && result.error().kind == chat::error_kind::protocol);
+            assert(!result && result.error().kind == chat::error_kind::kProtocol);
         }
         else
         {
@@ -126,14 +126,14 @@ int main(int argc, char** argv)
     auto book = wait(contacts.get_future());
     assert(book && book->users.size() == 1 && book->users[0].username == "b");
     assert(profile && profile->username == "a" && profile->nickname == "中👩🏽‍💻");
-    assert(note.text == sample);
+    assert(note.text == kSample);
 
     auto registered = request<std::int64_t>([&](auto cb) { sdk.register_user("sdk_unicode_case", "pass", std::move(cb)); });
     assert(registered && *registered > 2);
     auto invalid = request<chat::user_profile>([&](auto cb) { sdk.get_user_profile(999999, std::move(cb)); });
-    assert(!invalid && invalid.error().kind == chat::error_kind::rpc && invalid.error().code < 0);
+    assert(!invalid && invalid.error().kind == chat::error_kind::kRpc && invalid.error().code < 0);
 
     auto ended = request<chat::contact_book>([&](auto cb) { sdk.get_contacts(std::move(cb)); });
-    assert(!ended && ended.error().kind == chat::error_kind::transport);
+    assert(!ended && ended.error().kind == chat::error_kind::kTransport);
     std::cout << "PASS SDK wire limits, owned replies/notification, reentrant request, RPC error, disconnect drain and Qt grapheme boundaries\n";
 }

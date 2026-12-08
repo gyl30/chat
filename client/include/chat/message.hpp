@@ -15,23 +15,23 @@ namespace chat
 
 enum class message_category
 {
-    all,
-    images,
-    files,
-    links,
+    kAll,
+    kImages,
+    kFiles,
+    kLinks,
 };
 
 inline constexpr std::string_view category_name(message_category kind)
 {
     switch (kind)
     {
-        case message_category::images:
+        case message_category::kImages:
             return "images";
-        case message_category::files:
+        case message_category::kFiles:
             return "files";
-        case message_category::links:
+        case message_category::kLinks:
             return "links";
-        case message_category::all:
+        case message_category::kAll:
             return "all";
     }
     return "all";
@@ -39,7 +39,7 @@ inline constexpr std::string_view category_name(message_category kind)
 
 inline constexpr std::optional<message_category> parse_message_category(std::string_view name)
 {
-    for (auto kind : {message_category::all, message_category::images, message_category::files, message_category::links})
+    for (auto kind : {message_category::kAll, message_category::kImages, message_category::kFiles, message_category::kLinks})
     {
         if (category_name(kind) == name)
         {
@@ -171,7 +171,7 @@ struct message_search_filter
 {
     std::string query;
     std::optional<std::int64_t> conversation;
-    message_category category = message_category::all;
+    message_category category = message_category::kAll;
     std::optional<std::int64_t> sender;
     std::optional<std::int64_t> start;
     std::optional<std::int64_t> end;

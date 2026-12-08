@@ -29,7 +29,7 @@ struct conversation_data
     bool online = false;
     quint64 member_count = 0;
     chat::avatar_state avatar;
-    chat::notification_level notifications = chat::notification_level::all;
+    chat::notification_level notifications = chat::notification_level::kAll;
     qint64 mute_until = 0;
     bool hidden = false;
     std::int64_t join_requests = 0;
@@ -37,7 +37,7 @@ struct conversation_data
     bool unread_mention = false;
     bool muted() const
     {
-        return notifications == chat::notification_level::muted && (!mute_until || mute_until > QDateTime::currentMSecsSinceEpoch());
+        return notifications == chat::notification_level::kMuted && (!mute_until || mute_until > QDateTime::currentMSecsSinceEpoch());
     }
     bool pinned = false;
     quoted_message_data pinned_message;
@@ -45,14 +45,14 @@ struct conversation_data
     QString description;
     qint64 avatar_key() const { return group ? -id : user; }
     bool join_approval = false;
-    chat::member_role speech_role = chat::member_role::member;
+    chat::member_role speech_role = chat::member_role::kMember;
     bool group_muted = false;
     qint64 speech_until = 0;
     qint64 server_clock_delta = 0;
     qint64 server_now() const { return QDateTime::currentMSecsSinceEpoch() + server_clock_delta; }
     bool speech_blocked() const
     {
-        return group && speech_role == chat::member_role::member && (group_muted || speech_until == -1 || speech_until > server_now());
+        return group && speech_role == chat::member_role::kMember && (group_muted || speech_until == -1 || speech_until > server_now());
     }
 };
 

@@ -184,7 +184,7 @@ class attachment_menu final : public QMenu
 void chat_widget::setup_attachment_menu()
 {
     attachment_menu_ = new attachment_menu(*attachment_button_, [this] { return active_group_ && can_send(); });
-    style_menu_icons(*attachment_menu_, chat_theme::menu_icon_size);
+    style_menu_icons(*attachment_menu_, chat_theme::kMenuIconSize);
     auto* file = attachment_menu_->addAction(QStringLiteral("文件"), this,
                                              [this]
                                              {
@@ -204,8 +204,8 @@ void chat_widget::setup_attachment_menu()
     poll->setObjectName(QStringLiteral("createPollAction"));
     auto update_icons = [file, poll]
     {
-        file->setIcon(svg_icon(u"attach", themed("text_secondary"), {chat_theme::menu_icon_size, chat_theme::menu_icon_size}));
-        poll->setIcon(svg_icon(u"poll", themed("text_secondary"), {chat_theme::menu_icon_size, chat_theme::menu_icon_size}));
+        file->setIcon(svg_icon(u"attach", themed("text_secondary"), {chat_theme::kMenuIconSize, chat_theme::kMenuIconSize}));
+        poll->setIcon(svg_icon(u"poll", themed("text_secondary"), {chat_theme::kMenuIconSize, chat_theme::kMenuIconSize}));
     };
     update_icons();
     connect(&theme_manager::instance(), &theme_manager::changed, attachment_menu_, update_icons);

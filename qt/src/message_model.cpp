@@ -117,7 +117,7 @@ message_model::message_model(QObject* parent, avatar_cache* avatars, message_ima
                     {
                         if (messages_[row].id == message)
                         {
-                            emit dataChanged(index(row, 0), index(row, 0), {image_role, image_status_role});
+                            emit dataChanged(index(row, 0), index(row, 0), {kImageRole, kImageStatusRole});
                         }
                     }
                 });
@@ -154,7 +154,7 @@ void message_model::set_downloads(download_tasks& downloads)
                 {
                     if (row.isValid() && messages_.at(row.row()).attachment && !messages_.at(row.row()).deleted)
                     {
-                        emit dataChanged(row, row, {download_status_role, transfer_role});
+                        emit dataChanged(row, row, {kDownloadStatusRole, kTransferRole});
                     }
                 };
                 if (sources.isEmpty())
@@ -193,7 +193,7 @@ QString message_model::participant_name(qint64 id) const
 bool message_model::can_manage_group() const
 {
     return group_ &&
-           std::ranges::any_of(members_, [this](auto const& member) { return member.id == self_user_ && member.role != chat::member_role::member; });
+           std::ranges::any_of(members_, [this](auto const& member) { return member.id == self_user_ && member.role != chat::member_role::kMember; });
 }
 
 int message_model::rowCount(QModelIndex const& parent) const { return parent.isValid() ? 0 : messages_.size() + pending_.size(); }
@@ -221,22 +221,22 @@ QVariant message_model::data(QModelIndex const& index, int role) const
         auto const& item = pending_[index.row() - messages_.size()];
         switch (role)
         {
-            case send_state_role:
+            case kSendStateRole:
                 if (item.failed)
                 {
-                    return failed;
+                    return kFailed;
                 }
-                return item.waiting ? waiting : sending;
-            case send_error_role:
+                return item.waiting ? kWaiting : kSending;
+            case kSendErrorRole:
                 return item.error;
-            case read_role:
-            case read_members_role:
+            case kReadRole:
+            case kReadMembersRole:
                 return {};
-            case image_role:
+            case kImageRole:
                 return item.thumbnail.isNull() ? QVariant{} : QVariant::fromValue(item.thumbnail);
-            case image_status_role:
+            case kImageStatusRole:
                 return item.thumbnail.isNull() ? QVariant{} : QVariant(QString{});
-            case transfer_role:
+            case kTransferRole:
                 return QVariant::fromValue(item.transfer);
             default:
                 break;
@@ -246,19 +246,19 @@ QVariant message_model::data(QModelIndex const& index, int role) const
     auto const outgoing = message.from == self_user_;
     switch (role)
     {
-        case unread_boundary_role:
+        case kUnreadBoundaryRole:
             return !pending && unread_boundary_ > 0 && unread_boundary_ == message.id;
-        case id_role:
+        case kIdRole:
             return message.id;
-        case client_id_role:
+        case kClientIdRole:
             return message.client_id;
-        case send_state_role:
-            return sent;
-        case send_error_role:
+        case kSendStateRole:
+            return kSent;
+        case kSendErrorRole:
             return QString{};
-        case from_role:
+        case kFromRole:
             return message.from;
-        case timestamp_role:
+        case kTimestampRole:
             return message.timestamp;
         case Qt::AccessibleTextRole:
         {
@@ -272,7 +272,7 @@ QVariant message_model::data(QModelIndex const& index, int role) const
                 parts.push_back(QStringLiteral("回复 %1：%2")
                                     .arg(message.reply.username, message.reply.deleted ? QStringLiteral("消息已撤回") : message.reply.text));
             }
-            parts.push_back(data(index, text_role).toString());
+            parts.push_back(data(index, kTextRole).toString());
             if (pending)
             {
                 auto const& item = pending_[index.row() - messages_.size()];
@@ -287,11 +287,11 @@ QVariant message_model::data(QModelIndex const& index, int role) const
                 {
                     parts.push_back(QStringLiteral("已编辑"));
                 }
-                if (data(index, mentioned_role).toBool())
+                if (data(index, kMentionedRole).toBool())
                 {
                     parts.push_back(QStringLiteral("提及你"));
                 }
-                if (outgoing && data(index, read_role).toBool())
+                if (outgoing && data(index, kReadRole).toBool())
                 {
                     parts.push_back(QStringLiteral("已读"));
                 }
@@ -302,11 +302,11 @@ QVariant message_model::data(QModelIndex const& index, int role) const
             }
             return parts.join(QStringLiteral("；"));
         }
-        case poll_draft_role:
+        case kPollDraftRole:
             return poll_drafts_.value(message.id);
-        case poll_pending_role:
-            return pending_polls_.contains(index.data(id_role).toLongLong());
-        case poll_role:
+        case kPollPendingRole:
+            return pending_polls_.contains(index.data(kIdRole).toLongLong());
+        case kPollRole:
         {
             if (!message.poll || message.deleted)
             {
@@ -314,12 +314,12 @@ QVariant message_model::data(QModelIndex const& index, int role) const
             }
             return QVariant::fromValue(*message.poll);
         }
-        case content_role:
+        case kContentRole:
             return message.deleted ? QString{} : message.content;
-        case markdown_role:
+        case kMarkdownRole:
             return message.markdown && !message.deleted;
         case Qt::DisplayRole:
-        case text_role:
+        case kTextRole:
             if (message.deleted)
             {
                 return QStringLiteral("消息已撤回");
@@ -333,25 +333,25 @@ QVariant message_model::data(QModelIndex const& index, int role) const
                          QString::number(file.size / 1024.0, 'f', 1));
             }
             return message.text;
-        case download_status_role:
+        case kDownloadStatusRole:
             return downloads_ && message.attachment && !message.deleted ? downloads_->summary({message.conversation, message.id}) : QString{};
-        case transfer_role:
+        case kTransferRole:
             return QVariant::fromValue(downloads_ && message.attachment && !message.deleted
                                            ? downloads_->transfer({message.conversation, message.id})
                                            : file_transfer{});
-        case attachment_size_role:
+        case kAttachmentSizeRole:
             return message.attachment ? message.attachment->size : 0;
-        case attachment_name_role:
+        case kAttachmentNameRole:
             return !message.deleted && message.attachment ? message.attachment->filename : QString{};
-        case attachment_type_role:
+        case kAttachmentTypeRole:
             return !message.deleted && message.attachment ? message.attachment->media_type : QString{};
-        case image_role:
+        case kImageRole:
             return images_ && !message.deleted ? QVariant::fromValue(images_->image(message.id)) : QVariant{};
-        case image_status_role:
+        case kImageStatusRole:
             return images_ && !message.deleted ? QVariant(images_->status(message.id)) : QVariant{};
-        case reactions_role:
+        case kReactionsRole:
             return QVariant::fromValue(message.deleted ? QList<reaction_data>{} : message.reactions);
-        case reaction_names_role:
+        case kReactionNamesRole:
         {
             QStringList groups;
             if (!message.deleted)
@@ -368,7 +368,7 @@ QVariant message_model::data(QModelIndex const& index, int role) const
             }
             return groups;
         }
-        case own_reaction_role:
+        case kOwnReactionRole:
             if (!message.deleted)
             {
                 for (auto const& reaction : message.reactions)
@@ -380,39 +380,39 @@ QVariant message_model::data(QModelIndex const& index, int role) const
                 }
             }
             return QString{};
-        case outgoing_role:
+        case kOutgoingRole:
             return outgoing;
-        case mentions_role:
+        case kMentionsRole:
             return QVariant::fromValue(message.deleted ? QList<mention_data>{} : message.mentions);
-        case mention_all_role:
+        case kMentionAllRole:
             return !message.deleted && message.mention_all;
-        case mentioned_role:
+        case kMentionedRole:
             return !message.deleted && group_ &&
                    (message.mention_all || std::ranges::any_of(message.mentions, [this](auto const& mention) { return mention.user == self_user_; }));
-        case forwarded_from_role:
+        case kForwardedFromRole:
             return message.deleted ? QString{} : message.forwarded_from;
-        case sender_name_role:
+        case kSenderNameRole:
             return message.username;
-        case show_sender_role:
+        case kShowSenderRole:
             return group_ && !outgoing && !message.deleted;
-        case deleted_role:
+        case kDeletedRole:
             return message.deleted;
-        case edited_at_role:
+        case kEditedAtRole:
             return message.edited_at;
-        case reply_target_role:
+        case kReplyTargetRole:
             return !pending && !message.deleted && !message.reply.deleted ? message.reply.id : 0;
-        case reply_text_role:
+        case kReplyTextRole:
             return !message.deleted && message.reply.id > 0
                        ? QStringLiteral("↪ %1\n%2")
                              .arg(message.reply.username, message.reply.deleted ? QStringLiteral("消息已撤回") : message.reply.text)
                        : QString{};
-        case read_role:
+        case kReadRole:
             if (!outgoing || message.deleted)
             {
                 return {};
             }
             return receipt_read(group_, self_user_, message.id, read_positions_, members_);
-        case read_members_role:
+        case kReadMembersRole:
             if (!group_ || members_.isEmpty() || message.deleted || message.from != self_user_)
             {
                 return {};
@@ -481,7 +481,7 @@ void message_model::set_unread_boundary(qint64 id)
     {
         if (row.isValid())
         {
-            emit dataChanged(index(std::max(0, row.row() - 1), 0), row, {unread_boundary_role, Qt::SizeHintRole});
+            emit dataChanged(index(std::max(0, row.row() - 1), 0), row, {kUnreadBoundaryRole, Qt::SizeHintRole});
         }
     }
 }
@@ -521,7 +521,7 @@ void message_model::set_pending(QList<pending_message> pending)
             auto const changed = index(messages_.size() + row, 0);
             emit dataChanged(changed,
                              changed,
-                             {Qt::DisplayRole, Qt::AccessibleTextRole, text_role, send_state_role, send_error_role, transfer_role, reply_text_role});
+                             {Qt::DisplayRole, Qt::AccessibleTextRole, kTextRole, kSendStateRole, kSendErrorRole, kTransferRole, kReplyTextRole});
         }
     }
 }
@@ -546,7 +546,7 @@ void message_model::discard_through(qint64 floor)
         if (reply.id > 0 && reply.id <= floor)
         {
             reply = {};
-            emit dataChanged(index(i), index(i), {reply_text_role});
+            emit dataChanged(index(i), index(i), {kReplyTextRole});
         }
     }
 }
@@ -686,7 +686,7 @@ void message_model::merge_messages(QList<message_data> page)
                 auto source = message_index(reply.id);
                 if (source.isValid() && update_quote(reply, messages_.at(source.row())) && !changed.contains(messages_[row].id))
                 {
-                    emit dataChanged(index(row), index(row), {reply_text_role, reply_target_role, Qt::AccessibleTextRole});
+                    emit dataChanged(index(row), index(row), {kReplyTextRole, kReplyTargetRole, Qt::AccessibleTextRole});
                 }
             }
         }
@@ -762,7 +762,7 @@ void message_model::update_message(message_data const& message)
         {
             if (update_quote(messages_[row].reply, message))
             {
-                emit dataChanged(index(row), index(row), {reply_text_role, reply_target_role, Qt::AccessibleTextRole});
+                emit dataChanged(index(row), index(row), {kReplyTextRole, kReplyTargetRole, Qt::AccessibleTextRole});
             }
         }
     }
@@ -781,7 +781,7 @@ void message_model::set_poll_draft(qint64 id, qint64 choices)
     auto ix = message_index(id);
     if (ix.isValid())
     {
-        emit dataChanged(ix, ix, {poll_draft_role});
+        emit dataChanged(ix, ix, {kPollDraftRole});
     }
 }
 
@@ -797,7 +797,7 @@ void message_model::set_poll_pending(qint64 message, bool pending)
     }
     if (auto row = message_index(message); row.isValid())
     {
-        emit dataChanged(row, row, {poll_pending_role});
+        emit dataChanged(row, row, {kPollPendingRole});
     }
 }
 
@@ -834,7 +834,7 @@ void message_model::set_poll(qint64 message, chat::poll_summary const& summary)
             }
         }
         auto row = index(static_cast<int>(it - messages_.begin()), 0);
-        emit dataChanged(row, row, {poll_role, Qt::AccessibleTextRole});
+        emit dataChanged(row, row, {kPollRole, Qt::AccessibleTextRole});
     }
 }
 
@@ -849,7 +849,7 @@ bool message_model::set_reactions(qint64 message, qint64 revision, QList<reactio
             {
                 current.reaction_revision = revision;
                 current.reactions = std::move(reactions);
-                emit dataChanged(index(row, 0), index(row, 0), {reactions_role, own_reaction_role, Qt::AccessibleTextRole});
+                emit dataChanged(index(row, 0), index(row, 0), {kReactionsRole, kOwnReactionRole, Qt::AccessibleTextRole});
             }
             return true;
         }
@@ -933,7 +933,7 @@ void message_model::notify_read_changes(read_positions const& previous,
     {
         if (start >= 0)
         {
-            emit dataChanged(index(start), index(row - 1), {read_role, read_members_role, Qt::AccessibleTextRole});
+            emit dataChanged(index(start), index(row - 1), {kReadRole, kReadMembersRole, Qt::AccessibleTextRole});
             start = -1;
         }
     };
@@ -976,7 +976,7 @@ void message_model::update_author(qint64 user, QString const& name)
         {
             m.forwarded_from = name;
         }
-        emit dataChanged(index(i, 0), index(i, 0), {sender_name_role, reply_text_role, forwarded_from_role, Qt::AccessibleTextRole});
+        emit dataChanged(index(i, 0), index(i, 0), {kSenderNameRole, kReplyTextRole, kForwardedFromRole, Qt::AccessibleTextRole});
     }
 }
 

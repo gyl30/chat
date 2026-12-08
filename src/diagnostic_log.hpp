@@ -46,12 +46,12 @@ inline void write(std::string_view event)
     logger().info("pid={} start_ns={} seq={} elapsed_us={} {}", getpid(), start_ns.count(), ++sequence, elapsed.count(), event);
 }
 
-template <typename... Args>
-void log(spdlog::format_string_t<Args...> format, Args&&... args)
+template <typename... TArgs>
+void log(spdlog::format_string_t<TArgs...> format, TArgs&&... args)
 {
     if (enabled())
     {
-        write(fmt::format(format, std::forward<Args>(args)...));
+        write(fmt::format(format, std::forward<TArgs>(args)...));
     }
 }
 

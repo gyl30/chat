@@ -1,5 +1,3 @@
-"""Real heartbeat and Qt recovery over a loopback TCP relay that never speaks WebSocket."""
-
 import argparse
 import asyncio
 from contextlib import AsyncExitStack, suppress
@@ -258,7 +256,7 @@ async def poll(ui, op, check):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Real heartbeat and Qt recovery over a loopback TCP relay that never speaks WebSocket.")
     parser.add_argument("probe")
     parser.add_argument("--native", action="store_true")
     parser.add_argument("--platform", choices=("xcb", "wayland"))

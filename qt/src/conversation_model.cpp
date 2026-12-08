@@ -51,12 +51,12 @@ QVariant conversation_model::data(QModelIndex const& index, int role) const
     if (entry < 0)
     {
         auto const folder = -entry - 1;
-        if (role == folder_header_role)
+        if (role == kFolderHeaderRole)
         {
             return true;
         }
         auto id = folder < folders_.size() ? folders_[folder].first : qint64(0);
-        if (role == unread_role)
+        if (role == kUnreadRole)
         {
             quint64 count = 0;
             for (auto const& room : conversations_)
@@ -68,11 +68,11 @@ QVariant conversation_model::data(QModelIndex const& index, int role) const
             }
             return count;
         }
-        if (role == collapsed_role)
+        if (role == kCollapsedRole)
         {
             return collapsed_.contains(id);
         }
-        if (role == folder_role)
+        if (role == kFolderRole)
         {
             return id;
         }
@@ -119,29 +119,29 @@ QVariant conversation_model::data(QModelIndex const& index, int role) const
             auto const description = labels.join(QStringLiteral(" · "));
             return role == Qt::ToolTipRole ? QStringLiteral("<qt>%1</qt>").arg(description.toHtmlEscaped()) : description;
         }
-        case username_role:
+        case kUsernameRole:
             return item->username;
-        case folder_role:
+        case kFolderRole:
             return item->folder;
-        case group_role:
+        case kGroupRole:
             return item->group;
-        case last_text_role:
+        case kLastTextRole:
             return item->last_text;
-        case last_timestamp_role:
+        case kLastTimestampRole:
             return item->last_timestamp;
-        case unread_mention_role:
+        case kUnreadMentionRole:
             return item->unread_mention;
-        case unread_role:
+        case kUnreadRole:
             return QVariant::fromValue(item->unread);
-        case online_role:
+        case kOnlineRole:
             return item->online;
-        case muted_role:
+        case kMutedRole:
             return item->muted();
-        case marked_role:
+        case kMarkedRole:
             return item->marked_unread;
-        case pinned_role:
+        case kPinnedRole:
             return item->pinned;
-        case avatar_key_role:
+        case kAvatarKeyRole:
             return item->avatar_key();
         case Qt::DecorationRole:
             return avatars_ ? QVariant::fromValue(avatars_->image(item->avatar_key())) : QVariant{};
@@ -227,7 +227,7 @@ void conversation_model::discard_through(qint64 conversation, qint64 floor)
         item.last_text.clear();
         item.unread = 0;
         item.unread_mention = false;
-        emit dataChanged(ix, ix, {last_text_role, last_timestamp_role, unread_role, unread_mention_role});
+        emit dataChanged(ix, ix, {kLastTextRole, kLastTimestampRole, kUnreadRole, kUnreadMentionRole});
     }
 }
 void conversation_model::remove_conversation(qint64 conversation)
@@ -260,7 +260,7 @@ void conversation_model::set_online(qint64 user, bool online)
 
         item.online = online;
         auto const item_index = index_for_conversation(item.id);
-        emit dataChanged(item_index, item_index, {online_role});
+        emit dataChanged(item_index, item_index, {kOnlineRole});
         return;
     }
 }
@@ -273,7 +273,7 @@ void conversation_model::set_notifications(qint64 conversation, chat::notificati
         auto& item = conversations_[rows_[ix.row()]];
         item.notifications = level;
         item.mute_until = until;
-        emit dataChanged(ix, ix, {muted_role});
+        emit dataChanged(ix, ix, {kMutedRole});
     }
 }
 void conversation_model::set_pinned(qint64 conversation, bool pinned)
@@ -284,7 +284,7 @@ void conversation_model::set_pinned(qint64 conversation, bool pinned)
         return;
     }
     conversations_[rows_[item_index.row()]].pinned = pinned;
-    emit dataChanged(item_index, item_index, {pinned_role});
+    emit dataChanged(item_index, item_index, {kPinnedRole});
 }
 
 conversation_data const* conversation_model::conversation_at(QModelIndex const& index) const

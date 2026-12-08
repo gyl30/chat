@@ -29,25 +29,25 @@ void paint_file_row(
     painter.setPen(QPen(foreground, 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     switch (transfer.action)
     {
-        case file_action::pause:
+        case file_action::kPause:
             for (auto const x : {-3, 3})
             {
                 painter.drawLine(center + QPoint(x, -6), center + QPoint(x, 6));
             }
             break;
-        case file_action::resume:
+        case file_action::kResume:
             painter.setPen(Qt::NoPen);
             painter.setBrush(foreground);
             painter.drawPolygon(QPolygon{center + QPoint(-4, -7), center + QPoint(7, 0), center + QPoint(-4, 7)});
             break;
-        case file_action::download:
+        case file_action::kDownload:
             painter.drawLine(center + QPoint(0, -7), center + QPoint(0, 5));
             painter.drawPolyline(QPolygon{center + QPoint(-5, 0), center + QPoint(0, 5), center + QPoint(5, 0)});
             break;
         default:
         {
-            auto const symbol = transfer.action == file_action::cancel ? u"close"
-                                : transfer.action == file_action::open ? QStringView(u"check")
+            auto const symbol = transfer.action == file_action::kCancel ? u"close"
+                                : transfer.action == file_action::kOpen ? QStringView(u"check")
                                                                        : glyph;
             svg_icon(symbol, foreground).paint(&painter, QRect(center - QPoint(10, 10), QSize(20, 20)));
             break;

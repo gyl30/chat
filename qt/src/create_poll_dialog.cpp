@@ -83,10 +83,10 @@ class poll_form final : public QDialog
 {
    public:
     using QDialog::QDialog;
-    std::function<bool()> discard;
+    std::function<bool()> discard_;
     void reject() override
     {
-        if (!discard || discard())
+        if (!discard_ || discard_())
         {
             QDialog::reject();
         }
@@ -169,7 +169,7 @@ void compose_poll(client_bridge& client, chat_widget& chat, qint64 room)
     {
         settings.anonymous = anonymous->isChecked();
         settings.multiple = multiple->isChecked();
-        bool duplicate = false, tooLong = false;
+        bool duplicate = false, too_long = false;
         for (int i = 0; i < rows->count(); ++i)
         {
             auto* row = rows->itemAt(i)->widget();
@@ -179,7 +179,7 @@ void compose_poll(client_bridge& client, chat_widget& chat, qint64 room)
                 continue;
             }
             duplicate |= labels.contains(label);
-            tooLong |= label.toUcs4().size() > 80;
+            too_long |= label.toUcs4().size() > 80;
             labels.append(label);
             if (quiz->isChecked() && row->findChild<QRadioButton*>()->isChecked())
             {
@@ -203,7 +203,7 @@ void compose_poll(client_bridge& client, chat_widget& chat, qint64 room)
         {
             return QStringLiteral("选项不能重复");
         }
-        if (tooLong)
+        if (too_long)
         {
             return QStringLiteral("每个选项最多可写 80 个字符");
         }
@@ -372,7 +372,7 @@ void compose_poll(client_bridge& client, chat_widget& chat, qint64 room)
     QObject::connect(question, &QPlainTextEdit::textChanged, &dialog, validate);
     QObject::connect(explanation, &QPlainTextEdit::textChanged, &dialog, validate);
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    dialog.discard = [&]
+    dialog.discard_ = [&]
     {
         if (request_id)
         {
@@ -484,5 +484,5 @@ void compose_poll(client_bridge& client, chat_widget& chat, qint64 room)
     question->setFocus();
     dialog.resize(440, 570);
     dialog.exec();
-    dialog.discard = {};
+    dialog.discard_ = {};
 }

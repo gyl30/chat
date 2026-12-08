@@ -177,7 +177,7 @@ std::expected<sqlite_database, sqlite_error> sqlite_database::open(std::string c
 {
     sqlite_database result;
     sqlite3* handle = nullptr;
-    int const flags = access == open_mode::read_only ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
+    int const flags = access == open_mode::kReadOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
     int const status = sqlite3_open_v2(path.c_str(), &handle, flags | SQLITE_OPEN_FULLMUTEX, nullptr);
     result.database_.reset(handle);
     if (status != SQLITE_OK)
@@ -204,7 +204,7 @@ std::expected<sqlite_database, sqlite_error> sqlite_database::open(std::string c
         }
     }
 
-    if (access == open_mode::incremental_vacuum)
+    if (access == open_mode::kIncrementalVacuum)
     {
         if (auto error = result.exec("PRAGMA auto_vacuum=INCREMENTAL"); error)
         {
@@ -219,7 +219,7 @@ std::expected<sqlite_database, sqlite_error> sqlite_database::open(std::string c
     {
         return std::unexpected(make_error(handle, code));
     }
-    if (access == open_mode::read_only)
+    if (access == open_mode::kReadOnly)
     {
         return result;
     }

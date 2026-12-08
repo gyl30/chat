@@ -46,7 +46,7 @@ boost::capy::task<std::int64_t> recover_attachment_objects(database& db, s3_obje
                 (SELECT id FROM attachment_uploads WHERE id>?1 AND ((state='discarding' AND touched<=?3) OR touched<=?2) ORDER BY id LIMIT 64)
                 RETURNING id,object_key,multipart)SQL",
                                      cursor,
-                                     epoch_milliseconds() - chat::upload_retention_seconds * 1000,
+                                     epoch_milliseconds() - chat::kUploadRetentionSeconds * 1000,
                                      cutoff);
                 if (!q)
                 {

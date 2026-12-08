@@ -14,7 +14,7 @@ std::expected<std::optional<message_write_outcome>, sqlite_error> check_message_
     using enum message_write_rejection;
     if (message.client_id <= 0)
     {
-        return message_write_outcome{invalid_client_id};
+        return message_write_outcome{kInvalidClientId};
     }
     {
         auto query = db.prepare(R"SQL(
@@ -40,11 +40,11 @@ std::expected<std::optional<message_write_outcome>, sqlite_error> check_message_
                 query->column_int64(5) != message.forward_source.value_or(0) ||
                 (!message.forward_source && query->column_int64(2) == 0 && ((query->column_int64(3) != 0) != attachment)))
             {
-                return message_write_outcome{invalid_client_id};
+                return message_write_outcome{kInvalidClientId};
             }
             if (query->column_int64(4) == 0)
             {
-                return message_write_outcome{unavailable};
+                return message_write_outcome{kUnavailable};
             }
             return message_write_outcome{message_write{query->column_int64(0), false}};
         }
@@ -56,9 +56,9 @@ std::expected<std::optional<message_write_outcome>, sqlite_error> check_message_
         {
             return std::unexpected(std::move(access.error()));
         }
-        if (*access != send_access::allowed)
+        if (*access != send_access::kAllowed)
         {
-            return message_write_outcome{*access == send_access::muted ? muted : unavailable};
+            return message_write_outcome{*access == send_access::kMuted ? kMuted : kUnavailable};
         }
     }
 
@@ -69,9 +69,9 @@ std::expected<std::optional<message_write_outcome>, sqlite_error> check_message_
         {
             return std::unexpected(role.error());
         }
-        if (!*role || (message.mention_all && **role == chat::member_role::member))
+        if (!*role || (message.mention_all && **role == chat::member_role::kMember))
         {
-            return message_write_outcome{unavailable};
+            return message_write_outcome{kUnavailable};
         }
     }
     return std::nullopt;
@@ -142,7 +142,7 @@ std::expected<message_write_outcome, sqlite_error> insert_message(sqlite_databas
         }
         if (!*row)
         {
-            return message_write_outcome{message_write_rejection::unavailable};
+            return message_write_outcome{message_write_rejection::kUnavailable};
         }
         body = source->column_text(0);
         original_sender = source->column_int64(1);
@@ -167,7 +167,7 @@ std::expected<message_write_outcome, sqlite_error> insert_message(sqlite_databas
         }
         if (!*row)
         {
-            return message_write_outcome{message_write_rejection::unavailable};
+            return message_write_outcome{message_write_rejection::kUnavailable};
         }
         body = q->column_text(0);
     }
@@ -227,7 +227,7 @@ std::expected<message_write_outcome, sqlite_error> insert_message(sqlite_databas
         }
         if (!*copied)
         {
-            return message_write_rejection::unavailable;
+            return message_write_rejection::kUnavailable;
         }
     }
     if (message.content() == "message" && object_key.empty() && message.text.contains('@'))

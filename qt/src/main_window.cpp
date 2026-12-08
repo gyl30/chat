@@ -149,12 +149,12 @@ main_window::main_window(QString server_url, QWidget* parent) : QMainWindow(pare
 void main_window::setup_window_frame()
 {
     setWindowTitle(QStringLiteral("Chat"));
-    resize(chat_theme::login_window_size);
-    setMinimumSize(chat_theme::login_window_size);
+    resize(chat_theme::kLoginWindowSize);
+    setMinimumSize(chat_theme::kLoginWindowSize);
     setStyleSheet(chat_style_sheet());
 
     setWindowFlag(Qt::FramelessWindowHint);
-    round_window(*this, chat_theme::window_radius);
+    round_window(*this, chat_theme::kWindowRadius);
     frame_ = new QWidget(this);
     frame_->setObjectName(QStringLiteral("windowFrame"));
     frame_->setAttribute(Qt::WA_StyledBackground);
@@ -189,10 +189,10 @@ void main_window::setup_login_page(QString server_url)
 
     auto* login_card = new QFrame(login_page_);
     login_card->setObjectName(QStringLiteral("loginCard"));
-    login_card->setFixedWidth(chat_theme::auth_card_width);
+    login_card->setFixedWidth(chat_theme::kAuthCardWidth);
     auto* login_layout = new QVBoxLayout(login_card);
-    login_layout->setContentsMargins(chat_theme::auth_padding, 8, chat_theme::auth_padding, 20);
-    login_layout->setSpacing(chat_theme::auth_spacing);
+    login_layout->setContentsMargins(chat_theme::kAuthPadding, 8, chat_theme::kAuthPadding, 20);
+    login_layout->setSpacing(chat_theme::kAuthSpacing);
 
     auto* server_settings = new QToolButton(title_bar_);
     server_settings->setObjectName(QStringLiteral("serverSettingsButton"));
@@ -207,7 +207,7 @@ void main_window::setup_login_page(QString server_url)
 
     login_avatar_ = new QLabel(login_card);
     login_avatar_->setObjectName(QStringLiteral("loginAvatar"));
-    login_avatar_->setFixedSize(chat_theme::login_avatar_size, chat_theme::login_avatar_size);
+    login_avatar_->setFixedSize(chat_theme::kLoginAvatarSize, chat_theme::kLoginAvatarSize);
     login_avatar_->setAlignment(Qt::AlignCenter);
     login_layout->addWidget(login_avatar_, 0, Qt::AlignHCenter);
     login_layout->addSpacing(12);
@@ -321,11 +321,11 @@ void main_window::setup_registration_dialog()
     registration_dialog_->setObjectName(QStringLiteral("registrationDialog"));
     registration_dialog_->setWindowTitle(QStringLiteral("注册"));
     registration_dialog_->setModal(true);
-    registration_dialog_->setFixedWidth(chat_theme::auth_card_width);
+    registration_dialog_->setFixedWidth(chat_theme::kAuthCardWidth);
     auto* registration_layout = new QVBoxLayout(registration_dialog_);
     frame_dialog(*registration_dialog_, false);
-    registration_layout->setContentsMargins(chat_theme::auth_padding, chat_theme::auth_padding, chat_theme::auth_padding, chat_theme::auth_padding);
-    registration_layout->setSpacing(chat_theme::auth_spacing);
+    registration_layout->setContentsMargins(chat_theme::kAuthPadding, chat_theme::kAuthPadding, chat_theme::kAuthPadding, chat_theme::kAuthPadding);
+    registration_layout->setSpacing(chat_theme::kAuthSpacing);
 
     auto* registration_form = new QFormLayout;
     registration_form->setRowWrapPolicy(QFormLayout::WrapAllRows);
@@ -371,7 +371,7 @@ void main_window::setup_chat_page()
 {
     chat_page_ = new chat_widget(pages_);
     chat_page_->bind_client(*client_);
-    client_->friend_remark = [this](qint64 id) { return chat_page_->friend_remark(id); };
+    client_->friend_remark_ = [this](qint64 id) { return chat_page_->friend_remark(id); };
     connect(client_.get(), &client_bridge::friendship_changed, chat_page_, &chat_widget::profile_access_changed);
     connect(client_.get(), &client_bridge::conversation_changed, chat_page_, &chat_widget::profile_access_changed);
     connect(chat_page_, &chat_widget::profile_requested, client_.get(), &client_bridge::get_user_profile);
@@ -593,8 +593,8 @@ void main_window::setup_reconnect_timers()
                 auto const chatting = pages_->currentWidget() == chat_page_;
                 auto const policy = chatting ? QSizePolicy::Preferred : QSizePolicy::Ignored;
                 chat_page_->setSizePolicy(policy, policy);
-                auto minimum = chatting ? QSize(980, 640) : chat_theme::login_window_size;
-                auto preferred = chatting ? QSize(1180, 760) : chat_theme::login_window_size;
+                auto minimum = chatting ? QSize(980, 640) : chat_theme::kLoginWindowSize;
+                auto preferred = chatting ? QSize(1180, 760) : chat_theme::kLoginWindowSize;
                 auto const* display = chatting ? screen() : nullptr;
                 auto const available = display != nullptr ? display->availableGeometry() : QRect{};
                 if (available.isValid() && preferred.boundedTo(available.size()) != preferred)
@@ -694,15 +694,15 @@ void main_window::connect_authentication()
         {
             connected_ = true;
             server_edit_->setEnabled(false);
-            if (pending_action_ == pending_action::login)
+            if (pending_action_ == pending_action::kLogin)
             {
                 authenticate();
             }
-            else if (pending_action_ == pending_action::registration)
+            else if (pending_action_ == pending_action::kRegistration)
             {
                 register_user();
             }
-            else if (pending_action_ == pending_action::reconnect)
+            else if (pending_action_ == pending_action::kReconnect)
             {
                 if (reconnect_notice_visible_)
                 {
@@ -730,9 +730,9 @@ void main_window::connect_authentication()
             {
                 return;
             }
-            if (action == pending_action::registration && registration_dialog_->isVisible())
+            if (action == pending_action::kRegistration && registration_dialog_->isVisible())
             {
-                pending_action_ = pending_action::none;
+                pending_action_ = pending_action::kNone;
                 set_login_busy(false);
                 set_registration_busy(false);
                 server_edit_->setEnabled(true);
@@ -752,7 +752,7 @@ void main_window::connect_authentication()
                 return;
             }
 
-            pending_action_ = pending_action::none;
+            pending_action_ = pending_action::kNone;
             set_login_busy(false);
             server_edit_->setEnabled(true);
             if (pages_->currentWidget() == chat_page_)
@@ -780,7 +780,7 @@ void main_window::connect_authentication()
                 }
                 return;
             }
-            if (pending_action_ == pending_action::registration && registration_dialog_->isVisible())
+            if (pending_action_ == pending_action::kRegistration && registration_dialog_->isVisible())
             {
                 show_registration_error(message);
             }
@@ -821,7 +821,7 @@ void main_window::connect_authentication()
         [this](bool authenticated, qint64 user, QString const& error_message, bool retryable_error, chat::avatar_state avatar)
         {
             auto const action = pending_action_;
-            if (action == pending_action::reconnect)
+            if (action == pending_action::kReconnect)
             {
                 if (!error_message.isEmpty())
                 {
@@ -850,7 +850,7 @@ void main_window::connect_authentication()
                 return;
             }
 
-            pending_action_ = pending_action::none;
+            pending_action_ = pending_action::kNone;
             if (!error_message.isEmpty())
             {
                 show_login_error(error_message);
@@ -892,7 +892,7 @@ void main_window::connect_authentication()
             registration_password_confirm_edit_->clear();
             username_edit_->setText(pending_username_);
             password_edit_->clear();
-            pending_action_ = pending_action::login;
+            pending_action_ = pending_action::kLogin;
             authenticate();
         },
         Qt::AutoConnection);
@@ -1074,7 +1074,7 @@ void main_window::show_group_details(qint64 conversation, qint64 self_user, QStr
             &group_dialog::notification_requested,
             client_.get(),
             [this, conversation](bool mute)
-            { client_->set_notification_level(conversation, mute ? chat::notification_level::muted : chat::notification_level::all, 0); });
+            { client_->set_notification_level(conversation, mute ? chat::notification_level::kMuted : chat::notification_level::kAll, 0); });
     connect(client_.get(),
             &client_bridge::notifications_changed,
             &dialog,
@@ -1484,20 +1484,20 @@ void main_window::connect_group_actions()
             {
                 if (user == chat_page_->self_user())
                 {
-                    if (state == chat::group_join_request_state::accepted)
+                    if (state == chat::group_join_request_state::kAccepted)
                     {
                         client_->get_conversations();
                     }
-                    if (state != chat::group_join_request_state::pending)
+                    if (state != chat::group_join_request_state::kPending)
                     {
-                        chat_page_->set_error(state == chat::group_join_request_state::accepted ? QStringLiteral("入群申请已通过")
+                        chat_page_->set_error(state == chat::group_join_request_state::kAccepted ? QStringLiteral("入群申请已通过")
                                                                                                 : QStringLiteral("入群申请被拒绝"));
                     }
                 }
                 else
                 {
                     client_->get_conversations();
-                    if (state == chat::group_join_request_state::pending)
+                    if (state == chat::group_join_request_state::kPending)
                     {
                         chat_page_->set_error(QStringLiteral("收到新的入群申请"));
                     }
@@ -1628,7 +1628,7 @@ void main_window::connect_messages()
         this,
         [this](qint64 conversation, qint64 client_id, message_data message, QString const& error, send_status status)
         {
-            auto const sent = status == send_status::sent;
+            auto const sent = status == send_status::kSent;
             chat_page_->finish_send(conversation, client_id, std::move(message), error, status);
             if (sent)
             {
@@ -2011,8 +2011,8 @@ bool main_window::nativeEventFilter(QByteArray const& event_type, void* message,
 
 void main_window::place_resize_grips()
 {
-    auto const border = chat_theme::window_resize_border;
-    auto const corner = chat_theme::window_radius + border;
+    auto const border = chat_theme::kWindowResizeBorder;
+    auto const corner = chat_theme::kWindowRadius + border;
     auto const width = frame_->width();
     auto const height = frame_->height();
     for (auto* grip : resize_grips_)
@@ -2070,9 +2070,9 @@ void main_window::remember_login(QString const& username, QString const& server)
     auto accounts = recent_accounts();
     accounts.removeAll(username);
     accounts.prepend(username);
-    constexpr int max_recent_accounts = 5;
+    constexpr int kMaxRecentAccounts = 5;
     QSettings settings;
-    settings.setValue(QStringLiteral("login/recent_accounts"), accounts.mid(0, max_recent_accounts));
+    settings.setValue(QStringLiteral("login/recent_accounts"), accounts.mid(0, kMaxRecentAccounts));
     settings.setValue(QStringLiteral("login/last_server_url"), server);
     update_login_identity();
 }
@@ -2080,7 +2080,7 @@ void main_window::remember_login(QString const& username, QString const& server)
 void main_window::update_login_identity()
 {
     auto const username = username_edit_->text();
-    auto const size = chat_theme::login_avatar_size;
+    auto const size = chat_theme::kLoginAvatarSize;
     login_avatar_->setPixmap(username.isEmpty() ? svg_icon(u"chat", themed("on_accent"), QSize(size / 2, size / 2)).pixmap(size / 2, size / 2)
                                                 : avatar_icon(username, size).pixmap(size, size));
     login_avatar_->setProperty("empty", username.isEmpty());
@@ -2248,7 +2248,7 @@ void main_window::notify_message(message_data const& message)
         pending_notifications_.push_back(message);
         return;
     }
-    if (conversation->muted() || (conversation->group && conversation->notifications == chat::notification_level::mentions && !message.mention_all &&
+    if (conversation->muted() || (conversation->group && conversation->notifications == chat::notification_level::kMentions && !message.mention_all &&
                                   std::ranges::none_of(message.mentions, [this](auto const& m) { return m.user == chat_page_->self_user(); })))
     {
         return;
@@ -2289,7 +2289,7 @@ void main_window::start_login()
 
     pending_username_ = username;
     pending_password_ = password;
-    pending_action_ = pending_action::login;
+    pending_action_ = pending_action::kLogin;
     set_login_busy(true);
 
     if (connected_)
@@ -2343,7 +2343,7 @@ void main_window::start_registration()
 
     pending_username_ = username;
     pending_password_ = password;
-    pending_action_ = pending_action::registration;
+    pending_action_ = pending_action::kRegistration;
     registration_status_label_->clear();
     set_login_busy(true);
     set_registration_busy(true);
@@ -2406,7 +2406,7 @@ void main_window::set_registration_busy(bool busy)
 
 void main_window::show_login_error(QString message)
 {
-    pending_action_ = pending_action::none;
+    pending_action_ = pending_action::kNone;
     pending_password_.clear();
     client_->close();
     set_login_busy(false);
@@ -2415,7 +2415,7 @@ void main_window::show_login_error(QString message)
 
 void main_window::show_registration_error(QString message)
 {
-    pending_action_ = pending_action::none;
+    pending_action_ = pending_action::kNone;
     pending_password_.clear();
     client_->close();
     set_registration_busy(false);
@@ -2469,7 +2469,7 @@ void main_window::reconnect_now()
     reconnect_timer_->stop();
     reconnect_countdown_timer_->stop();
     reconnect_seconds_left_ = 0;
-    pending_action_ = pending_action::reconnect;
+    pending_action_ = pending_action::kReconnect;
     if (reconnect_notice_visible_)
     {
         chat_page_->set_connection_status(QStringLiteral("正在连接…"), false);
@@ -2484,11 +2484,11 @@ void main_window::schedule_reconnect()
         return;
     }
 
-    constexpr std::array delays = {1, 2, 4, 8, 15};
-    auto const index = std::min(reconnect_attempt_, static_cast<int>(delays.size()) - 1);
-    reconnect_seconds_left_ = delays[static_cast<std::size_t>(index)];
+    constexpr std::array kDelays = {1, 2, 4, 8, 15};
+    auto const index = std::min(reconnect_attempt_, static_cast<int>(kDelays.size()) - 1);
+    reconnect_seconds_left_ = kDelays[static_cast<std::size_t>(index)];
     ++reconnect_attempt_;
-    pending_action_ = pending_action::none;
+    pending_action_ = pending_action::kNone;
     reconnect_notice_timer_->stop();
     reconnect_notice_visible_ = true;
     update_reconnect_status();
@@ -2511,7 +2511,7 @@ void main_window::finish_reconnect()
     reconnect_timer_->stop();
     reconnect_countdown_timer_->stop();
     reconnect_notice_timer_->stop();
-    pending_action_ = pending_action::none;
+    pending_action_ = pending_action::kNone;
     reconnecting_ = false;
     reconnect_attempt_ = 0;
     reconnect_seconds_left_ = 0;
@@ -2573,7 +2573,7 @@ void main_window::return_to_login(QString message)
     tray_->hide();
     auto const username = session_username_;
     stop_reconnect();
-    pending_action_ = pending_action::none;
+    pending_action_ = pending_action::kNone;
     pending_username_.clear();
     pending_password_.clear();
     session_server_.clear();

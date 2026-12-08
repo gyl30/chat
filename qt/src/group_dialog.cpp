@@ -73,9 +73,9 @@ group_dialog::group_dialog(client_bridge& client,
     back_->setAccessibleName(QStringLiteral("返回群资料"));
     back_->setToolTip(back_->accessibleName());
     back_->setFixedSize(32, 32);
-    back_->setIconSize(chat_theme::action_icon);
+    back_->setIconSize(chat_theme::kActionIcon);
     back_->setProperty("navigationTool", true);
-    auto back_icon = [this] { back_->setIcon(svg_icon(u"back", themed("text_secondary"), chat_theme::action_icon)); };
+    auto back_icon = [this] { back_->setIcon(svg_icon(u"back", themed("text_secondary"), chat_theme::kActionIcon)); };
     back_icon();
     connect(&theme_manager::instance(), &theme_manager::changed, this, back_icon);
     title_row->insertWidget(0, back_);
@@ -173,8 +173,8 @@ void group_dialog::setup_overview(client_bridge& client)
     identity_layout->setSpacing(8);
     overview_avatar_ = new QLabel(identity);
     overview_avatar_->setObjectName(QStringLiteral("groupOverviewAvatar"));
-    overview_avatar_->setFixedSize(profile_avatar_size, profile_avatar_size);
-    overview_avatar_->setPixmap(avatar_icon(title_, profile_avatar_size, {}, conversation_).pixmap(profile_avatar_size));
+    overview_avatar_->setFixedSize(kProfileAvatarSize, kProfileAvatarSize);
+    overview_avatar_->setPixmap(avatar_icon(title_, kProfileAvatarSize, {}, conversation_).pixmap(kProfileAvatarSize));
     identity_layout->addWidget(overview_avatar_, 0, Qt::AlignHCenter);
     overview_title_ = new QLabel(title_, identity);
     overview_title_->setObjectName(QStringLiteral("groupOverviewTitle"));
@@ -246,7 +246,7 @@ void group_dialog::setup_overview(client_bridge& client)
                     if (key == -conversation_)
                     {
                         overview_avatar_->setPixmap(
-                            avatar_icon(title_, profile_avatar_size, avatars_->image(key), conversation_).pixmap(profile_avatar_size));
+                            avatar_icon(title_, kProfileAvatarSize, avatars_->image(key), conversation_).pixmap(kProfileAvatarSize));
                     }
                 });
     }
@@ -280,8 +280,8 @@ void group_dialog::setup_overview(client_bridge& client)
                 auto* layout = new QVBoxLayout(&dialog);
                 frame_dialog(dialog);
                 layout->setContentsMargins(
-                    chat_theme::dialog_padding, chat_theme::dialog_padding, chat_theme::dialog_padding, chat_theme::dialog_padding);
-                layout->setSpacing(chat_theme::dialog_spacing);
+                    chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding);
+                layout->setSpacing(chat_theme::kDialogSpacing);
                 auto* text = new QPlainTextEdit(announcement_, &dialog);
                 text->setReadOnly(true);
                 text->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
@@ -309,7 +309,7 @@ void group_dialog::setup_overview(client_bridge& client)
     overview_invite_->setWordWrap(true);
     overview_invite_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     auto* invite_overview_row = new QHBoxLayout;
-    invite_overview_row->setSpacing(chat_theme::dialog_spacing);
+    invite_overview_row->setSpacing(chat_theme::kDialogSpacing);
     invite_overview_row->addWidget(overview_invite_);
     overview_copy_invite_ = new QPushButton(QStringLiteral("复制邀请码"), details_);
     overview_copy_invite_->setObjectName(QStringLiteral("groupOverviewCopyInvite"));
@@ -348,8 +348,8 @@ void group_dialog::setup_management(bool join_approval)
     auto* management = new QWidget(management_scroll_);
     management_scroll_->setWidget(management);
     auto* layout = new QVBoxLayout(management);
-    layout->setContentsMargins(chat_theme::dialog_padding, chat_theme::dialog_padding, chat_theme::dialog_padding, chat_theme::dialog_padding);
-    layout->setSpacing(chat_theme::dialog_spacing);
+    layout->setContentsMargins(chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding);
+    layout->setSpacing(chat_theme::kDialogSpacing);
     auto* name_heading = new QLabel(QStringLiteral("群资料"), management);
     name_heading->setObjectName(QStringLiteral("groupSectionHeading"));
     layout->addWidget(name_heading);
@@ -416,7 +416,7 @@ void group_dialog::setup_management(bool join_approval)
     announcement_edit_->setFixedHeight(112);
     layout->addWidget(announcement_edit_);
     auto* announcement_row = new QHBoxLayout;
-    announcement_row->setSpacing(chat_theme::dialog_spacing);
+    announcement_row->setSpacing(chat_theme::kDialogSpacing);
     announcement_row->addStretch();
     announcement_button_ = new QPushButton(QStringLiteral("保存公告"), this);
     announcement_button_->setObjectName(QStringLiteral("groupAnnouncementButton"));
@@ -431,7 +431,7 @@ void group_dialog::setup_management(bool join_approval)
     invite_controls_ = new QWidget(this);
     auto* invite_layout = new QVBoxLayout(invite_controls_);
     invite_layout->setContentsMargins(0, 0, 0, 0);
-    invite_layout->setSpacing(chat_theme::dialog_spacing);
+    invite_layout->setSpacing(chat_theme::kDialogSpacing);
     auto* invite_heading = new QLabel(QStringLiteral("邀请码"), invite_controls_);
     invite_heading->setObjectName(QStringLiteral("groupSectionHeading"));
     invite_layout->addWidget(invite_heading);
@@ -446,7 +446,7 @@ void group_dialog::setup_management(bool join_approval)
     invite_edit_->setAccessibleName(QStringLiteral("群邀请码"));
     invite_layout->addWidget(invite_edit_);
     auto* invite_row = new QHBoxLayout;
-    invite_row->setSpacing(chat_theme::dialog_spacing);
+    invite_row->setSpacing(chat_theme::kDialogSpacing);
     invite_row->addStretch();
     create_invite_button_ = new QPushButton(QStringLiteral("生成邀请码"), invite_controls_);
     create_invite_button_->setObjectName(QStringLiteral("groupCreateInviteButton"));
@@ -494,8 +494,8 @@ void group_dialog::setup_members(QVBoxLayout* members_layout)
     search->setCheckable(true);
     search->setProperty("navigationTool", true);
     search->setFixedSize(32, 32);
-    search->setIconSize(chat_theme::action_icon);
-    auto search_icon = [search] { search->setIcon(svg_icon(u"search", themed("text_secondary"), chat_theme::action_icon)); };
+    search->setIconSize(chat_theme::kActionIcon);
+    auto search_icon = [search] { search->setIcon(svg_icon(u"search", themed("text_secondary"), chat_theme::kActionIcon)); };
     search_icon();
     connect(&theme_manager::instance(), &theme_manager::changed, search, search_icon);
     header->addWidget(search);
@@ -505,8 +505,8 @@ void group_dialog::setup_members(QVBoxLayout* members_layout)
     invite_button_->setAccessibleName(invite_button_->toolTip());
     invite_button_->setProperty("navigationTool", true);
     invite_button_->setFixedSize(32, 32);
-    invite_button_->setIconSize(chat_theme::action_icon);
-    auto invite_icon = [this] { invite_button_->setIcon(svg_icon(u"user-plus", themed("text_secondary"), chat_theme::action_icon)); };
+    invite_button_->setIconSize(chat_theme::kActionIcon);
+    auto invite_icon = [this] { invite_button_->setIcon(svg_icon(u"user-plus", themed("text_secondary"), chat_theme::kActionIcon)); };
     invite_icon();
     connect(&theme_manager::instance(), &theme_manager::changed, invite_button_, invite_icon);
     header->addWidget(invite_button_);
@@ -518,7 +518,7 @@ void group_dialog::setup_members(QVBoxLayout* members_layout)
     members_empty_ = new empty_state(*list_->viewport(), QStringLiteral("groupMembersEmpty"));
     for (auto* list : {list_, requests_})
     {
-        auto* delegate = new user_delegate(list, {}, list == list_ ? user_delegate::layout::member : user_delegate::layout::compact);
+        auto* delegate = new user_delegate(list, {}, list == list_ ? user_delegate::layout::kMember : user_delegate::layout::kCompact);
         list->setItemDelegate(delegate);
         list->setUniformItemSizes(true);
         list->setFrameShape(QFrame::NoFrame);
@@ -613,7 +613,7 @@ void group_dialog::setup_members(QVBoxLayout* members_layout)
                 if (item && list_->hasFocus())
                 {
                     auto const point = list_->mapTo(overview_scroll_->widget(), list_->visualItemRect(item).center());
-                    overview_scroll_->ensureVisible(point.x(), point.y(), 0, chat_theme::member_row_height / 2);
+                    overview_scroll_->ensureVisible(point.x(), point.y(), 0, chat_theme::kMemberRowHeight / 2);
                 }
             });
     admin_button_ = new QPushButton(QStringLiteral("设为管理员"), this);
@@ -641,14 +641,14 @@ void group_dialog::setup_join_requests()
     requests_status_ = new QLabel(QStringLiteral("正在加载申请…"), requests_page);
     requests_status_->setObjectName(QStringLiteral("groupJoinRequestsStatus"));
     requests_status_->setWordWrap(true);
-    requests_status_->setContentsMargins(chat_theme::dialog_padding, 16, chat_theme::dialog_padding, 8);
+    requests_status_->setContentsMargins(chat_theme::kDialogPadding, 16, chat_theme::kDialogPadding, 8);
     requests_layout->addWidget(requests_status_);
     requests_ = new QListWidget(requests_page);
     requests_->setObjectName(QStringLiteral("groupJoinRequestsList"));
     requests_layout->addWidget(requests_, 1);
     auto* decisions = new QHBoxLayout;
     decisions->setContentsMargins(16, 0, 16, 0);
-    decisions->setSpacing(chat_theme::dialog_spacing);
+    decisions->setSpacing(chat_theme::kDialogSpacing);
     decisions->addStretch();
     accept_request_button_ = new QPushButton(QStringLiteral("通过申请"), requests_page);
     accept_request_button_->setObjectName(QStringLiteral("groupAcceptRequestButton"));
@@ -747,7 +747,7 @@ void group_dialog::connect_member_actions()
                 }
                 pending_ = true;
                 update_actions();
-                emit admin_requested(members_[row].id, members_[row].role != chat::member_role::admin);
+                emit admin_requested(members_[row].id, members_[row].role != chat::member_role::kAdmin);
             });
     connect(transfer_button_,
             &QPushButton::clicked,
@@ -832,7 +832,7 @@ void group_dialog::connect_member_actions()
                                           QStringLiteral("1 小时"),
                                           QStringLiteral("24 小时"),
                                           QStringLiteral("永久禁言")};
-                constexpr qint64 seconds[] = {0, 600, 3600, 86400, -1};
+                constexpr qint64 kSeconds[] = {0, 600, 3600, 86400, -1};
                 QInputDialog dialog(this);
                 dialog.setWindowTitle(QStringLiteral("成员禁言"));
                 dialog.setLabelText(target.username);
@@ -848,7 +848,7 @@ void group_dialog::connect_member_actions()
                 {
                     pending_ = true;
                     update_actions();
-                    emit member_mute_requested(target.id, seconds[choice]);
+                    emit member_mute_requested(target.id, kSeconds[choice]);
                 }
             });
     connect(all_mute_,
@@ -1117,7 +1117,7 @@ void group_dialog::set_members(qint64 conversation, QList<member_data> members, 
     refresh_speech();
     update_actions();
     auto const self = std::find_if(members_.begin(), members_.end(), [this](auto const& member) { return member.id == self_user_; });
-    if (self != members_.end() && self->role != chat::member_role::member)
+    if (self != members_.end() && self->role != chat::member_role::kMember)
     {
         if (open_requests_)
         {
@@ -1166,7 +1166,7 @@ void group_dialog::filter_members()
         count += !list_->item(i)->isHidden();
     }
     const bool empty_search = !query.isEmpty() && !count;
-    list_->setFixedHeight(empty_search ? 70 : count * chat_theme::member_row_height);
+    list_->setFixedHeight(empty_search ? 70 : count * chat_theme::kMemberRowHeight);
     members_empty_->set_message(empty_search ? QStringLiteral("未找到成员") : QString{});
     update_actions();
 }
@@ -1221,8 +1221,8 @@ void group_dialog::set_conversations(QList<conversation_data> conversations, QSt
         avatars_->observe(-conversation_, found->avatar);
     }
     overview_avatar_->setPixmap(
-        avatar_icon(found->username, profile_avatar_size, avatars_ ? avatars_->image(-conversation_) : QPixmap{}, conversation_)
-            .pixmap(profile_avatar_size));
+        avatar_icon(found->username, kProfileAvatarSize, avatars_ ? avatars_->image(-conversation_) : QPixmap{}, conversation_)
+            .pixmap(kProfileAvatarSize));
     if (title_ != found->username)
     {
         auto const modified = title_edit_->text() != title_;
@@ -1290,7 +1290,7 @@ void group_dialog::set_invite(qint64 conversation, QString const& token, QString
         return;
     }
     auto const self = std::find_if(members_.begin(), members_.end(), [this](auto const& member) { return member.id == self_user_; });
-    if (self == members_.end() || self->role == chat::member_role::member)
+    if (self == members_.end() || self->role == chat::member_role::kMember)
     {
         return;
     }
@@ -1322,7 +1322,7 @@ void group_dialog::set_requests(qint64 conversation, QList<user_data> users, qin
         pending_ = false;
     }
     auto const self = std::find_if(members_.begin(), members_.end(), [this](auto const& member) { return member.id == self_user_; });
-    if (!available_ || self == members_.end() || self->role == chat::member_role::member)
+    if (!available_ || self == members_.end() || self->role == chat::member_role::kMember)
     {
         update_actions();
         return;
@@ -1391,8 +1391,8 @@ void group_dialog::refresh_speech()
     for (int row = 0; row < list_->count(); ++row)
     {
         auto const& member = members_[row];
-        auto const role = member.role == chat::member_role::owner   ? QStringLiteral("群主")
-                          : member.role == chat::member_role::admin ? QStringLiteral("管理员")
+        auto const role = member.role == chat::member_role::kOwner   ? QStringLiteral("群主")
+                          : member.role == chat::member_role::kAdmin ? QStringLiteral("管理员")
                                                                     : QString{};
         auto badge = role;
         if (member.id == self_user_)
@@ -1400,7 +1400,7 @@ void group_dialog::refresh_speech()
             badge += badge.isEmpty() ? QStringLiteral("你") : QStringLiteral(" · 你");
         }
         QString description;
-        if (member.role == chat::member_role::member)
+        if (member.role == chat::member_role::kMember)
         {
             if (member.speech_until == -1)
             {
@@ -1423,8 +1423,8 @@ void group_dialog::refresh_speech()
             }
         }
         auto* item = list_->item(row);
-        item->setData(user_model::online_role, presence && presence->online);
-        item->setData(user_delegate::badge_role, badge);
+        item->setData(user_model::kOnlineRole, presence && presence->online);
+        item->setData(user_delegate::kBadgeRole, badge);
         item->setStatusTip(description);
         const auto accessible = item->text() + (badge.isEmpty() ? QString{} : QStringLiteral(" · ") + badge) +
                                 (description.isEmpty() ? QString{} : QStringLiteral(" · ") + description);
@@ -1444,8 +1444,8 @@ void group_dialog::refresh_speech()
 void group_dialog::update_actions()
 {
     auto const self = std::find_if(members_.begin(), members_.end(), [this](auto const& member) { return member.id == self_user_; });
-    auto const owner = self != members_.end() && self->role == chat::member_role::owner;
-    auto const manager = self != members_.end() && self->role != chat::member_role::member;
+    auto const owner = self != members_.end() && self->role == chat::member_role::kOwner;
+    auto const manager = self != members_.end() && self->role != chat::member_role::kMember;
     auto const can_manage = available_ && manager;
     auto const enabled = available_ && !pending_;
     all_mute_->setEnabled(enabled && manager);
@@ -1526,15 +1526,15 @@ void group_dialog::update_actions()
     leave_button_->setEnabled(enabled && self != members_.end() && !owner);
     leave_button_->setVisible(self != members_.end() && !owner);
     leave_button_->setToolTip(owner ? QStringLiteral("请先将群主转让给一位管理员，再退出群聊。") : QString{});
-    auto const admins = std::count_if(members_.begin(), members_.end(), [](auto const& member) { return member.role == chat::member_role::admin; });
+    auto const admins = std::count_if(members_.begin(), members_.end(), [](auto const& member) { return member.role == chat::member_role::kAdmin; });
     auto const row = list_->currentRow();
     auto const selected = row >= 0 && row < members_.size();
-    auto const admin = selected && members_[row].role == chat::member_role::admin;
+    auto const admin = selected && members_[row].role == chat::member_role::kAdmin;
     admin_button_->setText(admin ? QStringLiteral("取消管理员") : QStringLiteral("设为管理员"));
-    admin_button_->setEnabled(available_ && !pending_ && owner && selected && members_[row].role != chat::member_role::owner &&
+    admin_button_->setEnabled(available_ && !pending_ && owner && selected && members_[row].role != chat::member_role::kOwner &&
                               (admin || admins < 3));
     transfer_button_->setEnabled(enabled && owner && selected && admin);
-    member_mute_button_->setEnabled(enabled && manager && selected && members_[row].role == chat::member_role::member);
-    remove_button_->setEnabled(enabled && manager && selected && members_[row].id != self_user_ && members_[row].role != chat::member_role::owner &&
+    member_mute_button_->setEnabled(enabled && manager && selected && members_[row].role == chat::member_role::kMember);
+    remove_button_->setEnabled(enabled && manager && selected && members_[row].id != self_user_ && members_[row].role != chat::member_role::kOwner &&
                                (owner || !admin));
 }

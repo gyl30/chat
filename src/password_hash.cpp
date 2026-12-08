@@ -15,8 +15,8 @@ std::expected<std::string, std::error_code> hash_password(std::string_view passw
         return std::unexpected(std::make_error_code(std::errc::io_error));
     }
 
-    constexpr std::string_view standard = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    constexpr std::string_view bcrypt = "./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    constexpr std::string_view kStandard = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    constexpr std::string_view kBcrypt = "./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     auto const encoded = chat::detail::encode_base64({reinterpret_cast<char const*>(random.data()), random.size()});
     std::string salt = "$2b$12$";
     for (auto const value : encoded)
@@ -25,7 +25,7 @@ std::expected<std::string, std::error_code> hash_password(std::string_view passw
         {
             break;
         }
-        salt.push_back(bcrypt[standard.find(value)]);
+        salt.push_back(kBcrypt[kStandard.find(value)]);
     }
     std::error_code error;
     auto const hash = boost::http::bcrypt::hash(password, salt, error);

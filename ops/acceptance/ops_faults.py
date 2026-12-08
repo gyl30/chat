@@ -1,5 +1,3 @@
-"""Loopback-only operational regressions for archive and object recovery."""
-
 import argparse
 import asyncio
 from contextlib import AsyncExitStack, asynccontextmanager, closing, contextmanager
@@ -590,7 +588,7 @@ async def main(section, previous, probe):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Loopback-only operational regressions for archive and object recovery.")
     parser.add_argument("section", choices=("startup", "objects", "archives", "restart", "disk_full", "readonly_silo", "outbox", "upgrade"), nargs="?")
     parser.add_argument("--previous-server", type=Path)
     parser.add_argument("--probe", type=Path)

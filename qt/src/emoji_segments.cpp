@@ -70,8 +70,8 @@ QList<int> ends(std::vector<scalar> const& values)
     return result;
 }
 
-template <std::size_t N>
-bool property(chat_unicode::interval const (&ranges)[N], utf8proc_int32_t value)
+template <std::size_t kSize>
+bool property(chat_unicode::interval const (&ranges)[kSize], utf8proc_int32_t value)
 {
     if (value < 0)
     {

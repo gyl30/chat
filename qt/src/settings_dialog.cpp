@@ -39,7 +39,7 @@ settings_dialog::settings_dialog(QWidget* parent) : QDialog(parent)
     setWindowTitle(QStringLiteral("设置"));
     setAccessibleName(QStringLiteral("设置"));
     setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
-    round_window(*this, chat_theme::dialog_radius);
+    round_window(*this, chat_theme::kDialogRadius);
     setWindowModality(Qt::WindowModal);
     resize(520, 530);
     setMinimumSize(420, 400);
@@ -55,7 +55,7 @@ settings_dialog::settings_dialog(QWidget* parent) : QDialog(parent)
     back_->setAccessibleName(QStringLiteral("返回设置首页"));
     back_->setToolTip(back_->accessibleName());
     back_->setFixedSize(40, 40);
-    back_->setIconSize(chat_theme::action_icon);
+    back_->setIconSize(chat_theme::kActionIcon);
     back_->setFocusPolicy(Qt::TabFocus);
     back_->setCursor(Qt::PointingHandCursor);
     header->addWidget(back_);
@@ -67,7 +67,7 @@ settings_dialog::settings_dialog(QWidget* parent) : QDialog(parent)
     close_->setAccessibleName(QStringLiteral("关闭设置"));
     close_->setToolTip(close_->accessibleName());
     close_->setFixedSize(40, 40);
-    close_->setIconSize(chat_theme::action_icon);
+    close_->setIconSize(chat_theme::kActionIcon);
     close_->setFocusPolicy(Qt::TabFocus);
     close_->setCursor(Qt::PointingHandCursor);
     header->addWidget(close_);
@@ -147,11 +147,11 @@ settings_dialog::settings_dialog(QWidget* parent) : QDialog(parent)
     connect(devices_, &QPushButton::clicked, this, &settings_dialog::devices_requested);
     static std::array<QString, 3> const section_names = {
         QStringLiteral("settingsNotificationsButton"), QStringLiteral("settingsAppearanceChatButton"), QStringLiteral("settingsDesktopWindowButton")};
-    static constexpr QStringView icons[]{u"bell", u"palette", u"monitor"};
+    static constexpr QStringView kIcons[]{u"bell", u"palette", u"monitor"};
     for (int page = 1; page <= static_cast<int>(section_names.size()); ++page)
     {
         auto const index = static_cast<std::size_t>(page - 1);
-        auto* button = profile_entry(home->parentWidget(), page_title(page), icons[index], false, true);
+        auto* button = profile_entry(home->parentWidget(), page_title(page), kIcons[index], false, true);
         button->setObjectName(section_names.at(index));
         home->addWidget(button);
         connect(button, &QPushButton::clicked, this, [this, page] { show_page(page); });
@@ -185,9 +185,9 @@ settings_dialog::settings_dialog(QWidget* parent) : QDialog(parent)
     appearance_ = new QComboBox(chat->parentWidget());
     appearance_->setObjectName(QStringLiteral("settingsAppearanceMode"));
     appearance_->setAccessibleName(QStringLiteral("外观主题"));
-    appearance_->addItem(QStringLiteral("跟随系统"), static_cast<int>(chat_appearance::system));
-    appearance_->addItem(QStringLiteral("浅色 · Daylight"), static_cast<int>(chat_appearance::light));
-    appearance_->addItem(QStringLiteral("深色 · Midnight"), static_cast<int>(chat_appearance::dark));
+    appearance_->addItem(QStringLiteral("跟随系统"), static_cast<int>(chat_appearance::kSystem));
+    appearance_->addItem(QStringLiteral("浅色 · Daylight"), static_cast<int>(chat_appearance::kLight));
+    appearance_->addItem(QStringLiteral("深色 · Midnight"), static_cast<int>(chat_appearance::kDark));
     appearance_label->setBuddy(appearance_);
     chat->addWidget(appearance_);
     auto& themes = theme_manager::instance();
@@ -298,8 +298,8 @@ void settings_dialog::show_page(int page)
 
 void settings_dialog::refresh_icons()
 {
-    close_->setIcon(svg_icon(u"close", themed("text_secondary"), chat_theme::action_icon));
-    back_->setIcon(svg_icon(u"back", themed("text_secondary"), chat_theme::action_icon));
+    close_->setIcon(svg_icon(u"close", themed("text_secondary"), chat_theme::kActionIcon));
+    back_->setIcon(svg_icon(u"back", themed("text_secondary"), chat_theme::kActionIcon));
 }
 
 void settings_dialog::keyPressEvent(QKeyEvent* event)

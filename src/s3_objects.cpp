@@ -14,7 +14,7 @@ using chat::detail::make_curl;
 using chat::detail::use_openssl_ca_file;
 s3_error queue_error(blocking_worker::unavailable reason)
 {
-    return {0, reason == blocking_worker::unavailable::full ? "S3 worker queue full" : "S3 worker stopped"};
+    return {0, reason == blocking_worker::unavailable::kFull ? "S3 worker queue full" : "S3 worker stopped"};
 }
 
 std::string_view s3_error_reason(std::string_view body)

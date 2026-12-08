@@ -204,12 +204,12 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> apply_gr
     }
     if (method == "set_group_description")
     {
-        return set_group_text(db, change.conversation, actor, group_text_field::description, change.text);
+        return set_group_text(db, change.conversation, actor, group_text_field::kDescription, change.text);
     }
     if (method == "rename_group" || method == "set_group_announcement")
     {
         return set_group_text(
-            db, change.conversation, actor, method == "rename_group" ? group_text_field::title : group_text_field::announcement, change.text);
+            db, change.conversation, actor, method == "rename_group" ? group_text_field::kTitle : group_text_field::kAnnouncement, change.text);
     }
     if (method == "pin_group_message" || method == "unpin_group_message")
     {
@@ -219,18 +219,18 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> apply_gr
     {
         return invite_group_members(db, change.conversation, actor, change.members);
     }
-    auto action = group_member_action::leave;
+    auto action = group_member_action::kLeave;
     if (method == "set_group_admin")
     {
-        action = change.admin ? group_member_action::promote : group_member_action::demote;
+        action = change.admin ? group_member_action::kPromote : group_member_action::kDemote;
     }
     else if (method == "transfer_group_owner")
     {
-        action = group_member_action::transfer;
+        action = group_member_action::kTransfer;
     }
     else if (method == "remove_group_member")
     {
-        action = group_member_action::remove;
+        action = group_member_action::kRemove;
     }
     return change_group_member(db, change.conversation, actor, action, change.user);
 }
@@ -241,29 +241,29 @@ simdjson::error_code serialize_group_rejection(group_member_rejection rejected, 
     std::string_view message = "Server error";
     switch (rejected)
     {
-        case group_member_rejection::unavailable:
+        case group_member_rejection::kUnavailable:
             code = -32006;
             message = "Group unavailable";
             break;
-        case group_member_rejection::permission_denied:
+        case group_member_rejection::kPermissionDenied:
             code = -32009;
             message = request.method == "leave_group" ? "The owner cannot leave without transferring ownership" : "Group permission denied";
             break;
-        case group_member_rejection::invalid_target:
+        case group_member_rejection::kInvalidTarget:
             code = request.method == "pin_group_message" ? -32007 : -32602;
             message = request.method == "pin_group_message" ? "Message unavailable"
                       : request.method == "set_group_admin" ? "The owner cannot be an administrator"
                                                             : "Use leave_group to leave; ownership must be transferred to another administrator";
             break;
-        case group_member_rejection::member_not_found:
+        case group_member_rejection::kMemberNotFound:
             code = -32005;
             message = "Member unavailable";
             break;
-        case group_member_rejection::contact_required:
+        case group_member_rejection::kContactRequired:
             code = -32005;
             message = "Invitees must be your contacts";
             break;
-        case group_member_rejection::admin_limit:
+        case group_member_rejection::kAdminLimit:
             code = -32010;
             message = "At most three administrators are allowed";
             break;

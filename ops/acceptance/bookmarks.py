@@ -1,5 +1,3 @@
-"""Real Chat RPC, SQLite, Silo and optionally Qt on an isolated virtual X display."""
-
 import argparse
 import asyncio
 import base64
@@ -528,7 +526,7 @@ async def qt_cases(
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Real Chat RPC, SQLite, Silo and optionally Qt on an isolated virtual X display.")
     parser.add_argument(
         "--probe", help="run Qt cases with a freshly linked probe in an isolated X11 session"
     )

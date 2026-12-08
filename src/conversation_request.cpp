@@ -113,7 +113,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_members(json_rp
     value.members.reserve(members->size());
     for (auto& member : *members)
     {
-        auto role = member.role == chat::member_role::owner ? "owner" : member.role == chat::member_role::admin ? "admin" : "member";
+        auto role = member.role == chat::member_role::kOwner ? "owner" : member.role == chat::member_role::kAdmin ? "admin" : "member";
         value.members.push_back({member.id,
                                  std::move(member.username),
                                  member.avatar.revision,

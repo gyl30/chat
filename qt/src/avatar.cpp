@@ -59,7 +59,7 @@ QIcon avatar_icon(QString const& username, int size, QPixmap const& image, quint
 
 QImage decode_avatar(QByteArray const& bytes)
 {
-    if (bytes.isEmpty() || bytes.size() > static_cast<qsizetype>(chat::max_avatar_size))
+    if (bytes.isEmpty() || bytes.size() > static_cast<qsizetype>(chat::kMaxAvatarSize))
     {
         return {};
     }
@@ -70,7 +70,7 @@ QImage decode_avatar(QByteArray const& bytes)
     auto const format = reader.format();
     auto const size = reader.size();
     if ((format != "png" && format != "jpeg" && format != "jpg") || !size.isValid() ||
-        qint64(size.width()) * size.height() > static_cast<qint64>(chat::max_avatar_pixels))
+        qint64(size.width()) * size.height() > static_cast<qint64>(chat::kMaxAvatarPixels))
     {
         return {};
     }
@@ -85,17 +85,17 @@ std::expected<QByteArray, QString> choose_avatar(QWidget* parent)
         return QByteArray{};
     }
     QFile file(path);
-    if (!file.open(QIODevice::ReadOnly) || file.size() > static_cast<qint64>(chat::max_avatar_size))
+    if (!file.open(QIODevice::ReadOnly) || file.size() > static_cast<qint64>(chat::kMaxAvatarSize))
     {
         return std::unexpected(QStringLiteral("无法读取图片，头像文件不得超过 1 MiB。"));
     }
-    auto bytes = file.read(chat::max_avatar_size + 1);
+    auto bytes = file.read(chat::kMaxAvatarSize + 1);
     auto const original = decode_avatar(bytes);
     if (original.isNull())
     {
         return std::unexpected(QStringLiteral("请选择完整的 PNG 或 JPEG 图片，最多 1600 万像素。"));
     }
-    auto const extent = chat::avatar_extent;
+    auto const extent = chat::kAvatarExtent;
     QImage square(extent, extent, original.hasAlphaChannel() ? QImage::Format_ARGB32_Premultiplied : QImage::Format_RGB32);
     auto const side = std::min(original.width(), original.height());
     QPainter painter(&square);
@@ -106,7 +106,7 @@ std::expected<QByteArray, QString> choose_avatar(QWidget* parent)
 
     QByteArray png;
     QBuffer output(&png);
-    if (!output.open(QIODevice::WriteOnly) || !square.save(&output, "PNG") || png.size() > static_cast<qsizetype>(chat::max_avatar_size))
+    if (!output.open(QIODevice::WriteOnly) || !square.save(&output, "PNG") || png.size() > static_cast<qsizetype>(chat::kMaxAvatarSize))
     {
         return std::unexpected(QStringLiteral("无法生成 PNG 头像，请尝试其他图片。"));
     }

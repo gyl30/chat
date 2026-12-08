@@ -51,17 +51,35 @@ class request_params
     builder fields_;
 };
 
+consteval std::string_view enumerator_name(std::meta::info item)
+{
+    std::string name;
+    for (char c : std::meta::identifier_of(item).substr(1))
+    {
+        if (c >= 'A' && c <= 'Z')
+        {
+            if (!name.empty())
+            {
+                name.push_back('_');
+            }
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+        name.push_back(c);
+    }
+    return std::define_static_string(name);
+}
+
 inline void add_params(request_params&) {}
 
-template <class T, class... Tail>
-void add_params(request_params& params, std::string_view key, T const& value, Tail const&... tail)
+template <class T, class... TTail>
+void add_params(request_params& params, std::string_view key, T const& value, TTail const&... tail)
 {
     params.add(key, value);
     add_params(params, tail...);
 }
 
-template <class... Args>
-request_params make_params(Args const&... args)
+template <class... TArgs>
+request_params make_params(TArgs const&... args)
 {
     request_params result;
     add_params(result, args...);
@@ -73,7 +91,7 @@ inline std::expected<std::string, error> encode_request(std::string_view method,
     std::string_view fields;
     if (params.view().get(fields))
     {
-        return std::unexpected(error{error_kind::protocol, 0, "Could not encode request"});
+        return std::unexpected(error{error_kind::kProtocol, 0, "Could not encode request"});
     }
     builder json;
     json.start_object();
@@ -92,17 +110,17 @@ inline std::expected<std::string, error> encode_request(std::string_view method,
     std::string_view payload;
     if (json.view().get(payload))
     {
-        return std::unexpected(error{error_kind::protocol, 0, "Could not encode request"});
+        return std::unexpected(error{error_kind::kProtocol, 0, "Could not encode request"});
     }
-    if (payload.size() > max_websocket_request_size)
+    if (payload.size() > kMaxWebsocketRequestSize)
     {
-        return std::unexpected(error{error_kind::protocol, 0, "Request exceeds 64 KiB"});
+        return std::unexpected(error{error_kind::kProtocol, 0, "Request exceeds 64 KiB"});
     }
     return std::string(payload);
 }
 
-template <class Object>
-std::optional<dom::element> find_field(Object object, std::string_view key)
+template <class TObject>
+std::optional<dom::element> find_field(TObject object, std::string_view key)
 {
     dom::element value;
     return object.at_key(key).get(value) ? std::nullopt : std::optional(value);
@@ -163,7 +181,7 @@ bool read_payload(dom::element value, T& result)
         {
             template for (constexpr auto item : std::define_static_array(std::meta::enumerators_of(^^T)))
             {
-                if (name == std::meta::identifier_of(item))
+                if (name == enumerator_name(item))
                 {
                     result = [:item:];
                     return true;

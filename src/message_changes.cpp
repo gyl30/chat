@@ -19,9 +19,9 @@ std::expected<std::variant<changed_message, message_change_rejection>, sqlite_er
         {
             return std::unexpected(std::move(allowed.error()));
         }
-        if (*allowed != send_access::allowed)
+        if (*allowed != send_access::kAllowed)
         {
-            return *allowed == send_access::muted ? muted : cannot_send;
+            return *allowed == send_access::kMuted ? kMuted : kCannotSend;
         }
     }
     auto const now = epoch_milliseconds();
@@ -62,7 +62,7 @@ std::expected<std::variant<changed_message, message_change_rejection>, sqlite_er
                 return changed_message{std::move(**existing), false, false};
             }
         }
-        return unavailable;
+        return kUnavailable;
     }
     bool cleared_pin = false;
     if (!editing)
@@ -89,7 +89,7 @@ std::expected<std::variant<changed_message, message_change_rejection>, sqlite_er
     }
     if (!*latest)
     {
-        return unavailable;
+        return kUnavailable;
     }
     return changed_message{std::move(**latest), cleared_pin};
 }
@@ -117,7 +117,7 @@ std::expected<std::variant<changed_reaction, message_change_rejection>, sqlite_e
     }
     if (!*row)
     {
-        return unavailable;
+        return kUnavailable;
     }
     auto const changed = original->column_text(0) != emoji;
     original = sqlite_statement{};
@@ -126,9 +126,9 @@ std::expected<std::variant<changed_reaction, message_change_rejection>, sqlite_e
     {
         return std::unexpected(std::move(allowed.error()));
     }
-    if (*allowed == send_access::unavailable || (*allowed == send_access::muted && !emoji.empty()))
+    if (*allowed == send_access::kUnavailable || (*allowed == send_access::kMuted && !emoji.empty()))
     {
-        return *allowed == send_access::muted ? muted : cannot_send;
+        return *allowed == send_access::kMuted ? kMuted : kCannotSend;
     }
     if (changed)
     {
@@ -158,7 +158,7 @@ std::expected<std::variant<changed_reaction, message_change_rejection>, sqlite_e
     }
     if (!*latest)
     {
-        return unavailable;
+        return kUnavailable;
     }
     return changed_reaction{{conversation, message, (*latest)->reaction_revision, std::move((*latest)->reactions)}, changed};
 }

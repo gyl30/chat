@@ -10,13 +10,13 @@ class user_delegate : public QStyledItemDelegate
    public:
     enum class layout
     {
-        compact,
-        member,
-        picker
+        kCompact,
+        kMember,
+        kPicker
     };
-    static constexpr int badge_role = Qt::UserRole + 20;
-    static constexpr int chosen_role = Qt::UserRole + 21;
-    explicit user_delegate(QObject* parent = nullptr, std::function<QString(QModelIndex const&)> status = {}, layout mode = layout::compact);
+    static constexpr int kBadgeRole = Qt::UserRole + 20;
+    static constexpr int kChosenRole = Qt::UserRole + 21;
+    explicit user_delegate(QObject* parent = nullptr, std::function<QString(QModelIndex const&)> status = {}, layout mode = layout::kCompact);
     void paint(QPainter* painter, QStyleOptionViewItem const& option, QModelIndex const& index) const override;
     QSize sizeHint(QStyleOptionViewItem const& option, QModelIndex const& index) const override;
     bool editorEvent(QEvent* event, QAbstractItemModel* model, QStyleOptionViewItem const& option, QModelIndex const& index) override;

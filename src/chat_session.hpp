@@ -58,11 +58,11 @@ class chat_session
     void publish_login_changes(std::span<std::int64_t const> revoked);
     boost::capy::task<simdjson::error_code> handle_login_management(json_rpc_request& request, std::string& response);
 
-    template <class F>
-    auto run_db(F job)
+    template <class TFunction>
+    auto run_db(TFunction job)
     {
         return database_.run(
-            [id = login_id_, job = std::move(job)](sqlite_database& db) mutable -> std::invoke_result_t<F&, sqlite_database&>
+            [id = login_id_, job = std::move(job)](sqlite_database& db) mutable -> std::invoke_result_t<TFunction&, sqlite_database&>
             {
                 auto active = login_active(db, id, epoch_milliseconds());
                 if (!active)
@@ -137,10 +137,10 @@ class chat_session
     boost::capy::task<std::expected<std::optional<sent_message>, sqlite_error>> find_sent_message(std::int64_t client_id);
     enum class notification_result
     {
-        skipped,
-        delivered,
-        denied,
-        failed
+        kSkipped,
+        kDelivered,
+        kDenied,
+        kFailed
     };
     boost::capy::task<notification_result> publish_conversation(std::int64_t conversation,
                                                                 std::string notification,

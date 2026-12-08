@@ -10,7 +10,7 @@
 namespace chat
 {
 
-inline constexpr std::array<std::string_view, 6> reaction_choices{"👍", "❤️", "😂", "😮", "😢", "🎉"};
+inline constexpr std::array<std::string_view, 6> kReactionChoices{"👍", "❤️", "😂", "😮", "😢", "🎉"};
 
 struct reaction
 {

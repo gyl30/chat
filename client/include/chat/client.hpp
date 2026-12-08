@@ -37,9 +37,9 @@ struct pending_attachment
 
 enum class outbox_state : std::uint8_t
 {
-    queued,
-    sending,
-    failed,
+    kQueued,
+    kSending,
+    kFailed,
 };
 
 struct compose_draft
@@ -55,7 +55,7 @@ struct pending_text
 {
     std::int64_t client_id, conversation, reply_to, created;
     std::string text;
-    outbox_state state = outbox_state::queued;
+    outbox_state state = outbox_state::kQueued;
     int rejection = 0;
     text_options options{};
 };
@@ -269,7 +269,7 @@ class client
                         std::int64_t message,
                         std::string path,
                         attachment_handler handler,
-                        std::int64_t limit = max_attachment_size,
+                        std::int64_t limit = kMaxAttachmentSize,
                         download_options options = {},
                         std::int64_t item = 0);
     void edit_message(std::int64_t conversation, std::int64_t message, std::string text, message_result_handler handler);
@@ -287,7 +287,7 @@ class client
     void clear_avatar(avatar_state_handler handler, std::int64_t group = 0);
 
    private:
-    struct impl;
+    class impl;
 
     std::unique_ptr<impl> impl_;
 };

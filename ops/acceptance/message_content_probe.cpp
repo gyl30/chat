@@ -33,7 +33,7 @@ static void check_sidebar_status(chat_widget& chat, conversation_data item)
     item.unread = 120;
     item.pinned = true;
     item.unread_mention = true;
-    item.notifications = chat::notification_level::muted;
+    item.notifications = chat::notification_level::kMuted;
     item.mute_until = QDateTime::currentMSecsSinceEpoch() + 3600000;
     chat.set_conversations({item});
     auto* list = chat.findChild<QListView*>("conversationList");
@@ -56,9 +56,9 @@ static void check_sidebar_status(chat_widget& chat, conversation_data item)
                            QMenu* levels = (*notify)->menu();
                            levels->aboutToShow();
                            assert(levels->actions().last()->isChecked() && levels->actions().last()->text().startsWith("免打扰至"));
-                           chat.set_notifications(item.id, chat::notification_level::muted, QDateTime::currentMSecsSinceEpoch() - 1);
+                           chat.set_notifications(item.id, chat::notification_level::kMuted, QDateTime::currentMSecsSinceEpoch() - 1);
                            assert(levels->actions().first()->isChecked() && !levels->actions().last()->isVisible());
-                           assert(!index.data(conversation_model::muted_role).toBool());
+                           assert(!index.data(conversation_model::kMutedRole).toBool());
                            menu->close();
                        });
     emit list->customContextMenuRequested(list->visualRect(index).center());
@@ -142,7 +142,7 @@ static void check_history_merge_notifications()
     std::cout << "History: 240 loaded + 60 page, insert notifications=" << insertions << ", rows inserted=" << inserted
               << ", notified existing rows=" << changed << std::endl;
     assert(insertions == 1 && inserted == 40 && changed <= 2);
-    assert(selected.isValid() && selected.row() == 89 && selected.data(message_model::id_role).toLongLong() == 150);
+    assert(selected.isValid() && selected.row() == 89 && selected.data(message_model::kIdRole).toLongLong() == 150);
 
     auto reply = make_message(400);
     reply.reply = {150, "peer", "150", 0, false, 2};
@@ -155,8 +155,8 @@ static void check_history_merge_notifications()
     changed = 0;
     auto stale = make_message(150);
     model.merge_messages({stale, reply});
-    assert(changed == 0 && selected.data(message_model::text_role) == "new quote");
-    assert(model.message_index(400).data(message_model::reply_text_role).toString().endsWith("new quote"));
+    assert(changed == 0 && selected.data(message_model::kTextRole) == "new quote");
+    assert(model.message_index(400).data(message_model::kReplyTextRole).toString().endsWith("new quote"));
 }
 
 static void check_download_notification_scope()
@@ -174,18 +174,18 @@ static void check_download_notification_scope()
         message.attachment = attachment_data{QStringLiteral("file.txt"), QStringLiteral("application/octet-stream"), 1024};
         assert(model.add_message(std::move(message)));
     }
-    download_tasks::task running{};
-    running.source = {9, 2};
-    running.path = "same.txt";
-    auto completed = running;
+    download_tasks::task kRunning{};
+    kRunning.source = {9, 2};
+    kRunning.path = "same.txt";
+    auto completed = kRunning;
     completed.source.message = 1;
-    completed.status = download_tasks::state::completed;
+    completed.status = download_tasks::state::kCompleted;
     tasks.tasks_.insert(1, completed);
-    tasks.tasks_.insert(2, running);
+    tasks.tasks_.insert(2, kRunning);
     QList<qint64> notified;
     QObject::connect(&model,
                      &QAbstractItemModel::dataChanged,
-                     [&notified](auto const& from, auto const&) { notified.push_back(from.data(message_model::id_role).toLongLong()); });
+                     [&notified](auto const& from, auto const&) { notified.push_back(from.data(message_model::kIdRole).toLongLong()); });
 
     tasks.progress(2, 0, 10'000'000, 900'000'000);
     tasks.progress(2, 0, 10'000'001, 900'000'000);
@@ -195,11 +195,11 @@ static void check_download_notification_scope()
     tasks.finish(2, 0, {});
     std::ranges::sort(notified);
     assert((notified == QList<qint64>{1, 2}));
-    assert(tasks.tasks_.value(1).status == download_tasks::state::replaced);
-    running.source.item = 1;
-    tasks.tasks_.insert(3, running);
-    running.source = {10, 2};
-    tasks.tasks_.insert(4, running);
+    assert(tasks.tasks_.value(1).status == download_tasks::state::kReplaced);
+    kRunning.source.item = 1;
+    tasks.tasks_.insert(3, kRunning);
+    kRunning.source = {10, 2};
+    tasks.tasks_.insert(4, kRunning);
     notified.clear();
     for (qint64 id : {3, 4})
     {
@@ -221,15 +221,15 @@ static void check_display_roles()
         m.text = text;
         assert(model.add_message(m));
         auto index = model.index(model.rowCount() - 1);
-        auto body = index.data(message_model::text_role);
+        auto body = index.data(message_model::kTextRole);
         assert(body.isValid() && index.data(Qt::DisplayRole) == body);
-        assert(index.data(message_model::poll_role).isValid() == (m.poll.has_value() && !m.deleted));
+        assert(index.data(message_model::kPollRole).isValid() == (m.poll.has_value() && !m.deleted));
         return body.toString();
     };
     assert(check("普通文本") == "普通文本");
     model.set_members({member_data{.id = 2, .username = "bob", .avatar = {}, .nickname = "小波"}});
     assert(model.set_reactions(m.id, 1, {reaction_data{QStringLiteral("👍"), {1, 2, 99}}}));
-    assert(model.message_index(m.id).data(message_model::reaction_names_role).toStringList() == QStringList{QStringLiteral("我、小波、用户 99")});
+    assert(model.message_index(m.id).data(message_model::kReactionNamesRole).toStringList() == QStringList{QStringLiteral("我、小波、用户 99")});
     m.markdown = true;
     assert(check("**源文**") == "**源文**");
     m.markdown = false;
@@ -254,7 +254,7 @@ static void check_display_roles()
     model.set_poll(m.id, retracted);
     model.set_poll_draft(m.id, 1);
     model.merge_messages({m});
-    assert(model.message_index(m.id).data(message_model::poll_draft_role).toLongLong() == 1);
+    assert(model.message_index(m.id).data(message_model::kPollDraftRole).toLongLong() == 1);
 
     m.deleted = true;
     assert(check("问题") == "消息已撤回");
@@ -265,8 +265,8 @@ static void check_display_roles()
     {
         model.set_pending({{m, failed, {}, !failed}});
         auto index = model.index(model.rowCount() - 1);
-        assert(index.data(Qt::DisplayRole).toString() == m.text && index.data(message_model::text_role).toString() == m.text);
-        assert(!index.data(message_model::poll_role).isValid());
+        assert(index.data(Qt::DisplayRole).toString() == m.text && index.data(message_model::kTextRole).toString() == m.text);
+        assert(!index.data(message_model::kPollRole).isValid());
     }
     for (bool group : {false, true})
     {
@@ -292,13 +292,13 @@ static void check_display_roles()
         const auto outgoing = model.index(0);
         const auto incoming = model.index(1);
         const auto original_size = delegate.sizeHint(option, outgoing);
-        assert(!outgoing.data(message_model::read_role).toBool());
-        assert(!incoming.data(message_model::read_role).isValid());
+        assert(!outgoing.data(message_model::kReadRole).toBool());
+        assert(!incoming.data(message_model::kReadRole).isValid());
         model.set_read_message(2, 1);
-        assert(outgoing.data(message_model::read_role).toBool());
+        assert(outgoing.data(message_model::kReadRole).toBool());
         assert(delegate.sizeHint(option, outgoing) == original_size);
         assert(!outgoing.data(Qt::AccessibleTextRole).toString().contains(QStringLiteral("已读 1 人")));
-        assert(outgoing.data(message_model::read_members_role).toBool() == group);
+        assert(outgoing.data(message_model::kReadMembersRole).toBool() == group);
         if (group)
         {
             assert(model.read_members(1).size() == 1 && model.read_members(1).front().id == 2);
@@ -309,30 +309,30 @@ static void check_display_roles()
     for (bool group : {false, true})
     {
         model.reset(1, group);
-        for (auto state : {message_model::waiting, message_model::sending, message_model::failed})
+        for (auto state : {message_model::kWaiting, message_model::kSending, message_model::kFailed})
         {
             for (bool attachment : {false, true})
             {
                 m.attachment = attachment ? std::optional{attachment_data{"photo.png", "image/png", 1024}} : std::nullopt;
-                model.set_pending({{m, state == message_model::failed, {}, state == message_model::waiting}});
+                model.set_pending({{m, state == message_model::kFailed, {}, state == message_model::kWaiting}});
                 auto local = model.index(0);
-                assert(local.data(message_model::send_state_role).toInt() == state);
-                assert(!local.data(message_model::read_role).isValid() && !local.data(message_model::read_members_role).isValid());
+                assert(local.data(message_model::kSendStateRole).toInt() == state);
+                assert(!local.data(message_model::kReadRole).isValid() && !local.data(message_model::kReadMembersRole).isValid());
             }
         }
         model.set_pending({});
         m.id = 100;
         assert(model.add_message(m));
         auto sent = model.index(0);
-        assert(sent.data(message_model::send_state_role).toInt() == message_model::sent);
-        assert(sent.data(message_model::read_role).isValid() && !sent.data(message_model::read_role).toBool());
+        assert(sent.data(message_model::kSendStateRole).toInt() == message_model::kSent);
+        assert(sent.data(message_model::kReadRole).isValid() && !sent.data(message_model::kReadRole).toBool());
         model.set_read_message(2, m.id);
         if (group)
         {
-            assert(!sent.data(message_model::read_role).toBool());
+            assert(!sent.data(message_model::kReadRole).toBool());
             model.set_members({member_data{.id = 2, .username = "bob", .avatar = {}}});
         }
-        assert(sent.data(message_model::read_role).toBool());
+        assert(sent.data(message_model::kReadRole).toBool());
     }
 }
 
@@ -402,10 +402,10 @@ static void check_message_avatars(QListView& view, message_delegate& delegate)
             option.widget = &view;
             option.rect = QRect(0, 0, 420, 1);
             option.rect.setHeight(delegate.sizeHint(option, index).height());
-            const int half = chat_theme::message_avatar_size / 2;
-            const int left = chat_theme::message_side_margin + half;
-            const QPoint point(index.data(message_model::outgoing_role).toBool() ? option.rect.right() - left : left,
-                               option.rect.bottom() - chat_theme::message_margin_bottom - half);
+            const int half = chat_theme::kMessageAvatarSize / 2;
+            const int left = chat_theme::kMessageSideMargin + half;
+            const QPoint point(index.data(message_model::kOutgoingRole).toBool() ? option.rect.right() - left : left,
+                               option.rect.bottom() - chat_theme::kMessageMarginBottom - half);
             const bool visible = i == 1 || i == 3;
             const auto before = clicks;
             QMouseEvent release(QEvent::MouseButtonRelease, point, view.viewport()->mapToGlobal(point), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
@@ -543,7 +543,7 @@ int main(int argc, char** argv)
     item.username = "target";
     QString const long_url = "https://example.test/" + QString(95, 'a');
     item.text = QStringLiteral("看http://例子.测试/猫。\n") + long_url + QStringLiteral("，还有 file:///tmp/f javascript:void(0) data:text/plain,x");
-    chat.set_messages(12, {item}, {}, history_page::latest, false, false, {});
+    chat.set_messages(12, {item}, {}, history_page::kLatest, false, false, {});
     chat.show();
     app.processEvents();
     chat.activateWindow();
@@ -573,13 +573,13 @@ int main(int argc, char** argv)
     auto* view = chat.findChild<QListView*>("messageList");
     auto* delegate = qobject_cast<message_delegate*>(view->itemDelegate());
     auto index = view->model()->index(0, 0);
-    assert(index.data(message_model::text_role).toString() == item.text);
+    assert(index.data(message_model::kTextRole).toString() == item.text);
     QTextBrowser receiver;
     QUrl opened;
     QObject::connect(&receiver, &QTextBrowser::sourceChanged, [&](QUrl const& url) { opened = url; });
     QDesktopServices::setUrlHandler("http", &receiver, "sourceChanged");
     QDesktopServices::setUrlHandler("https", &receiver, "sourceChanged");
-    for (auto theme : {chat_appearance::light, chat_appearance::dark})
+    for (auto theme : {chat_appearance::kLight, chat_appearance::kDark})
     {
         theme_manager::instance().set_appearance(theme);
         auto ranges = message_links(item.text);
@@ -681,7 +681,7 @@ int main(int argc, char** argv)
             assert(adjacent.code_at(point) == (b.text() == "line 2" ? QStringLiteral("line 1\nline 2") : QStringLiteral("next block")));
         }
     }
-    for (auto theme : {chat_appearance::light, chat_appearance::dark})
+    for (auto theme : {chat_appearance::kLight, chat_appearance::kDark})
     {
         theme_manager::instance().set_appearance(theme);
         chat::poll_summary poll{1, false, {{1, 0, "A"}, {2, 0, "B"}}};

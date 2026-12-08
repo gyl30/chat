@@ -10,24 +10,24 @@ class QRect;
 
 enum class file_action
 {
-    none,
-    download,
-    pause,
-    resume,
-    cancel,
-    open,
+    kNone,
+    kDownload,
+    kPause,
+    kResume,
+    kCancel,
+    kOpen,
 };
 
 struct file_transfer
 {
-    file_action action = file_action::none;
+    file_action action = file_action::kNone;
     QString status;
     double progress = -1;
 };
 
 Q_DECLARE_METATYPE(file_transfer)
 
-inline constexpr int file_row_height = 56;
+inline constexpr int kFileRowHeight = 56;
 QString file_size(qint64 bytes);
 void paint_file_row(QPainter& painter,
                     QRect const& rect,

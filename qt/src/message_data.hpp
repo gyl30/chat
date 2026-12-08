@@ -12,19 +12,19 @@
 
 enum class history_page
 {
-    unread,
-    refresh,
-    around,
-    latest,
-    older,
-    newer,
+    kUnread,
+    kRefresh,
+    kAround,
+    kLatest,
+    kOlder,
+    kNewer,
 };
 
 enum class send_status
 {
-    sent,
-    failed,
-    unavailable
+    kSent,
+    kFailed,
+    kUnavailable
 };
 Q_DECLARE_METATYPE(send_status)
 

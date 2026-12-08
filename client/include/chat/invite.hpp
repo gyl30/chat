@@ -10,13 +10,13 @@
 namespace chat
 {
 
-inline constexpr std::string_view invite_code_alphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
-inline constexpr std::size_t invite_code_length = 8;
+inline constexpr std::string_view kInviteCodeAlphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+inline constexpr std::size_t kInviteCodeLength = 8;
 
 inline bool valid_invite_token(std::string_view token)
 {
-    return token.size() == invite_code_length &&
-           std::ranges::all_of(token, [](char c) { return invite_code_alphabet.find(c) != std::string_view::npos; });
+    return token.size() == kInviteCodeLength &&
+           std::ranges::all_of(token, [](char c) { return kInviteCodeAlphabet.find(c) != std::string_view::npos; });
 }
 
 inline std::optional<std::string> normalize_invite_token(std::string_view input)
@@ -39,13 +39,13 @@ inline std::optional<std::string> normalize_invite_token(std::string_view input)
 
 inline std::string format_invite_token(std::string_view token)
 {
-    if (token.size() != invite_code_length)
+    if (token.size() != kInviteCodeLength)
     {
         return std::string(token);
     }
-    std::string value(token.substr(0, invite_code_length / 2));
+    std::string value(token.substr(0, kInviteCodeLength / 2));
     value += '-';
-    value += token.substr(invite_code_length / 2);
+    value += token.substr(kInviteCodeLength / 2);
     return value;
 }
 

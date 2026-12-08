@@ -24,11 +24,11 @@ namespace
 {
 enum device_role
 {
-    id_role = Qt::UserRole,
-    current_role,
-    client_role,
-    created_role,
-    active_role,
+    kIdRole = Qt::UserRole,
+    kCurrentRole,
+    kClientRole,
+    kCreatedRole,
+    kActiveRole,
 };
 
 class device_delegate final : public QStyledItemDelegate
@@ -36,11 +36,11 @@ class device_delegate final : public QStyledItemDelegate
    public:
     using QStyledItemDelegate::QStyledItemDelegate;
 
-    QSize sizeHint(QStyleOptionViewItem const&, QModelIndex const& index) const override { return {0, index.data(id_role).isValid() ? 58 : 34}; }
+    QSize sizeHint(QStyleOptionViewItem const&, QModelIndex const& index) const override { return {0, index.data(kIdRole).isValid() ? 58 : 34}; }
 
     void paint(QPainter* painter, QStyleOptionViewItem const& option, QModelIndex const& index) const override
     {
-        if (!index.data(id_role).isValid())
+        if (!index.data(kIdRole).isValid())
         {
             painter->save();
             painter->setPen(themed("text_secondary"));
@@ -52,7 +52,7 @@ class device_delegate final : public QStyledItemDelegate
         {
             painter->fillRect(option.rect, themed(option.state & QStyle::State_Selected ? "selected" : "canvas_hover"));
         }
-        const auto details = index.data(client_role).toString() + QStringLiteral(" · 最近活动 ") + index.data(active_role).toString();
+        const auto details = index.data(kClientRole).toString() + QStringLiteral(" · 最近活动 ") + index.data(kActiveRole).toString();
         painter->save();
         auto const icon = QRect(option.rect.left() + 12, option.rect.center().y() - 12, 24, 24);
         svg_icon(u"monitor", themed("accent"), icon.size()).paint(painter, icon);
@@ -187,18 +187,18 @@ login_sessions_dialog::login_sessions_dialog(client_bridge& client, QWidget* par
             [this](QPoint position)
             {
                 auto const* item = sessions_->itemAt(position);
-                if (!item || !item->data(id_role).isValid() || item->data(current_role).toBool() || pending_)
+                if (!item || !item->data(kIdRole).isValid() || item->data(kCurrentRole).toBool() || pending_)
                 {
                     return;
                 }
-                auto const id = item->data(id_role);
+                auto const id = item->data(kIdRole);
                 QMenu menu(this);
                 connect(this, &QDialog::finished, &menu, &QMenu::close);
                 if (auto* exit = menu.addAction(QStringLiteral("退出设备")); menu.exec(sessions_->viewport()->mapToGlobal(position)) == exit)
                 {
                     for (int i = 0; i < sessions_->count(); ++i)
                     {
-                        if (sessions_->item(i)->data(id_role) == id)
+                        if (sessions_->item(i)->data(kIdRole) == id)
                         {
                             revoke(*sessions_->item(i));
                             break;
@@ -222,7 +222,7 @@ login_sessions_dialog::login_sessions_dialog(client_bridge& client, QWidget* par
                     return;
                 }
                 auto const* selected = sessions_->currentItem();
-                auto const selected_id = selected ? selected->data(id_role).toLongLong() : 0;
+                auto const selected_id = selected ? selected->data(kIdRole).toLongLong() : 0;
                 sessions_->clear();
                 auto local_time = [](qint64 milliseconds)
                 { return QDateTime::fromMSecsSinceEpoch(milliseconds).toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")); };
@@ -242,11 +242,11 @@ login_sessions_dialog::login_sessions_dialog(client_bridge& client, QWidget* par
                             heading_added = true;
                         }
                         auto* row = new QListWidgetItem(QString::fromStdString(session.device_name), sessions_);
-                        row->setData(id_role, static_cast<qint64>(session.id));
-                        row->setData(current_role, current);
-                        row->setData(client_role, QString::fromStdString(session.client_type));
-                        row->setData(created_role, local_time(session.created_at));
-                        row->setData(active_role, local_time(session.last_seen));
+                        row->setData(kIdRole, static_cast<qint64>(session.id));
+                        row->setData(kCurrentRole, current);
+                        row->setData(kClientRole, QString::fromStdString(session.client_type));
+                        row->setData(kCreatedRole, local_time(session.created_at));
+                        row->setData(kActiveRole, local_time(session.last_seen));
                         row->setToolTip(row->text() + QStringLiteral("\n首次登录 ") + local_time(session.created_at));
                         if (session.id == selected_id)
                         {
@@ -329,8 +329,8 @@ void login_sessions_dialog::refresh() { request_ = client_.get_login_sessions();
 
 void login_sessions_dialog::revoke(QListWidgetItem const& item)
 {
-    auto const id = item.data(id_role).toLongLong();
-    if (!id || item.data(current_role).toBool() || pending_)
+    auto const id = item.data(kIdRole).toLongLong();
+    if (!id || item.data(kCurrentRole).toBool() || pending_)
     {
         return;
     }
@@ -348,7 +348,7 @@ void login_sessions_dialog::update_actions()
     for (int i = 0; i < sessions_->count(); ++i)
     {
         auto const* item = sessions_->item(i);
-        has_other |= item->data(id_role).isValid() && !item->data(current_role).toBool();
+        has_other |= item->data(kIdRole).isValid() && !item->data(kCurrentRole).toBool();
     }
     revoke_others_->setVisible(has_other);
     revoke_others_->setEnabled(!pending_ && has_other);

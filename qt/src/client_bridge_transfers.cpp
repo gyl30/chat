@@ -77,13 +77,13 @@ std::function<void(std::expected<chat::message, chat::error>)> client_bridge::se
         post_result(generation,
                     [this, conversation, client_id, result = std::move(result)]
                     {
-                        auto status = send_status::sent;
+                        auto status = send_status::kSent;
                         if (!result)
                         {
                             auto const& error = result.error();
-                            status = error.kind == chat::error_kind::rpc && error.code == chat::conversation_unavailable
-                                         ? send_status::unavailable
-                                         : send_status::failed;
+                            status = error.kind == chat::error_kind::kRpc && error.code == chat::kConversationUnavailable
+                                         ? send_status::kUnavailable
+                                         : send_status::kFailed;
                         }
                         emit send_finished(conversation,
                                            client_id,
@@ -120,7 +120,7 @@ void client_bridge::start_download(qint64 id,
             this, [this, id, attempt, error = std::move(error)] { emit download_finished(id, attempt, error); }, Qt::QueuedConnection);
     };
     chat::download_options options{std::move(control), std::move(progress), replace};
-    client_->get_attachment(conversation, message, path.toStdString(), std::move(done), chat::max_attachment_size, std::move(options), item);
+    client_->get_attachment(conversation, message, path.toStdString(), std::move(done), chat::kMaxAttachmentSize, std::move(options), item);
 }
 
 
@@ -156,7 +156,7 @@ quint64 client_bridge::get_message_image(qint64 conversation, qint64 message, qi
             {
                 if (file.open(QIODevice::ReadOnly))
                 {
-                    bytes = file.read(chat::max_image_preview_size);
+                    bytes = file.read(chat::kMaxImagePreviewSize);
                 }
                 if (!file.isOpen() || file.error() != QFileDevice::NoError)
                 {
@@ -176,7 +176,7 @@ quint64 client_bridge::get_message_image(qint64 conversation, qint64 message, qi
                             }
                         });
         },
-        chat::max_image_preview_size,
+        chat::kMaxImagePreviewSize,
         {},
         item);
     return request;

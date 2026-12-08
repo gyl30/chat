@@ -6,9 +6,9 @@
 
 namespace chat
 {
-inline constexpr int login_session_invalid = -32016;
-inline constexpr int current_password_incorrect = -32017;
-inline constexpr int password_service_busy = -32018;
+inline constexpr int kLoginSessionInvalid = -32016;
+inline constexpr int kCurrentPasswordIncorrect = -32017;
+inline constexpr int kPasswordServiceBusy = -32018;
 
 struct login_session
 {

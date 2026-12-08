@@ -16,11 +16,11 @@
 
 namespace
 {
-constexpr std::size_t preview_count = 5;
+constexpr std::size_t kPreviewCount = 5;
 
 bool directory_item(QListWidgetItem const& row)
 {
-    return row.data(preview_role::directory).isValid() || row.data(preview_role::heading).toInt() == 1;
+    return row.data(preview_role::kDirectory).isValid() || row.data(preview_role::kHeading).toInt() == 1;
 }
 }
 
@@ -67,7 +67,7 @@ sidebar_search::sidebar_search(client_bridge& client,
             this,
             [this](QModelIndex const&, QModelIndex const&, QList<int> const& roles)
             {
-                if (roles.isEmpty() || roles.contains(user_model::search_role) || roles.contains(Qt::DisplayRole))
+                if (roles.isEmpty() || roles.contains(user_model::kSearchRole) || roles.contains(Qt::DisplayRole))
                 {
                     refresh_directory();
                 }
@@ -77,7 +77,7 @@ sidebar_search::sidebar_search(client_bridge& client,
             this,
             [this](QModelIndex const&, QModelIndex const&, QList<int> const& roles)
             {
-                if (roles.isEmpty() || roles.contains(conversation_model::username_role) || roles.contains(Qt::DisplayRole))
+                if (roles.isEmpty() || roles.contains(conversation_model::kUsernameRole) || roles.contains(Qt::DisplayRole))
                 {
                     refresh_directory();
                 }
@@ -102,9 +102,9 @@ sidebar_search::sidebar_search(client_bridge& client,
                     return;
                 }
                 auto* heading = new QListWidgetItem(QStringLiteral("聊天记录"), results_);
-                heading->setData(preview_role::heading, 2);
+                heading->setData(preview_role::kHeading, 2);
                 heading->setFlags(Qt::NoItemFlags);
-                auto const count = std::min(preview_count, page.messages.size());
+                auto const count = std::min(kPreviewCount, page.messages.size());
                 for (std::size_t i = 0; i < count; ++i)
                 {
                     auto const& hit = page.messages[i];
@@ -112,10 +112,10 @@ sidebar_search::sidebar_search(client_bridge& client,
                     set_message_preview(*row, hit, QString::fromStdString(hit.snippet));
                     results_->addItem(row);
                 }
-                if (page.messages.size() > preview_count || page.next_before.has_value())
+                if (page.messages.size() > kPreviewCount || page.next_before.has_value())
                 {
                     auto* more = new QListWidgetItem(QStringLiteral("更多搜索结果"), results_);
-                    more->setData(preview_role::more, true);
+                    more->setData(preview_role::kMore, true);
                 }
                 refresh_status();
             });
@@ -135,7 +135,7 @@ sidebar_search::sidebar_search(client_bridge& client,
                 }
                 for (int i = 0; i < results_->count(); ++i)
                 {
-                    if (results_->item(i)->data(preview_role::message).toLongLong() == msg.id)
+                    if (results_->item(i)->data(preview_role::kMessage).toLongLong() == msg.id)
                     {
                         restart();
                         return;
@@ -166,21 +166,21 @@ sidebar_search::sidebar_search(client_bridge& client,
 }
 void sidebar_search::activate(QListWidgetItem* row)
 {
-    auto const id = row->data(preview_role::directory).toLongLong();
-    auto const message = row->data(preview_role::message).toLongLong();
+    auto const id = row->data(preview_role::kDirectory).toLongLong();
+    auto const message = row->data(preview_role::kMessage).toLongLong();
     if (id < 0)
     {
         emit room_requested(-id);
     }
     else if (id > 0)
     {
-        emit contact_requested(id, row->data(preview_role::sender).toString());
+        emit contact_requested(id, row->data(preview_role::kSender).toString());
     }
     else if (message)
     {
-        emit message_requested(row->data(preview_role::conversation).toLongLong(), message);
+        emit message_requested(row->data(preview_role::kConversation).toLongLong(), message);
     }
-    else if (row->data(preview_role::more).toBool())
+    else if (row->data(preview_role::kMore).toBool())
     {
         emit more_requested(input_.text());
     }
@@ -243,7 +243,7 @@ void sidebar_search::refresh_directory()
     auto heading = [this, &next](QString const& text)
     {
         auto* item = new QListWidgetItem(text);
-        item->setData(preview_role::heading, 1);
+        item->setData(preview_role::kHeading, 1);
         item->setFlags(Qt::NoItemFlags);
         results_->insertItem(next++, item);
     };
@@ -251,7 +251,7 @@ void sidebar_search::refresh_directory()
     for (int row = 0; row < contacts_.rowCount(); ++row)
     {
         auto index = contacts_.index(row, 0);
-        if (!index.data(user_model::search_role).toString().contains(query, Qt::CaseInsensitive))
+        if (!index.data(user_model::kSearchRole).toString().contains(query, Qt::CaseInsensitive))
         {
             continue;
         }
@@ -262,8 +262,8 @@ void sidebar_search::refresh_directory()
         }
         auto const& user = *contacts_.user_at(index);
         auto* item = new QListWidgetItem(user.display_name());
-        item->setData(preview_role::directory, user.id);
-        item->setData(preview_role::sender, user.username);
+        item->setData(preview_role::kDirectory, user.id);
+        item->setData(preview_role::kSender, user.username);
         results_->insertItem(next++, item);
     }
     first = true;
@@ -279,7 +279,7 @@ void sidebar_search::refresh_directory()
             first = false;
         }
         auto* item = new QListWidgetItem(room.username);
-        item->setData(preview_role::directory, -room.id);
+        item->setData(preview_role::kDirectory, -room.id);
         results_->insertItem(next++, item);
     }
     refresh_status();

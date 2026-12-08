@@ -13,12 +13,12 @@ class user_model final : public QAbstractListModel
    public:
     enum role
     {
-        id_role = Qt::UserRole + 1,
-        friend_group_role,
-        search_role,
-        username_role,
-        online_role,
-        last_seen_role,
+        kIdRole = Qt::UserRole + 1,
+        kFriendGroupRole,
+        kSearchRole,
+        kUsernameRole,
+        kOnlineRole,
+        kLastSeenRole,
     };
 
     explicit user_model(QObject* parent = nullptr, avatar_cache* avatars = nullptr);

@@ -6,7 +6,7 @@
 namespace chat::detail
 {
 
-inline constexpr std::size_t max_websocket_request_size = 64 * 1024;
+inline constexpr std::size_t kMaxWebsocketRequestSize = 64 * 1024;
 
 }
 

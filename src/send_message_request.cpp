@@ -154,7 +154,7 @@ std::expected<send_outcome, sqlite_error> format_delivery(sqlite_database& db,
     {
         if (sent.inserted)
         {
-            return message_write_rejection::unavailable;
+            return message_write_rejection::kUnavailable;
         }
         hidden_receipt receipt{sent.id, input.conversation, input.sender, input.client_id};
         if (request_id.present && serialize_json_rpc_value(receipt, request_id, result.acknowledgement))
@@ -199,7 +199,7 @@ std::expected<send_outcome, sqlite_error> persist_delivery(
         }
         if (!*registered)
         {
-            return message_write_rejection::unavailable;
+            return message_write_rejection::kUnavailable;
         }
     }
     auto saved = insert_message(db, message, key);
@@ -367,11 +367,11 @@ boost::capy::task<simdjson::error_code> chat_session::handle_send_message(json_r
         {
             co_return simdjson::SUCCESS;
         }
-        if (*rejected == message_write_rejection::muted)
+        if (*rejected == message_write_rejection::kMuted)
         {
-            co_return serialize_json_rpc_error(chat::group_speech_muted, "Group speech is muted", std::move(request.id), response);
+            co_return serialize_json_rpc_error(chat::kGroupSpeechMuted, "Group speech is muted", std::move(request.id), response);
         }
-        co_return *rejected == message_write_rejection::unavailable
+        co_return *rejected == message_write_rejection::kUnavailable
             ? serialize_json_rpc_error(-32006, "Conversation unavailable", std::move(request.id), response)
             : serialize_json_rpc_invalid_params(std::move(request.id), response);
     }

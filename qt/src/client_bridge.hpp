@@ -93,7 +93,7 @@ class client_bridge final : public QObject
     void get_friend_requests();
     void respond_friend_request(qint64 user, bool accept);
     void cancel_friend_request(qint64 user);
-    std::function<QString(qint64)> friend_remark = [](qint64) { return QString{}; };
+    std::function<QString(qint64)> friend_remark_ = [](qint64) { return QString{}; };
     void get_user_profile(qint64 user);
     void set_user_profile(QString nickname, QString signature);
     void get_presence();
@@ -268,8 +268,8 @@ class client_bridge final : public QObject
     chat::client::group_action_handler login_management_result(QString success);
     quint64 login_sessions_request_ = 0;
 
-    template <class F>
-    void post_result(std::uint64_t generation, F result)
+    template <class TFunction>
+    void post_result(std::uint64_t generation, TFunction result)
     {
         QMetaObject::invokeMethod(
             this,

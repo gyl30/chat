@@ -12,40 +12,40 @@
 namespace chat
 {
 
-inline constexpr std::int64_t max_attachment_size = INT64_C(4) * 1024 * 1024 * 1024;
-inline constexpr std::int64_t attachment_part_size = INT64_C(16) * 1024 * 1024;
-inline constexpr std::int64_t upload_retention_seconds = INT64_C(15) * 24 * 3600;
-inline constexpr std::int64_t max_image_preview_size = INT64_C(10) * 1024 * 1024;
+inline constexpr std::int64_t kMaxAttachmentSize = INT64_C(4) * 1024 * 1024 * 1024;
+inline constexpr std::int64_t kAttachmentPartSize = INT64_C(16) * 1024 * 1024;
+inline constexpr std::int64_t kUploadRetentionSeconds = INT64_C(15) * 24 * 3600;
+inline constexpr std::int64_t kMaxImagePreviewSize = INT64_C(10) * 1024 * 1024;
 
 class download_control
 {
    public:
     bool cancel() noexcept
     {
-        auto expected = phase::running;
-        if (!phase_.compare_exchange_strong(expected, phase::cancelled))
+        auto expected = phase::kRunning;
+        if (!phase_.compare_exchange_strong(expected, phase::kCancelled))
         {
             return false;
         }
         stop_.request_stop();
         return true;
     }
-    bool cancelled() const noexcept { return phase_.load() == phase::cancelled; }
+    bool cancelled() const noexcept { return phase_.load() == phase::kCancelled; }
     std::stop_token token() const noexcept { return stop_.get_token(); }
     bool begin_finalize() noexcept
     {
-        auto expected = phase::running;
-        return phase_.compare_exchange_strong(expected, phase::finalizing);
+        auto expected = phase::kRunning;
+        return phase_.compare_exchange_strong(expected, phase::kFinalizing);
     }
 
    private:
     enum class phase
     {
-        running,
-        cancelled,
-        finalizing
+        kRunning,
+        kCancelled,
+        kFinalizing
     };
-    std::atomic<phase> phase_{phase::running};
+    std::atomic<phase> phase_{phase::kRunning};
     std::stop_source stop_;
 };
 

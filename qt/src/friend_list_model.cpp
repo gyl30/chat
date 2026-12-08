@@ -13,11 +13,11 @@ namespace
 class dragged_friend final : public QMimeData
 {
    public:
-    explicit dragged_friend(QModelIndex index) : source(index)
+    explicit dragged_friend(QModelIndex index) : source_(index)
     {
-        setData("application/x-chat-friend", QByteArray::number(index.data(user_model::id_role).toLongLong()));
+        setData("application/x-chat-friend", QByteArray::number(index.data(user_model::kIdRole).toLongLong()));
     }
-    QPersistentModelIndex source;
+    QPersistentModelIndex source_;
 };
 }
 
@@ -61,15 +61,15 @@ QVariant friend_list_model::data(QModelIndex const& ix, int role) const
     auto const& group = groups_[row.group];
     switch (role)
     {
-        case header_role:
+        case kHeaderRole:
             return true;
-        case user_model::friend_group_role:
+        case user_model::kFriendGroupRole:
             return group;
         case Qt::DisplayRole:
             return group.isEmpty() ? QStringLiteral("我的好友") : group;
-        case collapsed_role:
+        case kCollapsedRole:
             return query_.isEmpty() && collapsed_.contains(group);
-        case count_role:
+        case kCountRole:
             return row.count;
         default:
             return {};
@@ -84,9 +84,9 @@ void friend_list_model::rebuild()
     for (int i = 0; i < users_.rowCount(); ++i)
     {
         auto ix = users_.index(i, 0);
-        if (query_.isEmpty() || ix.data(user_model::search_role).toString().contains(query_, Qt::CaseInsensitive))
+        if (query_.isEmpty() || ix.data(user_model::kSearchRole).toString().contains(query_, Qt::CaseInsensitive))
         {
-            by_group[ix.data(user_model::friend_group_role).toString()].append(i);
+            by_group[ix.data(user_model::kFriendGroupRole).toString()].append(i);
         }
     }
     for (int g = 0; g < groups_.size(); ++g)
@@ -145,11 +145,11 @@ void friend_list_model::set_query(QString const& query)
 
 void friend_list_model::toggle(QModelIndex const& ix)
 {
-    if (!ix.data(header_role).toBool() || !query_.isEmpty())
+    if (!ix.data(kHeaderRole).toBool() || !query_.isEmpty())
     {
         return;
     }
-    QString group = ix.data(user_model::friend_group_role).toString();
+    QString group = ix.data(user_model::kFriendGroupRole).toString();
     if (!collapsed_.removeOne(group))
     {
         collapsed_.append(group);
@@ -164,7 +164,7 @@ Qt::ItemFlags friend_list_model::flags(QModelIndex const& ix) const
     {
         return Qt::NoItemFlags;
     }
-    return QAbstractListModel::flags(ix) | (ix.data(header_role).toBool() ? Qt::ItemIsDropEnabled : Qt::ItemIsDragEnabled);
+    return QAbstractListModel::flags(ix) | (ix.data(kHeaderRole).toBool() ? Qt::ItemIsDropEnabled : Qt::ItemIsDragEnabled);
 }
 
 QStringList friend_list_model::mimeTypes() const { return {QStringLiteral("application/x-chat-friend")}; }
@@ -181,8 +181,8 @@ QMimeData* friend_list_model::mimeData(QModelIndexList const& indexes) const
 bool friend_list_model::canDropMimeData(QMimeData const* data, Qt::DropAction action, int row, int, QModelIndex const& parent) const
 {
     auto const* drag = dynamic_cast<dragged_friend const*>(data);
-    return action == Qt::CopyAction && row == -1 && parent.data(header_role).toBool() && drag && drag->source.model() == this &&
-           drag->source.data(user_model::friend_group_role) != parent.data(user_model::friend_group_role);
+    return action == Qt::CopyAction && row == -1 && parent.data(kHeaderRole).toBool() && drag && drag->source_.model() == this &&
+           drag->source_.data(user_model::kFriendGroupRole) != parent.data(user_model::kFriendGroupRole);
 }
 
 bool friend_list_model::dropMimeData(QMimeData const* data, Qt::DropAction action, int row, int column, QModelIndex const& parent)
@@ -192,13 +192,13 @@ bool friend_list_model::dropMimeData(QMimeData const* data, Qt::DropAction actio
         return false;
     }
     auto const* drag = static_cast<dragged_friend const*>(data);
-    emit move_requested(drag->source.data(user_model::id_role).toLongLong(), parent.data(user_model::friend_group_role).toString());
+    emit move_requested(drag->source_.data(user_model::kIdRole).toLongLong(), parent.data(user_model::kFriendGroupRole).toString());
     return true;
 }
 
 void friend_list_delegate::paint(QPainter* painter, QStyleOptionViewItem const& option, QModelIndex const& index) const
 {
-    if (!index.data(friend_list_model::header_role).toBool())
+    if (!index.data(friend_list_model::kHeaderRole).toBool())
     {
         user_delegate::paint(painter, option, index);
         return;
@@ -215,11 +215,11 @@ void friend_list_delegate::paint(QPainter* painter, QStyleOptionViewItem const& 
         painter->drawRect(row.adjusted(0, 0, -1, -1));
     }
     auto color = themed("text_secondary");
-    svg_icon(index.data(friend_list_model::collapsed_role).toBool() ? u"chevron-right" : u"chevron-down", color, {16, 16})
+    svg_icon(index.data(friend_list_model::kCollapsedRole).toBool() ? u"chevron-right" : u"chevron-down", color, {16, 16})
         .paint(painter, {row.left() + 12, row.center().y() - 7, 16, 16});
     painter->setPen(color);
     auto label = row.adjusted(36, 0, -16, 0);
-    QString count = QString::number(index.data(friend_list_model::count_role).toInt());
+    QString count = QString::number(index.data(friend_list_model::kCountRole).toInt());
     painter->drawText(label, Qt::AlignRight | Qt::AlignVCenter, count);
     label.adjust(0, 0, -option.fontMetrics.horizontalAdvance(count) - 12, 0);
     auto font = option.font;
@@ -232,12 +232,12 @@ void friend_list_delegate::paint(QPainter* painter, QStyleOptionViewItem const& 
 
 QSize friend_list_delegate::sizeHint(QStyleOptionViewItem const& option, QModelIndex const& index) const
 {
-    return index.data(friend_list_model::header_role).toBool() ? QSize(200, 38) : user_delegate::sizeHint(option, index);
+    return index.data(friend_list_model::kHeaderRole).toBool() ? QSize(200, 38) : user_delegate::sizeHint(option, index);
 }
 
 bool friend_list_delegate::editorEvent(QEvent* event, QAbstractItemModel* model, QStyleOptionViewItem const& option, QModelIndex const& index)
 {
-    if (!index.data(friend_list_model::header_role).toBool())
+    if (!index.data(friend_list_model::kHeaderRole).toBool())
     {
         return user_delegate::editorEvent(event, model, option, index);
     }

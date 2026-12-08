@@ -8,7 +8,7 @@ std::expected<std::string, sqlite_error> read_conversation_list(sqlite_database&
                                                                 std::optional<chat::conversation_cursor> before,
                                                                 bool include_hidden)
 {
-    constexpr auto max = std::numeric_limits<std::int64_t>::max();
+    constexpr auto kMax = std::numeric_limits<std::int64_t>::max();
     auto query = db.prepare(R"SQL(
         WITH page AS (
             SELECT c.*, (own.hidden_at IS NOT NULL AND c.activity<=own.hidden_at) AS hidden, own.folder_id, own.is_admin, own.pinned, own.notification_level, own.mute_until, own.unread_mark_message_id, own.last_read_message_id, own.visible_after,
@@ -91,8 +91,8 @@ std::expected<std::string, sqlite_error> read_conversation_list(sqlite_database&
     )SQL",
                             user,
                             before ? static_cast<int>(before->pinned) : 2,
-                            before ? before->activity : max,
-                            before ? before->id : max,
+                            before ? before->activity : kMax,
+                            before ? before->id : kMax,
                             static_cast<int>(include_hidden));
     if (!query)
     {

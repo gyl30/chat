@@ -127,7 +127,7 @@ bookmarks_dialog::bookmarks_dialog(client_bridge& client, chat_widget& chat, QWi
                 {
                     for (int i = 0; i < results_->count(); ++i)
                     {
-                        if (results_->item(i)->data(preview_role::message).toLongLong() == message.id)
+                        if (results_->item(i)->data(preview_role::kMessage).toLongLong() == message.id)
                         {
                             refresh();
                             return;
@@ -214,8 +214,8 @@ void bookmarks_dialog::set_page(quint64 request, chat::bookmark_page const& page
         }
         else
         {
-            item->setData(preview_role::message, qint64(bookmark.message));
-            item->setData(preview_role::note, saved);
+            item->setData(preview_role::kMessage, qint64(bookmark.message));
+            item->setData(preview_role::kNote, saved);
             set_preview_snippet(*item, QStringLiteral("原消息已不可访问"));
         }
     }
@@ -237,11 +237,11 @@ void bookmarks_dialog::update_actions()
 
 void bookmarks_dialog::locate(QListWidgetItem const& item)
 {
-    if (auto const conversation = item.data(preview_role::conversation).toLongLong())
+    if (auto const conversation = item.data(preview_role::kConversation).toLongLong())
     {
-        auto const message = item.data(preview_role::message).toLongLong();
+        auto const message = item.data(preview_role::kMessage).toLongLong();
         global_search_dialog context(client_, chat_, this);
-        context.locate(conversation, message, [this] { refresh(); }, item.data(preview_role::title).toString());
+        context.locate(conversation, message, [this] { refresh(); }, item.data(preview_role::kTitle).toString());
         context.exec();
     }
 }
@@ -253,10 +253,10 @@ void bookmarks_dialog::show_menu(QPoint position)
     {
         return;
     }
-    auto const message = item->data(preview_role::message).toLongLong();
+    auto const message = item->data(preview_role::kMessage).toLongLong();
     QMenu menu(this);
     connect(this, &QDialog::finished, &menu, &QMenu::close);
-    auto* open = item->data(preview_role::conversation).toLongLong() ? menu.addAction(QStringLiteral("定位原消息")) : nullptr;
+    auto* open = item->data(preview_role::kConversation).toLongLong() ? menu.addAction(QStringLiteral("定位原消息")) : nullptr;
     auto* remove = menu.addAction(QStringLiteral("取消收藏"));
     remove->setEnabled(!removing_);
     auto* selected = menu.exec(results_->viewport()->mapToGlobal(position));
@@ -267,7 +267,7 @@ void bookmarks_dialog::show_menu(QPoint position)
     for (int row = 0; row < results_->count(); ++row)
     {
         auto const& current = *results_->item(row);
-        if (current.data(preview_role::message).toLongLong() != message)
+        if (current.data(preview_role::kMessage).toLongLong() != message)
         {
             continue;
         }

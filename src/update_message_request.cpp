@@ -102,11 +102,11 @@ boost::capy::task<simdjson::error_code> chat_session::handle_update_message(json
     {
         chat::diagnostics::log("layer=server event=message_update_rejected connection={} user={} conversation={} message_id={} rejection={}",
                                connection_id_, user, params.conversation, params.message, static_cast<int>(*rejected));
-        if (*rejected == message_change_rejection::muted)
+        if (*rejected == message_change_rejection::kMuted)
         {
-            co_return serialize_json_rpc_error(chat::group_speech_muted, "Group speech is muted", std::move(request.id), response);
+            co_return serialize_json_rpc_error(chat::kGroupSpeechMuted, "Group speech is muted", std::move(request.id), response);
         }
-        bool const unavailable = *rejected == message_change_rejection::unavailable;
+        bool const unavailable = *rejected == message_change_rejection::kUnavailable;
         co_return serialize_json_rpc_error(
             unavailable ? -32007 : -32006, unavailable ? "Message unavailable" : "Communication not allowed", std::move(request.id), response);
     }

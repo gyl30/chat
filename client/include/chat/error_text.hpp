@@ -69,11 +69,11 @@ inline std::string error_text(error const& value)
     {
         return std::string(found->second);
     }
-    if (value.kind == error_kind::transport)
+    if (value.kind == error_kind::kTransport)
     {
         return "无法连接服务器（" + value.message + "）";
     }
-    if (value.kind == error_kind::protocol)
+    if (value.kind == error_kind::kProtocol)
     {
         return "服务器响应异常，请稍后重试";
     }

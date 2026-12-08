@@ -129,16 +129,16 @@ QString local_file_path(QUrl url)
 
 QIcon navigation_menu_icon(QStringView name)
 {
-    constexpr int canvas = chat_theme::menu_avatar_size;
-    constexpr int inset = (canvas - chat_theme::menu_icon_size) / 2;
-    return svg_icon(name, themed("text"), QSize(canvas, canvas), inset);
+    constexpr int kCanvas = chat_theme::kMenuAvatarSize;
+    constexpr int kInset = (kCanvas - chat_theme::kMenuIconSize) / 2;
+    return svg_icon(name, themed("text"), QSize(kCanvas, kCanvas), kInset);
 }
 
 QIcon composer_send_icon()
 {
-    constexpr auto size = chat_theme::toolbar_icon;
-    auto icon = svg_icon(u"send", themed("accent"), size);
-    icon.addPixmap(svg_icon(u"send", themed("text_muted"), size).pixmap(size), QIcon::Disabled);
+    constexpr auto kSize = chat_theme::kToolbarIcon;
+    auto icon = svg_icon(u"send", themed("accent"), kSize);
+    icon.addPixmap(svg_icon(u"send", themed("text_muted"), kSize).pixmap(kSize), QIcon::Disabled);
     return icon;
 }
 
@@ -146,7 +146,7 @@ class conversation_list_view final : public QListView
 {
    public:
     using QListView::QListView;
-    std::function<void(qint64, qint64)> move_to_folder;
+    std::function<void(qint64, qint64)> move_to_folder_;
 
    protected:
     void mousePressEvent(QMouseEvent* event) override
@@ -201,8 +201,8 @@ class conversation_list_view final : public QListView
         {
             return;
         }
-        move_to_folder(e->mimeData()->data("application/x-chat-conversation").toLongLong(),
-                       target.data(conversation_model::folder_role).toLongLong());
+        move_to_folder_(e->mimeData()->data("application/x-chat-conversation").toLongLong(),
+                       target.data(conversation_model::kFolderRole).toLongLong());
         e->acceptProposedAction();
     }
 
@@ -294,14 +294,14 @@ QWidget* chat_widget::create_sidebar()
     main_menu_button_->setProperty("navigationTool", true);
     main_menu_button_->setAccessibleName(QStringLiteral("主菜单"));
     main_menu_button_->setToolTip(QStringLiteral("主菜单"));
-    main_menu_button_->setIcon(svg_icon(u"menu", themed("text_secondary"), chat_theme::toolbar_icon));
-    main_menu_button_->setIconSize(chat_theme::toolbar_icon);
+    main_menu_button_->setIcon(svg_icon(u"menu", themed("text_secondary"), chat_theme::kToolbarIcon));
+    main_menu_button_->setIconSize(chat_theme::kToolbarIcon);
     main_menu_button_->setFixedSize(40, 40);
     main_menu_button_->setCursor(Qt::PointingHandCursor);
     main_menu_button_->setPopupMode(QToolButton::InstantPopup);
     auto* main_menu = new QMenu(main_menu_button_);
     main_menu->setObjectName(QStringLiteral("mainNavigationMenu"));
-    style_menu_icons(*main_menu, chat_theme::menu_avatar_size);
+    style_menu_icons(*main_menu, chat_theme::kMenuAvatarSize);
     main_menu->setAccessibleName(QStringLiteral("主菜单"));
     resume_reading_after_menu(*main_menu);
     contacts_action_ = main_menu->addAction(QStringLiteral("好友"));
@@ -327,21 +327,21 @@ QWidget* chat_widget::create_sidebar()
     add_button->setAccessibleName(QStringLiteral("创建或添加"));
     add_button->setToolTip(add_button->accessibleName());
     add_button->setFixedSize(36, 36);
-    add_button->setIconSize(chat_theme::toolbar_icon);
+    add_button->setIconSize(chat_theme::kToolbarIcon);
     add_button->setPopupMode(QToolButton::InstantPopup);
     auto* add_menu = new QMenu(add_button);
-    style_menu_icons(*add_menu, chat_theme::menu_icon_size);
+    style_menu_icons(*add_menu, chat_theme::kMenuIconSize);
     resume_reading_after_menu(*add_menu);
     add_button->setMenu(add_menu);
     auto* create_group = add_menu->addAction(QStringLiteral("创建群聊"));
     create_group->setObjectName(QStringLiteral("createGroupAction"));
-    create_group->setIcon(svg_icon(u"groups", themed("text"), {chat_theme::menu_icon_size, chat_theme::menu_icon_size}));
+    create_group->setIcon(svg_icon(u"groups", themed("text"), {chat_theme::kMenuIconSize, chat_theme::kMenuIconSize}));
     auto* add_friend = add_menu->addAction(QStringLiteral("添加好友"));
     add_friend->setObjectName(QStringLiteral("addFriendAction"));
-    add_friend->setIcon(svg_icon(u"user-plus", themed("text"), {chat_theme::menu_icon_size, chat_theme::menu_icon_size}));
+    add_friend->setIcon(svg_icon(u"user-plus", themed("text"), {chat_theme::kMenuIconSize, chat_theme::kMenuIconSize}));
     auto* join_group = add_menu->addAction(QStringLiteral("加入群聊"));
     join_group->setObjectName(QStringLiteral("joinGroupAction"));
-    join_group->setIcon(svg_icon(u"groups", themed("text"), {chat_theme::menu_icon_size, chat_theme::menu_icon_size}));
+    join_group->setIcon(svg_icon(u"groups", themed("text"), {chat_theme::kMenuIconSize, chat_theme::kMenuIconSize}));
     self_profile_action_ = main_menu->addAction(QStringLiteral("我的资料"));
     self_profile_action_->setObjectName(QStringLiteral("selfProfileAction"));
     auto* settings = main_menu->addAction(QStringLiteral("设置"));
@@ -363,7 +363,7 @@ QWidget* chat_widget::create_sidebar()
     style_search_field(*conversation_search_);
     conversation_header_layout->addWidget(conversation_search_, 1);
     conversation_header_layout->addWidget(add_button);
-    auto recolor = [add_button] { add_button->setIcon(svg_icon(u"plus", themed("text_secondary"), chat_theme::toolbar_icon)); };
+    auto recolor = [add_button] { add_button->setIcon(svg_icon(u"plus", themed("text_secondary"), chat_theme::kToolbarIcon)); };
     recolor();
     connect(&theme_manager::instance(), &theme_manager::changed, add_button, recolor);
     conversation_layout->addWidget(conversation_header);
@@ -383,7 +383,7 @@ QWidget* chat_widget::create_sidebar()
     auto* list = new conversation_list_view(conversations_page);
     conversations_view_ = list;
     list->setDragDropMode(QAbstractItemView::DropOnly);
-    list->move_to_folder = [this](qint64 id, qint64 folder)
+    list->move_to_folder_ = [this](qint64 id, qint64 folder)
     {
         if (connection_available_)
         {
@@ -465,8 +465,8 @@ QWidget* chat_widget::create_sidebar()
                 dialog.setOkButtonText(QStringLiteral("加入"));
                 dialog.setCancelButtonText(QStringLiteral("取消"));
                 dialog.layout()->setContentsMargins(
-                    chat_theme::dialog_padding, chat_theme::dialog_padding, chat_theme::dialog_padding, chat_theme::dialog_padding);
-                dialog.layout()->setSpacing(chat_theme::dialog_spacing);
+                    chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding);
+                dialog.layout()->setSpacing(chat_theme::kDialogSpacing);
                 frame_dialog(dialog, false);
                 auto* buttons = dialog.findChild<QDialogButtonBox*>();
                 buttons->button(QDialogButtonBox::Ok)->setObjectName(QStringLiteral("joinGroupButton"));
@@ -478,7 +478,7 @@ QWidget* chat_widget::create_sidebar()
                     button->style()->polish(button);
                 }
                 auto* input = dialog.findChild<QLineEdit*>();
-                input->setMinimumWidth(chat_theme::dialog_small_width - 2 * chat_theme::dialog_padding);
+                input->setMinimumWidth(chat_theme::kDialogSmallWidth - 2 * chat_theme::kDialogPadding);
                 input->setAccessibleName(QStringLiteral("邀请码"));
                 auto* ok = buttons->button(QDialogButtonBox::Ok);
                 ok->setEnabled(false);
@@ -509,9 +509,9 @@ QWidget* chat_widget::create_sidebar()
             this,
             [this](QModelIndex const& index)
             {
-                if (index.data(conversation_model::folder_header_role).toBool())
+                if (index.data(conversation_model::kFolderHeaderRole).toBool())
                 {
-                    toggle_folder(index.data(conversation_model::folder_role).toLongLong());
+                    toggle_folder(index.data(conversation_model::kFolderRole).toLongLong());
                 }
                 else
                 {
@@ -679,7 +679,7 @@ void chat_widget::add_list_actions(QMenu& menu)
 void chat_widget::show_conversation_menu(QPoint point)
 {
     auto const ix = conversations_view_->indexAt(point);
-    if (connection_available_ && ix.data(conversation_model::folder_header_role).toBool())
+    if (connection_available_ && ix.data(conversation_model::kFolderHeaderRole).toBool())
     {
         folder_menu(point, ix);
         return;
@@ -730,17 +730,17 @@ void chat_widget::show_conversation_menu(QPoint point)
     auto add_level = [this, levels, conversation](QString title, chat::notification_level level, qint64 duration = 0)
     {
         return levels->addAction(
-            svg_icon(level == chat::notification_level::muted ? u"bell-off" : u"bell", themed("text_secondary")),
+            svg_icon(level == chat::notification_level::kMuted ? u"bell-off" : u"bell", themed("text_secondary")),
             title,
             this,
             [this, conversation, level, duration]
             { emit notification_level_requested(conversation, level, duration ? QDateTime::currentMSecsSinceEpoch() + duration : 0); });
     };
-    auto* all = add_level(QStringLiteral("全部通知"), chat::notification_level::all);
-    auto* mentions = item->group ? add_level(QStringLiteral("仅提及"), chat::notification_level::mentions) : nullptr;
-    add_level(QStringLiteral("免打扰 1 小时"), chat::notification_level::muted, 3600000);
-    add_level(QStringLiteral("免打扰 8 小时"), chat::notification_level::muted, 28800000);
-    auto* permanent = add_level(QStringLiteral("永久免打扰"), chat::notification_level::muted);
+    auto* all = add_level(QStringLiteral("全部通知"), chat::notification_level::kAll);
+    auto* mentions = item->group ? add_level(QStringLiteral("仅提及"), chat::notification_level::kMentions) : nullptr;
+    add_level(QStringLiteral("免打扰 1 小时"), chat::notification_level::kMuted, 3600000);
+    add_level(QStringLiteral("免打扰 8 小时"), chat::notification_level::kMuted, 28800000);
+    auto* permanent = add_level(QStringLiteral("永久免打扰"), chat::notification_level::kMuted);
     auto* until = levels->addAction(QString{});
     until->setEnabled(false);
     for (auto* action : {all, permanent, until})
@@ -773,7 +773,7 @@ void chat_widget::show_conversation_menu(QPoint point)
         mark_read->setVisible(room->unread > 0);
         mark_unread->setText(room->marked_unread ? QStringLiteral("清除未读标记") : QStringLiteral("标记未读"));
         auto const muted = room->muted();
-        auto const mentions_only = mentions && room->notifications == chat::notification_level::mentions;
+        auto const mentions_only = mentions && room->notifications == chat::notification_level::kMentions;
         all->setChecked(!muted && !mentions_only);
         permanent->setChecked(muted && !room->mute_until);
         auto const check = svg_icon(u"check", themed("text_secondary"));
@@ -800,7 +800,7 @@ void chat_widget::show_conversation_menu(QPoint point)
     connect(conversations_, &QAbstractItemModel::dataChanged, &menu, refresh);
     menu.addSeparator();
     menu.addAction(QStringLiteral("隐藏会话"), [this, conversation] { emit history_view_requested(conversation, true); });
-    style_menu_icons(menu, chat_theme::menu_icon_size);
+    style_menu_icons(menu, chat_theme::kMenuIconSize);
     menu.addAction(svg_icon(u"close", themed("danger")),
                    QStringLiteral("清空聊天记录"),
                    [this, conversation] { emit history_view_requested(conversation, false); });
@@ -861,7 +861,7 @@ void chat_widget::show_friend_menu(QPoint point)
     auto const* item = contacts_->user_at(friends_list_->source_index(index));
     if (!item)
     {
-        friend_group_menu(point, index.data(user_model::friend_group_role).toString());
+        friend_group_menu(point, index.data(user_model::kFriendGroupRole).toString());
         return;
     }
     auto const user = item->id;
@@ -1090,7 +1090,7 @@ void chat_widget::setup_contacts_dialog()
             QListWidgetItem* heading = nullptr;
             for (auto const& room : conversations_->items())
             {
-                if (!room.group || (room.speech_role == chat::member_role::owner) != owned || !room.username.contains(query, Qt::CaseInsensitive))
+                if (!room.group || (room.speech_role == chat::member_role::kOwner) != owned || !room.username.contains(query, Qt::CaseInsensitive))
                 {
                     continue;
                 }
@@ -1100,7 +1100,7 @@ void chat_widget::setup_contacts_dialog()
                     heading->setFlags(Qt::NoItemFlags);
                 }
                 QString label = room.username + QStringLiteral("  ·  %1 人").arg(room.member_count);
-                if (room.speech_role == chat::member_role::admin)
+                if (room.speech_role == chat::member_role::kAdmin)
                 {
                     label += QStringLiteral(" · 管理员");
                 }
@@ -1293,18 +1293,18 @@ void chat_widget::setup_add_contact_dialog()
     auto* add_users_delegate = new user_delegate(add_users_view_,
                                                  [this](QModelIndex const& index)
                                                  {
-                                                     auto const user = index.data(user_model::id_role).toLongLong();
+                                                     auto const user = index.data(user_model::kIdRole).toLongLong();
                                                      if (user == self_user_)
                                                      {
                                                          return QStringLiteral("这是你");
                                                      }
                                                      switch (friend_state(user))
                                                      {
-                                                         case chat::friendship_state::accepted:
+                                                         case chat::friendship_state::kAccepted:
                                                              return QStringLiteral("已是好友");
-                                                         case chat::friendship_state::incoming_pending:
+                                                         case chat::friendship_state::kIncomingPending:
                                                              return QStringLiteral("对方向你发送了好友申请");
-                                                         case chat::friendship_state::outgoing_pending:
+                                                         case chat::friendship_state::kOutgoingPending:
                                                              return QStringLiteral("已发出申请，等待对方确认");
                                                          default:
                                                              return QString{};
@@ -1424,12 +1424,12 @@ void chat_widget::setup_friend_requests()
     connect(incoming_accept_button_,
             &QPushButton::clicked,
             this,
-            [request_selected, this] { request_selected(incoming_friends_, static_cast<int>(chat::friendship_state::incoming_pending)); });
+            [request_selected, this] { request_selected(incoming_friends_, static_cast<int>(chat::friendship_state::kIncomingPending)); });
     connect(incoming_reject_button_, &QPushButton::clicked, this, [request_selected, this] { request_selected(incoming_friends_, -1); });
     connect(outgoing_cancel_button_,
             &QPushButton::clicked,
             this,
-            [request_selected, this] { request_selected(outgoing_friends_, static_cast<int>(chat::friendship_state::outgoing_pending)); });
+            [request_selected, this] { request_selected(outgoing_friends_, static_cast<int>(chat::friendship_state::kOutgoingPending)); });
     requests_layout->addStretch();
     contacts_pages_->addWidget(requests_page);
     auto* back = new QShortcut(QKeySequence(Qt::Key_Escape), requests_page);
@@ -1484,7 +1484,7 @@ void chat_widget::setup_chat_header(QVBoxLayout* chat_layout)
     auto* header = new QFrame(chat_panel);
     header->setObjectName(QStringLiteral("chatHeader"));
     auto* header_layout = new QHBoxLayout(header);
-    header_layout->setContentsMargins(chat_theme::message_side_margin, 7, 16, 7);
+    header_layout->setContentsMargins(chat_theme::kMessageSideMargin, 7, 16, 7);
     header_layout->setSpacing(8);
 
     chat_title_ = new QPushButton(header);
@@ -1513,11 +1513,11 @@ void chat_widget::setup_chat_header(QVBoxLayout* chat_layout)
     search->setObjectName(QStringLiteral("searchChatButton"));
     search->setProperty("navigationTool", true);
     search->setToolTip(QStringLiteral("当前会话搜索 (Ctrl+F)"));
-    auto search_icon = [this] { message_search_action_->setIcon(svg_icon(u"search", themed("text"), chat_theme::toolbar_icon)); };
+    auto search_icon = [this] { message_search_action_->setIcon(svg_icon(u"search", themed("text"), chat_theme::kToolbarIcon)); };
     search_icon();
     connect(&theme_manager::instance(), &theme_manager::changed, search, search_icon);
     search->setFixedSize(40, 40);
-    search->setIconSize(chat_theme::toolbar_icon);
+    search->setIconSize(chat_theme::kToolbarIcon);
     header_layout->addWidget(search);
     connect(message_search_action_,
             &QAction::triggered,
@@ -1614,7 +1614,7 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
     messages_ = new message_model(this, &avatars_, &images_);
     auto* list = new message_list_view(chat_panel);
     messages_view_ = list;
-    list->preserve_layout = [this](const auto& update) { preserve_reading(update); };
+    list->preserve_layout_ = [this](const auto& update) { preserve_reading(update); };
     auto* hint_layout = new QGridLayout(list->viewport());
     hint_layout->setContentsMargins(0, 0, 0, 0);
     empty_conversation_hint_ = new QLabel(QStringLiteral("选择一个对话开始聊天"), list->viewport());
@@ -1625,7 +1625,7 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
     history_down_ = new QPushButton(messages_view_->viewport());
     history_down_->setObjectName(QStringLiteral("historyDownButton"));
     history_down_->setIcon(svg_icon(u"chevron-down", themed("text"), QSize(20, 20)));
-    history_down_->setIconSize(chat_theme::action_icon);
+    history_down_->setIconSize(chat_theme::kActionIcon);
     history_down_->setAutoDefault(false);
     history_down_->hide();
     connect(history_down_, &QPushButton::clicked, this, &chat_widget::navigate_down);
@@ -1661,7 +1661,7 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
     selection_bar_ = new QWidget(chat_headers_);
     selection_bar_->setObjectName(QStringLiteral("messageSelectionBar"));
     auto* selection = new QHBoxLayout(selection_bar_);
-    selection->setContentsMargins(chat_theme::message_side_margin, 8, 16, 8);
+    selection->setContentsMargins(chat_theme::kMessageSideMargin, 8, 16, 8);
     auto action_button = [&](QString name, QString text, QString icon, bool danger = false)
     {
         auto* button = new QToolButton(selection_bar_);
@@ -1671,7 +1671,7 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
         button->setAccessibleName(text);
         button->setProperty("navigationTool", true);
         button->setFixedSize(38, 38);
-        button->setIconSize(chat_theme::action_icon);
+        button->setIconSize(chat_theme::kActionIcon);
         auto refresh = [button, icon, danger] { button->setIcon(svg_icon(icon, themed(danger ? "danger" : "text"))); };
         refresh();
         connect(&theme_manager::instance(), &theme_manager::changed, button, refresh);
@@ -1687,7 +1687,7 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
     selection_forward_ = action_button(QStringLiteral("forwardSelection"), QStringLiteral("转发所选消息"), QStringLiteral("send"));
     selection_retract_ = action_button(QStringLiteral("retractSelection"), QStringLiteral("撤回所选消息"), QStringLiteral("close"), true);
     connect(selection_retract_, &QToolButton::clicked, this, &chat_widget::retract_selected_messages);
-    list->selection_finished = [this] { update_message_selection(); };
+    list->selection_finished_ = [this] { update_message_selection(); };
     connect(messages_view_->selectionModel(), &QItemSelectionModel::selectionChanged, this, &chat_widget::update_message_selection);
     connect(messages_, &QAbstractItemModel::modelReset, this, &chat_widget::update_message_selection);
     connect(messages_,
@@ -1697,7 +1697,7 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
             {
                 const auto selected = messages_delegate->text_index();
                 if (selected.isValid() && selected.row() >= first.row() && selected.row() <= last.row() &&
-                    (roles.isEmpty() || roles.contains(message_model::text_role)))
+                    (roles.isEmpty() || roles.contains(message_model::kTextRole)))
                 {
                     messages_delegate->clear_text_selection();
                     messages_view_->viewport()->update();
@@ -1760,21 +1760,21 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
             &message_delegate::avatar_clicked,
             this,
             [this](QModelIndex const& index)
-            { show_user_details(index.data(message_model::from_role).toLongLong(), index.data(message_model::sender_name_role).toString()); });
+            { show_user_details(index.data(message_model::kFromRole).toLongLong(), index.data(message_model::kSenderNameRole).toString()); });
     connect(messages_delegate,
             &message_delegate::vote_clicked,
             this,
             [this](QModelIndex const& ix, qint64 choice)
             {
-                if (connection_available_ && !ix.data(message_model::poll_pending_role).toBool())
+                if (connection_available_ && !ix.data(message_model::kPollPendingRole).toBool())
                 {
-                    auto id = ix.data(message_model::id_role).toLongLong();
-                    auto poll = ix.data(message_model::poll_role).value<chat::poll_summary>();
+                    auto id = ix.data(message_model::kIdRole).toLongLong();
+                    auto poll = ix.data(message_model::kPollRole).value<chat::poll_summary>();
                     if (poll.closed || poll.selection || poll.options.empty())
                     {
                         return;
                     }
-                    auto mask = ix.data(message_model::poll_draft_role).toLongLong();
+                    auto mask = ix.data(message_model::kPollDraftRole).toLongLong();
                     if (choice > 0 && choice <= std::ssize(poll.options))
                     {
                         mask = poll.multiple ? mask ^ chat::poll_bit(choice) : chat::poll_bit(choice);
@@ -1784,7 +1784,7 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
                             return;
                         }
                     }
-                    else if (choice != poll_submit || !poll.multiple || !mask)
+                    else if (choice != kPollSubmit || !poll.multiple || !mask)
                     {
                         return;
                     }
@@ -1798,23 +1798,23 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
             [this](QModelIndex const& ix)
             {
                 emit content_requested(
-                    active_conversation_, ix.data(message_model::id_role).toLongLong(), ix.data(message_model::content_role).toString());
+                    active_conversation_, ix.data(message_model::kIdRole).toLongLong(), ix.data(message_model::kContentRole).toString());
             });
     connect(messages_delegate,
             &message_delegate::attachment_clicked,
             this,
             [this](QModelIndex const& index, bool preview)
             {
-                if (!connection_available_ || index.data(message_model::deleted_role).toBool())
+                if (!connection_available_ || index.data(message_model::kDeletedRole).toBool())
                 {
                     return;
                 }
-                auto const id = index.data(message_model::id_role).toLongLong();
-                auto const filename = index.data(message_model::attachment_name_role).toString();
+                auto const id = index.data(message_model::kIdRole).toLongLong();
+                auto const filename = index.data(message_model::kAttachmentNameRole).toString();
                 if (!id)
                 {
-                    activate_upload(index.data(message_model::client_id_role).toLongLong(),
-                                    index.data(message_model::transfer_role).value<file_transfer>().action);
+                    activate_upload(index.data(message_model::kClientIdRole).toLongLong(),
+                                    index.data(message_model::kTransferRole).value<file_transfer>().action);
                 }
                 else if (preview)
                 {
@@ -1834,10 +1834,10 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
             this,
             [this](QModelIndex const& index, QString emoji)
             {
-                auto const removing = emoji == index.data(message_model::own_reaction_role).toString();
-                if (connection_available_ && (removing || can_send()) && !index.data(message_model::deleted_role).toBool())
+                auto const removing = emoji == index.data(message_model::kOwnReactionRole).toString();
+                if (connection_available_ && (removing || can_send()) && !index.data(message_model::kDeletedRole).toBool())
                 {
-                    emit reaction_requested(active_conversation_, index.data(message_model::id_role).toLongLong(), removing ? QString{} : emoji);
+                    emit reaction_requested(active_conversation_, index.data(message_model::kIdRole).toLongLong(), removing ? QString{} : emoji);
                 }
             });
 }
@@ -1872,7 +1872,7 @@ void chat_widget::setup_composer(QVBoxLayout* chat_layout)
     message_edit_->setToolTip(QStringLiteral("Enter 发送，Shift+Enter 换行"));
     message_edit_->setTabChangesFocus(true);
     message_edit_->document()->setDocumentMargin(10);
-    message_edit_->setFixedHeight(chat_theme::compose_field_min_height);
+    message_edit_->setFixedHeight(chat_theme::kComposeFieldMinHeight);
     message_edit_->installEventFilter(this);
     message_edit_->viewport()->setAcceptDrops(true);
     message_edit_->viewport()->installEventFilter(this);
@@ -1897,17 +1897,17 @@ void chat_widget::setup_composer(QVBoxLayout* chat_layout)
                 height += line.height() + qMin(0, qCeil(line.leading()));
             }
         }
-        message_edit_->setFixedHeight(qMax(chat_theme::compose_field_min_height, qCeil(height)));
+        message_edit_->setFixedHeight(qMax(chat_theme::kComposeFieldMinHeight, qCeil(height)));
     };
     connect(
         message_edit_->document()->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged, this, resize_composer, Qt::QueuedConnection);
     connect(message_edit_, &QPlainTextEdit::updateRequest, this, resize_composer, Qt::QueuedConnection);
     attachment_button_ = new QToolButton(input_bar);
     attachment_button_->setObjectName(QStringLiteral("sendAttachmentButton"));
-    attachment_button_->setIcon(svg_icon(u"attach", themed("text"), chat_theme::toolbar_icon));
-    attachment_button_->setIconSize(chat_theme::toolbar_icon);
+    attachment_button_->setIcon(svg_icon(u"attach", themed("text"), chat_theme::kToolbarIcon));
+    attachment_button_->setIconSize(chat_theme::kToolbarIcon);
     attachment_button_->setToolButtonStyle(Qt::ToolButtonIconOnly);
-    attachment_button_->setFixedSize(chat_theme::compose_button_width, chat_theme::compose_button_height);
+    attachment_button_->setFixedSize(chat_theme::kComposeButtonWidth, chat_theme::kComposeButtonHeight);
     attachment_button_->setEnabled(false);
     field_layout->insertWidget(0, attachment_button_, 0, Qt::AlignVCenter);
     setup_attachment_menu();
@@ -1918,10 +1918,10 @@ void chat_widget::setup_composer(QVBoxLayout* chat_layout)
         button->setObjectName(name);
         button->setToolTip(label);
         button->setAccessibleName(label);
-        button->setIcon(svg_icon(icon, themed("text"), chat_theme::toolbar_icon));
-        button->setIconSize(chat_theme::toolbar_icon);
+        button->setIcon(svg_icon(icon, themed("text"), chat_theme::kToolbarIcon));
+        button->setIconSize(chat_theme::kToolbarIcon);
         button->setToolButtonStyle(Qt::ToolButtonIconOnly);
-        button->setFixedSize(chat_theme::compose_button_width, chat_theme::compose_button_height);
+        button->setFixedSize(chat_theme::kComposeButtonWidth, chat_theme::kComposeButtonHeight);
         button->setCursor(Qt::PointingHandCursor);
         button->setEnabled(false);
         return button;
@@ -1967,7 +1967,7 @@ void chat_widget::setup_composer(QVBoxLayout* chat_layout)
     mention_button_->setText(QStringLiteral("@"));
     mention_button_->setObjectName(QStringLiteral("mentionMemberButton"));
     mention_button_->setToolTip(QStringLiteral("提及群成员"));
-    mention_button_->setFixedSize(chat_theme::compose_button_width, chat_theme::compose_button_height);
+    mention_button_->setFixedSize(chat_theme::kComposeButtonWidth, chat_theme::kComposeButtonHeight);
     input_layout->addWidget(mention_button_, 0, Qt::AlignVCenter);
     auto* candidates = new QMenu(mention_button_);
     mention_button_->setMenu(candidates);
@@ -2036,7 +2036,7 @@ void chat_widget::setup_composer(QVBoxLayout* chat_layout)
     markdown_button_->setText(QStringLiteral("MD"));
     markdown_button_->setToolTip(QStringLiteral("使用 Markdown 格式发送"));
     markdown_button_->setCheckable(true);
-    markdown_button_->setFixedSize(chat_theme::compose_button_width, chat_theme::compose_button_height);
+    markdown_button_->setFixedSize(chat_theme::kComposeButtonWidth, chat_theme::kComposeButtonHeight);
     input_layout->addWidget(markdown_button_, 0, Qt::AlignVCenter);
     connect(markdown_button_, &QToolButton::toggled, this, &chat_widget::draft_edited);
     emoji_button_ = make_composer_button(QStringLiteral("emojiButton"), u"emoji", QStringLiteral("表情"));
@@ -2057,10 +2057,10 @@ void chat_widget::setup_composer(QVBoxLayout* chat_layout)
     send_button_ = new QToolButton(input_bar);
     send_button_->setObjectName(QStringLiteral("sendButton"));
     send_button_->setIcon(composer_send_icon());
-    send_button_->setIconSize(chat_theme::toolbar_icon);
+    send_button_->setIconSize(chat_theme::kToolbarIcon);
     send_button_->setToolTip(QStringLiteral("发送消息（Enter）"));
     send_button_->setAccessibleName(QStringLiteral("发送消息"));
-    send_button_->setFixedSize(chat_theme::compose_button_width, chat_theme::compose_button_height);
+    send_button_->setFixedSize(chat_theme::kComposeButtonWidth, chat_theme::kComposeButtonHeight);
     send_button_->setEnabled(false);
     send_button_->setCursor(Qt::PointingHandCursor);
     input_layout->addWidget(send_button_, 0, Qt::AlignVCenter);
@@ -2095,8 +2095,8 @@ void chat_widget::update_message_selection()
     selection_copy_->setEnabled(!selected.isEmpty());
     selection_forward_->setEnabled(
         !selected.isEmpty() && connection_available_ &&
-        std::ranges::all_of(selected, [](auto const& ix) { return ix.data(message_model::content_role).toString() == QStringLiteral("message"); }));
-    bool own = !selected.isEmpty() && std::ranges::all_of(selected, [](auto const& ix) { return ix.data(message_model::outgoing_role).toBool(); });
+        std::ranges::all_of(selected, [](auto const& ix) { return ix.data(message_model::kContentRole).toString() == QStringLiteral("message"); }));
+    bool own = !selected.isEmpty() && std::ranges::all_of(selected, [](auto const& ix) { return ix.data(message_model::kOutgoingRole).toBool(); });
     selection_retract_->setVisible(own);
     selection_retract_->setEnabled(connection_available_ && own);
     if (selected.isEmpty() && messages_view_->selectionMode() == QAbstractItemView::ExtendedSelection &&
@@ -2126,13 +2126,13 @@ void chat_widget::retract_selected_messages()
     if (visit != conversation_visit_ || !connection_available_ ||
         !std::ranges::all_of(rows,
                              [](auto const& ix)
-                             { return ix.isValid() && ix.flags().testFlag(Qt::ItemIsSelectable) && ix.data(message_model::outgoing_role).toBool(); }))
+                             { return ix.isValid() && ix.flags().testFlag(Qt::ItemIsSelectable) && ix.data(message_model::kOutgoingRole).toBool(); }))
     {
         return;
     }
     for (auto const& row : rows)
     {
-        emit delete_message_requested(room, row.data(message_model::id_role).toLongLong());
+        emit delete_message_requested(room, row.data(message_model::kIdRole).toLongLong());
     }
     set_message_selection(false);
 }
@@ -2142,7 +2142,7 @@ void chat_widget::copy_selected_messages()
     QStringList lines;
     for (auto const& ix : selected_messages())
     {
-        lines.append(ix.data(message_model::text_role).toString());
+        lines.append(ix.data(message_model::kTextRole).toString());
     }
     if (!lines.isEmpty())
     {
@@ -2171,29 +2171,29 @@ void chat_widget::show_message_menu(QPoint position)
         return;
     }
     auto const index = messages_view_->indexAt(position);
-    if (index.isValid() && index.data(message_model::send_state_role).toInt() != message_model::sent)
+    if (index.isValid() && index.data(message_model::kSendStateRole).toInt() != message_model::kSent)
     {
         show_outgoing_menu(index, position);
         return;
     }
-    if (!index.isValid() || index.data(message_model::deleted_role).toBool())
+    if (!index.isValid() || index.data(message_model::kDeletedRole).toBool())
     {
         return;
     }
     QMenu menu(this);
     resume_reading_after_menu(menu);
-    auto const message_id = index.data(message_model::id_role).toLongLong();
+    auto const message_id = index.data(message_model::kIdRole).toLongLong();
     auto const conversation = active_conversation_;
     auto const target_index = QPersistentModelIndex(index);
     auto valid_target = [this, target_index, conversation, message_id, visit = conversation_visit_]
     {
         return visit == conversation_visit_ && conversation == active_conversation_ && message_id > history_floor(conversation) &&
-               target_index.isValid() && !target_index.data(message_model::deleted_role).toBool();
+               target_index.isValid() && !target_index.data(message_model::kDeletedRole).toBool();
     };
-    style_menu_icons(menu, chat_theme::menu_icon_size);
-    auto const ordinary = index.data(message_model::content_role).toString() == QStringLiteral("message");
+    style_menu_icons(menu, chat_theme::kMenuIconSize);
+    auto const ordinary = index.data(message_model::kContentRole).toString() == QStringLiteral("message");
     auto* reply = can_send() ? menu.addAction(QStringLiteral("回复")) : nullptr;
-    auto* copy = !index.data(message_model::text_role).toString().isEmpty()
+    auto* copy = !index.data(message_model::kTextRole).toString().isEmpty()
                      ? menu.addAction(svg_icon(u"copy", themed("text_secondary")), QStringLiteral("复制"))
                      : nullptr;
     auto* delegate = static_cast<message_delegate*>(messages_view_->itemDelegate());
@@ -2205,7 +2205,7 @@ void chat_widget::show_message_menu(QPoint position)
             return false;
         }
         auto const text = selected == copy_selection ? delegate->selected_text(target_index, *messages_view_)
-                                                     : target_index.data(message_model::text_role).toString();
+                                                     : target_index.data(message_model::kTextRole).toString();
         if (!text.isEmpty())
         {
             QGuiApplication::clipboard()->setText(text);
@@ -2226,7 +2226,7 @@ void chat_widget::show_message_menu(QPoint position)
     }
     auto* forward = ordinary ? menu.addAction(QStringLiteral("转发")) : nullptr;
     auto* picker = can_send() ? menu.addMenu(QStringLiteral("表情回应")) : nullptr;
-    auto const own_reaction = index.data(message_model::own_reaction_role).toString();
+    auto const own_reaction = index.data(message_model::kOwnReactionRole).toString();
     if (!picker && !own_reaction.isEmpty())
     {
         menu.addAction(QStringLiteral("取消表情回应"),
@@ -2238,7 +2238,7 @@ void chat_widget::show_message_menu(QPoint position)
                            }
                        });
     }
-    for (auto emoji : chat::reaction_choices)
+    for (auto emoji : chat::kReactionChoices)
     {
         if (!picker)
         {
@@ -2256,8 +2256,8 @@ void chat_widget::show_message_menu(QPoint position)
                     if (can_send() && valid_target())
                     {
                         emit reaction_requested(conversation,
-                                                target_index.data(message_model::id_role).toLongLong(),
-                                                text == target_index.data(message_model::own_reaction_role).toString() ? QString{} : text);
+                                                target_index.data(message_model::kIdRole).toLongLong(),
+                                                text == target_index.data(message_model::kOwnReactionRole).toString() ? QString{} : text);
                     }
                 });
     }
@@ -2269,43 +2269,43 @@ void chat_widget::show_message_menu(QPoint position)
     auto const url =
         messages_view_->selectionMode() == QAbstractItemView::ExtendedSelection ? QUrl{} : message_delegate::link_at(option, index, position);
     auto const code = message_delegate::code_at(option, index, position);
-    auto* locate_reply = index.data(message_model::reply_target_role).toLongLong() > 0 ? menu.addAction(QStringLiteral("查看被回复的消息")) : nullptr;
+    auto* locate_reply = index.data(message_model::kReplyTargetRole).toLongLong() > 0 ? menu.addAction(QStringLiteral("查看被回复的消息")) : nullptr;
     auto* copy_code = code.isEmpty() ? nullptr : menu.addAction(QStringLiteral("复制代码"));
     auto* open_link = url.isEmpty() ? nullptr : menu.addAction(QStringLiteral("打开链接"));
     auto* copy_link = url.isEmpty() ? nullptr : menu.addAction(QStringLiteral("复制链接"));
-    auto const filename = index.data(message_model::attachment_name_role).toString();
+    auto const filename = index.data(message_model::kAttachmentNameRole).toString();
     auto* download = !filename.isEmpty() ? menu.addAction(QStringLiteral("下载文件")) : nullptr;
     if (download && downloads_)
     {
         downloads_->add_actions(menu, {conversation, message_id});
     }
-    auto* preview = index.data(message_model::attachment_type_role).toString().startsWith(QStringLiteral("image/"))
+    auto* preview = index.data(message_model::kAttachmentTypeRole).toString().startsWith(QStringLiteral("image/"))
                         ? menu.addAction(QStringLiteral("查看图片"))
                         : nullptr;
-    auto poll = target_index.data(message_model::poll_role);
+    auto poll = target_index.data(message_model::kPollRole);
     auto can_write_poll = [&]
     {
         return connection_available_ && valid_target() && poll.isValid() &&
-               !target_index.data(message_model::poll_role).value<chat::poll_summary>().closed &&
-               !target_index.data(message_model::poll_pending_role).toBool();
+               !target_index.data(message_model::kPollRole).value<chat::poll_summary>().closed &&
+               !target_index.data(message_model::kPollPendingRole).toBool();
     };
     auto can_close_poll = [&]
     {
         auto room = this->conversation(conversation);
-        return target_index.data(message_model::outgoing_role).toBool() || (room && room->speech_role != chat::member_role::member);
+        return target_index.data(message_model::kOutgoingRole).toBool() || (room && room->speech_role != chat::member_role::kMember);
     };
-    auto voted = [&] { return target_index.data(message_model::poll_role).value<chat::poll_summary>().selection != 0; };
+    auto voted = [&] { return target_index.data(message_model::kPollRole).value<chat::poll_summary>().selection != 0; };
     auto* retract_vote = poll.isValid() ? menu.addAction(QStringLiteral("撤回投票")) : nullptr;
     auto* close_poll = poll.isValid() ? menu.addAction(QStringLiteral("结束投票")) : nullptr;
     auto* details =
         ordinary ? nullptr
-                 : menu.addAction(index.data(message_model::content_role).toString() == QStringLiteral("poll") ? QStringLiteral("查看结果")
+                 : menu.addAction(index.data(message_model::kContentRole).toString() == QStringLiteral("poll") ? QStringLiteral("查看结果")
                                                                                                                : QStringLiteral("查看聊天记录"));
     if (poll.isValid())
     {
         auto refresh = [&]
         {
-            auto current = target_index.data(message_model::poll_role).value<chat::poll_summary>();
+            auto current = target_index.data(message_model::kPollRole).value<chat::poll_summary>();
             details->setVisible(has_poll_results(current));
             retract_vote->setVisible(can_write_poll() && voted() && !current.quiz);
             close_poll->setVisible(can_write_poll() && can_close_poll());
@@ -2322,13 +2322,13 @@ void chat_widget::show_message_menu(QPoint position)
     auto const unpin = current && current->pinned_message.id == message_id;
     auto* group_pin = messages_->can_manage_group() ? menu.addAction(unpin ? QStringLiteral("取消置顶消息") : QStringLiteral("置顶消息")) : nullptr;
     auto* multi = menu.addAction(QStringLiteral("选择消息"));
-    auto* readers = index.data(message_model::read_members_role).isValid() ? menu.addAction(QStringLiteral("已读成员")) : nullptr;
+    auto* readers = index.data(message_model::kReadMembersRole).isValid() ? menu.addAction(QStringLiteral("已读成员")) : nullptr;
     menu.addSeparator();
-    auto* edit = ordinary && can_send() && filename.isEmpty() && index.data(message_model::forwarded_from_role).toString().isEmpty() &&
-                         index.data(message_model::outgoing_role).toBool()
+    auto* edit = ordinary && can_send() && filename.isEmpty() && index.data(message_model::kForwardedFromRole).toString().isEmpty() &&
+                         index.data(message_model::kOutgoingRole).toBool()
                      ? menu.addAction(QStringLiteral("编辑"))
                      : nullptr;
-    auto* remove = index.data(message_model::outgoing_role).toBool()
+    auto* remove = index.data(message_model::kOutgoingRole).toBool()
                        ? menu.addAction(svg_icon(u"close", themed("danger")), QStringLiteral("撤回消息"))
                        : nullptr;
     connect(this,
@@ -2358,7 +2358,7 @@ void chat_widget::show_message_menu(QPoint position)
     }
     if (selected == locate_reply)
     {
-        auto id = target_index.data(message_model::reply_target_role).toLongLong();
+        auto id = target_index.data(message_model::kReplyTargetRole).toLongLong();
         if (connection_available_ && id > history_floor(conversation))
         {
             jump_to_message(id);
@@ -2413,7 +2413,7 @@ void chat_widget::show_message_menu(QPoint position)
             return;
         }
         if (can_write_poll() &&
-            (selected == close_poll ? can_close_poll() : voted() && !target_index.data(message_model::poll_role).value<chat::poll_summary>().quiz))
+            (selected == close_poll ? can_close_poll() : voted() && !target_index.data(message_model::kPollRole).value<chat::poll_summary>().quiz))
         {
             messages_->set_poll_pending(message_id, true);
             emit poll_write_requested(conversation, message_id, selected == close_poll ? -1 : 0);
@@ -2421,9 +2421,9 @@ void chat_widget::show_message_menu(QPoint position)
         return;
     }
     if (details && selected == details &&
-        (!poll.isValid() || has_poll_results(target_index.data(message_model::poll_role).value<chat::poll_summary>())))
+        (!poll.isValid() || has_poll_results(target_index.data(message_model::kPollRole).value<chat::poll_summary>())))
     {
-        emit content_requested(conversation, message_id, target_index.data(message_model::content_role).toString());
+        emit content_requested(conversation, message_id, target_index.data(message_model::kContentRole).toString());
         return;
     }
     if (forward && selected == forward)
@@ -2493,17 +2493,17 @@ void chat_widget::show_message_menu(QPoint position)
 
 void chat_widget::edit_message(qint64 conversation, QPersistentModelIndex const& target)
 {
-    auto const message_id = target.data(message_model::id_role).toLongLong();
+    auto const message_id = target.data(message_model::kIdRole).toLongLong();
     auto const visit = conversation_visit_;
-    auto const original_text = target.data(message_model::text_role).toString();
-    auto const original_edited_at = target.data(message_model::edited_at_role).toLongLong();
+    auto const original_text = target.data(message_model::kTextRole).toString();
+    auto const original_edited_at = target.data(message_model::kEditedAtRole).toLongLong();
 
     QDialog dialog(this);
     dialog.setObjectName(QStringLiteral("editMessageDialog"));
     dialog.setWindowTitle(QStringLiteral("编辑消息"));
     auto* layout = new QVBoxLayout(&dialog);
-    layout->setContentsMargins(chat_theme::dialog_padding, chat_theme::dialog_padding, chat_theme::dialog_padding, chat_theme::dialog_padding);
-    layout->setSpacing(chat_theme::dialog_spacing);
+    layout->setContentsMargins(chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding);
+    layout->setSpacing(chat_theme::kDialogSpacing);
 
     auto* label = new QLabel(QStringLiteral("消息内容"), &dialog);
     layout->addWidget(label);
@@ -2511,7 +2511,7 @@ void chat_widget::edit_message(qint64 conversation, QPersistentModelIndex const&
     auto const initial_input = editor->toPlainText();
     editor->setObjectName(QStringLiteral("editMessageText"));
     editor->setAccessibleName(label->text());
-    editor->setMinimumWidth(chat_theme::dialog_normal_width - 2 * chat_theme::dialog_padding);
+    editor->setMinimumWidth(chat_theme::kDialogNormalWidth - 2 * chat_theme::kDialogPadding);
     editor->setMinimumHeight(200);
     editor->setTabChangesFocus(true);
     new emoji_highlighter(editor);
@@ -2548,7 +2548,7 @@ void chat_widget::edit_message(qint64 conversation, QPersistentModelIndex const&
         {
             reason = QStringLiteral("此消息已不在当前可访问的会话中，无法保存。");
         }
-        else if (target.data(message_model::deleted_role).toBool())
+        else if (target.data(message_model::kDeletedRole).toBool())
         {
             reason = QStringLiteral("此消息已撤回，无法保存。");
         }
@@ -2603,8 +2603,8 @@ void chat_widget::edit_message(qint64 conversation, QPersistentModelIndex const&
                     status->show();
                     return;
                 }
-                if ((target.data(message_model::text_role).toString() != original_text ||
-                     target.data(message_model::edited_at_role).toLongLong() != original_edited_at) &&
+                if ((target.data(message_model::kTextRole).toString() != original_text ||
+                     target.data(message_model::kEditedAtRole).toLongLong() != original_edited_at) &&
                     !confirm_action(&dialog,
                                     QStringLiteral("确认覆盖消息"),
                                     QStringLiteral("此消息已在其他设备上修改。继续保存将覆盖最新内容。"),
@@ -2646,8 +2646,8 @@ void chat_widget::connect_chat_controls()
             this,
             [this](QModelIndex const&, QModelIndex const&, QList<int> const& roles)
             {
-                if (roles.isEmpty() || roles.contains(Qt::DisplayRole) || roles.contains(conversation_model::username_role) ||
-                    roles.contains(conversation_model::last_text_role))
+                if (roles.isEmpty() || roles.contains(Qt::DisplayRole) || roles.contains(conversation_model::kUsernameRole) ||
+                    roles.contains(conversation_model::kLastTextRole))
                 {
                     filter_conversations();
                 }
@@ -2661,7 +2661,7 @@ void chat_widget::connect_chat_controls()
             {
                 if (user == self_user_)
                 {
-                    self_profile_action_->setIcon(avatar_icon(self_username_, chat_theme::menu_avatar_size, avatars_.image(user)));
+                    self_profile_action_->setIcon(avatar_icon(self_username_, chat_theme::kMenuAvatarSize, avatars_.image(user)));
                 }
                 if (user == (active_group_ ? -active_conversation_ : active_peer_))
                 {
@@ -2792,7 +2792,7 @@ void chat_widget::set_user(QString const& username, qint64 user, QString const& 
     }
     conversations_->set_collapsed(std::move(collapsed));
     conversations_->set_folders({});
-    self_profile_action_->setIcon(avatar_icon(username, chat_theme::menu_avatar_size));
+    self_profile_action_->setIcon(avatar_icon(username, chat_theme::kMenuAvatarSize));
     self_profile_action_->setEnabled(user > 0);
     history_floors_.clear();
     reading_positions_.clear();
@@ -3110,11 +3110,11 @@ bool chat_widget::eventFilter(QObject* object, QEvent* event)
         if (key->modifiers() == Qt::NoModifier && (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter))
         {
             auto index = messages_view_->currentIndex();
-            auto kind = index.data(message_model::content_role).toString();
-            auto poll = index.data(message_model::poll_role).value<chat::poll_summary>();
+            auto kind = index.data(message_model::kContentRole).toString();
+            auto poll = index.data(message_model::kPollRole).value<chat::poll_summary>();
             if (kind == QStringLiteral("bundle") || (kind == QStringLiteral("poll") && has_poll_results(poll)))
             {
-                emit content_requested(active_conversation_, index.data(message_model::id_role).toLongLong(), kind);
+                emit content_requested(active_conversation_, index.data(message_model::kIdRole).toLongLong(), kind);
                 return true;
             }
         }
@@ -3157,8 +3157,8 @@ bool chat_widget::eventFilter(QObject* object, QEvent* event)
     if (object == messages_view_ && event->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->matches(QKeySequence::Copy))
     {
         auto const current = messages_view_->currentIndex();
-        auto const text = current.data(message_model::text_role).toString();
-        if (current.isValid() && !current.data(message_model::deleted_role).toBool() && !text.isEmpty())
+        auto const text = current.data(message_model::kTextRole).toString();
+        if (current.isValid() && !current.data(message_model::kDeletedRole).toBool() && !text.isEmpty())
         {
             QGuiApplication::clipboard()->setText(text);
         }
@@ -3193,8 +3193,8 @@ void chat_widget::load_visible_images()
         {
             continue;
         }
-        const auto id = index.data(message_model::id_role).toLongLong();
-        if (id && index.data(message_model::attachment_type_role).toString().startsWith(QStringLiteral("image/")))
+        const auto id = index.data(message_model::kIdRole).toLongLong();
+        if (id && index.data(message_model::kAttachmentTypeRole).toString().startsWith(QStringLiteral("image/")))
         {
             images_.observe(active_conversation_, id);
         }
@@ -3246,7 +3246,7 @@ void chat_widget::set_connection_available(bool available)
         const auto* scroll = messages_view_->verticalScrollBar();
         if (!history_target_ && messages_loaded_ && tail_loaded_ && scroll->value() == scroll->maximum())
         {
-            history_target_ = history_target{history_page::latest};
+            history_target_ = history_target{history_page::kLatest};
         }
         stop_typing();
         set_presences({});
@@ -3424,7 +3424,7 @@ void chat_widget::update_author(qint64 user, QString const& name)
 
 void chat_widget::set_contacts(QList<user_data> contacts)
 {
-    auto const selected = contacts_view_->currentIndex().data(user_model::id_role).toLongLong();
+    auto const selected = contacts_view_->currentIndex().data(user_model::kIdRole).toLongLong();
     auto const scroll = contacts_view_->verticalScrollBar()->value();
     QHash<qint64, QString> previous_names;
     for (int i = 0; i < contacts_->rowCount(); ++i)
@@ -3455,7 +3455,7 @@ void chat_widget::set_contacts(QList<user_data> contacts)
         for (int row = 0; row < friends_list_->rowCount(); ++row)
         {
             auto const index = friends_list_->index(row, 0);
-            if (index.data(user_model::id_role).toLongLong() == selected)
+            if (index.data(user_model::kIdRole).toLongLong() == selected)
             {
                 contacts_view_->setCurrentIndex(index);
                 break;
@@ -3531,7 +3531,7 @@ void chat_widget::set_add_contact_search_results(QList<user_data> users, quint64
     }
     add_users_->set_users(std::move(users));
     auto const count = add_users_->rowCount();
-    add_users_view_->setFixedHeight(std::min(count, 6) * chat_theme::user_row_height);
+    add_users_view_->setFixedHeight(std::min(count, 6) * chat_theme::kUserRowHeight);
     add_users_view_->setVisible(count > 0);
     add_search_button_->setEnabled(true);
     set_add_contact_status(count ? QString{} : QStringLiteral("未找到用户"));
@@ -3565,11 +3565,11 @@ void chat_widget::finish_add_contact(qint64 user, QString error)
         {
             set_error(QStringLiteral("已拒绝 %1 的好友申请").arg(name));
         }
-        else if (action == static_cast<int>(chat::friendship_state::incoming_pending))
+        else if (action == static_cast<int>(chat::friendship_state::kIncomingPending))
         {
             set_error(QStringLiteral("已添加 %1 为好友").arg(name));
         }
-        else if (action == static_cast<int>(chat::friendship_state::outgoing_pending))
+        else if (action == static_cast<int>(chat::friendship_state::kOutgoingPending))
         {
             set_error(QStringLiteral("已撤回给 %1 的好友申请").arg(name));
         }
@@ -3618,7 +3618,7 @@ void chat_widget::set_friend_requests(QList<user_data> incoming, QList<user_data
                 list->setCurrentItem(item);
             }
         }
-        list->setMaximumHeight(list->count() * chat_theme::user_row_height);
+        list->setMaximumHeight(list->count() * chat_theme::kUserRowHeight);
         auto* group = list->parentWidget();
         group->setVisible(!users.isEmpty());
         group->setMaximumHeight(group->layout()->sizeHint().height());
@@ -3654,23 +3654,23 @@ chat::friendship_state chat_widget::friend_state(qint64 user) const
 {
     if (is_contact(user))
     {
-        return chat::friendship_state::accepted;
+        return chat::friendship_state::kAccepted;
     }
     for (auto const& request : incoming_requests_)
     {
         if (request.id == user)
         {
-            return chat::friendship_state::incoming_pending;
+            return chat::friendship_state::kIncomingPending;
         }
     }
     for (auto const& request : outgoing_requests_)
     {
         if (request.id == user)
         {
-            return chat::friendship_state::outgoing_pending;
+            return chat::friendship_state::kOutgoingPending;
         }
     }
-    return chat::friendship_state::none;
+    return chat::friendship_state::kNone;
 }
 
 void chat_widget::set_messages(qint64 user,
@@ -3688,14 +3688,14 @@ void chat_widget::set_messages(qint64 user,
         return;
     }
 
-    if (page == history_page::unread && messages_loaded_ && first_unread && *first_unread > effective_read_position() &&
+    if (page == history_page::kUnread && messages_loaded_ && first_unread && *first_unread > effective_read_position() &&
         *first_unread < messages_->first_message_id())
     {
         set_messages_loading(false);
         return_to_latest();
         return;
     }
-    const bool position_page = page == history_page::latest || page == history_page::unread || page == history_page::around;
+    const bool position_page = page == history_page::kLatest || page == history_page::kUnread || page == history_page::kAround;
     const auto previous = capture_reading_position();
     const auto previous_first = messages_->first_message_id();
     const auto previous_tail = messages_->last_message_id();
@@ -3721,24 +3721,24 @@ void chat_widget::set_messages(qint64 user,
         chat::diagnostics::log("layer=qt event=history_applied user={} conversation={} page={} first={} last={} older={} newer={}",
                                self_user_, user, static_cast<int>(page), first, last, has_more, has_newer);
         messages_->set_read_positions(std::move(positions));
-        if (page == history_page::older || (position_page && (replaces || !previous_first || first <= previous_first)))
+        if (page == history_page::kOlder || (position_page && (replaces || !previous_first || first <= previous_first)))
         {
             history_exhausted_ = !has_more;
         }
-        if (page != history_page::older && (replaces || !has_newer || last >= previous_tail))
+        if (page != history_page::kOlder && (replaces || !has_newer || last >= previous_tail))
         {
             tail_loaded_ = !has_newer && observed_tail_ <= messages_->last_message_id();
         }
         show_outgoing();
     }
     QModelIndex anchor;
-    if (page == history_page::unread && first_unread)
+    if (page == history_page::kUnread && first_unread)
     {
         anchor = messages_->next_incoming(std::max(*first_unread - 1, effective_read_position()));
         if (!anchor.isValid() && !tail_loaded_)
         {
             messages_->discard_stored_rows();
-            request_navigation({history_page::unread});
+            request_navigation({history_page::kUnread});
             return;
         }
     }
@@ -3751,11 +3751,11 @@ void chat_widget::set_messages(qint64 user,
     {
         scroll_to_unread(anchor);
     }
-    else if (page == history_page::around && history_target_)
+    else if (page == history_page::kAround && history_target_)
     {
         auto target = std::exchange(history_target_, std::nullopt)->position;
         auto index = messages_->message_index(target.message);
-        if (index.isValid() && (target.offset || !index.data(message_model::deleted_role).toBool()))
+        if (index.isValid() && (target.offset || !index.data(message_model::kDeletedRole).toBool()))
         {
             restore_reading_position(target);
         }
@@ -3765,7 +3765,7 @@ void chat_widget::set_messages(qint64 user,
             return;
         }
     }
-    else if (position_page || (history_target_ && history_target_->page == history_page::latest))
+    else if (position_page || (history_target_ && history_target_->page == history_page::kLatest))
     {
         messages_view_->scrollToBottom();
     }
@@ -3773,21 +3773,21 @@ void chat_widget::set_messages(qint64 user,
     {
         restore_reading_position(previous);
     }
-    if (history_target_ && (history_target_->page == history_page::unread || (history_target_->page == history_page::latest && tail_loaded_)))
+    if (history_target_ && (history_target_->page == history_page::kUnread || (history_target_->page == history_page::kLatest && tail_loaded_)))
     {
         history_target_.reset();
     }
     messages_loaded_ = true;
     set_message_status(messages_->rowCount() == 0 ? QStringLiteral("暂无消息") : QString{});
-    if (page == history_page::refresh && has_more && page_end > 0 && page_end < previous_tail)
+    if (page == history_page::kRefresh && has_more && page_end > 0 && page_end < previous_tail)
     {
         set_messages_loading(true);
-        emit history_requested(user, history_page::refresh, page_end);
+        emit history_requested(user, history_page::kRefresh, page_end);
         return;
     }
     set_messages_loading(false);
-    if (!tail_loaded_ && ((history_target_ && history_target_->page == history_page::latest) || !messages_->last_message_id() ||
-                          (page != history_page::older && !has_newer && observed_tail_ > page_end)))
+    if (!tail_loaded_ && ((history_target_ && history_target_->page == history_page::kLatest) || !messages_->last_message_id() ||
+                          (page != history_page::kOlder && !has_newer && observed_tail_ > page_end)))
     {
         request_newer_messages();
     }
@@ -3832,7 +3832,7 @@ void chat_widget::invalidate_members(qint64 conversation)
 void chat_widget::finish_poll_write(qint64 room, qint64 message, QString error)
 {
     messages_->set_poll_pending(message, false);
-    if (!messages_->message_index(message).data(message_model::poll_role).value<chat::poll_summary>().multiple)
+    if (!messages_->message_index(message).data(message_model::kPollRole).value<chat::poll_summary>().multiple)
     {
         messages_->set_poll_draft(message, 0);
     }
@@ -3936,7 +3936,7 @@ void chat_widget::update_message(message_data message)
     }
     if (message.deleted && message.id == messages_->unread_boundary())
     {
-        messages_->set_unread_boundary(messages_->next_incoming(message.id).data(message_model::id_role).toLongLong());
+        messages_->set_unread_boundary(messages_->next_incoming(message.id).data(message_model::kIdRole).toLongLong());
         update_reading_navigation();
     }
     if (reply_to_ == message.id)
@@ -3953,7 +3953,7 @@ bool chat_widget::set_reactions(qint64 conversation, qint64 message, qint64 revi
 
 void chat_widget::finish_send(qint64 conversation, qint64 client_id, message_data message, QString error, send_status status)
 {
-    if (status == send_status::unavailable)
+    if (status == send_status::kUnavailable)
     {
         drop_outgoing(conversation);
         if (conversation == active_conversation_)
@@ -3962,7 +3962,7 @@ void chat_widget::finish_send(qint64 conversation, qint64 client_id, message_dat
         }
         return;
     }
-    if (status == send_status::sent)
+    if (status == send_status::kSent)
     {
         update_message(message);
         add_message(conversation, std::move(message));
@@ -4047,7 +4047,7 @@ void chat_widget::set_history_error(qint64 conversation, QString message)
         set_messages_loading(false);
         update_reading_navigation();
         const auto target = std::exchange(history_target_, std::nullopt);
-        if (target && target->page == history_page::around && !messages_loaded_)
+        if (target && target->page == history_page::kAround && !messages_loaded_)
         {
             request_entry_history();
         }
@@ -4152,7 +4152,7 @@ void chat_widget::search_users()
 
 void chat_widget::select_contact(QModelIndex const& index)
 {
-    if (index.data(friend_list_model::header_role).toBool())
+    if (index.data(friend_list_model::kHeaderRole).toBool())
     {
         friends_list_->toggle(index);
         return;
@@ -4174,7 +4174,7 @@ void chat_widget::select_contact(QModelIndex const& index)
 
 void chat_widget::refresh_theme()
 {
-    main_menu_button_->setIcon(svg_icon(u"menu", themed("text_secondary"), chat_theme::toolbar_icon));
+    main_menu_button_->setIcon(svg_icon(u"menu", themed("text_secondary"), chat_theme::kToolbarIcon));
     contacts_add_button_->setIcon(svg_icon(u"user-plus", themed("text_secondary"), QSize(20, 20)));
     contacts_action_->setIcon(navigation_menu_icon(u"contacts"));
     contacts_requests_icon_->setPixmap(svg_icon(u"user-plus", themed("text_secondary"), QSize(22, 22)).pixmap(22, 22));
@@ -4182,15 +4182,15 @@ void chat_widget::refresh_theme()
     cancel_reply_button_->setIcon(svg_icon(QStringLiteral("close"), themed("text"), QSize(20, 20)));
     send_button_->setIcon(composer_send_icon());
     history_down_->setIcon(svg_icon(u"chevron-down", themed("text"), QSize(20, 20)));
-    attachment_button_->setIcon(svg_icon(u"attach", themed("text"), chat_theme::toolbar_icon));
-    screenshot_button_->setIcon(svg_icon(u"screenshot", themed("text"), chat_theme::toolbar_icon));
-    emoji_button_->setIcon(svg_icon(u"emoji", themed("text"), chat_theme::toolbar_icon));
-    history_button_->setIcon(svg_icon(u"history", themed("text"), chat_theme::toolbar_icon));
+    attachment_button_->setIcon(svg_icon(u"attach", themed("text"), chat_theme::kToolbarIcon));
+    screenshot_button_->setIcon(svg_icon(u"screenshot", themed("text"), chat_theme::kToolbarIcon));
+    emoji_button_->setIcon(svg_icon(u"emoji", themed("text"), chat_theme::kToolbarIcon));
+    history_button_->setIcon(svg_icon(u"history", themed("text"), chat_theme::kToolbarIcon));
     for (auto* action : findChildren<QAction*>())
     {
         if (action->objectName() == QStringLiteral("addFriendAction"))
         {
-            action->setIcon(svg_icon(u"user-plus", themed("text"), {chat_theme::menu_icon_size, chat_theme::menu_icon_size}));
+            action->setIcon(svg_icon(u"user-plus", themed("text"), {chat_theme::kMenuIconSize, chat_theme::kMenuIconSize}));
         }
         else if (action->objectName() == QStringLiteral("showSettingsAction"))
         {
@@ -4198,10 +4198,10 @@ void chat_widget::refresh_theme()
         }
         else if (action->objectName() == QStringLiteral("createGroupAction") || action->objectName() == QStringLiteral("joinGroupAction"))
         {
-            action->setIcon(svg_icon(u"groups", themed("text"), {chat_theme::menu_icon_size, chat_theme::menu_icon_size}));
+            action->setIcon(svg_icon(u"groups", themed("text"), {chat_theme::kMenuIconSize, chat_theme::kMenuIconSize}));
         }
     }
-    self_profile_action_->setIcon(avatar_icon(self_username_, chat_theme::menu_avatar_size, avatars_.image(self_user_)));
+    self_profile_action_->setIcon(avatar_icon(self_username_, chat_theme::kMenuAvatarSize, avatars_.image(self_user_)));
     if (active_conversation_ > 0)
     {
         update_chat_header(active_username_);
@@ -4237,7 +4237,7 @@ void chat_widget::request_friend_action(qint64 user, QString const& username, in
     {
         return;
     }
-    if (action < 0 && state != chat::friendship_state::incoming_pending)
+    if (action < 0 && state != chat::friendship_state::kIncomingPending)
     {
         return;
     }
@@ -4246,11 +4246,11 @@ void chat_widget::request_friend_action(qint64 user, QString const& username, in
     {
         emit friend_request_respond_requested(user, false);
     }
-    else if (state == chat::friendship_state::incoming_pending)
+    else if (state == chat::friendship_state::kIncomingPending)
     {
         emit friend_request_respond_requested(user, true);
     }
-    else if (state == chat::friendship_state::outgoing_pending)
+    else if (state == chat::friendship_state::kOutgoingPending)
     {
         emit friend_request_cancel_requested(user);
     }
@@ -4304,7 +4304,7 @@ void chat_widget::edit_folder_name(qint64 folder, QString current)
 }
 void chat_widget::folder_menu(QPoint point, QModelIndex const& index)
 {
-    auto id = index.data(conversation_model::folder_role).toLongLong();
+    auto id = index.data(conversation_model::kFolderRole).toLongLong();
     auto name = index.data().toString();
     QMenu menu(this);
     resume_reading_after_menu(menu);
@@ -4339,16 +4339,16 @@ void chat_widget::filter_conversations()
     for (int row = 0; row < conversations_->rowCount(); ++row)
     {
         auto const index = conversations_->index(row, 0);
-        if (index.data(conversation_model::folder_header_role).toBool())
+        if (index.data(conversation_model::kFolderHeaderRole).toBool())
         {
             conversations_view_->setRowHidden(row, !query.isEmpty());
             continue;
         }
         auto const matched = (query.isEmpty() && (conversations_->folders().isEmpty() ||
-                                                  !conversations_->collapsed().contains(index.data(conversation_model::folder_role).toLongLong()))) ||
+                                                  !conversations_->collapsed().contains(index.data(conversation_model::kFolderRole).toLongLong()))) ||
                              (!query.isEmpty() && (index.data(Qt::DisplayRole).toString().contains(query, Qt::CaseInsensitive) ||
-                                                   index.data(conversation_model::username_role).toString().contains(query, Qt::CaseInsensitive) ||
-                                                   index.data(conversation_model::last_text_role).toString().contains(query, Qt::CaseInsensitive)));
+                                                   index.data(conversation_model::kUsernameRole).toString().contains(query, Qt::CaseInsensitive) ||
+                                                   index.data(conversation_model::kLastTextRole).toString().contains(query, Qt::CaseInsensitive)));
         auto const visible = matched && !conversations_->conversation_at(index)->hidden;
         conversations_view_->setRowHidden(row, !visible);
         shown += visible;
@@ -4378,7 +4378,7 @@ void chat_widget::update_main_menu()
         {
             continue;
         }
-        if (item->notifications == chat::notification_level::muted && item->mute_until > now && (nearest == 0 || item->mute_until < nearest))
+        if (item->notifications == chat::notification_level::kMuted && item->mute_until > now && (nearest == 0 || item->mute_until < nearest))
         {
             nearest = item->mute_until;
         }
@@ -4427,7 +4427,7 @@ void chat_widget::show_emoji_picker()
     auto* grid = new QGridLayout(picker);
     grid->setContentsMargins(8, 8, 8, 8);
     grid->setSpacing(2);
-    constexpr int columns = 8;
+    constexpr int kColumns = 8;
     auto font = emoji_input_font(picker->font());
     font.setPixelSize(22);
     for (int i = 0; i < emoji.size(); ++i)
@@ -4452,7 +4452,7 @@ void chat_widget::show_emoji_picker()
                     }
                     picker->close();
                 });
-        grid->addWidget(button, i / columns, i % columns);
+        grid->addWidget(button, i / kColumns, i % kColumns);
     }
     picker->adjustSize();
     auto const anchor = emoji_button_->mapToGlobal(QPoint(emoji_button_->width(), 0));
@@ -4803,11 +4803,11 @@ void chat_widget::show_read_details(qint64 conversation, qint64 message)
     QDialog dialog(this);
     dialog.setObjectName(QStringLiteral("readDetailsDialog"));
     dialog.setWindowTitle(QStringLiteral("已读成员"));
-    dialog.resize(chat_theme::dialog_small_width, 360);
+    dialog.resize(chat_theme::kDialogSmallWidth, 360);
     auto* layout = new QVBoxLayout(&dialog);
     frame_dialog(dialog);
-    layout->setContentsMargins(chat_theme::dialog_padding, chat_theme::dialog_padding, chat_theme::dialog_padding, chat_theme::dialog_padding);
-    layout->setSpacing(chat_theme::dialog_spacing);
+    layout->setContentsMargins(chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding);
+    layout->setSpacing(chat_theme::kDialogSpacing);
     auto* list = new QListWidget(&dialog);
     list->setObjectName(QStringLiteral("readMembersList"));
     list->setAccessibleName(QStringLiteral("已读成员"));
@@ -4821,7 +4821,7 @@ void chat_widget::show_read_details(qint64 conversation, qint64 message)
     auto refresh = [this, &dialog, conversation, message, list]
     {
         const auto row = messages_->message_index(message);
-        if (active_conversation_ != conversation || !row.isValid() || row.data(message_model::deleted_role).toBool())
+        if (active_conversation_ != conversation || !row.isValid() || row.data(message_model::kDeletedRole).toBool())
         {
             dialog.reject();
             return false;
@@ -4920,7 +4920,7 @@ void chat_widget::request_older_messages()
     }
 
     set_messages_loading(true);
-    emit history_requested(active_conversation_, history_page::older, before);
+    emit history_requested(active_conversation_, history_page::kOlder, before);
 }
 
 void chat_widget::update_pending_text(qint64 conversation,
@@ -4985,13 +4985,13 @@ file_transfer chat_widget::outgoing::upload_transfer() const
     auto const amount = confirmed < 0 ? file_size(size) : QStringLiteral("%1 / %2").arg(file_size(confirmed), file_size(size));
     if (failed)
     {
-        return {unavailable ? file_action::none : file_action::resume, QStringLiteral("已暂停 · ") + amount, progress};
+        return {unavailable ? file_action::kNone : file_action::kResume, QStringLiteral("已暂停 · ") + amount, progress};
     }
     if (confirmed < 0)
     {
-        return {file_action::cancel, error + QStringLiteral(" · ") + amount};
+        return {file_action::kCancel, error + QStringLiteral(" · ") + amount};
     }
-    return {file_action::pause, amount, progress};
+    return {file_action::kPause, amount, progress};
 }
 
 void chat_widget::activate_upload(qint64 id, file_action action)
@@ -5001,11 +5001,11 @@ void chat_widget::activate_upload(qint64 id, file_action action)
     {
         return;
     }
-    if (action == file_action::cancel || (action == file_action::pause && !item->failed))
+    if (action == file_action::kCancel || (action == file_action::kPause && !item->failed))
     {
-        emit attachment_interrupt_requested(id, action == file_action::cancel, item->path);
+        emit attachment_interrupt_requested(id, action == file_action::kCancel, item->path);
     }
-    else if (action == file_action::resume && item->failed)
+    else if (action == file_action::kResume && item->failed)
     {
         auto const room = conversation(item->conversation);
         if (!room || room->speech_blocked() || item->unavailable)
@@ -5038,10 +5038,10 @@ void chat_widget::add_upload_actions(QMenu& menu, qint64 id, std::optional<quint
             activate_upload(id, action);
         }
     };
-    connect(toggle, &QAction::triggered, this, [activate, paused] { activate(paused ? file_action::resume : file_action::pause); });
+    connect(toggle, &QAction::triggered, this, [activate, paused] { activate(paused ? file_action::kResume : file_action::kPause); });
     auto* cancel = menu.addAction(QStringLiteral("取消上传"));
     cancel->setEnabled(connection_available_);
-    connect(cancel, &QAction::triggered, this, [activate] { activate(file_action::cancel); });
+    connect(cancel, &QAction::triggered, this, [activate] { activate(file_action::kCancel); });
 }
 
 void chat_widget::choose_attachment(qint64 target)
@@ -5087,9 +5087,9 @@ void chat_widget::send_files(qint64 target, QStringList const& paths, qint64 cli
         {
             error = QStringLiteral("文件不存在、不是普通文件或无法读取");
         }
-        else if (file.size() > chat::max_attachment_size)
+        else if (file.size() > chat::kMaxAttachmentSize)
         {
-            error = QStringLiteral("文件不能超过 %1 GiB").arg(chat::max_attachment_size / (1024LL * 1024 * 1024));
+            error = QStringLiteral("文件不能超过 %1 GiB").arg(chat::kMaxAttachmentSize / (1024LL * 1024 * 1024));
         }
         if (!error.isEmpty())
         {
@@ -5226,29 +5226,29 @@ quoted_message_data chat_widget::quote(qint64 message) const
     }
     if (auto index = messages_->message_index(message); index.isValid())
     {
-        auto const revision = index.data(message_model::edited_at_role).toLongLong();
-        auto const deleted = index.data(message_model::deleted_role).toBool();
+        auto const revision = index.data(message_model::kEditedAtRole).toLongLong();
+        auto const deleted = index.data(message_model::kDeletedRole).toBool();
         if (!deleted && reply_snapshot_.id == message && reply_snapshot_.edited_at >= revision)
         {
             return reply_snapshot_;
         }
         return {message,
-                index.data(message_model::sender_name_role).toString(),
-                grapheme_prefix(index.data(message_model::attachment_name_role).toString().isEmpty()
-                                    ? index.data(message_model::text_role).toString()
-                                    : index.data(message_model::attachment_name_role).toString(),
+                index.data(message_model::kSenderNameRole).toString(),
+                grapheme_prefix(index.data(message_model::kAttachmentNameRole).toString().isEmpty()
+                                    ? index.data(message_model::kTextRole).toString()
+                                    : index.data(message_model::kAttachmentNameRole).toString(),
                                 160),
                 revision,
                 deleted,
-                index.data(message_model::from_role).toLongLong()};
+                index.data(message_model::kFromRole).toLongLong()};
     }
     return reply_snapshot_.id == message ? reply_snapshot_ : quoted_message_data{message, {}, {}, 0, false};
 }
 
 void chat_widget::show_outgoing_menu(QModelIndex const& index, QPoint position)
 {
-    auto const client_id = index.data(message_model::client_id_role).toLongLong();
-    auto const failed = index.data(message_model::send_state_role).toInt() == message_model::failed;
+    auto const client_id = index.data(message_model::kClientIdRole).toLongLong();
+    auto const failed = index.data(message_model::kSendStateRole).toInt() == message_model::kFailed;
     auto const found = std::ranges::find(outgoing_, client_id, &outgoing::client_id);
     if (found == outgoing_.end())
     {
@@ -5342,8 +5342,8 @@ void chat_widget::show_user_details(qint64 user, QString const& username, QWidge
     auto* avatar = new QLabel(header);
     avatar->setObjectName(QStringLiteral("profileDialogAvatar"));
     avatar->setAlignment(Qt::AlignCenter);
-    avatar->setFixedSize(profile_avatar_size, profile_avatar_size);
-    avatar->setPixmap(avatar_icon(username, profile_avatar_size, avatars_.image(user)).pixmap(profile_avatar_size));
+    avatar->setFixedSize(kProfileAvatarSize, kProfileAvatarSize);
+    avatar->setPixmap(avatar_icon(username, kProfileAvatarSize, avatars_.image(user)).pixmap(kProfileAvatarSize));
     connect(&avatars_,
             &avatar_cache::changed,
             &dialog,
@@ -5351,7 +5351,7 @@ void chat_widget::show_user_details(qint64 user, QString const& username, QWidge
             {
                 if (changed == user)
                 {
-                    avatar->setPixmap(avatar_icon(username, profile_avatar_size, avatars_.image(user)).pixmap(profile_avatar_size));
+                    avatar->setPixmap(avatar_icon(username, kProfileAvatarSize, avatars_.image(user)).pixmap(kProfileAvatarSize));
                 }
             });
     header_layout->addWidget(avatar, 0, Qt::AlignHCenter);
@@ -5414,9 +5414,9 @@ void chat_widget::show_user_details(qint64 user, QString const& username, QWidge
     copy_username->setProperty("navigationTool", true);
     copy_username->setToolTip(QStringLiteral("复制用户名"));
     copy_username->setAccessibleName(copy_username->toolTip());
-    copy_username->setIconSize(chat_theme::action_icon);
+    copy_username->setIconSize(chat_theme::kActionIcon);
     copy_username->setFixedSize(34, 34);
-    auto copy_icon = [copy_username] { copy_username->setIcon(svg_icon(u"copy", themed("text_secondary"), chat_theme::action_icon)); };
+    auto copy_icon = [copy_username] { copy_username->setIcon(svg_icon(u"copy", themed("text_secondary"), chat_theme::kActionIcon)); };
     copy_icon();
     connect(&theme_manager::instance(), &theme_manager::changed, copy_username, copy_icon);
     auto* account = field(QStringLiteral("用户名"), copy_username);
@@ -5535,7 +5535,7 @@ void chat_widget::show_user_details(qint64 user, QString const& username, QWidge
             {
                 if (auto const room = direct(); connection_available_ && room)
                 {
-                    emit notification_level_requested(room->id, room->muted() ? chat::notification_level::all : chat::notification_level::muted, 0);
+                    emit notification_level_requested(room->id, room->muted() ? chat::notification_level::kAll : chat::notification_level::kMuted, 0);
                 }
             });
     update_shared();
@@ -5622,7 +5622,7 @@ void chat_widget::setup_profile_friendship(
         {
             relationship->setText(QStringLiteral("我的账号"));
         }
-        else if (state == chat::friendship_state::accepted)
+        else if (state == chat::friendship_state::kAccepted)
         {
             auto const presence = presence_.value(user);
             auto const text = presence_text(presence.online, presence.last_seen);
@@ -5630,24 +5630,24 @@ void chat_widget::setup_profile_friendship(
         }
         else
         {
-            relationship->setText(state == chat::friendship_state::incoming_pending   ? QStringLiteral("对方向你发送了好友申请")
-                                  : state == chat::friendship_state::outgoing_pending ? QStringLiteral("已发出申请，等待对方确认")
+            relationship->setText(state == chat::friendship_state::kIncomingPending   ? QStringLiteral("对方向你发送了好友申请")
+                                  : state == chat::friendship_state::kOutgoingPending ? QStringLiteral("已发出申请，等待对方确认")
                                                                                       : QStringLiteral("添加好友后可发送消息"));
         }
         message_button->setVisible(user != self_user_);
-        message_button->setText(state == chat::friendship_state::accepted           ? QStringLiteral("消息")
-                                : state == chat::friendship_state::incoming_pending ? QStringLiteral("接受申请")
-                                : state == chat::friendship_state::outgoing_pending ? QStringLiteral("等待验证")
+        message_button->setText(state == chat::friendship_state::kAccepted           ? QStringLiteral("消息")
+                                : state == chat::friendship_state::kIncomingPending ? QStringLiteral("接受申请")
+                                : state == chat::friendship_state::kOutgoingPending ? QStringLiteral("等待验证")
                                                                                     : QStringLiteral("添加好友"));
         auto const pending = pending_friend_actions_.contains(user);
-        message_button->setEnabled(connection_available_ && !pending && state != chat::friendship_state::outgoing_pending);
+        message_button->setEnabled(connection_available_ && !pending && state != chat::friendship_state::kOutgoingPending);
         if (remove_contact_button)
         {
-            remove_contact_button->setVisible(state == chat::friendship_state::accepted);
+            remove_contact_button->setVisible(state == chat::friendship_state::kAccepted);
             remove_contact_button->setEnabled(connection_available_);
         }
-        reject_request->setVisible(user != self_user_ && state == chat::friendship_state::incoming_pending);
-        cancel_request->setVisible(user != self_user_ && state == chat::friendship_state::outgoing_pending);
+        reject_request->setVisible(user != self_user_ && state == chat::friendship_state::kIncomingPending);
+        cancel_request->setVisible(user != self_user_ && state == chat::friendship_state::kOutgoingPending);
         reject_request->setEnabled(connection_available_ && !pending);
         cancel_request->setEnabled(connection_available_ && !pending);
     };
@@ -5660,7 +5660,7 @@ void chat_widget::setup_profile_friendship(
             &dialog,
             [this, user, username, reject_request, message_button]
             {
-                if (!connection_available_ || friend_state(user) != chat::friendship_state::incoming_pending)
+                if (!connection_available_ || friend_state(user) != chat::friendship_state::kIncomingPending)
                 {
                     return;
                 }
@@ -5673,12 +5673,12 @@ void chat_widget::setup_profile_friendship(
             &dialog,
             [this, user, username, cancel_request]
             {
-                if (!connection_available_ || friend_state(user) != chat::friendship_state::outgoing_pending)
+                if (!connection_available_ || friend_state(user) != chat::friendship_state::kOutgoingPending)
                 {
                     return;
                 }
                 cancel_request->setEnabled(false);
-                request_friend_action(user, username, static_cast<int>(chat::friendship_state::outgoing_pending));
+                request_friend_action(user, username, static_cast<int>(chat::friendship_state::kOutgoingPending));
             });
     connect(this,
             &chat_widget::contact_add_finished,
@@ -5715,7 +5715,7 @@ void chat_widget::setup_profile_friendship(
                     dialog.accept();
                     open_chat(user, username);
                 }
-                else if (friend_state(user) != chat::friendship_state::outgoing_pending)
+                else if (friend_state(user) != chat::friendship_state::kOutgoingPending)
                 {
                     message_button->setEnabled(false);
                     message_button->setText(QStringLiteral("正在处理…"));

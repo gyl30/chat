@@ -86,9 +86,9 @@ void chat_widget::choose_forward_target(QList<QPersistentModelIndex> const& rows
         for (auto const& ix : rows)
         {
             if (ix.isValid() && ix.flags().testFlag(Qt::ItemIsSelectable) &&
-                ix.data(message_model::content_role).toString() == QStringLiteral("message"))
+                ix.data(message_model::kContentRole).toString() == QStringLiteral("message"))
             {
-                ids.append(ix.data(message_model::id_role).toLongLong());
+                ids.append(ix.data(message_model::kIdRole).toLongLong());
             }
         }
         return ids;
@@ -117,7 +117,7 @@ void chat_widget::choose_forward_target(QList<QPersistentModelIndex> const& rows
         if (!ids.isEmpty())
         {
             auto first = messages_->message_index(ids.front());
-            excerpt = first.data(message_model::text_role).toString().simplified();
+            excerpt = first.data(message_model::kTextRole).toString().simplified();
             excerpt = preview->fontMetrics().elidedText(excerpt, Qt::ElideRight, std::max(180, targets->viewport()->width() - 12));
         }
         preview->setText(complete ? QStringLiteral("转发给 %1 · %2 条消息\n%3").arg(target->text()).arg(ids.size()).arg(excerpt)
@@ -149,8 +149,8 @@ void chat_widget::choose_forward_target(QList<QPersistentModelIndex> const& rows
             item->setData(Qt::DecorationRole, avatars_.image(avatar));
             if (auto const presence = member_presence(peer))
             {
-                item->setData(user_model::online_role, presence->online);
-                item->setData(user_model::last_seen_role, presence->last_seen);
+                item->setData(user_model::kOnlineRole, presence->online);
+                item->setData(user_model::kLastSeenRole, presence->last_seen);
             }
             item->setToolTip(username);
             item->setData(Qt::UserRole, id);

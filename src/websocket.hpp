@@ -21,11 +21,11 @@ struct websocket_message
 {
     enum class type
     {
-        text,
-        close,
+        kText,
+        kClose,
     };
 
-    type message_type = type::text;
+    type message_type = type::kText;
     std::string payload;
 };
 

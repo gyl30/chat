@@ -1,5 +1,3 @@
-"""Check the additional soak actions against the real Qt probe and fixture."""
-
 import argparse
 import asyncio
 from contextlib import AsyncExitStack, closing, nullcontext
@@ -371,7 +369,7 @@ async def search_disconnected(probe):
 
 
 if __name__ == "__main__":
-    cli = argparse.ArgumentParser(description=__doc__)
+    cli = argparse.ArgumentParser(description="Check the additional soak actions against the real Qt probe and fixture.")
     cli.add_argument("probe", type=Path)
     probe = cli.parse_args().probe
     asyncio.run(run(probe))

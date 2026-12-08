@@ -20,7 +20,7 @@ std::expected<sqlite_database, sqlite_error> database::open_connection(std::stri
 
 std::expected<database::pointer, sqlite_error> database::open(std::string path)
 {
-    auto opened = open_connection(path, sqlite_database::open_mode::incremental_vacuum);
+    auto opened = open_connection(path, sqlite_database::open_mode::kIncrementalVacuum);
     if (!opened)
     {
         return std::unexpected(std::move(opened.error()));
@@ -61,7 +61,7 @@ database::database(std::string path, sqlite_database connection) : path_(std::mo
 
 sqlite_error database::queue_error(blocking_worker::unavailable reason)
 {
-    if (reason == blocking_worker::unavailable::full)
+    if (reason == blocking_worker::unavailable::kFull)
     {
         return {SQLITE_BUSY, "database queue is full"};
     }

@@ -25,14 +25,14 @@
 
 namespace
 {
-constexpr QSize chip_size{128, 38};
+constexpr QSize kChipSize{128, 38};
 
 class selected_member_delegate final : public QStyledItemDelegate
 {
    public:
     using QStyledItemDelegate::QStyledItemDelegate;
 
-    QSize sizeHint(QStyleOptionViewItem const&, QModelIndex const&) const override { return chip_size; }
+    QSize sizeHint(QStyleOptionViewItem const&, QModelIndex const&) const override { return kChipSize; }
 
     void paint(QPainter* painter, QStyleOptionViewItem const& option, QModelIndex const& index) const override
     {
@@ -56,9 +56,9 @@ class selected_member_delegate final : public QStyledItemDelegate
 
 void toggle_member(QListWidgetItem& item)
 {
-    bool const checked = !item.data(user_delegate::chosen_role).toBool();
+    bool const checked = !item.data(user_delegate::kChosenRole).toBool();
     item.setData(Qt::AccessibleDescriptionRole, checked ? QStringLiteral("已选中") : QStringLiteral("未选中"));
-    item.setData(user_delegate::chosen_role, checked);
+    item.setData(user_delegate::kChosenRole, checked);
 }
 }
 
@@ -68,8 +68,8 @@ create_group_dialog::create_group_dialog(QWidget* parent, bool invite) : QDialog
     setWindowTitle(invite ? QStringLiteral("邀请好友") : QStringLiteral("创建群聊"));
     auto* layout = new QVBoxLayout(this);
     frame_dialog(*this);
-    layout->setContentsMargins(chat_theme::dialog_padding, chat_theme::dialog_padding, chat_theme::dialog_padding, chat_theme::dialog_padding);
-    layout->setSpacing(chat_theme::dialog_spacing);
+    layout->setContentsMargins(chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding);
+    layout->setSpacing(chat_theme::kDialogSpacing);
     title_ = invite ? nullptr : new QLineEdit(this);
     if (title_)
     {
@@ -95,7 +95,7 @@ create_group_dialog::create_group_dialog(QWidget* parent, bool invite) : QDialog
     selected_->setWrapping(true);
     selected_->setResizeMode(QListView::Adjust);
     selected_->setMovement(QListView::Static);
-    selected_->setGridSize(chip_size);
+    selected_->setGridSize(kChipSize);
     selected_->setItemDelegate(new selected_member_delegate(selected_));
     selected_->setMouseTracking(true);
     selected_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
@@ -105,7 +105,7 @@ create_group_dialog::create_group_dialog(QWidget* parent, bool invite) : QDialog
     list_ = new QListWidget(this);
     list_->setObjectName(QStringLiteral("groupContactPicker"));
     list_->setAccessibleName(QStringLiteral("选择群成员"));
-    list_->setItemDelegate(new user_delegate(list_, {}, user_delegate::layout::picker));
+    list_->setItemDelegate(new user_delegate(list_, {}, user_delegate::layout::kPicker));
     list_->setMouseTracking(true);
     list_->setUniformItemSizes(true);
     list_->setMinimumHeight(110);
@@ -144,7 +144,7 @@ create_group_dialog::create_group_dialog(QWidget* parent, bool invite) : QDialog
             this,
             [this](QModelIndex const&, QModelIndex const&, QList<int> const& roles)
             {
-                if (roles.contains(user_delegate::chosen_role))
+                if (roles.contains(user_delegate::kChosenRole))
                 {
                     update_selection();
                 }
@@ -188,7 +188,7 @@ void create_group_dialog::filter_contacts()
     for (int row = 0; row < list_->count(); ++row)
     {
         auto* item = list_->item(row);
-        const bool match = item->data(user_model::search_role).toString().contains(query, Qt::CaseInsensitive);
+        const bool match = item->data(user_model::kSearchRole).toString().contains(query, Qt::CaseInsensitive);
         item->setHidden(!match);
         found |= match;
     }
@@ -207,7 +207,7 @@ void create_group_dialog::update_selection()
     for (int row = 0; row < list_->count(); ++row)
     {
         auto* item = list_->item(row);
-        if (!item->data(user_delegate::chosen_role).toBool())
+        if (!item->data(user_delegate::kChosenRole).toBool())
         {
             continue;
         }
@@ -235,9 +235,9 @@ void create_group_dialog::update_chip_height()
 {
     if (selected_->count())
     {
-        auto const columns = std::max(1, selected_->width() / chip_size.width());
+        auto const columns = std::max(1, selected_->width() / kChipSize.width());
         auto const rows = (selected_->count() - 1) / columns + 1;
-        selected_->setFixedHeight(std::min(rows, 3) * chip_size.height() + 2);
+        selected_->setFixedHeight(std::min(rows, 3) * kChipSize.height() + 2);
     }
 }
 
@@ -272,12 +272,12 @@ void create_group_dialog::set_candidates(QList<user_data> const& candidates, ava
             auto* item = new QListWidgetItem(user.display_name(), list_);
             item->setData(Qt::UserRole, user.id);
             item->setData(Qt::DecorationRole, avatars ? avatars->image(user.id) : QPixmap{});
-            item->setData(user_model::online_role, user.online);
-            item->setData(user_model::last_seen_role, user.last_seen);
-            item->setData(user_delegate::chosen_role, chosen.contains(user.id));
+            item->setData(user_model::kOnlineRole, user.online);
+            item->setData(user_model::kLastSeenRole, user.last_seen);
+            item->setData(user_delegate::kChosenRole, chosen.contains(user.id));
             item->setData(Qt::AccessibleDescriptionRole, chosen.contains(user.id) ? QStringLiteral("已选中") : QStringLiteral("未选中"));
             const auto search = QStringList{user.username, user.nickname, user.remark}.join(u'\n');
-            item->setData(user_model::search_role, search);
+            item->setData(user_model::kSearchRole, search);
             item->setToolTip(user.username);
         }
     }
@@ -287,7 +287,7 @@ void create_group_dialog::set_candidates(QList<user_data> const& candidates, ava
     {
         sized_ = true;
         layout()->activate();
-        auto const viewport = std::clamp<int>(list_->count() * chat_theme::member_row_height + 4, list_->minimumHeight(), 380);
+        auto const viewport = std::clamp<int>(list_->count() * chat_theme::kMemberRowHeight + 4, list_->minimumHeight(), 380);
         auto const requested = layout()->minimumSize().height() - list_->minimumHeight() + viewport;
         resize(452, std::min(requested, screen()->availableGeometry().height() - 46));
     }
@@ -302,7 +302,7 @@ QList<qint64> create_group_dialog::selected_members() const
     {
         auto* item = list_->item(row);
         auto const id = item->data(Qt::UserRole).toLongLong();
-        if (item->data(user_delegate::chosen_role).toBool())
+        if (item->data(user_delegate::kChosenRole).toBool())
         {
             members.push_back(id);
         }

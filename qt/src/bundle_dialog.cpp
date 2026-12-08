@@ -68,7 +68,7 @@ class snapshot_file_row final : public QPushButton
     }
 
     QPixmap thumbnail() const { return thumbnail_; }
-    QSize sizeHint() const override { return {0, file_row_height + 8 + thumbnail_.height()}; }
+    QSize sizeHint() const override { return {0, kFileRowHeight + 8 + thumbnail_.height()}; }
     QSize minimumSizeHint() const override { return sizeHint(); }
 
    protected:
@@ -80,9 +80,9 @@ class snapshot_file_row final : public QPushButton
         {
             details = details.isEmpty() ? transfer.status : details + QStringLiteral(" · ") + transfer.status;
         }
-        if (image_ && transfer.action == file_action::download)
+        if (image_ && transfer.action == file_action::kDownload)
         {
-            transfer.action = file_action::none;
+            transfer.action = file_action::kNone;
         }
         QPainter painter(this);
         if (underMouse() || hasFocus())
@@ -192,7 +192,7 @@ void append_entry(QVBoxLayout& stream, chat::forwarded_item const& item, QDialog
                          [&, file, source, name, image]
                          {
                              auto const action = downloads.transfer(source).action;
-                             if (image && action != file_action::cancel && action != file_action::resume)
+                             if (image && action != file_action::kCancel && action != file_action::kResume)
                              {
                                  show_image(client, dialog, source.conversation, source.message, source.item, name, file->thumbnail());
                              }

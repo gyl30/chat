@@ -15,9 +15,9 @@ std::string_view local_name(std::string_view tag)
 }
 std::string_view trim(std::string_view value)
 {
-    constexpr std::string_view whitespace = " \r\n\t";
-    auto const first = value.find_first_not_of(whitespace);
-    return first == value.npos ? std::string_view{} : value.substr(first, value.find_last_not_of(whitespace) - first + 1);
+    constexpr std::string_view kWhitespace = " \r\n\t";
+    auto const first = value.find_first_not_of(kWhitespace);
+    return first == value.npos ? std::string_view{} : value.substr(first, value.find_last_not_of(kWhitespace) - first + 1);
 }
 template <class T>
 void read_number(std::string_view text, T& value)

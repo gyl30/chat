@@ -9,8 +9,8 @@ class invite_attempts
 {
    public:
     using clock = std::chrono::steady_clock;
-    static constexpr int max_failures = 10;
-    static constexpr std::chrono::minutes window{10};
+    static constexpr int kMaxFailures = 10;
+    static constexpr std::chrono::minutes kWindow{10};
 
     bool blocked(std::int64_t user, clock::time_point now = clock::now());
 

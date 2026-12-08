@@ -31,28 +31,28 @@ std::expected<std::vector<chat::conversation_member>, sqlite_error> read_convers
 
 enum class send_access
 {
-    unavailable,
-    allowed,
-    muted
+    kUnavailable,
+    kAllowed,
+    kMuted
 };
 std::expected<send_access, sqlite_error> can_send_to_conversation(sqlite_database& db, std::int64_t conversation, std::int64_t actor);
 
 enum class group_member_action
 {
-    promote,
-    demote,
-    transfer,
-    remove,
-    leave
+    kPromote,
+    kDemote,
+    kTransfer,
+    kRemove,
+    kLeave
 };
 enum class group_member_rejection
 {
-    unavailable,
-    permission_denied,
-    invalid_target,
-    member_not_found,
-    admin_limit,
-    contact_required
+    kUnavailable,
+    kPermissionDenied,
+    kInvalidTarget,
+    kMemberNotFound,
+    kAdminLimit,
+    kContactRequired
 };
 
 std::expected<std::variant<bool, group_member_rejection>, sqlite_error> set_group_speech(
@@ -75,9 +75,9 @@ std::expected<std::optional<group_member_rejection>, sqlite_error> check_group_m
 
 enum class group_text_field
 {
-    title,
-    announcement,
-    description
+    kTitle,
+    kAnnouncement,
+    kDescription
 };
 std::expected<std::variant<bool, group_member_rejection>, sqlite_error> set_group_text(
     sqlite_database& db, std::int64_t group, std::int64_t actor, group_text_field field, std::string_view text);

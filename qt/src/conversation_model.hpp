@@ -14,20 +14,20 @@ class conversation_model final : public QAbstractListModel
    public:
     enum role
     {
-        group_role = Qt::UserRole + 1,
-        username_role,
-        last_text_role,
-        last_timestamp_role,
-        unread_role,
-        unread_mention_role,
-        online_role,
-        muted_role,
-        marked_role,
-        pinned_role,
-        folder_header_role,
-        collapsed_role,
-        folder_role,
-        avatar_key_role,
+        kGroupRole = Qt::UserRole + 1,
+        kUsernameRole,
+        kLastTextRole,
+        kLastTimestampRole,
+        kUnreadRole,
+        kUnreadMentionRole,
+        kOnlineRole,
+        kMutedRole,
+        kMarkedRole,
+        kPinnedRole,
+        kFolderHeaderRole,
+        kCollapsedRole,
+        kFolderRole,
+        kAvatarKeyRole,
     };
 
     explicit conversation_model(QObject* parent = nullptr, avatar_cache* avatars = nullptr);

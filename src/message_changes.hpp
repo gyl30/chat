@@ -8,9 +8,9 @@
 
 enum class message_change_rejection
 {
-    unavailable,
-    muted,
-    cannot_send
+    kUnavailable,
+    kMuted,
+    kCannotSend
 };
 
 struct changed_message

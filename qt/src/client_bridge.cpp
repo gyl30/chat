@@ -101,7 +101,7 @@ QString client_bridge::display_error(chat::error const& value) { return from_utf
 quoted_message_data client_bridge::to_reply_data(std::optional<chat::quoted_message> const& reply)
 {
     return reply ? quoted_message_data{reply->id,
-                                       user_display_name(from_utf8(reply->username), from_utf8(reply->nickname), friend_remark(reply->from)),
+                                       user_display_name(from_utf8(reply->username), from_utf8(reply->nickname), friend_remark_(reply->from)),
                                        from_utf8(reply->text),
                                        reply->edited_at.value_or(0),
                                        reply->deleted,
@@ -113,12 +113,12 @@ message_data client_bridge::to_message_data(chat::message const& value)
 {
     message_data message;
     message.forwarded_user = value.forwarded_user;
-    message.forwarded_from = user_display_name(from_utf8(value.forwarded_from), {}, friend_remark(value.forwarded_user));
+    message.forwarded_from = user_display_name(from_utf8(value.forwarded_from), {}, friend_remark_(value.forwarded_user));
     message.id = value.id;
     message.acknowledgement_only = value.acknowledgement_only;
     message.conversation = value.conversation;
     message.from = value.from;
-    message.username = user_display_name(from_utf8(value.username), from_utf8(value.nickname), friend_remark(value.from));
+    message.username = user_display_name(from_utf8(value.username), from_utf8(value.nickname), friend_remark_(value.from));
     message.avatar = value.avatar;
     message.reaction_revision = value.reaction_revision;
     message.reactions = to_reactions(value.reactions);
@@ -306,7 +306,7 @@ void client_bridge::authenticate(QString const& username, QString const& passwor
                         if (!result)
                         {
                             emit authentication_finished(
-                                false, 0, display_error(result.error()), result.error().kind == chat::error_kind::transport, {});
+                                false, 0, display_error(result.error()), result.error().kind == chat::error_kind::kTransport, {});
                             return;
                         }
                         emit authentication_finished(result->authenticated, result->user, {}, false, result->avatar);
@@ -407,7 +407,7 @@ void client_bridge::get_conversations_page(std::optional<chat::conversation_curs
                                 value.id = item.id;
                                 value.folder = item.folder;
                                 value.nickname = from_utf8(item.nickname);
-                                value.group = item.kind == chat::conversation_kind::group;
+                                value.group = item.kind == chat::conversation_kind::kGroup;
                                 value.user = item.user;
                                 value.username = from_utf8(item.username);
                                 value.remark = from_utf8(item.remark);
@@ -630,7 +630,7 @@ void client_bridge::join_group(QString token)
                                         [this, result = std::move(result)]
                                         {
                                             conversation_data value;
-                                            if (result && result->state == chat::group_join_state::pending)
+                                            if (result && result->state == chat::group_join_state::kPending)
                                             {
                                                 emit group_join_feedback(
                                                     QStringLiteral("已申请加入 %1，等待管理员处理").arg(from_utf8(result->title)));
@@ -647,7 +647,7 @@ void client_bridge::join_group(QString token)
                                             emit conversation_opened(value, result ? QString{} : display_error(result.error()));
                                             if (result)
                                             {
-                                                emit group_join_feedback((result->state == chat::group_join_state::member
+                                                emit group_join_feedback((result->state == chat::group_join_state::kMember
                                                                               ? QStringLiteral("你已是 %1 的成员")
                                                                               : QStringLiteral("已加入 %1"))
                                                                              .arg(value.username));
@@ -952,8 +952,8 @@ void client_bridge::get_presence()
 
 void client_bridge::get_messages(qint64 conversation, history_page page, qint64 cursor)
 {
-    auto const before = page == history_page::older ? std::optional(cursor) : std::nullopt;
-    auto const after = (page == history_page::newer || page == history_page::refresh) ? std::optional(cursor) : std::nullopt;
+    auto const before = page == history_page::kOlder ? std::optional(cursor) : std::nullopt;
+    auto const after = (page == history_page::kNewer || page == history_page::kRefresh) ? std::optional(cursor) : std::nullopt;
     auto const generation = ++messages_generation_;
     auto const connection = connection_generation_.load();
     auto receive = [this, conversation, page, generation, connection](auto result)
@@ -968,12 +968,12 @@ void client_bridge::get_messages(qint64 conversation, history_page page, qint64 
                 }
                 if (!result)
                 {
-                    if (result.error().kind == chat::error_kind::transport)
+                    if (result.error().kind == chat::error_kind::kTransport)
                     {
                         return;
                     }
-                    if (result.error().kind == chat::error_kind::rpc && page != history_page::around &&
-                        result.error().code == chat::conversation_unavailable)
+                    if (result.error().kind == chat::error_kind::kRpc && page != history_page::kAround &&
+                        result.error().code == chat::kConversationUnavailable)
                     {
                         emit conversation_changed(conversation, true);
                         return;
@@ -984,18 +984,18 @@ void client_bridge::get_messages(qint64 conversation, history_page page, qint64 
                 auto messages = to_messages(result->messages);
                 auto positions = to_read_positions(result->read_positions);
                 emit history_boundary(
-                    conversation, result->visible_after, (page == history_page::refresh || page == history_page::latest) && result->hidden);
+                    conversation, result->visible_after, (page == history_page::kRefresh || page == history_page::kLatest) && result->hidden);
                 emit messages_received(
                     conversation, std::move(messages), std::move(positions), page, result->has_more, result->has_newer, result->first_unread, {});
             });
     };
-    if (page == history_page::around)
+    if (page == history_page::kAround)
     {
         client_->get_messages_around(conversation, cursor, std::move(receive));
     }
     else
     {
-        client_->get_messages(conversation, before, std::move(receive), after, page == history_page::unread);
+        client_->get_messages(conversation, before, std::move(receive), after, page == history_page::kUnread);
     }
 }
 
@@ -1025,8 +1025,8 @@ void client_bridge::create_poll(qint64 room, qint64 request, QString question, Q
                                              {
                                                  emit message_received(to_message_data(*result));
                                              }
-                                             const bool refused = !result && result.error().kind == chat::error_kind::rpc &&
-                                                                  (result.error().code == -32602 || result.error().code == chat::group_speech_muted);
+                                             const bool refused = !result && result.error().kind == chat::error_kind::kRpc &&
+                                                                  (result.error().code == -32602 || result.error().code == chat::kGroupSpeechMuted);
                                              emit poll_created(request, result ? QString{} : display_error(result.error()), refused);
                                          });
                          });
@@ -1294,7 +1294,7 @@ void client_bridge::validate_draft_reply(qint64 conversation, qint64 anchor, qin
                                      post_result(g,
                                                  [this, conversation, anchor, revision, result = std::move(result)]
                                                  {
-                                                     if (!result && result.error().code != chat::conversation_unavailable)
+                                                     if (!result && result.error().code != chat::kConversationUnavailable)
                                                      {
                                                          return;
                                                      }
@@ -1318,10 +1318,10 @@ void client_bridge::validate_draft_reply(qint64 conversation, qint64 anchor, qin
 void client_bridge::publish_pending_text(chat::pending_text const& item)
 {
     QString rejection;
-    if (item.state == chat::outbox_state::failed)
+    if (item.state == chat::outbox_state::kFailed)
     {
-        rejection = item.rejection == chat::conversation_unavailable ? QStringLiteral("会话不可用")
-                    : item.rejection == chat::group_speech_muted     ? QStringLiteral("群聊禁言，解除后可手动重试")
+        rejection = item.rejection == chat::kConversationUnavailable ? QStringLiteral("会话不可用")
+                    : item.rejection == chat::kGroupSpeechMuted     ? QStringLiteral("群聊禁言，解除后可手动重试")
                                                                      : QStringLiteral("服务器拒绝了消息");
     }
     emit pending_text_changed(item.conversation,
@@ -1329,9 +1329,9 @@ void client_bridge::publish_pending_text(chat::pending_text const& item)
                               from_utf8(item.text),
                               item.reply_to,
                               item.created,
-                              item.state == chat::outbox_state::sending,
+                              item.state == chat::outbox_state::kSending,
                               std::move(rejection),
-                              item.rejection == chat::conversation_unavailable,
+                              item.rejection == chat::kConversationUnavailable,
                               item.options);
 }
 
@@ -1599,7 +1599,7 @@ quint64 client_bridge::get_search_context(qint64 conversation, qint64 anchor)
                                                          result ? to_messages(result->messages) : QList<message_data>{},
                                                          result ? to_read_positions(result->read_positions) : read_positions{},
                                                          result ? QString{} : display_error(result.error()),
-                                                         !result && result.error().code == chat::conversation_unavailable);
+                                                         !result && result.error().code == chat::kConversationUnavailable);
                                                  });
                                  });
     return request;

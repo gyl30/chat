@@ -18,23 +18,23 @@ chat_widget::reading_position chat_widget::capture_reading_position(bool live_an
         return {};
     }
     auto top = messages_view_->indexAt({1, 0});
-    if (live_anchor && top.data(message_model::deleted_role).toBool())
+    if (live_anchor && top.data(message_model::kDeletedRole).toBool())
     {
         for (int distance = 1; distance < messages_->rowCount(); ++distance)
         {
             for (int row : {top.row() + distance, top.row() - distance})
             {
                 auto candidate = messages_->index(row, 0);
-                if (candidate.data(message_model::id_role).toLongLong() && !candidate.data(message_model::deleted_role).toBool())
+                if (candidate.data(message_model::kIdRole).toLongLong() && !candidate.data(message_model::kDeletedRole).toBool())
                 {
-                    return {candidate.data(message_model::id_role).toLongLong(), messages_view_->visualRect(candidate).top()};
+                    return {candidate.data(message_model::kIdRole).toLongLong(), messages_view_->visualRect(candidate).top()};
                 }
             }
         }
         return {};
     }
-    const auto id = top.data(message_model::id_role).toLongLong();
-    return {id, messages_view_->visualRect(top).top(), id ? 0 : top.data(message_model::client_id_role).toLongLong()};
+    const auto id = top.data(message_model::kIdRole).toLongLong();
+    return {id, messages_view_->visualRect(top).top(), id ? 0 : top.data(message_model::kClientIdRole).toLongLong()};
 }
 
 void chat_widget::restore_reading_position(reading_position position)
@@ -80,7 +80,7 @@ void chat_widget::preserve_reading(const std::function<void()>& change)
         messages_view_->doItemsLayout();
         if (position.client_id && next.isValid() && !messages_->outgoing_index(position.client_id).isValid())
         {
-            position.client_id = next.data(message_model::client_id_role).toLongLong();
+            position.client_id = next.data(message_model::kClientIdRole).toLongLong();
         }
         restore_reading_position(position);
     }
@@ -126,7 +126,7 @@ void chat_widget::request_navigation(history_target target)
     }
 }
 
-void chat_widget::request_position(reading_position position) { request_navigation({history_page::around, position}); }
+void chat_widget::request_position(reading_position position) { request_navigation({history_page::kAround, position}); }
 
 void chat_widget::request_entry_history()
 {
@@ -136,7 +136,7 @@ void chat_widget::request_entry_history()
         request_position(position);
         return;
     }
-    request_navigation({history_page::unread});
+    request_navigation({history_page::kUnread});
 }
 
 void chat_widget::begin_history_refresh()
@@ -146,7 +146,7 @@ void chat_widget::begin_history_refresh()
     tail_loaded_ = false;
     if (history_target_)
     {
-        if (history_target_->page == history_page::around && history_target_->position.message <= history_floor(active_conversation_))
+        if (history_target_->page == history_page::kAround && history_target_->position.message <= history_floor(active_conversation_))
         {
             request_entry_history();
         }
@@ -163,12 +163,12 @@ void chat_widget::begin_history_refresh()
     }
     if (at_end)
     {
-        request_navigation({history_page::latest});
+        request_navigation({history_page::kLatest});
         return;
     }
     set_messages_loading(true);
     update_reading_navigation();
-    emit history_requested(active_conversation_, history_page::refresh, std::max<qint64>(0, messages_->first_message_id() - 1));
+    emit history_requested(active_conversation_, history_page::kRefresh, std::max<qint64>(0, messages_->first_message_id() - 1));
 }
 
 void chat_widget::update_reading_navigation()
@@ -189,8 +189,8 @@ void chat_widget::update_reading_navigation()
                                         : QStringLiteral("返回最新消息"));
     history_down_->setAccessibleName(history_down_->toolTip());
     history_down_->adjustSize();
-    constexpr int inset = 12;
-    history_down_->move(viewport->width() - history_down_->width() - inset, viewport->height() - history_down_->height() - inset);
+    constexpr int kInset = 12;
+    history_down_->move(viewport->width() - history_down_->width() - kInset, viewport->height() - history_down_->height() - kInset);
     history_down_->setVisible(active_conversation_ > 0 && messages_loaded_ && away);
     history_down_->setEnabled(connection_available_ && !messages_loading_);
 }
@@ -213,7 +213,7 @@ void chat_widget::scroll_to_unread(QModelIndex const& index)
         messages_view_->scrollToBottom();
         return;
     }
-    messages_->set_unread_boundary(index.data(message_model::id_role).toLongLong());
+    messages_->set_unread_boundary(index.data(message_model::kIdRole).toLongLong());
     messages_view_->doItemsLayout();
     scroll->setValue(scroll->value() + messages_view_->visualRect(index).top() - std::min(64, messages_view_->viewport()->height() / 5));
 }
@@ -225,7 +225,7 @@ void chat_widget::jump_to_message(qint64 id)
         return;
     }
     const auto target = messages_->message_index(id);
-    if (target.data(message_model::deleted_role).toBool())
+    if (target.data(message_model::kDeletedRole).toBool())
     {
         return;
     }
@@ -278,7 +278,7 @@ void chat_widget::navigate_down()
     }
     else if ((!history_exhausted_ && read < messages_->first_message_id()) || (!next.isValid() && !tail_loaded_))
     {
-        request_navigation({history_page::unread});
+        request_navigation({history_page::kUnread});
         preserve_reading([&] { messages_->set_unread_boundary(0); });
     }
     else if (next.isValid())
@@ -298,7 +298,7 @@ void chat_widget::request_newer_messages()
     {
         set_messages_loading(true);
         emit history_requested(
-            active_conversation_, history_page::newer, std::max(messages_->last_message_id(), history_floor(active_conversation_)));
+            active_conversation_, history_page::kNewer, std::max(messages_->last_message_id(), history_floor(active_conversation_)));
     }
 }
 
@@ -319,7 +319,7 @@ void chat_widget::return_to_latest()
     }
     else
     {
-        request_navigation({history_page::latest});
+        request_navigation({history_page::kLatest});
         preserve_reading([&] { messages_->set_unread_boundary(0); });
     }
 }
@@ -346,13 +346,13 @@ void chat_widget::mark_visible_messages()
         {
             break;
         }
-        auto const id = index.data(message_model::id_role).toLongLong();
+        auto const id = index.data(message_model::kIdRole).toLongLong();
         if (id > 0 && id <= floor)
         {
             break;
         }
-        if (id > floor && rect.bottom() < height && !index.data(message_model::outgoing_role).toBool() &&
-            !index.data(message_model::deleted_role).toBool())
+        if (id > floor && rect.bottom() < height && !index.data(message_model::kOutgoingRole).toBool() &&
+            !index.data(message_model::kDeletedRole).toBool())
         {
             requested_read_ = id;
             emit read_requested(active_conversation_, id);

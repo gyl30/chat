@@ -25,7 +25,7 @@ struct theme_data
     std::unique_ptr<QTemporaryDir> icons;
 };
 
-constexpr char const* required_roles[]{
+constexpr char const* kRequiredRoles[]{
     "canvas",       "canvas_hover", "panel",           "surface",       "subtle",           "selected",    "bubble_in",       "bubble_out",
     "reaction_own", "border",       "border_strong",    "focus",         "text",             "text_secondary", "text_muted",
     "accent",       "accent_hover", "accent_pressed",  "accent_disabled", "online",         "link",        "danger",          "danger_hover",
@@ -34,11 +34,11 @@ constexpr char const* required_roles[]{
 
 QString appearance_key(chat_appearance value)
 {
-    if (value == chat_appearance::light)
+    if (value == chat_appearance::kLight)
     {
         return QStringLiteral("light");
     }
-    if (value == chat_appearance::dark)
+    if (value == chat_appearance::kDark)
     {
         return QStringLiteral("dark");
     }
@@ -127,7 +127,7 @@ bool load(QString const& key, bool overrides, theme_data& data, QString& error)
             data.colors.insert(it.key(), QColor(it.value().toString()));
         }
     }
-    for (auto const* role : required_roles)
+    for (auto const* role : kRequiredRoles)
     {
         auto const name = QString::fromLatin1(role);
         if (!data.colors.contains(name))
@@ -221,14 +221,14 @@ theme_manager::theme_manager() : QObject(QCoreApplication::instance())
             [this](Qt::ColorScheme scheme)
             {
                 system_dark_ = scheme == Qt::ColorScheme::Dark;
-                if (appearance_ == chat_appearance::system)
+                if (appearance_ == chat_appearance::kSystem)
                 {
                     reload();
                 }
             });
     if (QCoreApplication::organizationName().isEmpty())
     {
-        appearance_ = chat_appearance::light;
+        appearance_ = chat_appearance::kLight;
     }
     reload();
 }
@@ -266,14 +266,14 @@ void theme_manager::load_settings()
     }
     QSettings settings;
     const int background = settings.value(QStringLiteral("appearance/chat_background")).toInt();
-    if (background >= 0 && background < static_cast<int>(chat_background::count))
+    if (background >= 0 && background < static_cast<int>(chat_background::kCount))
     {
         background_ = static_cast<chat_background>(background);
     }
     auto const mode = settings.value(QStringLiteral("appearance/mode"), QStringLiteral("system")).toString();
-    auto const appearance = mode == QStringLiteral("light")  ? chat_appearance::light
-                            : mode == QStringLiteral("dark") ? chat_appearance::dark
-                                                             : chat_appearance::system;
+    auto const appearance = mode == QStringLiteral("light")  ? chat_appearance::kLight
+                            : mode == QStringLiteral("dark") ? chat_appearance::kDark
+                                                             : chat_appearance::kSystem;
     if (apply(appearance))
     {
         save_settings();
@@ -295,7 +295,7 @@ bool theme_manager::reload() { return apply(appearance_); }
 
 bool theme_manager::apply(chat_appearance appearance)
 {
-    auto const night = appearance == chat_appearance::dark || (appearance == chat_appearance::system && system_dark_);
+    auto const night = appearance == chat_appearance::kDark || (appearance == chat_appearance::kSystem && system_dark_);
     auto const key = night ? QStringLiteral("midnight") : QStringLiteral("daylight");
     theme_data data;
     QString error;

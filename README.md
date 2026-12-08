@@ -33,7 +33,17 @@ cmake --build build-qt --target server sdk client
 
 ### 代码风格
 
-`python3 ops/lint.py` 检查第一方 C++ 不写注释、不使用异常、头文件使用 `CHAT_<路径>` 守卫，以及 README 与验收入口和服务端实现一致；`linux.sh` 首先运行它。Python 同样不加仅解释代码的注释或 docstring，保留法律声明、shebang、必需的编码声明、工具指令和运行时读取的 docstring。
+`python3 ops/lint.py` 检查第一方代码：C++、Python、Shell、CMake 和 QSS 不写注释，Python 不写 docstring；C++ 不使用异常，头文件使用 `CHAT_<路径>` 守卫，命名遵循下表；README 与验收入口和服务端实现一致。`linux.sh` 首先运行它，Claude Code 结束回合前也会运行。
+
+| 对象 | 命名 |
+|---|---|
+| 类型、namespace、函数、变量、参数、struct 字段 | `snake_case` |
+| class 数据成员 | `snake_case_` |
+| constexpr 常量、枚举项、非类型模板参数 | `kPascalCase` |
+| 类型模板参数 | `TPascalCase` |
+| 宏 | `UPPER_SNAKE_CASE` |
+
+覆写 Qt 虚函数和前置声明 Qt 类型时沿用 Qt 的名字。SDK 按枚举项去掉 `k` 后的 snake_case 名字解码服务端返回的字符串。
 
 ## 本地运行
 

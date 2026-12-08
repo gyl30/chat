@@ -1,5 +1,3 @@
-"""Quiescent, paired Chat/Silo backup, cold restore and business-level verification."""
-
 import argparse
 import asyncio
 from contextlib import AsyncExitStack
@@ -232,7 +230,7 @@ async def drill(root, gate, entry, probe, *, source_probe=None, source_server=No
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Quiescent, paired Chat/Silo backup, cold restore and business-level verification.")
     parser.add_argument("probe")
     parser.add_argument("--source-server")
     parser.add_argument("--source-probe")

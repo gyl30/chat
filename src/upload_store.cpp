@@ -12,7 +12,7 @@ upload_lookup read_upload(sqlite_database& db, std::int64_t user, std::string co
         user,
         device,
         client_id,
-        epoch_milliseconds() - chat::upload_retention_seconds * 1000);
+        epoch_milliseconds() - chat::kUploadRetentionSeconds * 1000);
     if (!q)
     {
         return std::unexpected(q.error());
@@ -67,7 +67,7 @@ upload_lookup begin_upload(sqlite_database& db, std::int64_t user, std::string c
     {
         return std::unexpected(allowed.error());
     }
-    if (*allowed != send_access::allowed)
+    if (*allowed != send_access::kAllowed)
     {
         return std::nullopt;
     }
@@ -86,7 +86,7 @@ upload_lookup begin_upload(sqlite_database& db, std::int64_t user, std::string c
                          input.media_type,
                          input.size,
                          input.checksum,
-                         chat::attachment_part_size,
+                         chat::kAttachmentPartSize,
                          now);
         e)
     {
@@ -99,7 +99,7 @@ upload_lookup begin_upload(sqlite_database& db, std::int64_t user, std::string c
         if (auto e = db.exec(R"SQL(WITH RECURSIVE parts(n,off) AS (VALUES(1,0) UNION ALL SELECT n+1,off+?2 FROM parts WHERE off+?2<?3)
           INSERT INTO attachment_parts(upload,number,offset,length) SELECT ?1,n,off,min(?2,?3-off) FROM parts)SQL",
                              id,
-                             chat::attachment_part_size,
+                             chat::kAttachmentPartSize,
                              input.size);
             e)
         {

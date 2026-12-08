@@ -1,5 +1,3 @@
-"""Run sustained message operations through the Qt acceptance probe."""
-
 import argparse
 import asyncio
 from collections import defaultdict
@@ -969,7 +967,7 @@ def compare(args, conn, body):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Run sustained message operations through the Qt acceptance probe.")
     commands = parser.add_subparsers(dest="action", required=True)
     setup = commands.add_parser("seed")
     setup.add_argument("url")

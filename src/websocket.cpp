@@ -83,7 +83,7 @@ websocket_connection::websocket_connection(boost::corosio::tcp_socket& socket,
     wslay_event_context_ptr context = nullptr;
     if (wslay_event_context_server_init(&context, &callbacks, this) == 0)
     {
-        wslay_event_config_set_max_recv_msg_length(context, chat::detail::max_websocket_request_size);
+        wslay_event_config_set_max_recv_msg_length(context, chat::detail::kMaxWebsocketRequestSize);
         context_.reset(context);
     }
 }
@@ -362,7 +362,7 @@ void websocket_connection::message_callback(wslay_event_context_ptr, wslay_event
             self.deferred_read_error_ = std::make_error_code(std::errc::no_buffer_space);
             return;
         }
-        result.message_type = websocket_message::type::text;
+        result.message_type = websocket_message::type::kText;
         if (message->msg_length != 0)
         {
             result.payload.assign(reinterpret_cast<char const*>(message->msg), message->msg_length);
@@ -375,7 +375,7 @@ void websocket_connection::message_callback(wslay_event_context_ptr, wslay_event
     }
     else if (message->opcode == WSLAY_CONNECTION_CLOSE)
     {
-        result.message_type = websocket_message::type::close;
+        result.message_type = websocket_message::type::kClose;
     }
     else
     {

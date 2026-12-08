@@ -103,7 +103,7 @@ std::expected<std::vector<chat::user>, sqlite_error> search_accounts(sqlite_data
 std::expected<std::optional<avatar_chunk>, sqlite_error> read_avatar_chunk(
     sqlite_database& db, std::int64_t target_user, std::int64_t group, std::int64_t viewer, std::int64_t revision, std::int64_t offset)
 {
-    auto constexpr chunk_size = static_cast<std::int64_t>(chat::avatar_chunk_size);
+    auto constexpr kChunkSize = static_cast<std::int64_t>(chat::kAvatarChunkSize);
     auto source = group ? R"SQL(FROM conversations u JOIN conversation_members m ON m.conversation_id=u.id AND m.user_id=?5
             LEFT JOIN group_avatars a ON a.conversation_id=u.id WHERE u.kind='group' AND u.id=?1)SQL"
                         : "FROM users u LEFT JOIN user_avatars a ON a.user_id=u.id WHERE u.id=?1";
@@ -111,7 +111,7 @@ std::expected<std::optional<avatar_chunk>, sqlite_error> read_avatar_chunk(
             CASE WHEN u.avatar_revision=?2 AND ?3<a.size THEN substr(a.data,?3+1,?4) END )SQL") +
                source + " AND (u.avatar_revision<>?2 OR ?3<=coalesce(a.size,0))";
     auto statement =
-        group ? db.prepare(sql, group, revision, offset, chunk_size, viewer) : db.prepare(sql, target_user, revision, offset, chunk_size);
+        group ? db.prepare(sql, group, revision, offset, kChunkSize, viewer) : db.prepare(sql, target_user, revision, offset, kChunkSize);
     if (!statement)
     {
         return std::unexpected(std::move(statement.error()));
@@ -140,7 +140,7 @@ std::expected<std::optional<avatar_chunk>, sqlite_error> read_avatar_chunk(
     {
         result.bytes.assign(reinterpret_cast<char const*>(data.data()), data.size());
     }
-    result.has_more = result.size - result.offset > chunk_size;
+    result.has_more = result.size - result.offset > kChunkSize;
     return result;
 }
 
@@ -159,7 +159,7 @@ std::expected<std::optional<avatar_change>, sqlite_error> write_avatar(
         {
             return std::unexpected(role.error());
         }
-        if (!*role || **role == chat::member_role::member)
+        if (!*role || **role == chat::member_role::kMember)
         {
             return std::nullopt;
         }

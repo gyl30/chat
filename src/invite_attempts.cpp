@@ -6,7 +6,7 @@
 namespace
 {
 
-constexpr std::size_t prune_threshold = 1024;
+constexpr std::size_t kPruneThreshold = 1024;
 
 }
 
@@ -17,22 +17,22 @@ bool invite_attempts::blocked(std::int64_t user, clock::time_point now)
     {
         return false;
     }
-    if (now - found->second.started >= window)
+    if (now - found->second.started >= kWindow)
     {
         users_.erase(found);
         return false;
     }
-    return found->second.failures >= max_failures;
+    return found->second.failures >= kMaxFailures;
 }
 
 void invite_attempts::record_failure(std::int64_t user, clock::time_point now)
 {
-    if (users_.size() >= prune_threshold)
+    if (users_.size() >= kPruneThreshold)
     {
         prune(now);
     }
     auto& value = users_[user];
-    if (value.failures == 0 || now - value.started >= window)
+    if (value.failures == 0 || now - value.started >= kWindow)
     {
         value = {now, 0};
     }
@@ -43,6 +43,6 @@ void invite_attempts::prune(clock::time_point now)
 {
     for (auto it = users_.begin(); it != users_.end();)
     {
-        it = now - it->second.started >= window ? users_.erase(it) : std::next(it);
+        it = now - it->second.started >= kWindow ? users_.erase(it) : std::next(it);
     }
 }

@@ -43,7 +43,7 @@ class message_search_results_model final : public QSortFilterProxyModel
     bool filterAcceptsRow(int row, QModelIndex const& parent) const override
     {
         auto const index = sourceModel()->index(row, 0, parent);
-        return hits_.contains(index.data(message_model::id_role).toLongLong()) && !index.data(message_model::deleted_role).toBool();
+        return hits_.contains(index.data(message_model::kIdRole).toLongLong()) && !index.data(message_model::kDeletedRole).toBool();
     }
 
    private:
@@ -59,10 +59,10 @@ message_search_dialog::message_search_dialog(
     resize(700, 600);
     auto* layout = new QVBoxLayout(this);
     frame_dialog(*this);
-    layout->setContentsMargins(chat_theme::dialog_padding, chat_theme::dialog_padding, chat_theme::dialog_padding, chat_theme::dialog_padding);
-    layout->setSpacing(chat_theme::dialog_spacing);
+    layout->setContentsMargins(chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding);
+    layout->setSpacing(chat_theme::kDialogSpacing);
     auto* search_row = new QHBoxLayout;
-    search_row->setSpacing(chat_theme::dialog_spacing);
+    search_row->setSpacing(chat_theme::kDialogSpacing);
     input_ = new QLineEdit(this);
     input_->setObjectName(QStringLiteral("messageSearchEdit"));
     input_->setAccessibleName(QStringLiteral("消息搜索关键词"));
@@ -111,7 +111,7 @@ message_search_dialog::message_search_dialog(
     connect(input_, &QLineEdit::returnPressed, search_button, &QPushButton::click);
     auto const activate = [this](QModelIndex const& index)
     {
-        auto const id = index.data(message_model::id_role).toLongLong();
+        auto const id = index.data(message_model::kIdRole).toLongLong();
         if (id > 0)
         {
             emit message_activated(id);
@@ -173,7 +173,7 @@ message_search_dialog::message_search_dialog(
                 auto* copy = menu.addAction(QStringLiteral("复制"));
                 if (menu.exec(results_->viewport()->mapToGlobal(point)) == copy && index.isValid())
                 {
-                    QGuiApplication::clipboard()->setText(index.data(message_model::text_role).toString());
+                    QGuiApplication::clipboard()->setText(index.data(message_model::kTextRole).toString());
                 }
             });
     input_->setFocus(Qt::OtherFocusReason);
@@ -316,12 +316,12 @@ message_search_dialog::selection_state message_search_dialog::selection() const
 {
     selection_state state;
     auto const current = results_->currentIndex();
-    state.current = current.data(message_model::id_role).toLongLong();
+    state.current = current.data(message_model::kIdRole).toLongLong();
     state.row = current.row();
     auto const selected = results_->selectionModel()->selectedRows();
     if (!selected.isEmpty())
     {
-        state.selected = selected.front().data(message_model::id_role).toLongLong();
+        state.selected = selected.front().data(message_model::kIdRole).toLongLong();
     }
     return state;
 }
@@ -344,7 +344,7 @@ void message_search_dialog::restore_selection(selection_state const& previous)
         for (int row = 0; row < count; ++row)
         {
             auto index = visible_messages_->index(row, 0);
-            if (index.data(message_model::id_role).toLongLong() == id)
+            if (index.data(message_model::kIdRole).toLongLong() == id)
             {
                 return index;
             }

@@ -15,9 +15,9 @@ struct poll_summary;
 class avatar_cache;
 enum poll_action
 {
-    poll_results = -1,
-    poll_submit = -2,
-    poll_solution = -3
+    kPollResults = -1,
+    kPollSubmit = -2,
+    kPollSolution = -3
 };
 QList<int> poll_percentages(chat::poll_summary const& poll);
 bool has_poll_results(chat::poll_summary const& poll);

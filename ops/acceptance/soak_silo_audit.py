@@ -1,5 +1,3 @@
-"""Read-only S3 HEAD and SQLite checks for one object on the owned backend Guest."""
-
 import argparse
 import json
 import os
@@ -61,7 +59,7 @@ def observe(root, silo, endpoint, filename, key):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Read-only S3 HEAD and SQLite checks for one object on the owned backend Guest.")
     parser.add_argument("root", type=Path)
     parser.add_argument("silo", type=Path)
     parser.add_argument("endpoint")

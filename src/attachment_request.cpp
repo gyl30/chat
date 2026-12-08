@@ -38,8 +38,8 @@ struct grant
     int number;
     std::string url;
 };
-template <class... Args>
-std::expected<bool, sqlite_error> write_one(sqlite_database& db, std::string_view sql, Args const&... args)
+template <class... TArgs>
+std::expected<bool, sqlite_error> write_one(sqlite_database& db, std::string_view sql, TArgs const&... args)
 {
     if (auto e = db.exec(sql, args...); e)
     {
@@ -59,7 +59,7 @@ std::expected<send_access, sqlite_error> active_upload(sqlite_database& db, mult
     {
         return std::unexpected(found.error());
     }
-    return *found ? can_send_to_conversation(db, upload.conversation, user) : std::expected<send_access, sqlite_error>(send_access::unavailable);
+    return *found ? can_send_to_conversation(db, upload.conversation, user) : std::expected<send_access, sqlite_error>(send_access::kUnavailable);
 }
 
 std::expected<send_access, sqlite_error> commit_part(
@@ -71,7 +71,7 @@ std::expected<send_access, sqlite_error> commit_part(
         return std::unexpected(tx.error());
     }
     auto access = active_upload(db, upload, user);
-    if (!access || *access != send_access::allowed)
+    if (!access || *access != send_access::kAllowed)
     {
         return access;
     }
@@ -89,7 +89,7 @@ std::expected<send_access, sqlite_error> commit_part(
     }
     if (!*written)
     {
-        return send_access::unavailable;
+        return send_access::kUnavailable;
     }
     if (auto error = tx->commit(); error)
     {
@@ -101,7 +101,7 @@ std::expected<send_access, sqlite_error> commit_part(
                            upload.id,
                            part.number,
                            part.length);
-    return send_access::allowed;
+    return send_access::kAllowed;
 }
 }
 
@@ -188,7 +188,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
     if (begin)
     {
         begin_params p;
-        if (doc.get(p) || !doc.at_end() || p.conversation <= 0 || p.client_id <= 0 || p.size < 0 || p.size > chat::max_attachment_size ||
+        if (doc.get(p) || !doc.at_end() || p.conversation <= 0 || p.client_id <= 0 || p.size < 0 || p.size > chat::kMaxAttachmentSize ||
             p.filename.empty() || p.filename.size() > 255 || p.filename.find_first_of("/\\") != std::string::npos ||
             std::ranges::any_of(p.filename, [](unsigned char c) { return c < 32 || c == 127; }) ||
             (p.media_type != "application/octet-stream" && p.media_type != "image/png" && p.media_type != "image/jpeg") || p.checksum.size() != 64 ||
@@ -218,9 +218,9 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
         {
             co_return fail(-32000, "Server error");
         }
-        if (*access != send_access::allowed)
+        if (*access != send_access::kAllowed)
         {
-            co_return *access == send_access::muted ? fail(chat::group_speech_muted, "Group speech is muted")
+            co_return *access == send_access::kMuted ? fail(chat::kGroupSpeechMuted, "Group speech is muted")
                                                     : fail(-32006, "Conversation unavailable");
         }
         upload_description input{p.conversation, p.client_id, p.size, p.filename, p.media_type, p.checksum};
@@ -301,9 +301,9 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
     {
         co_return fail(-32000, "Server error");
     }
-    if (*allowed != send_access::allowed)
+    if (*allowed != send_access::kAllowed)
     {
-        co_return *allowed == send_access::muted ? fail(chat::group_speech_muted, "Group speech is muted") : fail(-32006, "Conversation unavailable");
+        co_return *allowed == send_access::kMuted ? fail(chat::kGroupSpeechMuted, "Group speech is muted") : fail(-32006, "Conversation unavailable");
     }
     co_return co_await grant_attachment_part(t, confirmation.number, confirmation.etag, request, response);
 }
@@ -335,7 +335,7 @@ boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
         {
             return fail(-32000, "Server error");
         }
-        return *access == send_access::muted ? fail(chat::group_speech_muted, "Group speech is muted") : fail(-32008, "Upload unavailable");
+        return *access == send_access::kMuted ? fail(chat::kGroupSpeechMuted, "Group speech is muted") : fail(-32008, "Upload unavailable");
     };
     const auto touch_sql = request.method == "resume_attachment"
                                ? "UPDATE attachment_uploads SET touched=?,state='active' WHERE id=? AND state IN ('active','paused')"
@@ -404,7 +404,7 @@ boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
         if (matches)
         {
             auto saved = co_await run_db([&](sqlite_database& db) { return commit_part(db, t, user, *part, (**stored).second); });
-            if (!saved || *saved != send_access::allowed)
+            if (!saved || *saved != send_access::kAllowed)
             {
                 co_return refused(saved);
             }
@@ -425,7 +425,7 @@ boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
         g.url = std::move(*url);
     }
     auto available = co_await run_db([&](sqlite_database& db) { return active_upload(db, t, user); });
-    if (!available || *available != send_access::allowed)
+    if (!available || *available != send_access::kAllowed)
     {
         co_return refused(available);
     }

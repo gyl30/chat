@@ -10,7 +10,7 @@
 
 #include "sqlite_database.hpp"
 
-inline constexpr std::size_t message_history_page_size = 50;
+inline constexpr std::size_t kMessageHistoryPageSize = 50;
 
 std::expected<std::optional<chat::messages_result>, sqlite_error> read_message_history(sqlite_database& db,
                                                                                        std::int64_t user,
@@ -21,7 +21,7 @@ std::expected<std::optional<chat::messages_result>, sqlite_error> read_message_h
                                                                                        std::optional<std::int64_t> around = {},
                                                                                        std::optional<chat::message_category> category = {},
                                                                                        bool capture_unread = false,
-                                                                                       std::size_t limit = message_history_page_size);
+                                                                                       std::size_t limit = kMessageHistoryPageSize);
 
 std::expected<chat::message_search_page, sqlite_error> search_all_messages(sqlite_database& db,
                                                                            std::int64_t user,

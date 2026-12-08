@@ -124,11 +124,11 @@ class preview_delegate final : public QStyledItemDelegate
 
     QSize sizeHint(QStyleOptionViewItem const& option, QModelIndex const& index) const override
     {
-        if (index.data(preview_role::message).isValid())
+        if (index.data(preview_role::kMessage).isValid())
         {
-            return {0, index.data(preview_role::note).toString().isEmpty() ? (compact_ ? 55 : 70) : 87};
+            return {0, index.data(preview_role::kNote).toString().isEmpty() ? (compact_ ? 55 : 70) : 87};
         }
-        if (index.data(preview_role::directory).isValid())
+        if (index.data(preview_role::kDirectory).isValid())
         {
             return {0, 44};
         }
@@ -150,14 +150,14 @@ class preview_delegate final : public QStyledItemDelegate
         font.setPixelSize(14);
         auto const needle = case_lower(input_.text().simplified());
         auto const text = index.data(Qt::DisplayRole).toString();
-        if (index.data(preview_role::message).isValid())
+        if (index.data(preview_role::kMessage).isValid())
         {
             paint_message(*painter, row, index, text, needle, font);
         }
-        else if (index.data(preview_role::directory).isValid())
+        else if (index.data(preview_role::kDirectory).isValid())
         {
             QRect const avatar(row.left() + 10, row.center().y() - 15, 32, 32);
-            auto const room_or_user = index.data(preview_role::directory).toLongLong();
+            auto const room_or_user = index.data(preview_role::kDirectory).toLongLong();
             painter->setRenderHint(QPainter::Antialiasing);
             paint_avatar(*painter, avatar, text, 14, avatars_->image(room_or_user), static_cast<quint64>(qAbs(room_or_user)));
             painter->setPen(themed("text"));
@@ -167,9 +167,9 @@ class preview_delegate final : public QStyledItemDelegate
         }
         else
         {
-            auto const more = index.data(preview_role::more).toBool();
+            auto const more = index.data(preview_role::kMore).toBool();
             font.setPixelSize(13);
-            font.setBold(more || index.data(preview_role::heading).toBool());
+            font.setBold(more || index.data(preview_role::kHeading).toBool());
             painter->setFont(font);
             painter->setPen(themed(more ? "link" : "text_secondary"));
             painter->drawText(row.adjusted(12, 0, -10, 0), Qt::AlignVCenter | (more ? Qt::AlignHCenter : Qt::AlignLeft),
@@ -181,11 +181,11 @@ class preview_delegate final : public QStyledItemDelegate
    private:
     void paint_message(QPainter& painter, QRect row, QModelIndex const& index, QString const& text, QString const& needle, QFont font) const
     {
-        auto const sender = index.data(preview_role::sender).toString();
-        auto const title = index.data(preview_role::title).toString();
-        auto const note = index.data(preview_role::note).toString();
-        auto const from = index.data(preview_role::avatar).toLongLong();
-        auto const time = index.data(preview_role::time).toString();
+        auto const sender = index.data(preview_role::kSender).toString();
+        auto const title = index.data(preview_role::kTitle).toString();
+        auto const note = index.data(preview_role::kNote).toString();
+        auto const from = index.data(preview_role::kAvatar).toLongLong();
+        auto const time = index.data(preview_role::kTime).toString();
         auto const diameter = compact_ ? 32 : 40;
         QRect const avatar(row.left() + 10, row.top() + 9, diameter, diameter);
         auto const left = avatar.right() + 11;
@@ -263,13 +263,13 @@ void set_message_preview(QListWidgetItem& item, chat::message_search_hit const& 
     auto const name = QString::fromStdString(hit.username);
     auto const title = QString::fromStdString(hit.title);
     auto const time = preview_time(hit.timestamp);
-    item.setData(preview_role::message, qint64(hit.id));
-    item.setData(preview_role::conversation, qint64(hit.conversation));
-    item.setData(preview_role::avatar, qint64(hit.from));
-    item.setData(preview_role::sender, name);
-    item.setData(preview_role::title, title);
-    item.setData(preview_role::time, time);
-    item.setData(preview_role::note, std::move(note));
+    item.setData(preview_role::kMessage, qint64(hit.id));
+    item.setData(preview_role::kConversation, qint64(hit.conversation));
+    item.setData(preview_role::kAvatar, qint64(hit.from));
+    item.setData(preview_role::kSender, name);
+    item.setData(preview_role::kTitle, title);
+    item.setData(preview_role::kTime, time);
+    item.setData(preview_role::kNote, std::move(note));
     set_preview_snippet(item, std::move(snippet));
 }
 
@@ -277,8 +277,8 @@ void set_preview_snippet(QListWidgetItem& item, QString snippet)
 {
     item.setText(snippet.simplified());
     item.setData(Qt::AccessibleTextRole,
-                 QStringLiteral("%1 %2 %3 %4 %5").arg(item.data(preview_role::sender).toString(), item.data(preview_role::title).toString(),
-                                                       item.data(preview_role::time).toString(), item.text(), item.data(preview_role::note).toString()).simplified());
+                 QStringLiteral("%1 %2 %3 %4 %5").arg(item.data(preview_role::kSender).toString(), item.data(preview_role::kTitle).toString(),
+                                                       item.data(preview_role::kTime).toString(), item.text(), item.data(preview_role::kNote).toString()).simplified());
 }
 
 void style_message_previews(QListWidget& list, QLineEdit& input, avatar_cache* avatars, bool compact)

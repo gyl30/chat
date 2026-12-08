@@ -29,7 +29,7 @@ namespace
 {
 bool has_criteria(chat::message_search_filter const& filter)
 {
-    return !filter.query.empty() || filter.conversation || filter.category != chat::message_category::all || filter.sender || filter.start ||
+    return !filter.query.empty() || filter.conversation || filter.category != chat::message_category::kAll || filter.sender || filter.start ||
            filter.end || filter.mentions_me;
 }
 }
@@ -482,7 +482,7 @@ void global_search_dialog::search(qint64 before)
 void global_search_dialog::open_context(QListWidgetItem* item)
 {
     results_->setCurrentItem(item);
-    show_context(item->data(preview_role::conversation).toLongLong(), item->data(preview_role::message).toLongLong(), item->data(preview_role::title).toString());
+    show_context(item->data(preview_role::kConversation).toLongLong(), item->data(preview_role::kMessage).toLongLong(), item->data(preview_role::kTitle).toString());
 }
 
 void global_search_dialog::locate(qint64 conversation, qint64 anchor, std::function<void()> unavailable, QString const& title)
@@ -523,7 +523,7 @@ void global_search_dialog::insert_hit(chat::message_search_hit const& hit, QStri
     while (row < end)
     {
         auto const middle = row + (end - row) / 2;
-        auto const id = results_->item(middle)->data(preview_role::message).toLongLong();
+        auto const id = results_->item(middle)->data(preview_role::kMessage).toLongLong();
         if (id == hit.id)
         {
             return;
@@ -604,7 +604,7 @@ void global_search_dialog::set_context(
     set_status();
     messages_->merge_messages(messages);
     messages_->set_read_positions(positions);
-    auto const hits = messages_->match(messages_->index(0), message_model::id_role, anchor, 1, Qt::MatchExactly);
+    auto const hits = messages_->match(messages_->index(0), message_model::kIdRole, anchor, 1, Qt::MatchExactly);
     if (!hits.isEmpty())
     {
         context_->setCurrentIndex(hits.front());
@@ -659,7 +659,7 @@ void global_search_dialog::discard(qint64 conversation, qint64 through)
     for (int i = count - 1; i >= 0; --i)
     {
         auto* item = results_->item(i);
-        if (item->data(preview_role::conversation).toLongLong() == conversation && item->data(preview_role::message).toLongLong() <= through)
+        if (item->data(preview_role::kConversation).toLongLong() == conversation && item->data(preview_role::kMessage).toLongLong() <= through)
         {
             delete results_->takeItem(i);
         }
@@ -738,8 +738,8 @@ void global_search_dialog::updated(qint64 conversation, message_data const& mess
         }
         using enum chat::message_category;
         auto const image = message.attachment && message.attachment->media_type.startsWith(QStringLiteral("image/"));
-        if ((filter.category == images && !image) || (filter.category == files && (!message.attachment || image)) ||
-            (filter.category == links && !message.text.contains(QStringLiteral("http://")) && !message.text.contains(QStringLiteral("https://"))))
+        if ((filter.category == kImages && !image) || (filter.category == kFiles && (!message.attachment || image)) ||
+            (filter.category == kLinks && !message.text.contains(QStringLiteral("http://")) && !message.text.contains(QStringLiteral("https://"))))
         {
             return {};
         }
@@ -748,7 +748,7 @@ void global_search_dialog::updated(qint64 conversation, message_data const& mess
     for (int i = 0; i < results_->count(); ++i)
     {
         auto* item = results_->item(i);
-        if (item->data(preview_role::message).toLongLong() != message.id)
+        if (item->data(preview_role::kMessage).toLongLong() != message.id)
         {
             continue;
         }

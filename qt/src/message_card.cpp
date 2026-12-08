@@ -192,7 +192,7 @@ int layout_poll_card(QPainter* painter,
         {
             if (action)
             {
-                *action = poll_solution;
+                *action = kPollSolution;
             }
             if (tooltip)
             {
@@ -206,7 +206,7 @@ int layout_poll_card(QPainter* painter,
     percent_font.setWeight(QFont::DemiBold);
     const QFontMetrics percent_metrics(percent_font);
     const int result_left = percent_metrics.horizontalAdvance(QStringLiteral("100%")) + 12;
-    constexpr int bar_height = 4, min_bar = 4, bar_right = 4, bar_gap = 6;
+    constexpr int kBarHeight = 4, min_bar = 4, bar_right = 4, bar_gap = 6;
     for (const auto& option : poll.options)
     {
         auto bit = chat::poll_bit(option.position);
@@ -231,13 +231,13 @@ int layout_poll_card(QPainter* painter,
                 track.setAlphaF(0.15f);
                 painter->setPen(Qt::NoPen);
                 painter->setBrush(track);
-                painter->drawRoundedRect(QRectF(left, bar_y, available, bar_height), 2, 2);
+                painter->drawRoundedRect(QRectF(left, bar_y, available, kBarHeight), 2, 2);
                 painter->setBrush(ink);
                 const auto length = min_bar + (available - min_bar) * percent / 100.;
-                painter->drawRoundedRect(QRectF(left, bar_y, length, bar_height), 2, 2);
+                painter->drawRoundedRect(QRectF(left, bar_y, length, kBarHeight), 2, 2);
                 if (chosen || correct)
                 {
-                    QPoint p(left - 16, bar_y + bar_height / 2);
+                    QPoint p(left - 16, bar_y + kBarHeight / 2);
                     painter->setPen(Qt::NoPen);
                     painter->setBrush(ink);
                     painter->drawEllipse(p, 7, 7);
@@ -311,11 +311,11 @@ int layout_poll_card(QPainter* painter,
     };
     if (has_poll_results(poll))
     {
-        footer(QStringLiteral("查看结果"), poll_results, true);
+        footer(QStringLiteral("查看结果"), kPollResults, true);
     }
     else if (poll.multiple && !results)
     {
-        footer(QStringLiteral("提交投票"), poll_submit, draft && !pending);
+        footer(QStringLiteral("提交投票"), kPollSubmit, draft && !pending);
     }
     else
     {

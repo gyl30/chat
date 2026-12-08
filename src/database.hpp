@@ -29,24 +29,24 @@ class database
     std::expected<attachment_storage, sqlite_error> inspect_attachment_storage();
     sqlite_error pause_interrupted_uploads();
 
-    template <class F>
-    auto run(F job) -> boost::capy::task<std::invoke_result_t<F&, sqlite_database&>>
+    template <class TFunction>
+    auto run(TFunction job) -> boost::capy::task<std::invoke_result_t<TFunction&, sqlite_database&>>
     {
-        return run_on(worker_, database_, sqlite_database::open_mode::incremental_vacuum, std::move(job));
+        return run_on(worker_, database_, sqlite_database::open_mode::kIncrementalVacuum, std::move(job));
     }
 
-    template <class F>
-    auto search(F job) -> boost::capy::task<std::invoke_result_t<F&, sqlite_database&>>
+    template <class TFunction>
+    auto search(TFunction job) -> boost::capy::task<std::invoke_result_t<TFunction&, sqlite_database&>>
     {
-        return run_on(search_worker_, reader_, sqlite_database::open_mode::read_only, std::move(job));
+        return run_on(search_worker_, reader_, sqlite_database::open_mode::kReadOnly, std::move(job));
     }
 
    private:
-    template <class F>
-    auto run_on(blocking_worker& worker, sqlite_database& db, sqlite_database::open_mode mode, F job)
+    template <class TFunction>
+    auto run_on(blocking_worker& worker, sqlite_database& db, sqlite_database::open_mode mode, TFunction job)
     {
         return worker.run(
-            [this, &db, mode, job = std::move(job)] mutable -> std::invoke_result_t<F&, sqlite_database&>
+            [this, &db, mode, job = std::move(job)] mutable -> std::invoke_result_t<TFunction&, sqlite_database&>
             {
                 if (!db.is_open())
                 {

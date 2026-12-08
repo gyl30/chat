@@ -13,7 +13,7 @@ namespace
 {
 std::string encode(std::string_view text, bool keep_slash = false)
 {
-    constexpr std::string_view hex = "0123456789ABCDEF";
+    constexpr std::string_view kHex = "0123456789ABCDEF";
     std::string result;
     for (unsigned char c : text)
     {
@@ -25,8 +25,8 @@ std::string encode(std::string_view text, bool keep_slash = false)
         else
         {
             result += '%';
-            result += hex[c >> 4];
-            result += hex[c & 15];
+            result += kHex[c >> 4];
+            result += kHex[c & 15];
         }
     }
     return result;
@@ -36,12 +36,12 @@ using sha256 = std::array<unsigned char, 32>;
 
 std::string lower_hex(sha256 const& bytes)
 {
-    constexpr std::string_view hex = "0123456789abcdef";
+    constexpr std::string_view kHex = "0123456789abcdef";
     std::string out;
     for (auto byte : bytes)
     {
-        out += hex[byte >> 4];
-        out += hex[byte & 15];
+        out += kHex[byte >> 4];
+        out += kHex[byte & 15];
     }
     return out;
 }

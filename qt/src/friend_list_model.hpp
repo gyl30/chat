@@ -12,9 +12,9 @@ class friend_list_model final : public QAbstractListModel
    public:
     enum role
     {
-        header_role = user_model::last_seen_role + 1,
-        collapsed_role,
-        count_role
+        kHeaderRole = user_model::kLastSeenRole + 1,
+        kCollapsedRole,
+        kCountRole
     };
     explicit friend_list_model(user_model& users);
     int rowCount(QModelIndex const& parent = {}) const override;

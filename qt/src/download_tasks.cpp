@@ -22,15 +22,15 @@ QString download_tasks::task::description() const
 {
     switch (status)
     {
-        case state::running:
+        case state::kRunning:
             return progress.isEmpty() ? QStringLiteral("正在申请下载…") : QStringLiteral("下载中");
-        case state::completed:
+        case state::kCompleted:
             return QStringLiteral("已完成");
-        case state::replaced:
+        case state::kReplaced:
             return QStringLiteral("已被其他下载覆盖");
-        case state::cancelled:
+        case state::kCancelled:
             return QStringLiteral("已取消");
-        case state::failed:
+        case state::kFailed:
             return QStringLiteral("失败：%1").arg(error);
     }
     return {};
@@ -42,7 +42,7 @@ QString download_tasks::summary(download_source const& source) const
     {
         if (task.source == source)
         {
-            result << (task.status == state::running && !task.progress.isEmpty() ? QStringLiteral("下载中 · ") + task.progress : task.description());
+            result << (task.status == state::kRunning && !task.progress.isEmpty() ? QStringLiteral("下载中 · ") + task.progress : task.description());
         }
     }
     return result.join(QStringLiteral(" · "));
@@ -52,9 +52,9 @@ QMap<qint64, download_tasks::task>::const_iterator download_tasks::primary(downl
     auto last = tasks_.cend();
     for (auto it = tasks_.cbegin(); it != tasks_.cend(); ++it)
     {
-        if (it->source == source && it->status != state::replaced)
+        if (it->source == source && it->status != state::kReplaced)
         {
-            if (it->status == state::running)
+            if (it->status == state::kRunning)
             {
                 return it;
             }
@@ -71,27 +71,27 @@ file_transfer download_tasks::transfer(download_source const& source) const
     {
         switch (it->status)
         {
-            case state::running:
-                return {file_action::cancel, it->progress.isEmpty() ? it->description() : it->progress, it->percent / 100.0};
-            case state::failed:
-                return {file_action::resume, QStringLiteral("下载失败")};
-            case state::completed:
+            case state::kRunning:
+                return {file_action::kCancel, it->progress.isEmpty() ? it->description() : it->progress, it->percent / 100.0};
+            case state::kFailed:
+                return {file_action::kResume, QStringLiteral("下载失败")};
+            case state::kCompleted:
                 if (available_file(*it))
                 {
-                    return {file_action::open, QStringLiteral("已下载")};
+                    return {file_action::kOpen, QStringLiteral("已下载")};
                 }
                 break;
             default:
                 break;
         }
     }
-    return {file_action::download, {}};
+    return {file_action::kDownload, {}};
 }
 
 QString download_tasks::saved_file(download_source const& source) const
 {
     auto const item = primary(source);
-    return item != tasks_.cend() && item->status == state::completed && available_file(*item) ? item->path : QString{};
+    return item != tasks_.cend() && item->status == state::kCompleted && available_file(*item) ? item->path : QString{};
 }
 
 bool download_tasks::available_file(task const& value) const { return !path_busy(value.path) && QFileInfo(value.path).isFile(); }
@@ -101,13 +101,13 @@ bool download_tasks::activate(download_source const& source, QWidget* parent)
     auto const it = primary(source);
     switch (transfer(source).action)
     {
-        case file_action::cancel:
+        case file_action::kCancel:
             cancel(it.key());
             return true;
-        case file_action::resume:
+        case file_action::kResume:
             retry(it.key(), parent);
             return true;
-        case file_action::open:
+        case file_action::kOpen:
             QDesktopServices::openUrl(QUrl::fromLocalFile(it->path));
             return true;
         default:
@@ -180,16 +180,16 @@ void download_tasks::add_actions(QMenu& menu, download_source const& source)
         auto* target = menu.addMenu(it->path + QStringLiteral(" · ") + it->description());
         auto id = it.key();
         target->menuAction()->setData(id);
-        if (it->status == state::running)
+        if (it->status == state::kRunning)
         {
             target->addAction(QStringLiteral("取消"), this, [this, id] { cancel(id); });
         }
-        if (it->status == state::failed)
+        if (it->status == state::kFailed)
         {
             target->addAction(QStringLiteral("重试"), this, [this, id, parent = menu.parentWidget()] { retry(id, parent); })
                 ->setEnabled(!path_busy(it->path));
         }
-        if (it->status == state::completed)
+        if (it->status == state::kCompleted)
         {
             target
                 ->addAction(QStringLiteral("打开文件"),
@@ -197,14 +197,14 @@ void download_tasks::add_actions(QMenu& menu, download_source const& source)
                             [this, id]
                             {
                                 auto current = tasks_.constFind(id);
-                                if (current != tasks_.cend() && current->status == state::completed && available_file(*current))
+                                if (current != tasks_.cend() && current->status == state::kCompleted && available_file(*current))
                                 {
                                     QDesktopServices::openUrl(QUrl::fromLocalFile(current->path));
                                 }
                             })
                 ->setEnabled(available_file(it.value()));
         }
-        if (it->status == state::completed || it->status == state::replaced)
+        if (it->status == state::kCompleted || it->status == state::kReplaced)
         {
             target->addAction(QStringLiteral("打开所在目录"),
                               this,
@@ -223,13 +223,13 @@ void download_tasks::enqueue(qint64 conversation, qint64 message, QString filena
     }
     auto id = ++next_id_;
     auto it = tasks_.insert(
-        id, {{conversation, message, item}, std::move(filename), path, {}, {}, open, QFileInfo::exists(path), 0, state::running, {}});
+        id, {{conversation, message, item}, std::move(filename), path, {}, {}, open, QFileInfo::exists(path), 0, state::kRunning, {}});
     start(id, *it);
 }
 void download_tasks::start(qint64 id, task& value)
 {
     value.control = std::make_shared<chat::download_control>();
-    value.status = state::running;
+    value.status = state::kRunning;
     value.progress.clear();
     value.percent = 0;
     value.error.clear();
@@ -240,20 +240,20 @@ void download_tasks::start(qint64 id, task& value)
 void download_tasks::finish(qint64 id, quint64 attempt, QString const& error)
 {
     auto it = tasks_.find(id);
-    if (it == tasks_.end() || attempt != it->attempt || it->status != state::running)
+    if (it == tasks_.end() || attempt != it->attempt || it->status != state::kRunning)
     {
         return;
     }
-    it->status = error.isEmpty() ? state::completed : state::failed;
+    it->status = error.isEmpty() ? state::kCompleted : state::kFailed;
     it->error = error;
     QList<download_source> affected{it->source};
     if (error.isEmpty())
     {
         for (auto& other : tasks_)
         {
-            if (&other != &it.value() && other.status == state::completed && other.path == it->path)
+            if (&other != &it.value() && other.status == state::kCompleted && other.path == it->path)
             {
-                other.status = state::replaced;
+                other.status = state::kReplaced;
                 if (!affected.contains(other.source))
                 {
                     affected.append(other.source);
@@ -272,7 +272,7 @@ void download_tasks::finish(qint64 id, quint64 attempt, QString const& error)
 void download_tasks::progress(qint64 id, quint64 attempt, qint64 bytes, qint64 total)
 {
     auto it = tasks_.find(id);
-    if (it == tasks_.end() || attempt != it->attempt || it->status != state::running)
+    if (it == tasks_.end() || attempt != it->attempt || it->status != state::kRunning)
     {
         return;
     }
@@ -288,16 +288,16 @@ void download_tasks::progress(qint64 id, quint64 attempt, qint64 bytes, qint64 t
 }
 bool download_tasks::path_busy(QString const& path) const
 {
-    return std::ranges::any_of(tasks_, [&](task const& t) { return t.path == path && t.status == state::running; });
+    return std::ranges::any_of(tasks_, [&](task const& t) { return t.path == path && t.status == state::kRunning; });
 }
 void download_tasks::cancel(qint64 id)
 {
     auto it = tasks_.find(id);
-    if (it == tasks_.end() || it->status != state::running || !it->control->cancel())
+    if (it == tasks_.end() || it->status != state::kRunning || !it->control->cancel())
     {
         return;
     }
-    it->status = state::cancelled;
+    it->status = state::kCancelled;
     const auto source = it->source;
     emit client_.attachment_received(source.conversation, source.message, it->path, it->description(), source.item);
     emit changed({source});
@@ -305,7 +305,7 @@ void download_tasks::cancel(qint64 id)
 void download_tasks::retry(qint64 id, QWidget* parent)
 {
     auto it = tasks_.find(id);
-    if (it == tasks_.end() || it->status != state::failed || path_busy(it->path))
+    if (it == tasks_.end() || it->status != state::kFailed || path_busy(it->path))
     {
         return;
     }
@@ -316,7 +316,7 @@ void download_tasks::retry(qint64 id, QWidget* parent)
         return;
     }
     it = tasks_.find(id);
-    if (it != tasks_.end() && it->status == state::failed && !path_busy(path))
+    if (it != tasks_.end() && it->status == state::kFailed && !path_busy(path))
     {
         it->replace = replace;
         start(id, *it);
@@ -326,7 +326,7 @@ void download_tasks::clear_tasks()
 {
     for (auto& item : tasks_)
     {
-        if (item.status == state::running)
+        if (item.status == state::kRunning)
         {
             item.control->cancel();
         }

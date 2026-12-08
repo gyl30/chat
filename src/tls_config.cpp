@@ -65,22 +65,22 @@ std::expected<boost::corosio::tls_context, std::string> make_server_tls_context(
     }
 
     ERR_clear_error();
-    constexpr std::string_view begin = "-----BEGIN CERTIFICATE-----";
-    constexpr std::string_view end = "-----END CERTIFICATE-----";
+    constexpr std::string_view kBegin = "-----BEGIN CERTIFICATE-----";
+    constexpr std::string_view kEnd = "-----END CERTIFICATE-----";
     auto remaining = trim_pem(*certificate_bytes);
     certificate_ptr leaf(nullptr, X509_free);
     while (!remaining.empty())
     {
-        if (!remaining.starts_with(begin))
+        if (!remaining.starts_with(kBegin))
         {
             return std::unexpected("TLS certificate chain is invalid PEM");
         }
-        auto const closing = remaining.find(end, begin.size());
+        auto const closing = remaining.find(kEnd, kBegin.size());
         if (closing == std::string_view::npos)
         {
             return std::unexpected("TLS certificate chain is invalid PEM");
         }
-        auto const length = closing + end.size();
+        auto const length = closing + kEnd.size();
         auto block = std::string(remaining.substr(0, length)) + '\n';
         bio_ptr input(BIO_new_mem_buf(block.data(), static_cast<int>(block.size())), BIO_free);
         certificate_ptr certificate(input ? PEM_read_bio_X509(input.get(), nullptr, nullptr, nullptr) : nullptr, X509_free);

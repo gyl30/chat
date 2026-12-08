@@ -5,9 +5,9 @@
 
 enum class invite_action
 {
-    inspect,
-    create,
-    revoke
+    kInspect,
+    kCreate,
+    kRevoke
 };
 
 struct group_invite_change

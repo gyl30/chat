@@ -15,9 +15,9 @@ namespace chat
 
 enum class notification_level
 {
-    all,
-    mentions,
-    muted
+    kAll,
+    kMentions,
+    kMuted
 };
 
 struct conversation_view_event
@@ -31,8 +31,8 @@ struct conversation_view_event
 
 enum class conversation_kind
 {
-    direct,
-    group
+    kDirect,
+    kGroup
 };
 
 struct conversation_cursor
@@ -46,7 +46,7 @@ struct conversation
 {
     std::int64_t id = 0;
     std::int64_t folder = 0;
-    conversation_kind kind = conversation_kind::direct;
+    conversation_kind kind = conversation_kind::kDirect;
     std::int64_t user = 0;
     std::string username;
     std::string remark;
@@ -55,7 +55,7 @@ struct conversation
     message last;
     std::uint64_t unread = 0;
     avatar_state avatar;
-    chat::notification_level notification_level = chat::notification_level::all;
+    chat::notification_level notification_level = chat::notification_level::kAll;
     std::int64_t mute_until = 0;
     bool hidden = false;
     std::int64_t join_requests = 0;
@@ -66,7 +66,7 @@ struct conversation
     std::string announcement;
     std::string description;
     bool join_approval = false;
-    member_role speech_role = member_role::member;
+    member_role speech_role = member_role::kMember;
     bool group_muted = false;
     std::int64_t speech_until = 0;
     std::int64_t server_time = 0;
@@ -87,9 +87,9 @@ struct conversations_result
 
 enum class group_join_state
 {
-    joined,
-    member,
-    pending
+    kJoined,
+    kMember,
+    kPending
 };
 
 struct group_join_result
@@ -97,7 +97,7 @@ struct group_join_result
     std::int64_t conversation = 0;
     std::string title;
     std::uint64_t member_count = 0;
-    group_join_state state = group_join_state::member;
+    group_join_state state = group_join_state::kMember;
 };
 
 struct group_join_request
@@ -114,16 +114,16 @@ struct group_join_requests_result
 
 enum class group_join_request_state
 {
-    pending,
-    accepted,
-    rejected
+    kPending,
+    kAccepted,
+    kRejected
 };
 
 struct group_join_request_event
 {
     std::int64_t conversation = 0;
     std::int64_t user = 0;
-    group_join_request_state state = group_join_request_state::pending;
+    group_join_request_state state = group_join_request_state::kPending;
 };
 
 }

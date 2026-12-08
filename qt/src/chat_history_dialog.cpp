@@ -37,11 +37,11 @@ namespace
 
 enum media_role
 {
-    filename_role = preview_role::more + 1,
-    size_role,
-    date_role,
-    link_role,
-    category_role,
+    kFilenameRole = preview_role::kMore + 1,
+    kSizeRole,
+    kDateRole,
+    kLinkRole,
+    kCategoryRole,
 };
 
 QUrl first_link(QString const& text)
@@ -52,7 +52,7 @@ QUrl first_link(QString const& text)
 
 QDate sent_date(message_data const& message) { return QDateTime::fromMSecsSinceEpoch(message.timestamp).date(); }
 
-bool date_header(QListWidgetItem const& item) { return item.data(date_role).isValid(); }
+bool date_header(QListWidgetItem const& item) { return item.data(kDateRole).isValid(); }
 
 int tile_side(int width)
 {
@@ -70,17 +70,17 @@ class history_media_delegate final : public QStyledItemDelegate
 
     QSize sizeHint(QStyleOptionViewItem const& option, QModelIndex const& index) const override
     {
-        switch (index.data(category_role).toInt())
+        switch (index.data(kCategoryRole).toInt())
         {
-            case int(chat::message_category::images):
+            case int(chat::message_category::kImages):
             {
                 auto const gutter = list_.style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, &list_) + 4;
                 auto const width = std::max(1, list_.viewport()->width() - gutter);
-                return index.data(date_role).isValid() ? QSize(width, 38) : QSize(tile_side(width), tile_side(width));
+                return index.data(kDateRole).isValid() ? QSize(width, 38) : QSize(tile_side(width), tile_side(width));
             }
-            case int(chat::message_category::files):
-                return {0, file_row_height + 8};
-            case int(chat::message_category::links):
+            case int(chat::message_category::kFiles):
+                return {0, kFileRowHeight + 8};
+            case int(chat::message_category::kLinks):
                 return {0, 72};
             default:
                 return previews_.sizeHint(option, index);
@@ -89,8 +89,8 @@ class history_media_delegate final : public QStyledItemDelegate
 
     void paint(QPainter* painter, QStyleOptionViewItem const& option, QModelIndex const& index) const override
     {
-        auto const category = static_cast<chat::message_category>(index.data(category_role).toInt());
-        if (category == chat::message_category::all)
+        auto const category = static_cast<chat::message_category>(index.data(kCategoryRole).toInt());
+        if (category == chat::message_category::kAll)
         {
             previews_.paint(painter, option, index);
             return;
@@ -102,9 +102,9 @@ class history_media_delegate final : public QStyledItemDelegate
         {
             painter->fillRect(option.rect, themed(selected ? "selected" : "canvas_hover"));
         }
-        if (category == chat::message_category::images)
+        if (category == chat::message_category::kImages)
         {
-            if (const auto date = index.data(date_role); date.isValid())
+            if (const auto date = index.data(kDateRole); date.isValid())
             {
                 auto font = option.font;
                 font.setWeight(QFont::DemiBold);
@@ -116,7 +116,7 @@ class history_media_delegate final : public QStyledItemDelegate
             }
             const QRect tile = option.rect.adjusted(2, 2, -2, -2);
             painter->fillRect(tile, themed("subtle"));
-            auto const image = images_ ? images_->image(index.data(preview_role::message).toLongLong()) : QPixmap{};
+            auto const image = images_ ? images_->image(index.data(preview_role::kMessage).toLongLong()) : QPixmap{};
             if (image.isNull())
             {
                 svg_icon(u"image", themed("text_muted"), {24, 24}).paint(painter, {tile.center() - QPoint(12, 12), QSize(24, 24)});
@@ -136,20 +136,20 @@ class history_media_delegate final : public QStyledItemDelegate
                 painter->drawRect(tile.adjusted(1, 1, -1, -1));
             }
         }
-        else if (category == chat::message_category::files)
+        else if (category == chat::message_category::kFiles)
         {
             auto const transfer =
                 downloads_ ? downloads_->transfer(
-                                 {index.data(preview_role::conversation).toLongLong(), index.data(preview_role::message).toLongLong()})
-                           : file_transfer{file_action::download, {}};
-            auto details = transfer.status.isEmpty() ? file_size(index.data(size_role).toLongLong()) : transfer.status;
-            details += QStringLiteral(" · ") + index.data(preview_role::sender).toString() + QStringLiteral(" · ") +
-                       index.data(preview_role::time).toString();
-            paint_file_row(*painter, option.rect.adjusted(10, 4, -10, -4), option.font, index.data(filename_role).toString(), details, transfer);
+                                 {index.data(preview_role::kConversation).toLongLong(), index.data(preview_role::kMessage).toLongLong()})
+                           : file_transfer{file_action::kDownload, {}};
+            auto details = transfer.status.isEmpty() ? file_size(index.data(kSizeRole).toLongLong()) : transfer.status;
+            details += QStringLiteral(" · ") + index.data(preview_role::kSender).toString() + QStringLiteral(" · ") +
+                       index.data(preview_role::kTime).toString();
+            paint_file_row(*painter, option.rect.adjusted(10, 4, -10, -4), option.font, index.data(kFilenameRole).toString(), details, transfer);
         }
         else
         {
-            auto const url = index.data(link_role).toUrl();
+            auto const url = index.data(kLinkRole).toUrl();
             auto const icon = QRect(option.rect.left() + 10, option.rect.center().y() - 21, 42, 42);
             painter->setRenderHint(QPainter::Antialiasing);
             painter->setPen(Qt::NoPen);
@@ -171,7 +171,7 @@ class history_media_delegate final : public QStyledItemDelegate
                               Qt::AlignVCenter,
                               QFontMetrics(font).elidedText(url.toDisplayString(), Qt::ElideMiddle, rect.width()));
             painter->setPen(themed("text_secondary"));
-            auto const source = index.data(preview_role::sender).toString() + QStringLiteral(" · ") + index.data(preview_role::time).toString();
+            auto const source = index.data(preview_role::kSender).toString() + QStringLiteral(" · ") + index.data(preview_role::kTime).toString();
             painter->drawText(QRect(rect.topLeft() + QPoint(0, 39), QSize(rect.width(), 18)),
                               Qt::AlignVCenter,
                               QFontMetrics(font).elidedText(source, Qt::ElideRight, rect.width()));
@@ -210,8 +210,8 @@ chat_history_dialog::chat_history_dialog(
     resize(560, 640);
     auto* layout = new QVBoxLayout(this);
     frame_dialog(*this);
-    layout->setContentsMargins(chat_theme::dialog_padding, chat_theme::dialog_padding, chat_theme::dialog_padding, chat_theme::dialog_padding);
-    layout->setSpacing(chat_theme::dialog_spacing);
+    layout->setContentsMargins(chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding);
+    layout->setSpacing(chat_theme::kDialogSpacing);
     auto* search = new QLineEdit(this);
     search->setObjectName(QStringLiteral("historySearchEdit"));
     style_search_field(*search);
@@ -297,7 +297,7 @@ chat_history_dialog::chat_history_dialog(
             this,
             [this](QListWidgetItem* item)
             {
-                if (tabs_->currentIndex() == int(category::images) &&
+                if (tabs_->currentIndex() == int(category::kImages) &&
                     !list_->style()->styleHint(QStyle::SH_ItemView_ActivateItemOnSingleClick, nullptr, list_))
                 {
                     activate(*item);
@@ -328,7 +328,7 @@ bool chat_history_dialog::eventFilter(QObject* watched, QEvent* event)
                            this,
                            [this]
                            {
-                               if (tabs_->currentIndex() == int(category::images))
+                               if (tabs_->currentIndex() == int(category::kImages))
                                {
                                    list_->doItemsLayout();
                                    observe_visible_images();
@@ -340,7 +340,7 @@ bool chat_history_dialog::eventFilter(QObject* watched, QEvent* event)
 
 void chat_history_dialog::observe_visible_images()
 {
-    if (!images_ || tabs_->currentIndex() != int(category::images) || !list_->isVisible())
+    if (!images_ || tabs_->currentIndex() != int(category::kImages) || !list_->isVisible())
     {
         return;
     }
@@ -349,7 +349,7 @@ void chat_history_dialog::observe_visible_images()
         auto const* item = list_->item(i);
         if (!date_header(*item) && list_->viewport()->rect().intersects(list_->visualItemRect(item)))
         {
-            images_->observe(conversation_, item->data(preview_role::message).toLongLong());
+            images_->observe(conversation_, item->data(preview_role::kMessage).toLongLong());
         }
     }
 }
@@ -359,40 +359,40 @@ void chat_history_dialog::set_row(QListWidgetItem& item, message_data const& mes
     chat::message_search_hit const hit{message.conversation, message.id, message.from, message.timestamp, {}, message.username.toStdString(), {}};
     set_message_preview(item, hit, message.attachment ? content_text(message) : matched_message_excerpt(message.text, query_));
     auto const kind = static_cast<category>(tabs_->currentIndex());
-    item.setData(category_role, int(kind));
+    item.setData(kCategoryRole, int(kind));
     if (message.attachment)
     {
-        item.setData(filename_role, message.attachment->filename);
-        item.setData(size_role, message.attachment->size);
+        item.setData(kFilenameRole, message.attachment->filename);
+        item.setData(kSizeRole, message.attachment->size);
         item.setToolTip(message.attachment->filename);
     }
-    if (kind == category::links)
+    if (kind == category::kLinks)
     {
-        item.setData(link_role, first_link(message.text));
+        item.setData(kLinkRole, first_link(message.text));
     }
 }
 
 void chat_history_dialog::activate(QListWidgetItem const& item)
 {
-    auto const id = item.data(preview_role::message).toLongLong();
+    auto const id = item.data(preview_role::kMessage).toLongLong();
     if (!id)
     {
         return;
     }
-    auto const filename = item.data(filename_role).toString();
-    switch (static_cast<category>(item.data(category_role).toInt()))
+    auto const filename = item.data(kFilenameRole).toString();
+    switch (static_cast<category>(item.data(kCategoryRole).toInt()))
     {
-        case category::images:
+        case category::kImages:
             emit image_requested(id, filename);
             break;
-        case category::files:
+        case category::kFiles:
             if (downloads_ && !downloads_->activate({conversation_, id}, this))
             {
                 downloads_->save({conversation_, id}, filename, this);
             }
             break;
-        case category::links:
-            if (auto const url = item.data(link_role).toUrl(); !url.isEmpty())
+        case category::kLinks:
+            if (auto const url = item.data(kLinkRole).toUrl(); !url.isEmpty())
             {
                 QDesktopServices::openUrl(url);
             }
@@ -429,7 +429,7 @@ void chat_history_dialog::restart_search(QString query)
     has_more_ = true;
     loading_ = false;
     list_->clear();
-    bool const images = tabs_->currentIndex() == int(category::images);
+    bool const images = tabs_->currentIndex() == int(category::kImages);
     list_->setViewMode(images ? QListView::IconMode : QListView::ListMode);
     list_->setMovement(QListView::Static);
     list_->setResizeMode(QListView::Adjust);
@@ -496,13 +496,13 @@ void chat_history_dialog::add_messages(QList<message_data> messages, bool has_mo
             }
             message = *edited;
         }
-        if (tabs_->currentIndex() == int(category::images) && (messages_.isEmpty() || sent_date(messages_.last()) != sent_date(message)))
+        if (tabs_->currentIndex() == int(category::kImages) && (messages_.isEmpty() || sent_date(messages_.last()) != sent_date(message)))
         {
             auto* heading = new QListWidgetItem(list_);
             heading->setFlags(Qt::NoItemFlags);
-            heading->setData(category_role, int(category::images));
+            heading->setData(kCategoryRole, int(category::kImages));
             auto const label = QLocale().toString(sent_date(message), QStringLiteral("yyyy-MM-dd"));
-            heading->setData(date_role, label);
+            heading->setData(kDateRole, label);
             heading->setText(label);
             heading->setData(Qt::AccessibleTextRole, label);
         }
@@ -522,8 +522,8 @@ bool chat_history_dialog::matches(message_data const& message) const
     }
     auto const kind = static_cast<category>(tabs_->currentIndex());
     auto const image = message.attachment && message.attachment->media_type.startsWith(QStringLiteral("image/"));
-    if ((kind == category::images && !image) || (kind == category::files && (!message.attachment || image)) ||
-        (kind == category::links && !message.text.contains(QStringLiteral("http://")) && !message.text.contains(QStringLiteral("https://"))))
+    if ((kind == category::kImages && !image) || (kind == category::kFiles && (!message.attachment || image)) ||
+        (kind == category::kLinks && !message.text.contains(QStringLiteral("http://")) && !message.text.contains(QStringLiteral("https://"))))
     {
         return false;
     }
@@ -607,7 +607,7 @@ QListWidgetItem* chat_history_dialog::item_for_message(qint64 id) const
     for (int row = 0; row < list_->count(); ++row)
     {
         auto* item = list_->item(row);
-        if (item->data(preview_role::message).toLongLong() == id)
+        if (item->data(preview_role::kMessage).toLongLong() == id)
         {
             return item;
         }
@@ -623,18 +623,18 @@ void chat_history_dialog::show_menu(QPoint position)
         return;
     }
     list_->setCurrentItem(item);
-    auto const id = item->data(preview_role::message).toLongLong();
+    auto const id = item->data(preview_role::kMessage).toLongLong();
     auto const found = std::ranges::find(messages_, id, &message_data::id);
     QMenu menu(this);
     connect(this, &QDialog::finished, &menu, &QMenu::close);
-    auto const category = static_cast<chat_history_dialog::category>(item->data(category_role).toInt());
-    auto const url = item->data(link_role).toUrl();
+    auto const category = static_cast<chat_history_dialog::category>(item->data(kCategoryRole).toInt());
+    auto const url = item->data(kLinkRole).toUrl();
     auto* open = !url.isEmpty()                 ? menu.addAction(QStringLiteral("打开链接"))
-                 : category == category::images ? menu.addAction(QStringLiteral("查看图片"))
+                 : category == category::kImages ? menu.addAction(QStringLiteral("查看图片"))
                                                 : nullptr;
     auto* copy_link = !url.isEmpty() ? menu.addAction(QStringLiteral("复制链接")) : nullptr;
-    auto* save = (category == category::images || category == category::files) && downloads_ ? menu.addAction(QStringLiteral("另存为")) : nullptr;
-    auto* save_open = category == category::files && downloads_ ? menu.addAction(QStringLiteral("保存并打开")) : nullptr;
+    auto* save = (category == category::kImages || category == category::kFiles) && downloads_ ? menu.addAction(QStringLiteral("另存为")) : nullptr;
+    auto* save_open = category == category::kFiles && downloads_ ? menu.addAction(QStringLiteral("保存并打开")) : nullptr;
     if (save)
     {
         downloads_->add_actions(menu, {conversation_, id});

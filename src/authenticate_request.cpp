@@ -63,7 +63,7 @@ bool parse_params(json_rpc_request& request, T& value)
 
 std::error_code chat_session::password_queue_error(blocking_worker::unavailable reason)
 {
-    return std::make_error_code(reason == blocking_worker::unavailable::full ? std::errc::resource_unavailable_try_again
+    return std::make_error_code(reason == blocking_worker::unavailable::kFull ? std::errc::resource_unavailable_try_again
                                                                               : std::errc::operation_canceled);
 }
 
@@ -71,7 +71,7 @@ simdjson::error_code chat_session::password_failure(std::error_code error, json_
 {
     if (error == std::errc::resource_unavailable_try_again)
     {
-        return serialize_json_rpc_error(chat::password_service_busy, "Password service is busy", std::move(request.id), response);
+        return serialize_json_rpc_error(chat::kPasswordServiceBusy, "Password service is busy", std::move(request.id), response);
     }
     return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
 }
@@ -158,7 +158,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_authenticate(json_r
     {
         if (request.method == "resume_session")
         {
-            co_return fail(chat::login_session_invalid, "Login session no longer valid");
+            co_return fail(chat::kLoginSessionInvalid, "Login session no longer valid");
         }
         co_return serialize_json_rpc_value(authenticate_result{}, std::move(request.id), response);
     }
@@ -238,7 +238,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_login_management(js
         }
         if (!*matches)
         {
-            co_return fail(chat::current_password_incorrect, "Current password is incorrect");
+            co_return fail(chat::kCurrentPasswordIncorrect, "Current password is incorrect");
         }
         auto replacement = co_await passwords_.run([&] { return hash_password(params.new_password); }, password_queue_error);
         if (!replacement)
@@ -253,7 +253,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_login_management(js
         }
         if (!*changed)
         {
-            co_return fail(chat::current_password_incorrect, "Current password is incorrect");
+            co_return fail(chat::kCurrentPasswordIncorrect, "Current password is incorrect");
         }
         publish_login_changes(**changed);
         co_return serialize_json_rpc_success("{\"changed\":true}", std::move(request.id), response);

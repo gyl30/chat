@@ -43,7 +43,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_avatar(json_rpc_req
         };
         begin_avatar_params params;
         if (document.get(params) || !document.at_end() || params.conversation.value_or(1) <= 0 || params.size <= 0 ||
-            params.size > static_cast<std::int64_t>(chat::max_avatar_size))
+            params.size > static_cast<std::int64_t>(chat::kMaxAvatarSize))
         {
             co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
         }
@@ -54,7 +54,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_avatar(json_rpc_req
             {
                 co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
             }
-            if (!*role || **role == chat::member_role::member)
+            if (!*role || **role == chat::member_role::kMember)
             {
                 co_return serialize_json_rpc_error(-32006, "Group unavailable", std::move(request.id), response);
             }
@@ -175,7 +175,7 @@ boost::capy::task<simdjson::error_code> chat_session::get_avatar_chunk(simdjson:
     get_avatar_params params;
     if (document.get(params) || !document.at_end() || params.user.has_value() == params.conversation.has_value() || params.user.value_or(1) <= 0 ||
         params.conversation.value_or(1) <= 0 || params.revision < 0 || params.offset < 0 ||
-        params.offset > static_cast<std::int64_t>(chat::max_avatar_size))
+        params.offset > static_cast<std::int64_t>(chat::kMaxAvatarSize))
     {
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
@@ -228,7 +228,7 @@ simdjson::error_code chat_session::update_avatar_upload(simdjson::ondemand::docu
         };
         avatar_chunk_params params;
         if (document.get(params) || !document.at_end() || params.upload <= 0 || params.offset < 0 || params.data.empty() ||
-            params.data.size() > 4 * ((chat::avatar_chunk_size + 2) / 3))
+            params.data.size() > 4 * ((chat::kAvatarChunkSize + 2) / 3))
         {
             return serialize_json_rpc_invalid_params(std::move(request.id), response);
         }
@@ -237,7 +237,7 @@ simdjson::error_code chat_session::update_avatar_upload(simdjson::ondemand::docu
             return serialize_json_rpc_error(-32011, "Avatar upload unavailable", std::move(request.id), response);
         }
         auto bytes = chat::detail::decode_base64(params.data);
-        if (!bytes || bytes->empty() || bytes->size() > chat::avatar_chunk_size ||
+        if (!bytes || bytes->empty() || bytes->size() > chat::kAvatarChunkSize ||
             params.offset != static_cast<std::int64_t>(avatar_upload_->content.size()) ||
             avatar_upload_->content.size() + bytes->size() > static_cast<std::size_t>(avatar_upload_->size))
         {

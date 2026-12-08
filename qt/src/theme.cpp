@@ -225,7 +225,7 @@ class popup_shapes final : public QObject
                 popup && (popup->windowType() == Qt::Popup || popup->windowType() == Qt::ToolTip))
             {
                 auto const compact = popup->windowType() == Qt::ToolTip || qobject_cast<QMenu*>(popup);
-                round_window(*popup, compact ? chat_theme::menu_radius : chat_theme::popup_radius);
+                round_window(*popup, compact ? chat_theme::kMenuRadius : chat_theme::kPopupRadius);
             }
         }
         return false;
@@ -255,7 +255,7 @@ void frame_dialog(QDialog& dialog, bool resizable)
 {
     dialog.setWindowFlag(Qt::FramelessWindowHint);
     dialog.setProperty("chatPopup", true);
-    round_window(dialog, chat_theme::dialog_radius);
+    round_window(dialog, chat_theme::kDialogRadius);
     auto* bar = new QWidget(&dialog);
     auto* row = new QHBoxLayout(bar);
     row->setContentsMargins(16, 6, 8, 4);
@@ -267,10 +267,10 @@ void frame_dialog(QDialog& dialog, bool resizable)
     close->setAccessibleName(QStringLiteral("关闭"));
     close->setToolTip(close->accessibleName());
     close->setFixedSize(32, 32);
-    close->setIconSize(chat_theme::action_icon);
+    close->setIconSize(chat_theme::kActionIcon);
     close->setAutoRaise(true);
     close->setFocusPolicy(Qt::TabFocus);
-    auto recolor = [close] { close->setIcon(svg_icon(u"close", themed("text_secondary"), chat_theme::action_icon)); };
+    auto recolor = [close] { close->setIcon(svg_icon(u"close", themed("text_secondary"), chat_theme::kActionIcon)); };
     recolor();
     QObject::connect(&theme_manager::instance(), &theme_manager::changed, close, recolor);
     QObject::connect(close, &QToolButton::clicked, &dialog, &QWidget::close);
@@ -342,8 +342,8 @@ bool confirm_action(QWidget* parent, QString const& title, QString const& text, 
     dialog.setDefaultButton(QMessageBox::No);
     dialog.setEscapeButton(QMessageBox::No);
     dialog.layout()->setContentsMargins(
-        chat_theme::dialog_padding, chat_theme::dialog_padding, chat_theme::dialog_padding, chat_theme::dialog_padding);
-    dialog.layout()->setSpacing(chat_theme::dialog_spacing);
+        chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding);
+    dialog.layout()->setSpacing(chat_theme::kDialogSpacing);
     frame_dialog(dialog, false);
     return dialog.exec() == QMessageBox::Yes;
 }

@@ -77,10 +77,10 @@ class main_window final : public QMainWindow
 
     enum class pending_action
     {
-        none,
-        login,
-        registration,
-        reconnect,
+        kNone,
+        kLogin,
+        kRegistration,
+        kReconnect,
     };
 
     void start_login();
@@ -160,7 +160,7 @@ class main_window final : public QMainWindow
     bool reconnect_notice_visible_ = false;
     int reconnect_attempt_ = 0;
     int reconnect_seconds_left_ = 0;
-    pending_action pending_action_ = pending_action::none;
+    pending_action pending_action_ = pending_action::kNone;
     QString pending_username_;
     QString pending_password_;
     QString session_server_;

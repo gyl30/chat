@@ -6,12 +6,12 @@ class QRect;
 
 enum class chat_background
 {
-    solid,
-    jade,
-    sky,
-    sand,
-    night,
-    count
+    kSolid,
+    kJade,
+    kSky,
+    kSand,
+    kNight,
+    kCount
 };
 
 void paint_chat_background(QPainter& painter, const QRect& area, chat_background choice, bool dark);

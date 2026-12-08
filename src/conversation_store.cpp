@@ -182,14 +182,14 @@ std::expected<std::vector<chat::conversation_member>, sqlite_error> read_convers
         {
             return result;
         }
-        auto role = chat::member_role::member;
+        auto role = chat::member_role::kMember;
         if (members->column_int64(2))
         {
-            role = chat::member_role::owner;
+            role = chat::member_role::kOwner;
         }
         else if (members->column_int64(3))
         {
-            role = chat::member_role::admin;
+            role = chat::member_role::kAdmin;
         }
         result.push_back({members->column_int64(0),
                           std::string(members->column_text(1)),
@@ -226,7 +226,7 @@ std::expected<send_access, sqlite_error> can_send_to_conversation(sqlite_databas
     {
         return std::unexpected(row.error());
     }
-    return !*row ? send_access::unavailable : access->column_int64(0) ? send_access::muted : send_access::allowed;
+    return !*row ? send_access::kUnavailable : access->column_int64(0) ? send_access::kMuted : send_access::kAllowed;
 }
 
 std::expected<std::optional<chat::member_role>, sqlite_error> read_group_role(sqlite_database& db, std::int64_t group, std::int64_t actor)
@@ -253,9 +253,9 @@ std::expected<std::optional<chat::member_role>, sqlite_error> read_group_role(sq
     }
     if (statement->column_int64(0))
     {
-        return chat::member_role::owner;
+        return chat::member_role::kOwner;
     }
-    return statement->column_int64(1) ? chat::member_role::admin : chat::member_role::member;
+    return statement->column_int64(1) ? chat::member_role::kAdmin : chat::member_role::kMember;
 }
 
 std::expected<std::optional<group_member_rejection>, sqlite_error> check_group_manager(sqlite_database& db, std::int64_t group, std::int64_t actor)
@@ -267,11 +267,11 @@ std::expected<std::optional<group_member_rejection>, sqlite_error> check_group_m
     }
     if (!*role)
     {
-        return group_member_rejection::unavailable;
+        return group_member_rejection::kUnavailable;
     }
-    if (**role == chat::member_role::member)
+    if (**role == chat::member_role::kMember)
     {
-        return group_member_rejection::permission_denied;
+        return group_member_rejection::kPermissionDenied;
     }
     return std::nullopt;
 }
@@ -293,8 +293,8 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> set_grou
     {
         return **denied;
     }
-    auto const query = field == group_text_field::title         ? "UPDATE conversations SET title=?2 WHERE id=?1 AND title<>?2"
-                       : field == group_text_field::description ? "UPDATE conversations SET description=?2 WHERE id=?1 AND description<>?2"
+    auto const query = field == group_text_field::kTitle         ? "UPDATE conversations SET title=?2 WHERE id=?1 AND title<>?2"
+                       : field == group_text_field::kDescription ? "UPDATE conversations SET description=?2 WHERE id=?1 AND description<>?2"
                                                                 : "UPDATE conversations SET announcement=?2 WHERE id=?1 AND announcement<>?2";
     if (auto error = db.exec(query, group, text); error)
     {
@@ -347,7 +347,7 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> set_grou
         }
         if (!*row)
         {
-            return group_member_rejection::invalid_target;
+            return group_member_rejection::kInvalidTarget;
         }
     }
     if (auto error = db.exec("UPDATE conversations SET pinned_message_id=?2 WHERE id=?1 AND pinned_message_id IS NOT ?2", group, message); error)
@@ -395,11 +395,11 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> invite_g
         }
         if (!*row)
         {
-            return group_member_rejection::unavailable;
+            return group_member_rejection::kUnavailable;
         }
         if (group_state->column_int64(0) == 0)
         {
-            return group_member_rejection::permission_denied;
+            return group_member_rejection::kPermissionDenied;
         }
         watermark = group_state->column_int64(1);
     }
@@ -410,7 +410,7 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> invite_g
     }
     if (!*allowed)
     {
-        return group_member_rejection::contact_required;
+        return group_member_rejection::kContactRequired;
     }
 
     bool added = false;
@@ -471,7 +471,7 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> change_g
         }
         if (!*row)
         {
-            return unavailable;
+            return kUnavailable;
         }
         owner = roles->column_int64(0);
         actor_admin = roles->column_int64(1) != 0;
@@ -479,29 +479,29 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> change_g
         target_admin = roles->column_int64(2) != 0;
     }
 
-    bool const owner_action = action == promote || action == demote || action == transfer;
-    if ((owner_action && actor != owner) || (action == remove && actor != owner && !actor_admin) || (action == leave && actor == owner))
+    bool const owner_action = action == kPromote || action == kDemote || action == kTransfer;
+    if ((owner_action && actor != owner) || (action == kRemove && actor != owner && !actor_admin) || (action == kLeave && actor == owner))
     {
-        return permission_denied;
+        return kPermissionDenied;
     }
-    if (action != leave)
+    if (action != kLeave)
     {
         if (target == actor)
         {
-            return invalid_target;
+            return kInvalidTarget;
         }
         if (!target_member)
         {
-            return member_not_found;
+            return kMemberNotFound;
         }
     }
 
     switch (action)
     {
-        case promote:
-        case demote:
+        case kPromote:
+        case kDemote:
         {
-            bool const enabled = action == promote;
+            bool const enabled = action == kPromote;
             if (enabled == target_admin)
             {
                 return false;
@@ -520,7 +520,7 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> change_g
                 }
                 if (*row && current->column_int64(0) >= 3)
                 {
-                    return admin_limit;
+                    return kAdminLimit;
                 }
             }
             if (auto error = db.exec(
@@ -531,10 +531,10 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> change_g
             }
             break;
         }
-        case transfer:
+        case kTransfer:
             if (!target_admin)
             {
-                return permission_denied;
+                return kPermissionDenied;
             }
             if (auto error = db.exec(
                     R"SQL(
@@ -553,15 +553,15 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> change_g
                 return std::unexpected(std::move(error));
             }
             break;
-        case remove:
+        case kRemove:
             if (target == owner || (actor != owner && target_admin))
             {
-                return permission_denied;
+                return kPermissionDenied;
             }
             [[fallthrough]];
-        case leave:
+        case kLeave:
             if (auto error =
-                    db.exec("DELETE FROM conversation_members WHERE conversation_id=?1 AND user_id=?2", group, action == leave ? actor : target);
+                    db.exec("DELETE FROM conversation_members WHERE conversation_id=?1 AND user_id=?2", group, action == kLeave ? actor : target);
                 error)
             {
                 return std::unexpected(std::move(error));
@@ -601,9 +601,9 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> set_grou
         {
             return std::unexpected(target.error());
         }
-        if (!*target || **target != chat::member_role::member)
+        if (!*target || **target != chat::member_role::kMember)
         {
-            return *target ? group_member_rejection::permission_denied : group_member_rejection::member_not_found;
+            return *target ? group_member_rejection::kPermissionDenied : group_member_rejection::kMemberNotFound;
         }
         error = until ? db.exec(R"SQL(INSERT INTO group_member_mutes(conversation_id,user_id,until) VALUES(?1,?2,?3)
                              ON CONFLICT(conversation_id,user_id) DO UPDATE SET until=excluded.until WHERE until<>excluded.until)SQL",
@@ -659,11 +659,11 @@ std::expected<std::variant<std::vector<std::int64_t>, group_member_rejection>, s
         {
             return std::vector<std::int64_t>{};
         }
-        return group_member_rejection::unavailable;
+        return group_member_rejection::kUnavailable;
     }
-    if (**role != chat::member_role::owner)
+    if (**role != chat::member_role::kOwner)
     {
-        return group_member_rejection::permission_denied;
+        return group_member_rejection::kPermissionDenied;
     }
     std::vector<std::int64_t> recipients;
     {

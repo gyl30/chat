@@ -38,11 +38,11 @@ class download_tasks final : public QObject
    private:
     enum class state
     {
-        running,
-        completed,
-        replaced,
-        failed,
-        cancelled
+        kRunning,
+        kCompleted,
+        kReplaced,
+        kFailed,
+        kCancelled
     };
     struct task
     {
@@ -50,7 +50,7 @@ class download_tasks final : public QObject
         QString filename, path, progress, error;
         bool open, replace;
         quint64 attempt = 0;
-        state status = state::running;
+        state status = state::kRunning;
         std::shared_ptr<chat::download_control> control;
         int percent = 0;
         QString description() const;

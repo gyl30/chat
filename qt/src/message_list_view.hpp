@@ -11,8 +11,8 @@ class message_list_view final : public QListView
     Q_OBJECT
    public:
     explicit message_list_view(QWidget* parent);
-    std::function<void()> selection_finished;
-    std::function<void(const std::function<void()>&)> preserve_layout;
+    std::function<void()> selection_finished_;
+    std::function<void(const std::function<void()>&)> preserve_layout_;
     void show_location(QModelIndex const& index);
     bool is_location(QModelIndex const& index) const { return located_ == index; }
     bool selecting_range() const { return drag_start_.isValid(); }

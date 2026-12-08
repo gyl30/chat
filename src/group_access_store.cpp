@@ -13,8 +13,8 @@
 
 namespace
 {
-template <class... Args>
-std::expected<bool, sqlite_error> write(sqlite_database& db, std::string_view sql, Args const&... args)
+template <class... TArgs>
+std::expected<bool, sqlite_error> write(sqlite_database& db, std::string_view sql, TArgs const&... args)
 {
     if (auto error = db.exec(sql, args...); error)
     {
@@ -33,9 +33,9 @@ constexpr std::string_view kConsumeRequest = "DELETE FROM group_join_requests WH
 std::expected<std::string, sqlite_error> make_invite()
 {
     std::string token;
-    constexpr auto alphabet = chat::invite_code_alphabet;
-    constexpr auto limit = 256 - 256 % alphabet.size();
-    while (token.size() < chat::invite_code_length)
+    constexpr auto kAlphabet = chat::kInviteCodeAlphabet;
+    constexpr auto kLimit = 256 - 256 % kAlphabet.size();
+    while (token.size() < chat::kInviteCodeLength)
     {
         std::array<unsigned char, 16> bytes;
         if (RAND_bytes(bytes.data(), bytes.size()) != 1)
@@ -44,9 +44,9 @@ std::expected<std::string, sqlite_error> make_invite()
         }
         for (auto const byte : bytes)
         {
-            if (byte < limit && token.size() < chat::invite_code_length)
+            if (byte < kLimit && token.size() < chat::kInviteCodeLength)
             {
-                token.push_back(alphabet[byte % alphabet.size()]);
+                token.push_back(kAlphabet[byte % kAlphabet.size()]);
             }
         }
     }
@@ -59,7 +59,7 @@ std::expected<std::variant<group_invite_change, group_member_rejection>, sqlite_
                                                                                                            std::int64_t actor,
                                                                                                            invite_action action)
 {
-    auto tx = action == invite_action::inspect ? sqlite_transaction::begin_read(db) : sqlite_transaction::begin_immediate(db);
+    auto tx = action == invite_action::kInspect ? sqlite_transaction::begin_read(db) : sqlite_transaction::begin_immediate(db);
     if (!tx)
     {
         return std::unexpected(std::move(tx.error()));
@@ -91,7 +91,7 @@ std::expected<std::variant<group_invite_change, group_member_rejection>, sqlite_
             result.token.emplace(current->column_text(0));
         }
     }
-    if (action == invite_action::create && !result.token)
+    if (action == invite_action::kCreate && !result.token)
     {
         for (int attempt = 0; attempt < 5 && !result.token; ++attempt)
         {
@@ -115,7 +115,7 @@ std::expected<std::variant<group_invite_change, group_member_rejection>, sqlite_
             return std::unexpected(sqlite_error{SQLITE_CONSTRAINT_UNIQUE, "could not allocate a new invite code"});
         }
     }
-    else if (action == invite_action::revoke && result.token)
+    else if (action == invite_action::kRevoke && result.token)
     {
         auto removed = write(db, "UPDATE conversations SET invite_token=NULL WHERE id=?1", group);
         if (!removed)
@@ -187,7 +187,7 @@ std::expected<std::optional<group_join_change>, sqlite_error> join_with_invite(s
         {
             return std::unexpected(std::move(requested.error()));
         }
-        result.result.state = chat::group_join_state::pending;
+        result.result.state = chat::group_join_state::kPending;
         result.request_changed = *requested;
     }
     else
@@ -202,7 +202,7 @@ std::expected<std::optional<group_join_change>, sqlite_error> join_with_invite(s
         {
             return std::unexpected(std::move(cleared.error()));
         }
-        result.result.state = chat::group_join_state::joined;
+        result.result.state = chat::group_join_state::kJoined;
         result.result.member_count += 1;
         result.request_changed = *cleared;
     }

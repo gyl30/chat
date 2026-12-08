@@ -52,31 +52,31 @@ std::expected<std::variant<friendship_change, friendship_rejection>, sqlite_erro
         }
         if (!*row)
         {
-            return friendship_rejection::user_not_found;
+            return friendship_rejection::kUserNotFound;
         }
         change.result.user = read_user(*snapshot, 7);
         change.direct_conversation = snapshot->column_int64(6);
         auto const requester = snapshot->column_int64(5);
-        change.previous = friendship_state::none;
+        change.previous = friendship_state::kNone;
         if (snapshot->column_int64(4) != 0)
         {
-            change.previous = friendship_state::accepted;
+            change.previous = friendship_state::kAccepted;
         }
         else if (requester != 0)
         {
-            change.previous = requester == caller ? friendship_state::outgoing_pending : friendship_state::incoming_pending;
+            change.previous = requester == caller ? friendship_state::kOutgoingPending : friendship_state::kIncomingPending;
         }
     }
     change.result.state = change.previous;
 
     switch (action)
     {
-        case friendship_action::request:
-            if (change.previous == friendship_state::accepted)
+        case friendship_action::kRequest:
+            if (change.previous == friendship_state::kAccepted)
             {
-                return friendship_rejection::already_friends;
+                return friendship_rejection::kAlreadyFriends;
             }
-            if (change.previous == friendship_state::none)
+            if (change.previous == friendship_state::kNone)
             {
                 if (auto error = db.exec(
                         "INSERT INTO friend_requests(requester_id,recipient_id,created_at) VALUES(?1,?2,?3)", caller, peer, epoch_milliseconds());
@@ -84,21 +84,21 @@ std::expected<std::variant<friendship_change, friendship_rejection>, sqlite_erro
                 {
                     return std::unexpected(std::move(error));
                 }
-                change.result.state = friendship_state::outgoing_pending;
+                change.result.state = friendship_state::kOutgoingPending;
             }
             break;
-        case friendship_action::accept:
-        case friendship_action::reject:
-            if (change.previous != friendship_state::incoming_pending)
+        case friendship_action::kAccept:
+        case friendship_action::kReject:
+            if (change.previous != friendship_state::kIncomingPending)
             {
-                return friendship_rejection::no_incoming_request;
+                return friendship_rejection::kNoIncomingRequest;
             }
             if (auto error = db.exec("DELETE FROM friend_requests WHERE requester_id=?2 AND recipient_id=?1", caller, peer); error)
             {
                 return std::unexpected(std::move(error));
             }
-            change.result.state = friendship_state::none;
-            if (action == friendship_action::accept)
+            change.result.state = friendship_state::kNone;
+            if (action == friendship_action::kAccept)
             {
                 if (auto error = db.exec(
                         "INSERT INTO contacts(owner_id,contact_id,created_at) VALUES(?1,?2,?3),(?2,?1,?3)", caller, peer, epoch_milliseconds());
@@ -106,20 +106,20 @@ std::expected<std::variant<friendship_change, friendship_rejection>, sqlite_erro
                 {
                     return std::unexpected(std::move(error));
                 }
-                change.result.state = friendship_state::accepted;
+                change.result.state = friendship_state::kAccepted;
             }
             break;
-        case friendship_action::cancel:
-            if (change.previous == friendship_state::outgoing_pending)
+        case friendship_action::kCancel:
+            if (change.previous == friendship_state::kOutgoingPending)
             {
                 if (auto error = db.exec("DELETE FROM friend_requests WHERE requester_id=?1 AND recipient_id=?2", caller, peer); error)
                 {
                     return std::unexpected(std::move(error));
                 }
-                change.result.state = friendship_state::none;
+                change.result.state = friendship_state::kNone;
             }
             break;
-        case friendship_action::remove:
+        case friendship_action::kRemove:
             if (auto error = db.exec("DELETE FROM friend_requests WHERE (requester_id=?1 AND recipient_id=?2)"
                                      " OR (requester_id=?2 AND recipient_id=?1)",
                                      caller,
@@ -136,7 +136,7 @@ std::expected<std::variant<friendship_change, friendship_rejection>, sqlite_erro
             {
                 return std::unexpected(std::move(error));
             }
-            change.result.state = friendship_state::none;
+            change.result.state = friendship_state::kNone;
             break;
     }
     if (auto error = transaction->commit(); error)

@@ -1,9 +1,3 @@
-"""Derive read-only performance measurements from a terminal soak stage.
-
-These are observation latencies, not wire RTT or server handling time. Never
-sample missing results as zero, or pool planned fault data into steady state.
-"""
-
 import argparse
 from collections import defaultdict
 import json
@@ -110,6 +104,10 @@ def summarize(stage):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description="Derive read-only performance measurements from a terminal soak stage.\n\n"
+        "These are observation latencies, not wire RTT or server handling time. "
+        "Never sample missing results as zero, or pool planned fault data into steady state."
+    )
     parser.add_argument("stage", type=Path)
     print(json.dumps(summarize(parser.parse_args().stage), indent=2))

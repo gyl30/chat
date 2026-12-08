@@ -13,7 +13,7 @@
 
 namespace
 {
-constexpr int quote_indent = 13;
+constexpr int kQuoteIndent = 13;
 int quote_depth(QTextFormat const& format)
 {
     return qMin(6, format.intProperty(QTextFormat::BlockQuoteLevel));
@@ -41,7 +41,7 @@ message_markdown::message_markdown(QString const& source, QFont const& font, int
         int const depth = quote_depth(format);
         if (depth)
         {
-            format.setLeftMargin(fenced ? 0 : quote_indent * depth);
+            format.setLeftMargin(fenced ? 0 : kQuoteIndent * depth);
             format.setRightMargin(0);
         }
         if (fenced)
@@ -144,7 +144,7 @@ void decorate_code_block(QTextBlock const& block, QTextBlock const& last, QStrin
     frame_format.setBackground(themed("subtle"));
     frame_format.setPadding(7);
     int const depth = quote_depth(block.blockFormat());
-    frame_format.setLeftMargin(depth * quote_indent);
+    frame_format.setLeftMargin(depth * kQuoteIndent);
     frame_format.setProperty(QTextFormat::BlockQuoteLevel, depth);
     frame_format.setTopMargin(4);
     frame_format.setBottomMargin(4);
@@ -314,7 +314,7 @@ void message_markdown::draw_quote_guides(QPainter& painter) const
         for (int level = 0; level < depth; ++level)
         {
             qreal top = level < previous_depth ? qMin(previous_bottom, rect.top()) : rect.top();
-            painter.fillRect(QRectF(documentMargin() + level * quote_indent + 2, top, 2, rect.bottom() - top), themed("border_strong"));
+            painter.fillRect(QRectF(documentMargin() + level * kQuoteIndent + 2, top, 2, rect.bottom() - top), themed("border_strong"));
         }
         previous_depth = depth;
         previous_bottom = rect.bottom();

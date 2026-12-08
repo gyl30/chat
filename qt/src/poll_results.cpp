@@ -13,8 +13,8 @@
 
 namespace
 {
-constexpr int first_page = 15;
-constexpr int collapsed_rows = 10;
+constexpr int kFirstPage = 15;
+constexpr int kCollapsedRows = 10;
 
 struct voter_group
 {
@@ -26,7 +26,7 @@ struct voter_group
     QPushButton* more;
     qint64 votes = 0;
     int wanted = 0;
-    int limit() const { return wanted ? wanted : (votes <= first_page ? first_page : collapsed_rows); }
+    int limit() const { return wanted ? wanted : (votes <= kFirstPage ? kFirstPage : kCollapsedRows); }
     quint64 request = 0;
     qint64 after = 0;
     QList<chat::poll_voter> members{};
@@ -174,7 +174,7 @@ class results_page final : public QWidget
         g.more->setVisible(g.votes > shown);
         g.more->setEnabled(!g.request);
         g.more->setText(QStringLiteral("再显示 %1 位成员").arg(g.votes - shown));
-        g.collapse->setVisible(g.wanted > 0 && g.votes > first_page);
+        g.collapse->setVisible(g.wanted > 0 && g.votes > kFirstPage);
         g.tally->setVisible(g.collapse->isHidden());
     }
 
@@ -405,7 +405,7 @@ void chat_widget::open_poll_results(client_bridge& client, qint64 room, qint64 m
         return;
     }
     auto index = messages_->message_index(message);
-    auto poll = index.data(message_model::poll_role).value<chat::poll_summary>();
+    auto poll = index.data(message_model::kPollRole).value<chat::poll_summary>();
     if (!has_poll_results(poll))
     {
         return;
@@ -416,7 +416,7 @@ void chat_widget::open_poll_results(client_bridge& client, qint64 room, qint64 m
                                   *this,
                                   room,
                                   message,
-                                  index.data(message_model::text_role).toString(),
+                                  index.data(message_model::kTextRole).toString(),
                                   poll,
                                   [this](QWidget* page)
                                   {

@@ -1,5 +1,3 @@
-"""Qt message selection using a separate Xvfb display, loopback RPC, and disposable Silo."""
-
 import argparse
 import base64
 from contextlib import AsyncExitStack
@@ -569,7 +567,7 @@ async def forwarding_cases(
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Qt message selection using a separate Xvfb display, loopback RPC, and disposable Silo.")
     parser.add_argument("probe")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="chat-message-selection-") as tmp:

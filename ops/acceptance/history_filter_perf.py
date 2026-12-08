@@ -1,5 +1,3 @@
-"""End-to-end Release comparison of sparse history and global filter changes."""
-
 import argparse
 import asyncio
 import json
@@ -118,7 +116,7 @@ async def run(args):
 
 
 if __name__ == "__main__":
-    cli = argparse.ArgumentParser(description=__doc__)
+    cli = argparse.ArgumentParser(description="End-to-end Release comparison of sparse history and global filter changes.")
     cli.add_argument("baseline", type=Path)
     cli.add_argument("candidate", type=Path)
     cli.add_argument("--rows", type=int, default=120000)

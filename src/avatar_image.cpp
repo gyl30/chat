@@ -40,7 +40,7 @@ bool valid_chunks(unsigned char const* data, std::size_t size)
 
 bool valid_avatar_png(std::string_view content)
 {
-    if (content.size() > chat::max_avatar_size)
+    if (content.size() > chat::kMaxAvatarSize)
     {
         return false;
     }
@@ -48,14 +48,14 @@ bool valid_avatar_png(std::string_view content)
     auto const* bytes = reinterpret_cast<unsigned char const*>(content.data());
     png_state state;
     unsigned width = 0, height = 0;
-    constexpr auto extent = chat::avatar_extent;
-    if (lodepng_inspect(&width, &height, &state, bytes, content.size()) || width != extent || height != extent ||
+    constexpr auto kExtent = chat::kAvatarExtent;
+    if (lodepng_inspect(&width, &height, &state, bytes, content.size()) || width != kExtent || height != kExtent ||
         !valid_chunks(bytes, content.size()))
     {
         return false;
     }
 
-    state.decoder.zlibsettings.max_output_size = extent * extent * 8 + extent * 2;
+    state.decoder.zlibsettings.max_output_size = kExtent * kExtent * 8 + kExtent * 2;
     state.decoder.color_convert = 0;
     unsigned char* pixels = nullptr;
     auto const status = lodepng_decode(&pixels, &width, &height, &state, bytes, content.size());

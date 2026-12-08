@@ -73,18 +73,18 @@ boost::capy::task<simdjson::error_code> chat_session::handle_contact_change(json
     {
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
-    auto action = friendship_action::remove;
+    auto action = friendship_action::kRemove;
     if (request.method == "send_friend_request")
     {
-        action = friendship_action::request;
+        action = friendship_action::kRequest;
     }
     else if (request.method == "respond_friend_request")
     {
-        action = answer.accept ? friendship_action::accept : friendship_action::reject;
+        action = answer.accept ? friendship_action::kAccept : friendship_action::kReject;
     }
     else if (request.method == "cancel_friend_request")
     {
-        action = friendship_action::cancel;
+        action = friendship_action::kCancel;
     }
     auto result = co_await run_db([=, user = *user_id_](sqlite_database& db) { return change_friendship(db, user, params.user, action); });
     if (!result)
@@ -96,13 +96,13 @@ boost::capy::task<simdjson::error_code> chat_session::handle_contact_change(json
         std::string_view message;
         switch (*rejection)
         {
-            case friendship_rejection::user_not_found:
+            case friendship_rejection::kUserNotFound:
                 message = "User not found";
                 break;
-            case friendship_rejection::already_friends:
+            case friendship_rejection::kAlreadyFriends:
                 message = "Already friends";
                 break;
-            case friendship_rejection::no_incoming_request:
+            case friendship_rejection::kNoIncomingRequest:
                 message = "Incoming friend request not found";
                 break;
         }
@@ -121,10 +121,10 @@ boost::capy::task<simdjson::error_code> chat_session::handle_contact_change(json
         notify(*user_id_, params.user);
         notify(params.user, *user_id_);
     }
-    if (action == friendship_action::remove)
+    if (action == friendship_action::kRemove)
     {
         co_return serialize_json_rpc_success(
-            change.previous == chat::friendship_state::accepted ? "{\"removed\":true}" : "{\"removed\":false}", std::move(request.id), response);
+            change.previous == chat::friendship_state::kAccepted ? "{\"removed\":true}" : "{\"removed\":false}", std::move(request.id), response);
     }
     struct payload
     {
@@ -134,16 +134,16 @@ boost::capy::task<simdjson::error_code> chat_session::handle_contact_change(json
     std::string_view state;
     switch (change.result.state)
     {
-        case chat::friendship_state::accepted:
+        case chat::friendship_state::kAccepted:
             state = "accepted";
             break;
-        case chat::friendship_state::incoming_pending:
+        case chat::friendship_state::kIncomingPending:
             state = "incoming_pending";
             break;
-        case chat::friendship_state::outgoing_pending:
+        case chat::friendship_state::kOutgoingPending:
             state = "outgoing_pending";
             break;
-        case chat::friendship_state::none:
+        case chat::friendship_state::kNone:
             state = "none";
             break;
     }

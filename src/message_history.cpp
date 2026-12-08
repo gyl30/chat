@@ -16,13 +16,13 @@ std::string_view category_predicate(chat::message_category kind)
     using enum chat::message_category;
     switch (kind)
     {
-        case images:
+        case kImages:
             return " AND instr(a.media_type,'image/')=1";
-        case files:
+        case kFiles:
             return " AND a.object_key IS NOT NULL AND instr(a.media_type,'image/')<>1";
-        case links:
+        case kLinks:
             return " AND (m.body LIKE '%http://%' OR m.body LIKE '%https://%')";
-        case all:
+        case kAll:
             return "";
     }
     return "";
@@ -466,7 +466,7 @@ std::expected<chat::message_search_page, sqlite_error> search_all_messages(sqlit
         sql += "conversation_members own CROSS JOIN readable_messages m ON m.conversation_id=own.conversation_id";
     }
     using enum chat::message_category;
-    if (filter.category == images || filter.category == files)
+    if (filter.category == kImages || filter.category == kFiles)
     {
         sql += " LEFT JOIN message_attachments ref ON ref.message_id=m.id LEFT JOIN files a ON a.object_key=ref.object_key";
     }

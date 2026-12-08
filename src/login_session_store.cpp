@@ -11,13 +11,13 @@ namespace
 {
 std::string hex_bytes(std::span<unsigned char const> bytes)
 {
-    constexpr std::string_view digits = "0123456789abcdef";
+    constexpr std::string_view kDigits = "0123456789abcdef";
     std::string result;
     result.reserve(bytes.size() * 2);
     for (auto const byte : bytes)
     {
-        result.push_back(digits[byte >> 4]);
-        result.push_back(digits[byte & 15]);
+        result.push_back(kDigits[byte >> 4]);
+        result.push_back(kDigits[byte & 15]);
     }
     return result;
 }

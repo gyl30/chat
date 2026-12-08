@@ -25,15 +25,15 @@ namespace chat::detail
 namespace fs = std::filesystem;
 namespace
 {
-auto failed(std::string text) { return std::unexpected(error{error_kind::file_transfer, 0, std::move(text)}); }
+auto failed(std::string text) { return std::unexpected(error{error_kind::kFileTransfer, 0, std::move(text)}); }
 std::string hex(unsigned char const* bytes, std::size_t n)
 {
     std::string out;
-    constexpr std::string_view digits = "0123456789abcdef";
+    constexpr std::string_view kDigits = "0123456789abcdef";
     for (std::size_t i = 0; i < n; i++)
     {
-        out.push_back(digits[bytes[i] >> 4]);
-        out.push_back(digits[bytes[i] & 15]);
+        out.push_back(kDigits[bytes[i] >> 4]);
+        out.push_back(kDigits[bytes[i] & 15]);
     }
     return out;
 }
@@ -95,7 +95,7 @@ file_result<std::pair<std::int64_t, std::int64_t>> file_snapshot(std::string con
     {
         return failed("文件不存在或无法读取");
     }
-    if (sz > static_cast<std::uintmax_t>(max_attachment_size))
+    if (sz > static_cast<std::uintmax_t>(kMaxAttachmentSize))
     {
         return failed("文件超过附件大小上限");
     }
@@ -172,7 +172,7 @@ file_result<sqlite_database> open_transfer_journal(std::string const& directory,
         }
         if (*found)
         {
-            return std::unexpected(error{error_kind::local_storage, 0, "请先迁移旧版上传记录（ops/retire_group_files_client.sql）"});
+            return std::unexpected(error{error_kind::kLocalStorage, 0, "请先迁移旧版上传记录（ops/retire_group_files_client.sql）"});
         }
     }
     if (db->exec(R"SQL(CREATE TABLE IF NOT EXISTS login_credentials(username TEXT PRIMARY KEY,token TEXT NOT NULL);
@@ -190,7 +190,7 @@ file_result<sqlite_database> open_transfer_journal(std::string const& directory,
     {
         return failed("无法初始化上传记录");
     }
-    if (db->exec("DELETE FROM tasks WHERE touched<=CAST(strftime('%s','now') AS INTEGER)-?", upload_retention_seconds))
+    if (db->exec("DELETE FROM tasks WHERE touched<=CAST(strftime('%s','now') AS INTEGER)-?", kUploadRetentionSeconds))
     {
         return failed("无法清理过期上传记录");
     }

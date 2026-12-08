@@ -19,10 +19,10 @@ struct media_row
     QStringView name;
 };
 
-constexpr std::array rows{
-    media_row{chat::message_category::images, u"图片", u"image", u"profileMediaImages"},
-    media_row{chat::message_category::files, u"文件", u"file", u"profileMediaFiles"},
-    media_row{chat::message_category::links, u"链接", u"link", u"profileMediaLinks"},
+constexpr std::array kRows{
+    media_row{chat::message_category::kImages, u"图片", u"image", u"profileMediaImages"},
+    media_row{chat::message_category::kFiles, u"文件", u"file", u"profileMediaFiles"},
+    media_row{chat::message_category::kLinks, u"链接", u"link", u"profileMediaLinks"},
 };
 }
 
@@ -31,13 +31,13 @@ profile_media::profile_media(client_bridge& client, chat_widget& chat, QWidget* 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-    for (std::size_t i = 0; i < rows.size(); ++i)
+    for (std::size_t i = 0; i < kRows.size(); ++i)
     {
-        auto* button = profile_entry(this, rows[i].label.toString(), rows[i].icon);
-        button->setObjectName(rows[i].name.toString());
+        auto* button = profile_entry(this, kRows[i].label.toString(), kRows[i].icon);
+        button->setObjectName(kRows[i].name.toString());
         entries_[i].button = button;
         layout->addWidget(button);
-        connect(button, &QPushButton::clicked, this, [this, i] { emit history_requested(static_cast<int>(rows[i].category)); });
+        connect(button, &QPushButton::clicked, this, [this, i] { emit history_requested(static_cast<int>(kRows[i].category)); });
     }
 
     refresh_.setSingleShot(true);
@@ -48,7 +48,7 @@ profile_media::profile_media(client_bridge& client, chat_widget& chat, QWidget* 
             this,
             [this](qint64, qint64, message_data const& message, QString const&, send_status status)
             {
-                if (status == send_status::sent)
+                if (status == send_status::kSent)
                 {
                     on_message(message, false);
                 }
@@ -157,7 +157,7 @@ void profile_media::request()
     {
         return;
     }
-    for (std::size_t i = 0; i < rows.size(); ++i)
+    for (std::size_t i = 0; i < kRows.size(); ++i)
     {
         auto& entry = entries_[i];
         if (!entry.dirty)
@@ -167,7 +167,7 @@ void profile_media::request()
         entry.dirty = false;
         entry.requesting = true;
         client_.get_history_head(conversation_,
-                                 rows[i].category,
+                                 kRows[i].category,
                                  *this,
                                  [this, i, revision = entry.revision](std::expected<qint64, chat::error> result)
                                  {
@@ -182,7 +182,7 @@ void profile_media::request()
                                          current.head = *result;
                                          update_entries();
                                      }
-                                     else if (result.error().kind == chat::error_kind::rpc && result.error().code == chat::conversation_unavailable)
+                                     else if (result.error().kind == chat::error_kind::kRpc && result.error().code == chat::kConversationUnavailable)
                                      {
                                          set_conversation(0);
                                      }

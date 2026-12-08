@@ -101,10 +101,10 @@ struct poll_result
 };
 enum class rejection
 {
-    unavailable,
-    forbidden,
-    closed,
-    bad_choice
+    kUnavailable,
+    kForbidden,
+    kClosed,
+    kBadChoice
 };
 using outcome = std::variant<poll_result, chat::poll_voters, rejection>;
 
@@ -136,7 +136,7 @@ std::expected<outcome, sqlite_error> access_poll(sqlite_database& db, std::int64
     }
     if (!*found)
     {
-        return rejection::unavailable;
+        return rejection::kUnavailable;
     }
     poll_result result;
     result.state.question = access->column_text(0);
@@ -150,11 +150,11 @@ std::expected<outcome, sqlite_error> access_poll(sqlite_database& db, std::int64
     {
         if (access->column_int64(5) || (!closed && !previous))
         {
-            return rejection::forbidden;
+            return rejection::kForbidden;
         }
         if (*p.choice > count)
         {
-            return rejection::bad_choice;
+            return rejection::kBadChoice;
         }
         int limit = p.after.value_or(0) ? 50 : 15;
         auto list = db.prepare(
@@ -193,21 +193,21 @@ std::expected<outcome, sqlite_error> access_poll(sqlite_database& db, std::int64
     }
     if (close && !result.state.can_close)
     {
-        return rejection::forbidden;
+        return rejection::kForbidden;
     }
     if (vote && closed)
     {
-        return rejection::closed;
+        return rejection::kClosed;
     }
     if (vote && (choices >= (1LL << count) || (!access->column_int64(6) && (choices & (choices - 1)))))
     {
-        return rejection::bad_choice;
+        return rejection::kBadChoice;
     }
     if (vote && previous != choices)
     {
         if (quiz && previous)
         {
-            return rejection::forbidden;
+            return rejection::kForbidden;
         }
         auto err = choices ? db.exec(
                                  "INSERT INTO poll_votes(message,user,choices,voted_revision) VALUES(?,?,?,?) "
@@ -309,16 +309,16 @@ boost::capy::task<simdjson::error_code> chat_session::handle_poll(json_rpc_reque
     }
     if (auto* r = std::get_if<rejection>(&*result))
     {
-        if (*r == rejection::bad_choice)
+        if (*r == rejection::kBadChoice)
         {
             co_return invalid();
         }
-        if (*r == rejection::unavailable)
+        if (*r == rejection::kUnavailable)
         {
             co_return serialize_json_rpc_error(-32007, "Poll unavailable", std::move(request.id), response);
         }
         co_return serialize_json_rpc_error(
-            -32009, *r == rejection::closed ? "Poll closed" : "Group permission denied", std::move(request.id), response);
+            -32009, *r == rejection::kClosed ? "Poll closed" : "Group permission denied", std::move(request.id), response);
     }
     if (auto* page = std::get_if<chat::poll_voters>(&*result))
     {

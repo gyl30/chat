@@ -74,7 +74,7 @@ bool has_websocket_upgrade(std::string_view connection, std::string_view upgrade
 
 bool make_websocket_accept(std::string_view key, std::string& accept)
 {
-    static constexpr std::string_view guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+    static constexpr std::string_view kGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> digest_context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
     if (!digest_context)
     {
@@ -84,7 +84,7 @@ bool make_websocket_accept(std::string_view key, std::string& accept)
     std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
     unsigned int digest_size = 0;
     if (EVP_DigestInit_ex(digest_context.get(), EVP_sha1(), nullptr) != 1 || EVP_DigestUpdate(digest_context.get(), key.data(), key.size()) != 1 ||
-        EVP_DigestUpdate(digest_context.get(), guid.data(), guid.size()) != 1 ||
+        EVP_DigestUpdate(digest_context.get(), kGuid.data(), kGuid.size()) != 1 ||
         EVP_DigestFinal_ex(digest_context.get(), digest.data(), &digest_size) != 1)
     {
         return false;

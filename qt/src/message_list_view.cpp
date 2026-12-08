@@ -134,7 +134,7 @@ void message_list_view::mouseReleaseEvent(QMouseEvent* event)
     {
         selectionModel()->select(QItemSelection{}, QItemSelectionModel::Select);
         drag_start_ = QModelIndex{};
-        selection_finished();
+        selection_finished_();
     }
 }
 
@@ -153,12 +153,12 @@ void message_list_view::mouseDoubleClickEvent(QMouseEvent* event)
 void message_list_view::dataChanged(const QModelIndex& first, const QModelIndex& last, const QList<int>& roles)
 {
     auto update = [&] { QListView::dataChanged(first, last, roles); };
-    if (preserve_layout && (roles.empty() || roles.contains(Qt::SizeHintRole) || roles.contains(message_model::text_role) ||
-                            roles.contains(message_model::reply_text_role) || roles.contains(message_model::sender_name_role) ||
-                            roles.contains(message_model::image_role) || roles.contains(message_model::reactions_role) ||
-                            roles.contains(message_model::poll_role) || roles.contains(message_model::download_status_role)))
+    if (preserve_layout_ && (roles.empty() || roles.contains(Qt::SizeHintRole) || roles.contains(message_model::kTextRole) ||
+                            roles.contains(message_model::kReplyTextRole) || roles.contains(message_model::kSenderNameRole) ||
+                            roles.contains(message_model::kImageRole) || roles.contains(message_model::kReactionsRole) ||
+                            roles.contains(message_model::kPollRole) || roles.contains(message_model::kDownloadStatusRole)))
     {
-        preserve_layout(update);
+        preserve_layout_(update);
     }
     else
     {
@@ -180,7 +180,7 @@ void message_list_view::paintEvent(QPaintEvent* event)
 void message_list_view::scrollContentsBy(int dx, int dy)
 {
     QListView::scrollContentsBy(dx, dy);
-    if (theme_manager::instance().background() != chat_background::solid)
+    if (theme_manager::instance().background() != chat_background::kSolid)
     {
         viewport()->update();
     }
@@ -188,17 +188,17 @@ void message_list_view::scrollContentsBy(int dx, int dy)
 
 void message_list_view::resizeEvent(QResizeEvent* event)
 {
-    if (preserve_layout)
+    if (preserve_layout_)
     {
-        preserve_layout([&] { QListView::resizeEvent(event); });
+        preserve_layout_([&] { QListView::resizeEvent(event); });
     }
     else
     {
         QListView::resizeEvent(event);
     }
-    constexpr int width = 8;
+    constexpr int kWidth = 8;
     auto const area = viewport()->geometry();
-    overlay_.setGeometry(area.right() + 1 - width, area.top(), width, area.height());
+    overlay_.setGeometry(area.right() + 1 - kWidth, area.top(), kWidth, area.height());
 }
 
 void message_list_view::select_range(QModelIndex end)
@@ -214,9 +214,9 @@ void message_list_view::select_range(QModelIndex end)
 
 void message_list_view::changeEvent(QEvent* event)
 {
-    if (preserve_layout && (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange))
+    if (preserve_layout_ && (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange))
     {
-        preserve_layout([&] { QListView::changeEvent(event); });
+        preserve_layout_([&] { QListView::changeEvent(event); });
     }
     else
     {

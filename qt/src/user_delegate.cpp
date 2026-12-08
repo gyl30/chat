@@ -16,8 +16,8 @@ namespace
 {
 QRect user_avatar_rect(QRect const& row, user_delegate::layout mode)
 {
-    auto const avatar_size = mode == user_delegate::layout::compact ? 40 : 48;
-    return {row.left() + chat_theme::dialog_left, row.top() + (row.height() - avatar_size) / 2, avatar_size, avatar_size};
+    auto const avatar_size = mode == user_delegate::layout::kCompact ? 40 : 48;
+    return {row.left() + chat_theme::kDialogLeft, row.top() + (row.height() - avatar_size) / 2, avatar_size, avatar_size};
 }
 }
 
@@ -28,7 +28,7 @@ user_delegate::user_delegate(QObject* parent, std::function<QString(QModelIndex 
 
 bool user_delegate::editorEvent(QEvent* event, QAbstractItemModel* model, QStyleOptionViewItem const& option, QModelIndex const& index)
 {
-    if (mode_ == layout::picker || event->type() != QEvent::MouseButtonRelease)
+    if (mode_ == layout::kPicker || event->type() != QEvent::MouseButtonRelease)
     {
         return QStyledItemDelegate::editorEvent(event, model, option, index);
     }
@@ -54,7 +54,7 @@ void user_delegate::paint(QPainter* painter, QStyleOptionViewItem const& option,
     painter->setRenderHint(QPainter::Antialiasing);
 
     auto const rect = option.rect;
-    const bool selected = mode_ != layout::picker && option.state.testFlag(QStyle::State_Selected);
+    const bool selected = mode_ != layout::kPicker && option.state.testFlag(QStyle::State_Selected);
     const bool hovered = option.state.testFlag(QStyle::State_MouseOver);
     const auto surface = themed(selected ? "selected" : hovered ? "canvas_hover" : "panel");
     if (selected || hovered)
@@ -63,10 +63,10 @@ void user_delegate::paint(QPainter* painter, QStyleOptionViewItem const& option,
     }
 
     auto const username = index.data(Qt::DisplayRole).toString();
-    auto const online = index.data(user_model::online_role).toBool();
-    auto const last_seen = index.data(user_model::last_seen_role).toLongLong();
+    auto const online = index.data(user_model::kOnlineRole).toBool();
+    auto const last_seen = index.data(user_model::kLastSeenRole).toLongLong();
     const auto avatar_rect = user_avatar_rect(rect, mode_);
-    paint_avatar(*painter, avatar_rect, username, mode_ == layout::compact ? 17 : 19, index.data(Qt::DecorationRole).value<QPixmap>());
+    paint_avatar(*painter, avatar_rect, username, mode_ == layout::kCompact ? 17 : 19, index.data(Qt::DecorationRole).value<QPixmap>());
     if (online)
     {
         painter->setPen(QPen(surface, 2));
@@ -75,14 +75,14 @@ void user_delegate::paint(QPainter* painter, QStyleOptionViewItem const& option,
     }
 
     auto const left = avatar_rect.right() + 12;
-    auto right = rect.right() - chat_theme::dialog_right + 1;
-    auto const badge = index.data(badge_role).toString();
+    auto right = rect.right() - chat_theme::kDialogRight + 1;
+    auto const badge = index.data(kBadgeRole).toString();
     const auto request_status = index.data(Qt::StatusTipRole);
     const auto status = status_ ? status_(index) : request_status.isValid() ? request_status.toString() : presence_text(online, last_seen);
 
     QFont username_font = option.font;
-    username_font.setWeight(mode_ == layout::compact ? QFont::Bold : QFont::Medium);
-    username_font.setPixelSize(mode_ == layout::compact ? 14 : 15);
+    username_font.setWeight(mode_ == layout::kCompact ? QFont::Bold : QFont::Medium);
+    username_font.setPixelSize(mode_ == layout::kCompact ? 14 : 15);
     QFont status_font = option.font;
     status_font.setPixelSize(13);
     if (!badge.isEmpty())
@@ -91,10 +91,10 @@ void user_delegate::paint(QPainter* painter, QStyleOptionViewItem const& option,
         paint_emoji_line(*painter, {right - width, rect.top(), width + 1, rect.height()}, badge, status_font, themed("text_secondary"));
         right -= width + 12;
     }
-    if (mode_ == layout::picker)
+    if (mode_ == layout::kPicker)
     {
         auto const center = QPointF(right - 11, rect.center().y());
-        bool const checked = index.data(chosen_role).toBool();
+        bool const checked = index.data(kChosenRole).toBool();
         painter->setPen(QPen(themed(checked ? "accent" : "text_muted"), 1.4));
         painter->setBrush(checked ? QBrush(themed("accent")) : Qt::NoBrush);
         painter->drawEllipse(center, 9.5, 9.5);
@@ -129,5 +129,5 @@ QSize user_delegate::sizeHint(QStyleOptionViewItem const& option, QModelIndex co
 {
     (void)option;
     (void)index;
-    return {314, mode_ == layout::compact ? chat_theme::user_row_height : chat_theme::member_row_height};
+    return {314, mode_ == layout::kCompact ? chat_theme::kUserRowHeight : chat_theme::kMemberRowHeight};
 }

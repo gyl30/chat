@@ -28,19 +28,19 @@ class blocking_worker
 
     enum class unavailable
     {
-        full,
-        stopped,
+        kFull,
+        kStopped,
     };
 
-    template <class F, class Translate>
-    auto run(F job, Translate translate) -> boost::capy::task<std::invoke_result_t<F&>>
+    template <class TFunction, class TTranslate>
+    auto run(TFunction job, TTranslate translate) -> boost::capy::task<std::invoke_result_t<TFunction&>>
     {
-        using result_type = std::invoke_result_t<F&>;
+        using result_type = std::invoke_result_t<TFunction&>;
         struct operation
         {
             blocking_worker& owner;
-            F& job;
-            Translate& translate;
+            TFunction& job;
+            TTranslate& translate;
             std::optional<result_type> result;
             boost::capy::continuation continuation;
             boost::capy::executor_ref executor;

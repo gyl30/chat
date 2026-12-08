@@ -81,8 +81,8 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_invite(json_r
             co_return serialize_json_rpc_error(-32014, "Invite unavailable", std::move(request.id), response);
         }
         auto& group = **joined;
-        bool const pending = group.result.state == chat::group_join_state::pending;
-        bool const added = group.result.state == chat::group_join_state::joined;
+        bool const pending = group.result.state == chat::group_join_state::kPending;
+        bool const added = group.result.state == chat::group_join_state::kJoined;
         if (group.request_changed)
         {
             co_await publish_join_request(group.result.conversation, user, pending ? "pending" : "accepted");
@@ -107,7 +107,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_invite(json_r
                                            std::move(request.id),
                                            response);
     }
-    auto const action = creating ? invite_action::create : revoking ? invite_action::revoke : invite_action::inspect;
+    auto const action = creating ? invite_action::kCreate : revoking ? invite_action::kRevoke : invite_action::kInspect;
     auto changed = co_await run_db([=](sqlite_database& db) { return change_group_invite(db, conversation, user, action); });
     if (!changed)
     {
@@ -115,7 +115,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_invite(json_r
     }
     if (auto const* rejected = std::get_if<group_member_rejection>(&*changed))
     {
-        bool const unavailable = *rejected == group_member_rejection::unavailable;
+        bool const unavailable = *rejected == group_member_rejection::kUnavailable;
         co_return serialize_json_rpc_error(
             unavailable ? -32006 : -32009, unavailable ? "Group unavailable" : "Group permission denied", std::move(request.id), response);
     }

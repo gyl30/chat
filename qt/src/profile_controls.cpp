@@ -24,23 +24,23 @@ class profile_row final : public QPushButton
         initStyleOption(&option);
         QPainter painter(this);
         style()->drawControl(QStyle::CE_PushButtonBevel, &option, &painter, this);
-        constexpr int inset = 14;
-        constexpr int text_column = 60;
+        constexpr int kInset = 14;
+        constexpr int kTextColumn = 60;
         auto const size = iconSize();
         icon().paint(&painter,
-                     {inset, (height() - size.height()) / 2, size.width(), size.height()},
+                     {kInset, (height() - size.height()) / 2, size.width(), size.height()},
                      Qt::AlignCenter,
                      isEnabled() ? QIcon::Normal : QIcon::Disabled);
-        int const right = navigation_ ? 40 : inset;
-        auto const available = width() - text_column - right;
+        int const right = navigation_ ? 40 : kInset;
+        auto const available = width() - kTextColumn - right;
         painter.setPen(themed(!isEnabled() ? "text_muted" : danger_ ? "danger" : "text"));
-        painter.drawText(QRect{text_column, 0, available, height()},
+        painter.drawText(QRect{kTextColumn, 0, available, height()},
                          Qt::AlignVCenter | Qt::AlignLeft,
                          fontMetrics().elidedText(text(), Qt::ElideRight, available));
         if (navigation_)
         {
             auto const arrow = svg_icon(u"chevron-right", themed("text_muted"), {16, 16});
-            arrow.paint(&painter, {width() - inset - 16, (height() - 16) / 2, 16, 16});
+            arrow.paint(&painter, {width() - kInset - 16, (height() - 16) / 2, 16, 16});
         }
     }
 

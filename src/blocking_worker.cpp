@@ -33,11 +33,11 @@ std::optional<blocking_worker::unavailable> blocking_worker::enqueue(std::move_o
         std::lock_guard lock(mutex_);
         if (stopping_)
         {
-            return unavailable::stopped;
+            return unavailable::kStopped;
         }
         if (queue_.size() >= capacity_)
         {
-            return unavailable::full;
+            return unavailable::kFull;
         }
         queue_.push_back(std::move(job));
     }

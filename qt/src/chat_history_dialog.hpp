@@ -32,7 +32,7 @@ class chat_history_dialog final : public QDialog
                         message_images* images = nullptr,
                         download_tasks* downloads = nullptr);
     void set_history(qint64 conversation, QList<message_data> messages, bool has_more, QString const& error);
-    void start(category initial = category::all);
+    void start(category initial = category::kAll);
     void update_message(qint64 conversation, message_data message, QString const& error);
     void interrupt_loading();
 

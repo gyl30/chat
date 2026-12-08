@@ -100,14 +100,14 @@ void choose_menu_action(QWidget* view, QPoint point, QString const& label, QStri
     emit view->customContextMenuRequested(point);
 }
 
-template <class... Args>
+template <class... TArgs>
 struct completion_barrier
 {
     bool held = false;
-    std::optional<std::tuple<Args...>> completion;
+    std::optional<std::tuple<TArgs...>> completion;
 
-    template <class Deliver>
-    void receive(Deliver deliver, Args... args)
+    template <class TDeliver>
+    void receive(TDeliver deliver, TArgs... args)
     {
         if (held)
         {
@@ -120,8 +120,8 @@ struct completion_barrier
         }
     }
 
-    template <class Deliver>
-    void release(Deliver deliver)
+    template <class TDeliver>
+    void release(TDeliver deliver)
     {
         held = false;
         if (auto done = std::exchange(completion, std::nullopt))
@@ -347,7 +347,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             for (int row = 0; row < friends->rowCount(); ++row)
             {
                 auto ix = friends->index(row, 0);
-                if (ix.data(friend_list_model::header_role).toBool() && ix.data() == cmd["toggle"].toString())
+                if (ix.data(friend_list_model::kHeaderRole).toBool() && ix.data() == cmd["toggle"].toString())
                 {
                     auto* view = chat->contacts_view_;
                     view->scrollTo(ix);
@@ -400,8 +400,8 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             }
             if (index.isValid())
             {
-                auto const id = index.data(user_model::id_role).toLongLong();
-                auto const name = index.data(user_model::username_role).toString();
+                auto const id = index.data(user_model::kIdRole).toLongLong();
+                auto const name = index.data(user_model::kUsernameRole).toString();
                 QTimer::singleShot(0, chat, [chat, id, name] { chat->show_user_details(id, name); });
             }
         }
@@ -481,9 +481,9 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         for (int row = 0; row < friends->rowCount(); ++row)
         {
             auto ix = friends->index(row);
-            if (ix.data(friend_list_model::header_role).toBool())
+            if (ix.data(friend_list_model::kHeaderRole).toBool())
             {
-                groups[ix.data().toString()] = ix.data(friend_list_model::count_role).toInt();
+                groups[ix.data().toString()] = ix.data(friend_list_model::kCountRole).toInt();
             }
             else
             {
@@ -507,11 +507,11 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
     else if (op == "group_membership")
     {
         auto* group = window.findChild<QDialog*>("groupDialog");
-        auto* leave = group ? group->findChild<QToolButton*>("groupLeaveButton") : nullptr;
-        out["canLeave"] = leave && leave->isEnabled() && leave->isVisible();
+        auto* kLeave = group ? group->findChild<QToolButton*>("groupLeaveButton") : nullptr;
+        out["canLeave"] = kLeave && kLeave->isEnabled() && kLeave->isVisible();
         if (out["canLeave"].toBool() && cmd["leave"].toBool())
         {
-            QTimer::singleShot(0, leave, &QToolButton::click);
+            QTimer::singleShot(0, kLeave, &QToolButton::click);
         }
         if (cmd["openJoin"].toBool())
         {
@@ -547,7 +547,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         }
         if (cmd.contains("dark"))
         {
-            theme_manager::instance().set_appearance(cmd["dark"].toBool() ? chat_appearance::dark : chat_appearance::light);
+            theme_manager::instance().set_appearance(cmd["dark"].toBool() ? chat_appearance::kDark : chat_appearance::kLight);
         }
         auto* announcement = d->findChild<QLabel*>("groupOverviewAnnouncement");
         auto* read_announcement = d->findChild<QPushButton*>("groupReadAnnouncementButton");
@@ -572,12 +572,12 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         {
             QTimer::singleShot(0, read_announcement, &QPushButton::click);
         }
-        if (auto* full = d->findChild<QDialog*>("groupAnnouncementDialog"))
+        if (auto* kFull = d->findChild<QDialog*>("groupAnnouncementDialog"))
         {
-            out["fullAnnouncement"] = full->findChild<QPlainTextEdit*>()->toPlainText();
+            out["fullAnnouncement"] = kFull->findChild<QPlainTextEdit*>()->toPlainText();
             if (cmd["closeAnnouncement"].toBool())
             {
-                full->reject();
+                kFull->reject();
             }
         }
         if (cmd["manage"].toBool())
@@ -1229,7 +1229,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             for (int i = 0; i < model->rowCount(); ++i)
             {
                 auto const ix = model->index(i, 0);
-                if (ix.data(message_model::id_role).toLongLong() == target.toInteger())
+                if (ix.data(message_model::kIdRole).toLongLong() == target.toInteger())
                 {
                     return ix;
                 }
@@ -1285,11 +1285,11 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         QJsonArray selected, valid;
         for (auto const& index : view->selectionModel()->selectedIndexes())
         {
-            selected.append(index.data(message_model::id_role).toLongLong());
+            selected.append(index.data(message_model::kIdRole).toLongLong());
         }
         for (auto const& index : chat->selected_messages())
         {
-            valid.append(index.data(message_model::id_role).toLongLong());
+            valid.append(index.data(message_model::kIdRole).toLongLong());
         }
         out["selected"] = selected;
         out["valid"] = valid;
@@ -1307,13 +1307,13 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         out["markdown"] = button("markdownButton")->isChecked();
         out["reply"] = chat->reply_to_;
         out["first"] = chat->messages_->first_message_id();
-        out["pending"] = model->index(model->rowCount() - 1, 0).data(message_model::send_state_role).toInt();
+        out["pending"] = model->index(model->rowCount() - 1, 0).data(message_model::kSendStateRole).toInt();
         if (cmd.contains("inspect"))
         {
             auto const index = find(cmd["inspect"]);
             out["selectable"] = index.flags().testFlag(Qt::ItemIsSelectable);
             out["marked"] = view->selectionModel()->isSelected(index);
-            out["deleted"] = index.data(message_model::deleted_role).toBool();
+            out["deleted"] = index.data(message_model::kDeletedRole).toBool();
         }
     }
     else if (op == "poll_ui")
@@ -1334,11 +1334,11 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         if (cmd.contains("message"))
         {
             auto ix = chat->messages_->message_index(cmd["message"].toInteger());
-            auto value = ix.data(message_model::poll_role).value<chat::poll_summary>();
+            auto value = ix.data(message_model::kPollRole).value<chat::poll_summary>();
             out["selection"] = static_cast<qint64>(value.selection);
             out["closed"] = value.closed;
-            out["draftChoices"] = ix.data(message_model::poll_draft_role).toLongLong();
-            out["pending"] = ix.data(message_model::poll_pending_role).toBool();
+            out["draftChoices"] = ix.data(message_model::kPollDraftRole).toLongLong();
+            out["pending"] = ix.data(message_model::kPollPendingRole).toBool();
             if (cmd.contains("vote") && ix.isValid())
             {
                 auto* delegate = qobject_cast<message_delegate*>(view->itemDelegate());
@@ -1600,7 +1600,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             for (int row = 0; row < model->rowCount(); ++row)
             {
                 auto const candidate = model->index(row, 0);
-                if (candidate.data(message_model::id_role).toLongLong() == cmd["open"].toInteger())
+                if (candidate.data(message_model::kIdRole).toLongLong() == cmd["open"].toInteger())
                 {
                     index = candidate;
                     break;
@@ -1654,7 +1654,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         for (int i = 0; i < model->rowCount(); ++i)
         {
             auto const index = model->index(i, 0);
-            if (index.data(message_model::id_role).toLongLong() != cmd["message"].toInteger())
+            if (index.data(message_model::kIdRole).toLongLong() != cmd["message"].toInteger())
             {
                 continue;
             }
@@ -1735,7 +1735,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                 for (int i = 0; i < list->count(); ++i)
                 {
                     auto* item = list->item(i);
-                    if (item->data(preview_role::message).toLongLong() == cmd["select"].toInteger())
+                    if (item->data(preview_role::kMessage).toLongLong() == cmd["select"].toInteger())
                     {
                         list->setCurrentItem(item);
                         break;
@@ -1743,7 +1743,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                 }
             }
             auto* more = button("moreBookmarks");
-            const bool can_locate = list->currentItem() && list->currentItem()->data(preview_role::conversation).toLongLong();
+            const bool can_locate = list->currentItem() && list->currentItem()->data(preview_role::kConversation).toLongLong();
             if (cmd["more"].toBool())
             {
                 more->click();
@@ -1772,15 +1772,15 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             for (int i = 0; i < list->count(); ++i)
             {
                 auto* item = list->item(i);
-                rows.append(QJsonObject{{"id", item->data(preview_role::message).toLongLong()},
-                                        {"conversation", item->data(preview_role::conversation).toLongLong()},
+                rows.append(QJsonObject{{"id", item->data(preview_role::kMessage).toLongLong()},
+                                        {"conversation", item->data(preview_role::kConversation).toLongLong()},
                                         {"summary", item->text()}});
             }
             out["open"] = true;
             out["rows"] = rows;
             out["more"] = more->isVisible();
             out["locate"] = can_locate;
-            out["selected"] = list->currentItem() ? list->currentItem()->data(preview_role::message).toLongLong() : 0;
+            out["selected"] = list->currentItem() ? list->currentItem()->data(preview_role::kMessage).toLongLong() : 0;
             out["status"] = dialog->findChild<QLabel*>("bookmarkStatus")->text();
             if (cmd["close"].toBool())
             {
@@ -1812,11 +1812,11 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                 for (int i = 0; i < results->model()->rowCount(); ++i)
                 {
                     const auto row = results->model()->index(i, 0);
-                    const auto id = row.data(message_model::id_role).toLongLong();
+                    const auto id = row.data(message_model::kIdRole).toLongLong();
                     ids.append(id);
                     if (id == cmd["inspect"].toInteger())
                     {
-                        out["read"] = row.data(message_model::read_role).toBool();
+                        out["read"] = row.data(message_model::kReadRole).toBool();
                     }
                 }
                 out["ids"] = ids;
@@ -1965,7 +1965,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                 QJsonArray ids, snips, heights;
                 for (int i = 0; i < l->count(); ++i)
                 {
-                    ids << l->item(i)->data(preview_role::message).toLongLong();
+                    ids << l->item(i)->data(preview_role::kMessage).toLongLong();
                     snips << l->item(i)->text();
                     heights << l->sizeHintForRow(i);
                 }
@@ -1980,22 +1980,22 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                 for (int i = 0; i < ctx->model()->rowCount(); ++i)
                 {
                     auto const row = ctx->model()->index(i, 0);
-                    auto const id = row.data(message_model::id_role).toLongLong();
+                    auto const id = row.data(message_model::kIdRole).toLongLong();
                     context_ids.append(id);
                     if (cmd["inspect"].toInteger() == id)
                     {
-                        out["body"] = row.data(message_model::text_role).toString();
-                        out["quote"] = row.data(message_model::reply_text_role).toString();
-                        out["deleted"] = row.data(message_model::deleted_role).toBool();
-                        out["outgoing"] = row.data(message_model::outgoing_role).toBool();
-                        out["read"] = row.data(message_model::read_role).toBool();
-                        out["pollRevision"] = static_cast<qint64>(row.data(message_model::poll_role).value<chat::poll_summary>().revision);
+                        out["body"] = row.data(message_model::kTextRole).toString();
+                        out["quote"] = row.data(message_model::kReplyTextRole).toString();
+                        out["deleted"] = row.data(message_model::kDeletedRole).toBool();
+                        out["outgoing"] = row.data(message_model::kOutgoingRole).toBool();
+                        out["read"] = row.data(message_model::kReadRole).toBool();
+                        out["pollRevision"] = static_cast<qint64>(row.data(message_model::kPollRole).value<chat::poll_summary>().revision);
                     }
                 }
                 out["contextIds"] = context_ids;
                 out["count"] = ctx->model()->rowCount();
-                out["anchor"] = ctx->currentIndex().data(message_model::id_role).toLongLong();
-                out["selected"] = l->currentItem() ? l->currentItem()->data(preview_role::message).toLongLong() : 0;
+                out["anchor"] = ctx->currentIndex().data(message_model::kIdRole).toLongLong();
+                out["selected"] = l->currentItem() ? l->currentItem()->data(preview_role::kMessage).toLongLong() : 0;
                 if (cmd["close"].toBool())
                 {
                     d->reject();
@@ -2014,8 +2014,8 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             for (int row = 0; row < cm->rowCount(); ++row)
             {
                 auto ix = cm->index(row, 0);
-                if (ix.data(conversation_model::folder_header_role).toBool() &&
-                    ix.data(conversation_model::folder_role).toLongLong() == folder.toInteger())
+                if (ix.data(conversation_model::kFolderHeaderRole).toBool() &&
+                    ix.data(conversation_model::kFolderRole).toLongLong() == folder.toInteger())
                 {
                     index = ix;
                     break;
@@ -2027,7 +2027,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             auto pos = conv->visualRect(index).center();
             auto global = conv->viewport()->mapToGlobal(pos);
             out["point"] = QJsonArray{global.x(), global.y()};
-            out["membership"] = index.data(conversation_model::folder_role).toLongLong();
+            out["membership"] = index.data(conversation_model::kFolderRole).toLongLong();
             if (cmd["open"].toBool())
             {
                 QTimer::singleShot(0, conv, [conv, pos] { emit conv->customContextMenuRequested(pos); });
@@ -2063,8 +2063,8 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         for (int row = 0; row < cm->rowCount(); ++row)
         {
             auto index = cm->index(row, 0);
-            if (index.data(conversation_model::folder_header_role).toBool() &&
-                index.data(conversation_model::folder_role).toLongLong() == cmd["folder"].toInteger())
+            if (index.data(conversation_model::kFolderHeaderRole).toBool() &&
+                index.data(conversation_model::kFolderRole).toLongLong() == cmd["folder"].toInteger())
             {
                 auto* delegate = static_cast<conversation_delegate*>(conv->itemDelegate());
                 emit delegate->body_clicked(index);
@@ -2087,12 +2087,12 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             for (int row = 0; row < results->count(); ++row)
             {
                 auto* item = results->item(row);
-                auto const id = item->data(preview_role::message).toLongLong();
+                auto const id = item->data(preview_role::kMessage).toLongLong();
                 if (id)
                 {
                     ids.append(id);
                 }
-                if (item->data(preview_role::more).toBool())
+                if (item->data(preview_role::kMore).toBool())
                 {
                     more = true;
                     if (cmd["open"].toBool())
@@ -2138,7 +2138,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         {
             for (int i = 0; i < directory->count(); ++i)
             {
-                if (directory->item(i)->data(preview_role::directory).toLongLong())
+                if (directory->item(i)->data(preview_role::kDirectory).toLongLong())
                 {
                     names << directory->item(i)->text();
                 }
@@ -2233,7 +2233,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         for (int i = 0; i < model->rowCount(); ++i)
         {
             auto const idx = model->index(i, 0);
-            if (idx.data(message_model::id_role).toLongLong() == cmd["id"].toInteger())
+            if (idx.data(message_model::kIdRole).toLongLong() == cmd["id"].toInteger())
             {
                 view->scrollTo(idx);
                 choose_menu_action(view, view->visualRect(idx).center(), QStringLiteral("回复"));
@@ -2247,7 +2247,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         auto const index = chat->messages_->message_index(cmd["id"].toInteger());
         out["shown"] = index.isValid();
         QJsonArray groups;
-        for (auto const& reaction : index.data(message_model::reactions_role).value<QList<reaction_data>>())
+        for (auto const& reaction : index.data(message_model::kReactionsRole).value<QList<reaction_data>>())
         {
             QJsonArray users;
             for (auto const user : reaction.users)
@@ -2384,12 +2384,12 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             auto const rect = view->visualRect(index).intersected(view->viewport()->rect());
             auto const point = view->viewport()->mapToGlobal(rect.topLeft());
             out["message"] = QJsonArray{point.x(), point.y(), rect.width(), rect.height()};
-            out["messageId"] = index.data(message_model::id_role).toLongLong();
+            out["messageId"] = index.data(message_model::kIdRole).toLongLong();
         }
         for (int i = model->rowCount() - 1; i >= 0; --i)
         {
             auto const index = model->index(i, 0);
-            if (index.data(message_model::id_role).toLongLong() > 0)
+            if (index.data(message_model::kIdRole).toLongLong() > 0)
             {
                 auto const rect = view->visualRect(index).intersected(view->viewport()->rect());
                 if (!rect.isEmpty())
@@ -2435,25 +2435,25 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         {
             chat->request_newer_messages();
         }
-        auto inspect = chat->messages_->message_index(cmd["inspect"].toInteger());
+        auto kInspect = chat->messages_->message_index(cmd["inspect"].toInteger());
         if (const auto name = cmd["pendingAt"].toString(); !name.isEmpty())
         {
             for (int row = 0; row < model->rowCount(); ++row)
             {
                 auto ix = model->index(row, 0);
-                if (!ix.data(message_model::id_role).toLongLong() && ix.data(message_model::text_role).toString().startsWith(name))
+                if (!ix.data(message_model::kIdRole).toLongLong() && ix.data(message_model::kTextRole).toString().startsWith(name))
                 {
-                    inspect = ix;
+                    kInspect = ix;
                     break;
                 }
             }
         }
-        if (inspect.isValid() && cmd.contains("atY"))
+        if (kInspect.isValid() && cmd.contains("atY"))
         {
             auto* scroll = list->verticalScrollBar();
-            scroll->setValue(scroll->value() + list->visualRect(inspect).top() - cmd["atY"].toInt());
+            scroll->setValue(scroll->value() + list->visualRect(kInspect).top() - cmd["atY"].toInt());
         }
-        out["inspectTop"] = list->visualRect(inspect).top();
+        out["inspectTop"] = list->visualRect(kInspect).top();
         out["buttonText"] = unread->text();
         if (cmd["up"].toBool())
         {
@@ -2480,21 +2480,21 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         out["unread"] = unread->isVisible();
         out["boundary"] = chat->messages_->unread_boundary();
         auto top = list->indexAt(QPoint(1, 0));
-        out["topId"] = top.data(message_model::id_role).toLongLong();
+        out["topId"] = top.data(message_model::kIdRole).toLongLong();
         out["offset"] = list->visualRect(top).top();
-        out["topClient"] = top.data(message_model::client_id_role).toLongLong();
-        out["topText"] = top.data(message_model::text_role).toString().left(40);
-        out["topFailed"] = top.data(message_model::send_state_role).toInt() == message_model::failed;
+        out["topClient"] = top.data(message_model::kClientIdRole).toLongLong();
+        out["topText"] = top.data(message_model::kTextRole).toString().left(40);
+        out["topFailed"] = top.data(message_model::kSendStateRole).toInt() == message_model::kFailed;
         out["tailLoaded"] = chat->tail_loaded_;
         out["oldestLoaded"] = chat->history_exhausted_;
         out["count"] = static_cast<qint64>(chat->conversation_unread());
         for (int row = 0; row < conv->model()->rowCount(); ++row)
         {
             auto ix = conv->model()->index(row, 0);
-            if (ix.data(conversation_model::folder_header_role).toBool())
+            if (ix.data(conversation_model::kFolderHeaderRole).toBool())
             {
                 auto folders = out["folderCounts"].toObject();
-                folders[ix.data().toString()] = ix.data(conversation_model::unread_role).toLongLong();
+                folders[ix.data().toString()] = ix.data(conversation_model::kUnreadRole).toLongLong();
                 out["folderCounts"] = folders;
             }
         }
@@ -2567,7 +2567,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             {
                 readers.append(member.id);
             }
-            rows.append(QJsonObject{{"shown", row.isValid()}, {"read", row.data(message_model::read_role).toBool()}, {"readers", readers}});
+            rows.append(QJsonObject{{"shown", row.isValid()}, {"read", row.data(message_model::kReadRole).toBool()}, {"readers", readers}});
         }
         out["rows"] = rows;
         out["changes"] = controls.receipt_changes;
@@ -2616,12 +2616,12 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         };
         for (auto const& message : chat->messages_->messages_)
         {
-            append(message, message_model::sent);
+            append(message, message_model::kSent);
         }
         for (auto const& pending : chat->messages_->pending_)
         {
             append(pending.message,
-                   pending.failed ? message_model::failed : pending.waiting ? message_model::waiting : message_model::sending);
+                   pending.failed ? message_model::kFailed : pending.waiting ? message_model::kWaiting : message_model::kSending);
         }
         out["rows"] = rows;
     }
@@ -2644,15 +2644,15 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         for (int i = 0; i < model->rowCount(); ++i)
         {
             auto idx = model->index(i, 0);
-            const auto id = idx.data(message_model::id_role).toLongLong();
+            const auto id = idx.data(message_model::kIdRole).toLongLong();
             if (cmd["pendingOnly"].toBool() && id)
             {
                 continue;
             }
-            QJsonObject row{{"text", idx.data(message_model::text_role).toString()}, {"id", id}};
+            QJsonObject row{{"text", idx.data(message_model::kTextRole).toString()}, {"id", id}};
             if (cmd["polls"].toBool())
             {
-                auto poll = idx.data(message_model::poll_role);
+                auto poll = idx.data(message_model::kPollRole);
                 QJsonArray counts;
                 for (auto const& choice : poll.value<chat::poll_summary>().options)
                 {
@@ -2663,13 +2663,13 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             }
             if (cmd["reactions"].toBool())
             {
-                row["reactionGroups"] = idx.data(message_model::reactions_role).value<QList<reaction_data>>().size();
+                row["reactionGroups"] = idx.data(message_model::kReactionsRole).value<QList<reaction_data>>().size();
             }
             if (cmd["authors"].toBool())
             {
-                row["author"] = idx.data(message_model::sender_name_role).toString();
-                row["forward"] = idx.data(message_model::forwarded_from_role).toString();
-                row["quote"] = idx.data(message_model::reply_text_role).toString();
+                row["author"] = idx.data(message_model::kSenderNameRole).toString();
+                row["forward"] = idx.data(message_model::kForwardedFromRole).toString();
+                row["quote"] = idx.data(message_model::kReplyTextRole).toString();
             }
             rows.append(row);
         }
@@ -2707,10 +2707,10 @@ int main(int argc, char** argv)
                      &window,
                      [&](auto const& first, auto const& last, auto const& roles)
                      {
-                         if (controls.trace_receipts && roles.contains(message_model::read_role))
+                         if (controls.trace_receipts && roles.contains(message_model::kReadRole))
                          {
-                             controls.receipt_changes.append(QJsonArray{first.data(message_model::id_role).toLongLong(),
-                                                                       last.data(message_model::id_role).toLongLong(),
+                             controls.receipt_changes.append(QJsonArray{first.data(message_model::kIdRole).toLongLong(),
+                                                                       last.data(message_model::kIdRole).toLongLong(),
                                                                        last.row() - first.row() + 1});
                          }
                      });

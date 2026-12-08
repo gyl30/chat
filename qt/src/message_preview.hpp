@@ -18,16 +18,16 @@ namespace preview_role
 {
 enum
 {
-    message = Qt::UserRole,
-    conversation,
-    sender,
-    avatar,
-    title,
-    time,
-    note,
-    directory,
-    heading,
-    more
+    kMessage = Qt::UserRole,
+    kConversation,
+    kSender,
+    kAvatar,
+    kTitle,
+    kTime,
+    kNote,
+    kDirectory,
+    kHeading,
+    kMore
 };
 }
 

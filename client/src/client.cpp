@@ -59,13 +59,14 @@ using response_handler = std::function<void(std::expected<dom::element, error>)>
 
 }
 
-struct client::impl
+class client::impl
 {
+   public:
     enum class connection_state
     {
-        disconnected,
-        connecting,
-        connected,
+        kDisconnected,
+        kConnecting,
+        kConnected,
     };
 
     explicit impl(std::string directory)
@@ -118,17 +119,17 @@ struct client::impl
         return value;
     }
 
-    template <class Handler, class... Args>
-    void notify(Handler const& registered, Args&&... args)
+    template <class THandler, class... TArgs>
+    void notify(THandler const& registered, TArgs&&... args)
     {
-        Handler handler;
+        THandler handler;
         {
             std::lock_guard lock(handler_mutex_);
             handler = registered;
         }
         if (handler && !suppress_callbacks_.load())
         {
-            handler(std::forward<Args>(args)...);
+            handler(std::forward<TArgs>(args)...);
         }
     }
 
@@ -156,9 +157,9 @@ struct client::impl
         {
             return;
         }
-        if (state_ != connection_state::connected || closing_)
+        if (state_ != connection_state::kConnected || closing_)
         {
-            handler(std::unexpected(make_error(error_kind::transport, "Not connected")));
+            handler(std::unexpected(make_error(error_kind::kTransport, "Not connected")));
             return;
         }
 
@@ -182,7 +183,7 @@ struct client::impl
         if (response_parser_.parse(payload).get(object))
         {
             diagnostics::log("layer=sdk event=frame_rejected connection={} bytes={}", connection_id_, payload.size());
-            report_error(make_error(error_kind::protocol, "Invalid JSON-RPC message"));
+            report_error(make_error(error_kind::kProtocol, "Invalid JSON-RPC message"));
             return;
         }
 
@@ -202,7 +203,7 @@ struct client::impl
         dom::object fields;
         if (object["method"].get(method_name) || object["params"].get(fields))
         {
-            report_error(make_error(error_kind::protocol, "Invalid JSON-RPC notification"));
+            report_error(make_error(error_kind::kProtocol, "Invalid JSON-RPC notification"));
             return;
         }
         if (method_name == "login_session_revoked" || method_name == "login_sessions_changed")
@@ -290,7 +291,7 @@ struct client::impl
             if (event.removed && outbox_account_ && journal_.is_open())
             {
                 if (auto e = journal_.exec("UPDATE text_outbox SET rejection=?,reply=NULL WHERE user=? AND conversation=?",
-                                           conversation_unavailable,
+                                           kConversationUnavailable,
                                            outbox_account_,
                                            event.conversation);
                     e)
@@ -327,7 +328,7 @@ struct client::impl
             notify(avatar_handler_, event.user, event.avatar);
             return;
         }
-        report_error(make_error(error_kind::protocol, "Invalid JSON-RPC notification"));
+        report_error(make_error(error_kind::kProtocol, "Invalid JSON-RPC notification"));
     }
 
     void receive_response(dom::object object, dom::element const& id_value)
@@ -363,14 +364,14 @@ struct client::impl
             read_payload(*value, failure);
         }
         diagnostics::log("layer=sdk event=response_parse connection={} request_id={} result=rpc_error code={}", connection_id_, id, failure.code);
-        handler(std::unexpected(make_error(error_kind::rpc, std::move(failure.message), static_cast<int>(failure.code))));
+        handler(std::unexpected(make_error(error_kind::kRpc, std::move(failure.message), static_cast<int>(failure.code))));
     }
 
     boost::capy::task<> open(std::string url)
     {
-        if (state_ != connection_state::disconnected)
+        if (state_ != connection_state::kDisconnected)
         {
-            report_error(make_error(error_kind::transport, "Connection already open"));
+            report_error(make_error(error_kind::kTransport, "Connection already open"));
             co_return;
         }
 
@@ -382,17 +383,17 @@ struct client::impl
         }
         endpoint_ = url;
         transfer_stop_ = std::stop_source{};
-        state_ = connection_state::connecting;
+        state_ = connection_state::kConnecting;
         closing_ = false;
 
         auto [connect_ec] = co_await websocket_.connect(url);
         if (connect_ec)
         {
             websocket_.close();
-            state_ = connection_state::disconnected;
+            state_ = connection_state::kDisconnected;
             if (!closing_)
             {
-                report_error(make_error(error_kind::transport, connect_ec.message()));
+                report_error(make_error(error_kind::kTransport, connect_ec.message()));
             }
             closing_ = false;
             co_return;
@@ -401,12 +402,12 @@ struct client::impl
         if (closing_)
         {
             websocket_.close();
-            state_ = connection_state::disconnected;
+            state_ = connection_state::kDisconnected;
             closing_ = false;
             co_return;
         }
 
-        state_ = connection_state::connected;
+        state_ = connection_state::kConnected;
         ++connection_id_;
         diagnostics::log("layer=sdk event=connection_open connection={}", connection_id_);
         notify(connected_handler_);
@@ -443,7 +444,7 @@ struct client::impl
                 connection_error = receive_ec;
                 break;
             }
-            if (message.message_type == detail::websocket_message::type::close)
+            if (message.message_type == detail::websocket_message::type::kClose)
             {
                 break;
             }
@@ -459,7 +460,7 @@ struct client::impl
                 {
                     break;
                 }
-                if (message->message_type == detail::websocket_message::type::text)
+                if (message->message_type == detail::websocket_message::type::kText)
                 {
                     receive(message->payload);
                 }
@@ -469,14 +470,14 @@ struct client::impl
                          connection_id_, pending_.size(), connection_error.value_or(std::error_code{}).value());
         websocket_.close();
         outgoing_.clear();
-        state_ = connection_state::disconnected;
+        state_ = connection_state::kDisconnected;
         stop_file_transfers();
-        fail_pending(make_error(error_kind::transport, "Connection closed"));
+        fail_pending(make_error(error_kind::kTransport, "Connection closed"));
         deferred_text_conversations_.clear();
 
         if (connection_error && !closing_)
         {
-            report_error(make_error(error_kind::transport, connection_error->message()));
+            report_error(make_error(error_kind::kTransport, connection_error->message()));
         }
         closing_ = false;
         notify(disconnected_handler_);
@@ -488,7 +489,7 @@ struct client::impl
         {
             outbox_account_ = 0;
         }
-        if (state_ != connection_state::disconnected)
+        if (state_ != connection_state::kDisconnected)
         {
             closing_ = true;
             websocket_.cancel();
@@ -530,7 +531,7 @@ struct client::impl
             }
             journal_ = {};
             auto db = detail::open_transfer_journal(transfer_directory_, endpoint_);
-            if (!db && db.error().kind == error_kind::local_storage)
+            if (!db && db.error().kind == error_kind::kLocalStorage)
             {
                 handler(std::unexpected(std::move(db.error())));
                 co_return;
@@ -561,7 +562,7 @@ struct client::impl
             }
             if (login_username_ != username || login_token_.empty())
             {
-                handler(std::unexpected(make_error(error_kind::rpc, "No saved login session", login_session_invalid)));
+                handler(std::unexpected(make_error(error_kind::kRpc, "No saved login session", kLoginSessionInvalid)));
                 co_return;
             }
             params.add("token", login_token_);
@@ -585,7 +586,7 @@ struct client::impl
                      {
                          if (!response)
                          {
-                             if (resuming && response.error().kind == error_kind::rpc && response.error().code == login_session_invalid)
+                             if (resuming && response.error().kind == error_kind::kRpc && response.error().code == kLoginSessionInvalid)
                              {
                                  forget_login();
                              }
@@ -763,8 +764,8 @@ struct client::impl
         return request_bool(std::move(method), std::move(params), "changed", std::move(handler));
     }
 
-    template <class Page, class Handler>
-    boost::capy::task<> request_page(std::string method, request_params params, Handler handler)
+    template <class TPage, class THandler>
+    boost::capy::task<> request_page(std::string method, request_params params, THandler handler)
     {
         send_request(std::move(method),
                      std::move(params),
@@ -775,15 +776,15 @@ struct client::impl
                              handler(std::unexpected(r.error()));
                              return;
                          }
-                         Page page{};
+                         TPage page{};
                          read_payload(*r, page);
                          handler(std::move(page));
                      });
         co_return;
     }
 
-    template <class Value, class Handler>
-    boost::capy::task<> request_field(std::string method, request_params params, char const* key, Handler handler)
+    template <class TValue, class THandler>
+    boost::capy::task<> request_field(std::string method, request_params params, char const* key, THandler handler)
     {
         send_request(std::move(method),
                      std::move(params),
@@ -794,7 +795,7 @@ struct client::impl
                              handler(std::unexpected(r.error()));
                              return;
                          }
-                         Value value{};
+                         TValue value{};
                          read_member(find_field(*r, key), value);
                          handler(std::move(value));
                      });
@@ -895,7 +896,7 @@ struct client::impl
         return params;
     }
 
-    static error outbox_error(std::string message) { return make_error(error_kind::local_storage, std::move(message)); }
+    static error outbox_error(std::string message) { return make_error(error_kind::kLocalStorage, std::move(message)); }
 
     std::expected<std::vector<pending_text>, error> read_pending_texts()
     {
@@ -958,10 +959,10 @@ struct client::impl
             auto const active = sending_texts_.find(conversation);
             bool const sending = active != sending_texts_.end() && active->second == id;
             auto const rejection = static_cast<int>(query->column_int64(5));
-            auto state = sending ? outbox_state::sending : outbox_state::queued;
+            auto state = sending ? outbox_state::kSending : outbox_state::kQueued;
             if (rejection != 0)
             {
-                state = outbox_state::failed;
+                state = outbox_state::kFailed;
             }
             items.push_back({
                 .client_id = id,
@@ -978,7 +979,7 @@ struct client::impl
 
     void send_next_text()
     {
-        if (account_ == 0 || account_ != outbox_account_ || !journal_.is_open() || closing_ || state_ != connection_state::connected ||
+        if (account_ == 0 || account_ != outbox_account_ || !journal_.is_open() || closing_ || state_ != connection_state::kConnected ||
             suppress_callbacks_.load())
         {
             return;
@@ -1000,7 +1001,7 @@ struct client::impl
 
     void send_pending_text(pending_text item)
     {
-        item.state = outbox_state::sending;
+        item.state = outbox_state::kSending;
         notify(outbox_handler_, item);
         diagnostics::log("layer=sdk event=outbox_attempt connection={} user={} conversation={} client_id={}",
                          connection_id_, account_, item.conversation, item.client_id);
@@ -1025,7 +1026,7 @@ struct client::impl
                                               user, item.conversation, item.client_id, value.id);
                              report_error(outbox_error("服务器已确认消息，但无法清理本地待发送记录"));
                          }
-                         else if (response.error().kind == error_kind::rpc)
+                         else if (response.error().kind == error_kind::kRpc)
                          {
                              auto const code = response.error().code;
                              if (!journal_.exec(R"SQL(UPDATE text_outbox SET rejection=?1,
@@ -1036,8 +1037,8 @@ struct client::impl
                                                 user,
                                                 item.conversation,
                                                 item.client_id,
-                                                conversation_unavailable,
-                                                group_speech_muted))
+                                                kConversationUnavailable,
+                                                kGroupSpeechMuted))
                              {
                                  diagnostics::log("layer=sdk event=outbox_rejected user={} conversation={} client_id={} code={}",
                                                   user, item.conversation, item.client_id, code);
@@ -1056,14 +1057,14 @@ struct client::impl
                              }
                              report_error(outbox_error("无法保存消息的拒绝状态"));
                          }
-                         else if (response.error().kind != error_kind::transport)
+                         else if (response.error().kind != error_kind::kTransport)
                          {
                              report_error(response.error());
                          }
                          diagnostics::log("layer=sdk event=outbox_unknown user={} conversation={} client_id={}",
                                           user, item.conversation, item.client_id);
                          deferred_text_conversations_.emplace(item.conversation, item.client_id);
-                         item.state = outbox_state::queued;
+                         item.state = outbox_state::kQueued;
                          notify(outbox_handler_, std::move(item));
                          send_next_text();
                      });
@@ -1133,12 +1134,12 @@ struct client::impl
     {
         if (outbox_account_ == 0)
         {
-            handler(std::unexpected(make_error(error_kind::transport, "Not authenticated")));
+            handler(std::unexpected(make_error(error_kind::kTransport, "Not authenticated")));
             co_return;
         }
         if (item.conversation <= 0 || item.client_id <= 0 || item.reply_to < 0 || item.text.empty() || item.text.contains('\0'))
         {
-            handler(std::unexpected(make_error(error_kind::rpc, "Invalid params", -32602)));
+            handler(std::unexpected(make_error(error_kind::kRpc, "Invalid params", -32602)));
             co_return;
         }
         auto payload = encode_request("send_message", text_params(item), std::numeric_limits<std::int64_t>::max());
@@ -1184,7 +1185,7 @@ struct client::impl
             co_return;
         }
         auto items = read_pending_texts();
-        if (!items || !account_ || std::ranges::none_of(*items, [](auto const& item) { return item.rejection == group_speech_muted; }))
+        if (!items || !account_ || std::ranges::none_of(*items, [](auto const& item) { return item.rejection == kGroupSpeechMuted; }))
         {
             handler(std::move(items));
             co_return;
@@ -1199,15 +1200,15 @@ struct client::impl
                     {
                         for (auto const& item : items)
                         {
-                            if (item.rejection == group_speech_muted &&
+                            if (item.rejection == kGroupSpeechMuted &&
                                 std::ranges::find(*scopes, item.conversation, &message_search_scope::id) == scopes->end())
                             {
                                 if (auto e =
                                         journal_.exec("UPDATE text_outbox SET rejection=?1,reply=NULL WHERE user=?2 AND client=?3 AND rejection=?4",
-                                                      conversation_unavailable,
+                                                      kConversationUnavailable,
                                                       user,
                                                       item.client_id,
-                                                      group_speech_muted);
+                                                      kGroupSpeechMuted);
                                     e)
                                 {
                                     handler(std::unexpected(outbox_error("无法更新不可用会话的待发送消息")));
@@ -1259,7 +1260,7 @@ struct client::impl
         progress_handler progress;
     };
     using job_ptr = std::shared_ptr<upload_job>;
-    static error file_queue_error(blocking_worker::unavailable) { return make_error(error_kind::file_transfer, "附件工作线程繁忙，请稍后继续"); }
+    static error file_queue_error(blocking_worker::unavailable) { return make_error(error_kind::kFileTransfer, "附件工作线程繁忙，请稍后继续"); }
     bool retire_published_attachment(message const& receipt, std::optional<std::int64_t> size = std::nullopt)
     {
         if (!size && receipt.attachment)
@@ -1277,7 +1278,7 @@ struct client::impl
         {
             diagnostics::log("layer=sdk event=attachment_task_removal_failed user={} client_id={} message_id={} code={}",
                              account_, *receipt.client_id, receipt.id, e.code);
-            report_error(make_error(error_kind::file_transfer, "无法清理已发送的本地上传记录"));
+            report_error(make_error(error_kind::kFileTransfer, "无法清理已发送的本地上传记录"));
             return false;
         }
         else if (journal_.changes() != 0)
@@ -1304,7 +1305,7 @@ struct client::impl
         {
             retire_published_attachment(*result, job->file.size);
         }
-        else if (!job->stop.stop_requested() && state_ == connection_state::connected && !closing_)
+        else if (!job->stop.stop_requested() && state_ == connection_state::kConnected && !closing_)
         {
             send_request("pause_attachment", make_params("upload", job->task.client_id), [](auto) {});
         }
@@ -1325,7 +1326,7 @@ struct client::impl
         diagnostics::log("layer=sdk event=part_put client_id={} upload={} part={} part_size={} ok={}", client_id, client_id, number, length, bool(result));
         if (job->stop.stop_requested() || suppress_callbacks_)
         {
-            end_upload(job, std::unexpected(make_error(error_kind::file_transfer, "上传已暂停")));
+            end_upload(job, std::unexpected(make_error(error_kind::kFileTransfer, "上传已暂停")));
             co_return;
         }
         if (!result)
@@ -1371,7 +1372,7 @@ struct client::impl
                           account_,
                           job->task.client_id))
         {
-            end_upload(job, std::unexpected(make_error(error_kind::file_transfer, "无法保存分片进度")));
+            end_upload(job, std::unexpected(make_error(error_kind::kFileTransfer, "无法保存分片进度")));
             return;
         }
         if (job->progress)
@@ -1449,19 +1450,19 @@ struct client::impl
     {
         if (!journal_.is_open())
         {
-            handler(std::unexpected(make_error(error_kind::file_transfer, "本地上传目录不可用，请检查应用数据目录权限")));
+            handler(std::unexpected(make_error(error_kind::kFileTransfer, "本地上传目录不可用，请检查应用数据目录权限")));
             co_return;
         }
         if (!account_ || uploads_.contains(task.client_id))
         {
-            handler(std::unexpected(make_error(error_kind::file_transfer, "尚未登录或任务正在上传")));
+            handler(std::unexpected(make_error(error_kind::kFileTransfer, "尚未登录或任务正在上传")));
             co_return;
         }
         std::error_code path_error;
         auto absolute = std::filesystem::absolute(task.path, path_error);
         if (path_error)
         {
-            handler(std::unexpected(make_error(error_kind::file_transfer, "无法定位原文件")));
+            handler(std::unexpected(make_error(error_kind::kFileTransfer, "无法定位原文件")));
             co_return;
         }
         task.path = absolute.string();
@@ -1471,7 +1472,7 @@ struct client::impl
         job->progress = std::move(progress);
         auto const& t = job->task;
         uploads_.emplace(t.client_id, job);
-        auto fail = [&](std::string msg) { end_upload(job, std::unexpected(make_error(error_kind::file_transfer, std::move(msg)))); };
+        auto fail = [&](std::string msg) { end_upload(job, std::unexpected(make_error(error_kind::kFileTransfer, std::move(msg)))); };
         auto fp = detail::file_snapshot(t.path);
         if (!fp)
         {
@@ -1534,12 +1535,12 @@ struct client::impl
         std::vector<std::size_t> awaiting_receipts;
         if (!account_)
         {
-            handler(std::unexpected(make_error(error_kind::transport, "Not authenticated")));
+            handler(std::unexpected(make_error(error_kind::kTransport, "Not authenticated")));
             co_return;
         }
         if (!journal_.is_open())
         {
-            handler(std::unexpected(make_error(error_kind::file_transfer, "本地上传目录不可用，请检查应用数据目录权限")));
+            handler(std::unexpected(make_error(error_kind::kFileTransfer, "本地上传目录不可用，请检查应用数据目录权限")));
             co_return;
         }
         auto q = journal_.prepare(
@@ -1547,7 +1548,7 @@ struct client::impl
             account_);
         if (!q)
         {
-            handler(std::unexpected(make_error(error_kind::file_transfer, "无法读取上传任务")));
+            handler(std::unexpected(make_error(error_kind::kFileTransfer, "无法读取上传任务")));
             co_return;
         }
         for (;;)
@@ -1555,7 +1556,7 @@ struct client::impl
             auto row = q->step();
             if (!row)
             {
-                handler(std::unexpected(make_error(error_kind::file_transfer, "无法读取上传任务")));
+                handler(std::unexpected(make_error(error_kind::kFileTransfer, "无法读取上传任务")));
                 co_return;
             }
             if (!*row)
@@ -1616,7 +1617,7 @@ struct client::impl
     {
         if (!journal_.is_open())
         {
-            handler(std::unexpected(make_error(error_kind::file_transfer, "本地上传目录不可用，请检查应用数据目录权限")));
+            handler(std::unexpected(make_error(error_kind::kFileTransfer, "本地上传目录不可用，请检查应用数据目录权限")));
             co_return;
         }
         if (auto it = uploads_.find(id); it != uploads_.end())
@@ -1625,21 +1626,21 @@ struct client::impl
             job->stop.request_stop();
             if (!job->putting)
             {
-                end_upload(job, std::unexpected(make_error(error_kind::file_transfer, "上传已暂停")));
+                end_upload(job, std::unexpected(make_error(error_kind::kFileTransfer, "上传已暂停")));
             }
         }
         send_request(cancel ? "cancel_attachment" : "pause_attachment",
                      make_params("upload", id),
                      [this, id, cancel, handler = std::move(handler)](auto r)
                      {
-                         if (!r && !(r.error().kind == error_kind::rpc && r.error().code == -32008))
+                         if (!r && !(r.error().kind == error_kind::kRpc && r.error().code == -32008))
                          {
                              handler(std::unexpected(r.error()));
                              return;
                          }
                          if (cancel && journal_.exec("DELETE FROM tasks WHERE user=? AND client=?", account_, id))
                          {
-                             handler(std::unexpected(make_error(error_kind::file_transfer, "无法清理上传记录")));
+                             handler(std::unexpected(make_error(error_kind::kFileTransfer, "无法清理上传记录")));
                              return;
                          }
                          diagnostics::log("layer=sdk event={} user={} client_id={}",
@@ -1685,7 +1686,7 @@ struct client::impl
             params.add("item", item);
         }
         diagnostics::log("layer=sdk event=download_start transfer={} conversation={} message_id={} item={} connection={} request_id={}",
-                         trace.id, conversation, message, item, connection_id_, state_ == connection_state::connected && !closing_ ? next_request_id_ : 0);
+                         trace.id, conversation, message, item, connection_id_, state_ == connection_state::kConnected && !closing_ ? next_request_id_ : 0);
         send_request(
             "get_attachment",
             std::move(params),
@@ -1694,7 +1695,7 @@ struct client::impl
             {
                 if (stop.stop_requested() || (options.control && options.control->cancelled()))
                 {
-                    complete_download(trace, handler, std::unexpected(make_error(error_kind::file_transfer, "下载已取消或连接已断开")));
+                    complete_download(trace, handler, std::unexpected(make_error(error_kind::kFileTransfer, "下载已取消或连接已断开")));
                     return;
                 }
                 if (!r)
@@ -1711,7 +1712,7 @@ struct client::impl
                 read_payload(*r, grant);
                 if (grant.size > limit)
                 {
-                    complete_download(trace, handler, std::unexpected(make_error(error_kind::file_transfer, "附件过大")));
+                    complete_download(trace, handler, std::unexpected(make_error(error_kind::kFileTransfer, "附件过大")));
                     return;
                 }
                 boost::capy::run_async(io_context_.get_executor())(save_download(trace,
@@ -1735,7 +1736,7 @@ struct client::impl
             job->stop.request_stop();
             if (!job->putting)
             {
-                end_upload(job, std::unexpected(make_error(error_kind::transport, "连接已断开，上传已暂停")));
+                end_upload(job, std::unexpected(make_error(error_kind::kTransport, "连接已断开，上传已暂停")));
             }
         }
     }
@@ -1820,7 +1821,7 @@ struct client::impl
                          });
             return;
         }
-        auto count = std::min(avatar_chunk_size, job->data.size() - job->offset);
+        auto count = std::min(kAvatarChunkSize, job->data.size() - job->offset);
         send_request(
             "upload_avatar_chunk",
             make_params(
@@ -1843,9 +1844,9 @@ struct client::impl
         {
             co_return;
         }
-        if (data.empty() || data.size() > max_avatar_size)
+        if (data.empty() || data.size() > kMaxAvatarSize)
         {
-            handler(std::unexpected(make_error(error_kind::protocol, "Avatar size must be between 1 byte and 1 MiB")));
+            handler(std::unexpected(make_error(error_kind::kProtocol, "Avatar size must be between 1 byte and 1 MiB")));
             co_return;
         }
         auto job = std::make_shared<avatar_upload_job>();
@@ -1979,7 +1980,7 @@ struct client::impl
     };
     std::deque<outgoing_request> outgoing_;
     std::uint64_t connection_id_ = 0;
-    connection_state state_ = connection_state::disconnected;
+    connection_state state_ = connection_state::kDisconnected;
     bool closing_ = false;
 
     std::mutex handler_mutex_;
@@ -2467,7 +2468,7 @@ void client::search_all_messages(message_search_filter const& filter, std::optio
     {
         params.add("query", filter.query);
     }
-    if (filter.category != message_category::all)
+    if (filter.category != message_category::kAll)
     {
         params.add("category", category_name(filter.category));
     }

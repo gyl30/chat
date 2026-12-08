@@ -78,7 +78,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_join_request(
     auto const actor = *user_id_;
     auto group_error = [&](group_member_rejection reason)
     {
-        bool const unavailable = reason == group_member_rejection::unavailable;
+        bool const unavailable = reason == group_member_rejection::kUnavailable;
         return serialize_json_rpc_error(
             unavailable ? -32006 : -32009, unavailable ? "Group unavailable" : "Group permission denied", std::move(request.id), response);
     };

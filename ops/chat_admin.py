@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Local administration for one Chat database. All months and timestamps are UTC."""
-
 import argparse
 import calendar
 import contextlib
@@ -317,7 +315,7 @@ def object_audit(hot, bucket, checksum):
 
 def main():
     os.umask(0o077)
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Local administration for one Chat database. All months and timestamps are UTC.")
     parser.add_argument("--db", type=Path, help="live Chat SQLite database")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("archive").add_argument("month", help="completed UTC month, YYYY-MM")

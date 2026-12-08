@@ -13,9 +13,9 @@
 
 enum class chat_appearance
 {
-    system,
-    light,
-    dark
+    kSystem,
+    kLight,
+    kDark
 };
 
 class theme_manager final : public QObject
@@ -47,8 +47,8 @@ class theme_manager final : public QObject
     theme_manager();
     bool apply(chat_appearance appearance);
     void save_settings() const;
-    chat_appearance appearance_ = chat_appearance::system;
-    chat_background background_ = chat_background::solid;
+    chat_appearance appearance_ = chat_appearance::kSystem;
+    chat_background background_ = chat_background::kSolid;
     bool dark_ = false;
     bool system_dark_ = false;
     QHash<QString, QColor> colors_;

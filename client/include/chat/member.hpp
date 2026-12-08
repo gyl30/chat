@@ -10,16 +10,16 @@ namespace chat
 
 enum class member_role
 {
-    member,
-    admin,
-    owner
+    kMember,
+    kAdmin,
+    kOwner
 };
 
 struct conversation_member
 {
     std::int64_t id = 0;
     std::string username;
-    member_role role = member_role::member;
+    member_role role = member_role::kMember;
     avatar_state avatar;
     std::int64_t speech_until = 0;
     std::string nickname{};

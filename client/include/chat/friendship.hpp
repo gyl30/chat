@@ -26,16 +26,16 @@ struct contact_book
 
 enum class friendship_state
 {
-    none,
-    outgoing_pending,
-    incoming_pending,
-    accepted
+    kNone,
+    kOutgoingPending,
+    kIncomingPending,
+    kAccepted
 };
 
 struct friendship_result
 {
     chat::user user;
-    friendship_state state = friendship_state::none;
+    friendship_state state = friendship_state::kNone;
 };
 
 struct friend_request

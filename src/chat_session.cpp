@@ -150,7 +150,7 @@ boost::capy::task<chat_session::notification_result> chat_session::publish_conve
                 {
                     return std::unexpected(std::move(allowed.error()));
                 }
-                if (*allowed != send_access::allowed)
+                if (*allowed != send_access::kAllowed)
                 {
                     return std::nullopt;
                 }
@@ -191,11 +191,11 @@ boost::capy::task<chat_session::notification_result> chat_session::publish_conve
     if (!recipients)
     {
         spdlog::warn("conversation notification lookup failed (SQLite {})", recipients.error().code);
-        co_return notification_result::failed;
+        co_return notification_result::kFailed;
     }
     if (!*recipients || (require_sender_permission && revoked_))
     {
-        co_return notification_result::denied;
+        co_return notification_result::kDenied;
     }
     bool realtime = false;
     for (auto const& [recipient, omit_quote] : **recipients)
@@ -212,7 +212,7 @@ boost::capy::task<chat_session::notification_result> chat_session::publish_conve
             realtime = queued || realtime;
         }
     }
-    co_return realtime ? notification_result::delivered : notification_result::skipped;
+    co_return realtime ? notification_result::kDelivered : notification_result::kSkipped;
 }
 
 boost::capy::task<void> chat_session::run()
@@ -307,7 +307,7 @@ boost::capy::task<void> chat_session::exchange_messages()
         {
             continue;
         }
-        if (ec || message.message_type == websocket_message::type::close)
+        if (ec || message.message_type == websocket_message::type::kClose)
         {
             break;
         }

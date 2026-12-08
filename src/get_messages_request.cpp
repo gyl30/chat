@@ -87,11 +87,11 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_messages(json_r
         }
         search_all_params params{};
         bool const parsed = request.params.read(params);
-        auto const category = params.category ? chat::parse_message_category(*params.category) : chat::message_category::all;
+        auto const category = params.category ? chat::parse_message_category(*params.category) : chat::message_category::kAll;
         if (!parsed || !category || (params.query && !valid_search(*params.query)) || (params.before && *params.before <= 0) ||
             (params.conversation && *params.conversation <= 0) || (params.sender && *params.sender <= 0) ||
             (params.start && params.end && *params.start >= *params.end) ||
-            (!params.query && !params.conversation && *category == chat::message_category::all && !params.sender && !params.start && !params.end &&
+            (!params.query && !params.conversation && *category == chat::message_category::kAll && !params.sender && !params.start && !params.end &&
              !params.mentions_me.value_or(false)))
         {
             co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
@@ -110,13 +110,13 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_messages(json_r
     bool const searching = request.method == "search_messages";
     bool const parsed = request.params.read(params);
     auto const category = params.category ? chat::parse_message_category(*params.category) : std::nullopt;
-    auto const limit = params.limit.value_or(message_history_page_size);
+    auto const limit = params.limit.value_or(kMessageHistoryPageSize);
     if (!parsed || (params.category && !category) || params.conversation <= 0 || (params.before && *params.before <= 0) ||
         (params.after && (*params.after < 0 || params.before)) ||
         (params.around && (*params.around <= 0 || params.before || params.after || searching || category)) || (category && params.after) ||
         (params.capture_unread.value_or(false) && (searching || params.before || params.after || params.around || category)) ||
         (params.query && (!valid_search(*params.query) || (!searching && !category))) || (searching && (!params.query || params.after || category)) ||
-        (params.limit && (!category || limit < 1 || limit > static_cast<std::int64_t>(message_history_page_size))))
+        (params.limit && (!category || limit < 1 || limit > static_cast<std::int64_t>(kMessageHistoryPageSize))))
     {
         if (request.id.present)
         {

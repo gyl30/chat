@@ -1,7 +1,14 @@
+import ast
+import io
 import re
 import subprocess
 import sys
+import tokenize
 from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+from lint_naming import naming, overrides
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCES = ("src", "client/src", "client/include", "qt/src", "ops/acceptance")
@@ -45,15 +52,40 @@ def code_and_comments(text):
     return "".join(code), comments
 
 
-def files():
+def tracked(*paths):
     listed = subprocess.run(
-        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "--", *SOURCES],
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "--", *paths],
         cwd=ROOT,
         capture_output=True,
         text=True,
         check=True,
     ).stdout.split()
-    return sorted(p for p in listed if p.endswith((".cpp", ".hpp", ".h")) and (ROOT / p).exists())
+    return sorted(p for p in listed if not p.startswith("third/") and (ROOT / p).exists())
+
+
+def files():
+    return [p for p in tracked(*SOURCES) if p.endswith((".cpp", ".hpp", ".h"))]
+
+
+def script_comments():
+    problems = []
+    for path in tracked("*.py"):
+        text = (ROOT / path).read_text(encoding="utf-8")
+        for token in tokenize.generate_tokens(io.StringIO(text).readline):
+            if token.type == tokenize.COMMENT and not (token.start[0] == 1 and token.string.startswith("#!")):
+                problems.append(f"{path}:{token.start[0]}: 第一方代码不写注释")
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and ast.get_docstring(node) is not None:
+                problems.append(f"{path}:{node.body[0].lineno}: 第一方代码不写 docstring")
+    for path in tracked("*.sh", "*.cmake", "CMakeLists.txt", "*/CMakeLists.txt"):
+        for number, line in enumerate((ROOT / path).read_text(encoding="utf-8").split("\n"), 1):
+            if line.lstrip().startswith("#") and not (number == 1 and line.startswith("#!")):
+                problems.append(f"{path}:{number}: 第一方代码不写注释")
+    for path in tracked("*.qss"):
+        for number, line in enumerate((ROOT / path).read_text(encoding="utf-8").split("\n"), 1):
+            if "/*" in line:
+                problems.append(f"{path}:{number}: 第一方代码不写注释")
+    return problems
 
 
 def documented():
@@ -78,10 +110,13 @@ def documented():
 
 
 def lint():
-    problems = documented()
-    for path in files():
-        text = (ROOT / path).read_text(encoding="utf-8")
-        code, comments = code_and_comments(text)
+    problems = documented() + script_comments()
+    sources = {path: (ROOT / path).read_text(encoding="utf-8") for path in files()}
+    codes = {path: code_and_comments(text) for path, text in sources.items()}
+    overridden = overrides(code for code, _ in codes.values())
+    for path, text in sources.items():
+        code, comments = codes[path]
+        problems += naming(path, code, overridden)
         for line in comments:
             problems.append(f"{path}:{line}: 第一方代码不写注释")
         for word in ("throw", "try", "catch"):

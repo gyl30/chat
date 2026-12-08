@@ -40,17 +40,17 @@ QVariant user_model::data(QModelIndex const& index, int role) const
             return item->display_name();
         case Qt::ToolTipRole:
             return item->username;
-        case friend_group_role:
+        case kFriendGroupRole:
             return item->group;
-        case search_role:
+        case kSearchRole:
             return item->username + QChar::Null + item->nickname + QChar::Null + item->remark;
-        case username_role:
+        case kUsernameRole:
             return item->username;
-        case id_role:
+        case kIdRole:
             return item->id;
-        case online_role:
+        case kOnlineRole:
             return item->online;
-        case last_seen_role:
+        case kLastSeenRole:
             return item->last_seen;
         case Qt::DecorationRole:
             return avatars_ ? QVariant::fromValue(avatars_->image(item->id)) : QVariant{};
@@ -91,7 +91,7 @@ void user_model::set_presence(qint64 user, bool online, qint64 last_seen)
         item.online = online;
         item.last_seen = last_seen;
         auto const item_index = index(row, 0);
-        emit dataChanged(item_index, item_index, {online_role, last_seen_role});
+        emit dataChanged(item_index, item_index, {kOnlineRole, kLastSeenRole});
         return;
     }
 }

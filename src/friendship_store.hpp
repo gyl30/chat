@@ -12,17 +12,17 @@
 
 enum class friendship_action
 {
-    request,
-    accept,
-    reject,
-    cancel,
-    remove
+    kRequest,
+    kAccept,
+    kReject,
+    kCancel,
+    kRemove
 };
 enum class friendship_rejection
 {
-    user_not_found,
-    already_friends,
-    no_incoming_request
+    kUserNotFound,
+    kAlreadyFriends,
+    kNoIncomingRequest
 };
 
 struct friendship_change

@@ -7,7 +7,7 @@
 
 void paint_chat_background(QPainter& painter, const QRect& area, chat_background choice, bool dark)
 {
-    if (choice == chat_background::solid)
+    if (choice == chat_background::kSolid)
     {
         painter.fillRect(area, themed("canvas"));
         return;
@@ -31,16 +31,16 @@ void paint_chat_background(QPainter& painter, const QRect& area, chat_background
     gradient.setColorAt(1, dark ? colors.dark_end : colors.light_end);
     painter.fillRect(area, gradient);
     static QSvgRenderer pattern(QStringLiteral(":/chat-background/linework.svg"));
-    constexpr int tile_size = 192;
+    constexpr int kTileSize = 192;
     static QPixmap tile;
     const auto scale = painter.device()->devicePixelRatioF();
     if (tile.isNull() || tile.devicePixelRatio() != scale)
     {
-        tile = QPixmap(qCeil(tile_size * scale), qCeil(tile_size * scale));
+        tile = QPixmap(qCeil(kTileSize * scale), qCeil(kTileSize * scale));
         tile.setDevicePixelRatio(scale);
         tile.fill(Qt::transparent);
         QPainter texture(&tile);
-        pattern.render(&texture, QRectF(0, 0, tile_size, tile_size));
+        pattern.render(&texture, QRectF(0, 0, kTileSize, kTileSize));
     }
     painter.save();
     painter.setOpacity(dark ? 0.22 : 0.13);

@@ -1,5 +1,3 @@
-"""Reading navigation over real Chat RPC, SDK and an isolated Qt desktop."""
-
 import argparse
 import asyncio
 import json
@@ -808,7 +806,7 @@ async def native_session(root, db, group, other, anchor, last, ui, gate, send, p
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Reading navigation over real Chat RPC, SDK and an isolated Qt desktop.")
     parser.add_argument("probe")
     parser.add_argument(
         "--native",

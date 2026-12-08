@@ -1,5 +1,3 @@
-"""Real Silo regression: a local download signature must not share the HTTP queue."""
-
 import argparse
 import asyncio
 from contextlib import AsyncExitStack
@@ -83,7 +81,7 @@ async def verify(root, pending):
 
 
 if __name__ == "__main__":
-    cli = argparse.ArgumentParser(description=__doc__)
+    cli = argparse.ArgumentParser(description="Real Silo regression: a local download signature must not share the HTTP queue.")
     cli.add_argument("--pending", type=int, choices=(8, 32), default=32)
     args = cli.parse_args()
     with TemporaryDirectory(prefix="chat-s3-worker-") as folder:

@@ -40,12 +40,12 @@ boost::capy::task<simdjson::error_code> chat_session::handle_set_typing(json_rpc
         co_return error;
     }
     auto const realtime = co_await publish_conversation(params.conversation, std::move(json), true);
-    if (realtime == notification_result::denied || realtime == notification_result::failed)
+    if (realtime == notification_result::kDenied || realtime == notification_result::kFailed)
     {
-        auto const denied = realtime == notification_result::denied;
+        auto const denied = realtime == notification_result::kDenied;
         co_return serialize_json_rpc_error(
             denied ? -32006 : -32000, denied ? "Communication not allowed" : "Server error", std::move(request.id), response);
     }
     co_return serialize_json_rpc_success(
-        realtime == notification_result::delivered ? "{\"realtime\":true}" : "{\"realtime\":false}", std::move(request.id), response);
+        realtime == notification_result::kDelivered ? "{\"realtime\":true}" : "{\"realtime\":false}", std::move(request.id), response);
 }

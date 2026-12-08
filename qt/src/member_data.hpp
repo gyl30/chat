@@ -12,7 +12,7 @@ struct member_data
 {
     qint64 id = 0;
     QString username;
-    chat::member_role role = chat::member_role::member;
+    chat::member_role role = chat::member_role::kMember;
     chat::avatar_state avatar;
     qint64 speech_until = 0;
     QString nickname{}, remark{};

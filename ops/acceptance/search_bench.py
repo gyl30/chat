@@ -1,5 +1,3 @@
-"""Measure real loopback RPCs on a disposable WAL database; run one version at a time."""
-
 import argparse
 import asyncio
 import json
@@ -296,7 +294,7 @@ async def run(args):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Measure real loopback RPCs on a disposable WAL database; run one version at a time.")
     parser.add_argument("binary", type=Path)
     parser.add_argument(
         "--case",
