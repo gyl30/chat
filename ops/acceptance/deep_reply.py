@@ -190,8 +190,38 @@ async def run(root, probe, baseline):
                         assert (
                             not state["reply"] and state["draft"] == "引用失效仍留文字"
                         )
+                queued = (
+                    await peer.ok("create_group", title="排队回复", members=[1])
+                )["conversation"]
+                target = (
+                    await peer.ok(
+                        "send_message", conversation=queued, text="将被撤回", client_id=1101
+                    )
+                )["id"]
+                await ui.wait("select", lambda r: r["ok"], conv=queued)
+                await ui.wait("state", lambda s: any(r["id"] == target for r in s["rows"]))
+                assert (await ui.call("reply_to", id=target))["reply"]
+                gate.hold_requests.add("send_message")
+                await ui.call("send", text="目标撤回后仍送达")
+                await until(
+                    lambda: any(r["method"] == "send_message" for _, r in gate.held_requests),
+                    "queued reply held",
+                )
+                await peer.ok("delete_message", conversation=queued, message=target)
+                await gate.release_requests("send_message")
+                delivered = await ui.wait(
+                    "state",
+                    lambda s: any(r["id"] and r["text"] == "目标撤回后仍送达" for r in s["rows"]),
+                    authors=True,
+                )
+                assert all(r["id"] for r in delivered["rows"])
+                assert [r["quote"] for r in delivered["rows"] if r["text"] == "目标撤回后仍送达"] == [""]
+                with sqlite3.connect(db) as conn:
+                    assert conn.execute(
+                        "SELECT reply_to_id FROM messages WHERE body='目标撤回后仍送达'"
+                    ).fetchall() == [(None,)]
                 print(
-                    "PASS Qt deep reply restart, actual edit and stale validation, send reply ID, recall, clear and loss of membership",
+                    "PASS Qt deep reply restart, actual edit and stale validation, send reply ID, recall, clear and loss of membership, queued reply after recall",
                     flush=True,
                 )
             finally:

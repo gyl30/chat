@@ -4651,8 +4651,7 @@ void chat_widget::discard_history(qint64 conversation, qint64 floor)
     {
         if (item.conversation == conversation && item.reply.id > 0 && item.reply.id <= floor)
         {
-            item.reply.username.clear();
-            item.reply.text.clear();
+            item.reply = {};
         }
     }
     discard_draft_reply(conversation, floor);
@@ -5157,7 +5156,11 @@ void chat_widget::show_outgoing()
         message.text = item.text;
         message.markdown = item.options.markdown;
         message.mention_all = item.options.mention_all;
-        message.reply = item.path.isEmpty() && item.reply.id > 0 ? quote(item.reply.id) : item.reply;
+        message.reply = item.reply.id > 0 ? quote(item.reply.id) : quoted_message_data{};
+        if (message.reply.username.isEmpty())
+        {
+            message.reply = item.reply.username.isEmpty() ? quoted_message_data{} : item.reply;
+        }
         message.client_id = item.client_id;
         if (!item.filename.isEmpty())
         {
@@ -5243,7 +5246,6 @@ void chat_widget::show_outgoing_menu(QModelIndex const& index, QPoint position)
         return;
     }
     auto const visit = conversation_visit_;
-    auto const has_reply = found->reply.id > 0;
     QMenu menu(this);
     resume_reading_after_menu(menu);
     auto* copy = menu.addAction(QStringLiteral("复制"));
@@ -5253,7 +5255,6 @@ void chat_widget::show_outgoing_menu(QModelIndex const& index, QPoint position)
         add_upload_actions(menu, client_id, visit);
     }
     auto* retry = !attachment && failed && can_send() ? menu.addAction(QStringLiteral("重新发送")) : nullptr;
-    auto const* retry_plain = attachment && failed && can_send() && has_reply ? menu.addAction(QStringLiteral("不带回复重新发送")) : nullptr;
     auto* discard = !attachment && (failed || found->waiting) ? menu.addAction(QStringLiteral("删除待发消息")) : nullptr;
     connect(messages_, &QAbstractItemModel::modelReset, &menu,
             [this, &menu, visit]
@@ -5274,27 +5275,14 @@ void chat_widget::show_outgoing_menu(QModelIndex const& index, QPoint position)
         QGuiApplication::clipboard()->setText(item->filename.isEmpty() ? item->text : item->filename);
         return;
     }
-    if (!attachment)
+    if (selected == discard && (item->failed || item->waiting))
     {
-        if (selected == discard && (item->failed || item->waiting))
-        {
-            emit pending_text_action_requested(client_id, true);
-        }
-        else if (selected == retry && item->failed && can_send())
-        {
-            emit pending_text_action_requested(client_id, false);
-        }
-        return;
+        emit pending_text_action_requested(client_id, true);
     }
-    if (!item->failed || selected != retry_plain || !can_send() || item->conversation != active_conversation_)
+    else if (selected == retry && item->failed && can_send())
     {
-        return;
+        emit pending_text_action_requested(client_id, false);
     }
-    item->failed = false;
-    item->error.clear();
-    item->reply = {};
-    show_outgoing();
-    submit(*item);
 }
 
 std::optional<presence_data> chat_widget::member_presence(qint64 user) const

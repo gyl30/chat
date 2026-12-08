@@ -31,8 +31,7 @@ enum class message_write_rejection
 {
     unavailable,
     muted,
-    invalid_client_id,
-    invalid_reply
+    invalid_client_id
 };
 
 struct message_write

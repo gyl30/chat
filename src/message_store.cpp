@@ -74,31 +74,35 @@ std::expected<std::optional<message_write_outcome>, sqlite_error> check_message_
             return message_write_outcome{unavailable};
         }
     }
-    if (message.reply_to)
-    {
-        auto quote = db.prepare(R"SQL(
-            SELECT 1 FROM messages m JOIN conversation_members own ON own.conversation_id=m.conversation_id
-            WHERE m.conversation_id=?1 AND m.id=?2 AND m.deleted=0 AND own.user_id=?3 AND m.id>own.visible_after
-        )SQL",
-                                message.conversation,
-                                *message.reply_to,
-                                message.sender);
-        if (!quote)
-        {
-            return std::unexpected(std::move(quote.error()));
-        }
-        auto row = quote->step();
-        if (!row)
-        {
-            return std::unexpected(std::move(row.error()));
-        }
-        if (!*row)
-        {
-            return message_write_outcome{invalid_reply};
-        }
-    }
-
     return std::nullopt;
+}
+
+namespace
+{
+std::expected<std::optional<std::int64_t>, sqlite_error> visible_reply(sqlite_database& db, message_to_write const& message)
+{
+    if (!message.reply_to)
+    {
+        return std::nullopt;
+    }
+    auto quote = db.prepare(R"SQL(
+        SELECT 1 FROM messages m JOIN conversation_members own ON own.conversation_id=m.conversation_id
+        WHERE m.conversation_id=?1 AND m.id=?2 AND m.deleted=0 AND own.user_id=?3 AND m.id>own.visible_after
+    )SQL",
+                            message.conversation,
+                            *message.reply_to,
+                            message.sender);
+    if (!quote)
+    {
+        return std::unexpected(std::move(quote.error()));
+    }
+    auto row = quote->step();
+    if (!row)
+    {
+        return std::unexpected(std::move(row.error()));
+    }
+    return *row ? message.reply_to : std::nullopt;
+}
 }
 
 std::expected<message_write_outcome, sqlite_error> insert_message(sqlite_database& db, message_to_write const& message, std::string_view object_key)
@@ -167,6 +171,11 @@ std::expected<message_write_outcome, sqlite_error> insert_message(sqlite_databas
         }
         body = q->column_text(0);
     }
+    auto reply = visible_reply(db, message);
+    if (!reply)
+    {
+        return std::unexpected(std::move(reply.error()));
+    }
     auto const now = epoch_milliseconds();
     if (auto error = db.exec(R"SQL(
         INSERT INTO messages(sender_id,conversation_id,client_id,body,reply_to_id,created_at,forward_source,original_sender,markdown,mention_all,content)
@@ -176,7 +185,7 @@ std::expected<message_write_outcome, sqlite_error> insert_message(sqlite_databas
                              message.conversation,
                              message.client_id,
                              message.forward_source || !object_key.empty() ? std::string_view(body) : message.text,
-                             message.reply_to,
+                             *reply,
                              now,
                              message.forward_source,
                              original_sender,
