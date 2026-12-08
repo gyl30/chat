@@ -316,20 +316,20 @@ struct client::impl
             return;
         }
 
-        if (method_name == "contacts_changed")
+        if (method_name == "contacts_changed" || method_name == "friendship")
         {
-            notify(contacts_changed_handler_);
+            notify(method_name == "friendship" ? friendship_handler_ : contacts_changed_handler_);
             return;
         }
-        if (method_name == "friendship" || method_name == "profile_changed")
+        if (method_name == "profile_changed")
         {
             auto user = integer_field(*params, "user");
             if (!user || *user <= 0)
             {
-                report_error(make_error(error_kind::protocol, "Invalid friendship notification"));
+                report_error(make_error(error_kind::protocol, "Invalid profile notification"));
                 return;
             }
-            notify(method_name == "friendship" ? friendship_handler_ : profile_handler_, *user);
+            notify(profile_handler_, *user);
             return;
         }
 
@@ -2694,8 +2694,8 @@ struct client::impl
     bookmark_changed_handler bookmark_changed_handler_;
     group_join_request_handler join_request_handler_;
     connection_handler contacts_changed_handler_;
-    friendship_changed_handler profile_handler_;
-    friendship_changed_handler friendship_handler_;
+    profile_changed_handler profile_handler_;
+    connection_handler friendship_handler_;
     std::atomic_bool suppress_callbacks_ = false;
 };
 
@@ -3411,12 +3411,12 @@ void client::set_user_profile(std::string nickname, std::string signature, group
     boost::capy::run_async(impl_->io_context_.get_executor())(
         impl_->group_action("set_user_profile", make_params("nickname", std::move(nickname), "signature", std::move(signature)), std::move(handler)));
 }
-void client::set_profile_changed_handler(friendship_changed_handler handler)
+void client::set_profile_changed_handler(profile_changed_handler handler)
 {
     std::lock_guard lock(impl_->handler_mutex_);
     impl_->profile_handler_ = std::move(handler);
 }
-void client::set_friendship_handler(friendship_changed_handler handler)
+void client::set_friendship_handler(connection_handler handler)
 {
     std::lock_guard lock(impl_->handler_mutex_);
     impl_->friendship_handler_ = std::move(handler);

@@ -115,7 +115,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_contact_change(json
         {
             for (auto* session : users_.sessions(recipient))
             {
-                session->enqueue_message(R"({"jsonrpc":"2.0","method":"friendship","params":{"user":)" + std::to_string(peer) + "}}");
+                session->enqueue_message(R"({"jsonrpc":"2.0","method":"friendship","params":{}})");
             }
         };
         notify(*user_id_, params.user);

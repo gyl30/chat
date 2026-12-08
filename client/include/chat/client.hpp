@@ -90,7 +90,7 @@ class client
     using group_join_request_handler = std::function<void(group_join_request_event)>;
     using friendship_handler = std::function<void(std::expected<friendship_result, error>)>;
     using friend_requests_handler = std::function<void(std::expected<friend_requests_result, error>)>;
-    using friendship_changed_handler = std::function<void(std::int64_t user)>;
+    using profile_changed_handler = std::function<void(std::int64_t user)>;
     using user_handler = std::function<void(std::expected<user, error>)>;
     using remove_contact_handler = std::function<void(std::expected<bool, error>)>;
     using mark_read_handler = std::function<void(std::expected<std::int64_t, error>)>;
@@ -139,8 +139,8 @@ class client
     using profile_handler = std::function<void(std::expected<user_profile, error>)>;
     void get_user_profile(std::int64_t user, profile_handler handler);
     void set_user_profile(std::string nickname, std::string signature, group_action_handler handler);
-    void set_profile_changed_handler(friendship_changed_handler handler);
-    void set_friendship_handler(friendship_changed_handler handler);
+    void set_profile_changed_handler(profile_changed_handler handler);
+    void set_friendship_handler(connection_handler handler);
 
     void connect(std::string url);
     void close(bool keep_local_account = false);

@@ -268,7 +268,7 @@ client_bridge::client_bridge(QObject* parent)
                             emit profile_changed(id);
                         });
         });
-    client_->set_friendship_handler([this](std::int64_t) { post_result(connection_generation_.load(), [this] { emit friendship_changed(); }); });
+    client_->set_friendship_handler([this] { post_result(connection_generation_.load(), [this] { emit friendship_changed(); }); });
     client_->set_presence_handler([this](chat::presence value)
                                   { post_result(connection_generation_.load(), [this, value] { emit presence_changed(to_presence_data(value)); }); });
     client_->set_group_join_request_handler(

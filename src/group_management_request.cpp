@@ -300,7 +300,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_management(js
         }
         auto const& former = std::get<std::vector<std::int64_t>>(*result);
         auto const event = R"({"jsonrpc":"2.0","method":"conversation","params":{"conversation":)" + std::to_string(change->conversation) +
-                           R"(,"removed":true,"dissolved":true}})";
+                           R"(,"removed":true}})";
         for (auto user : former)
         {
             for (auto* session : users_.sessions(user))

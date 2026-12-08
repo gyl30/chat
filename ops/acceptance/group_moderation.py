@@ -446,7 +446,7 @@ async def dissolve(a, b, c, b2, conv, direct, db, api, bucket, token):
             e
             for e in session.events
             if e.get("params")
-            == {"conversation": conv, "removed": True, "dissolved": True}
+            == {"conversation": conv, "removed": True}
         ]
         assert len(events) == 1, events
     assert read(
