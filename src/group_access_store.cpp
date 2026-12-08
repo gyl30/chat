@@ -13,24 +13,6 @@
 
 namespace
 {
-std::expected<std::optional<group_member_rejection>, sqlite_error> check_group_manager(sqlite_database& db, std::int64_t group, std::int64_t actor)
-{
-    auto role = read_group_role(db, group, actor);
-    if (!role)
-    {
-        return std::unexpected(std::move(role.error()));
-    }
-    if (!*role)
-    {
-        return group_member_rejection::unavailable;
-    }
-    if (**role == chat::member_role::member)
-    {
-        return group_member_rejection::permission_denied;
-    }
-    return std::nullopt;
-}
-
 template <class... Args>
 std::expected<bool, sqlite_error> write(sqlite_database& db, std::string_view sql, Args const&... args)
 {

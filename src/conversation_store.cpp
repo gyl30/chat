@@ -258,14 +258,8 @@ std::expected<std::optional<chat::member_role>, sqlite_error> read_group_role(sq
     return statement->column_int64(1) ? chat::member_role::admin : chat::member_role::member;
 }
 
-std::expected<std::variant<bool, group_member_rejection>, sqlite_error> set_group_text(
-    sqlite_database& db, std::int64_t group, std::int64_t actor, group_text_field field, std::string_view text)
+std::expected<std::optional<group_member_rejection>, sqlite_error> check_group_manager(sqlite_database& db, std::int64_t group, std::int64_t actor)
 {
-    auto transaction = sqlite_transaction::begin_immediate(db);
-    if (!transaction)
-    {
-        return std::unexpected(std::move(transaction.error()));
-    }
     auto role = read_group_role(db, group, actor);
     if (!role)
     {
@@ -278,6 +272,26 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> set_grou
     if (**role == chat::member_role::member)
     {
         return group_member_rejection::permission_denied;
+    }
+    return std::nullopt;
+}
+
+std::expected<std::variant<bool, group_member_rejection>, sqlite_error> set_group_text(
+    sqlite_database& db, std::int64_t group, std::int64_t actor, group_text_field field, std::string_view text)
+{
+    auto transaction = sqlite_transaction::begin_immediate(db);
+    if (!transaction)
+    {
+        return std::unexpected(std::move(transaction.error()));
+    }
+    auto denied = check_group_manager(db, group, actor);
+    if (!denied)
+    {
+        return std::unexpected(std::move(denied.error()));
+    }
+    if (*denied)
+    {
+        return **denied;
     }
     auto const query = field == group_text_field::title         ? "UPDATE conversations SET title=?2 WHERE id=?1 AND title<>?2"
                        : field == group_text_field::description ? "UPDATE conversations SET description=?2 WHERE id=?1 AND description<>?2"
@@ -304,18 +318,14 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> set_grou
     {
         return std::unexpected(std::move(transaction.error()));
     }
-    auto role = read_group_role(db, group, actor);
-    if (!role)
+    auto denied = check_group_manager(db, group, actor);
+    if (!denied)
     {
-        return std::unexpected(std::move(role.error()));
+        return std::unexpected(std::move(denied.error()));
     }
-    if (!*role)
+    if (*denied)
     {
-        return group_member_rejection::unavailable;
-    }
-    if (**role == chat::member_role::member)
-    {
-        return group_member_rejection::permission_denied;
+        return **denied;
     }
     if (message)
     {
@@ -574,14 +584,14 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> set_grou
     {
         return std::unexpected(tx.error());
     }
-    auto role = read_group_role(db, group, actor);
-    if (!role)
+    auto denied = check_group_manager(db, group, actor);
+    if (!denied)
     {
-        return std::unexpected(role.error());
+        return std::unexpected(std::move(denied.error()));
     }
-    if (!*role || **role == chat::member_role::member)
+    if (*denied)
     {
-        return *role ? group_member_rejection::permission_denied : group_member_rejection::unavailable;
+        return **denied;
     }
     sqlite_error error;
     if (user)

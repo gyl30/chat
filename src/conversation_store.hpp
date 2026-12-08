@@ -71,6 +71,8 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> change_g
 
 std::expected<std::optional<chat::member_role>, sqlite_error> read_group_role(sqlite_database& db, std::int64_t group, std::int64_t actor);
 
+std::expected<std::optional<group_member_rejection>, sqlite_error> check_group_manager(sqlite_database& db, std::int64_t group, std::int64_t actor);
+
 enum class group_text_field
 {
     title,
