@@ -1,5 +1,6 @@
 import asyncio
 from contextlib import AsyncExitStack
+import ctypes
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -11,6 +12,34 @@ from websockets.asyncio.server import serve
 from desktop import Desktop, Gate, until
 from isolated import Store, chat, login
 from isolated_x11 import run_x11
+
+
+class Keyboard:
+    def __init__(self):
+        self.x11 = ctypes.CDLL("libX11.so.6")
+        self.xtst = ctypes.CDLL("libXtst.so.6")
+        self.x11.XOpenDisplay.restype = ctypes.c_void_p
+        self.x11.XStringToKeysym.restype = ctypes.c_ulong
+        self.x11.XKeysymToKeycode.restype = ctypes.c_ubyte
+        self.display = ctypes.c_void_p(self.x11.XOpenDisplay(None))
+        assert self.display
+
+    def click(self, point):
+        self.xtst.XTestFakeMotionEvent(self.display, -1, *point, 0)
+        self.xtst.XTestFakeButtonEvent(self.display, 1, 1, 0)
+        self.xtst.XTestFakeButtonEvent(self.display, 1, 0, 0)
+        self.x11.XSync(self.display, 0)
+
+    def press(self, *names):
+        codes = [
+            self.x11.XKeysymToKeycode(self.display, self.x11.XStringToKeysym(n.encode()))
+            for n in names
+        ]
+        for code in codes:
+            self.xtst.XTestFakeKeyEvent(self.display, code, 1, 0)
+        for code in reversed(codes):
+            self.xtst.XTestFakeKeyEvent(self.display, code, 0, 0)
+        self.x11.XSync(self.display, 0)
 
 
 async def run(root, probe, screenshots=None):
@@ -377,8 +406,35 @@ async def run(root, probe, screenshots=None):
                 await peer.ok("send_message", conversation=direct, client_id=90399, text="再次显示会话")
                 await select(direct)
 
+            async def keyboard_cases():
+                keys = Keyboard()
+                group = (await peer.ok("create_group", title="键盘验证", members=[1]))["conversation"]
+                for n in range(40):
+                    await peer.ok("send_message", conversation=group, client_id=90500 + n, text=f"键盘 {n}")
+                await select(direct)
+                point = (await ui.wait("sidebar_action", lambda row: "point" in row, conversation=group))["point"]
+                keys.click(point)
+                await ui.wait("state", lambda state: state["conv"] == group)
+                await ui.wait("reading", lambda state: state["ready"])
+                await ui.wait("desktop_environment", lambda env: env["focus"] == "messageEdit")
+                for name in "ok":
+                    keys.press(name)
+                await ui.wait("state", lambda state: state["draft"] == "ok")
+                print("PASS clicking a conversation lets the user type immediately", flush=True)
+                rows = (await ui.call("state"))["rows"]
+                assert (await ui.call("reply_to", id=rows[-1]["id"]))["reply"]
+                keys.press("Escape")
+                await ui.wait("state", lambda state: not state["reply"] and state["draft"] == "ok")
+                print("PASS Esc in the composer cancels the reply and keeps the draft", flush=True)
+                top = (await ui.call("reading"))["topId"]
+                keys.press("Page_Up")
+                await ui.wait("reading", lambda state: state["topId"] < top)
+                assert (await ui.call("desktop_environment"))["focus"] == "messageEdit"
+                print("PASS PageUp in the composer scrolls history without moving focus", flush=True)
+
             await menu_cases()
             await edit_cases()
+            await keyboard_cases()
 
 
 if __name__ == "__main__":

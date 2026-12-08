@@ -3066,6 +3066,16 @@ bool chat_widget::eventFilter(QObject* object, QEvent* event)
         {
             return true;
         }
+        if (key->modifiers() == Qt::NoModifier && key->key() == Qt::Key_Escape && reply_to_)
+        {
+            reset_reply();
+            draft_edited();
+            return true;
+        }
+        if (key->modifiers() == Qt::NoModifier && (key->key() == Qt::Key_PageUp || key->key() == Qt::Key_PageDown))
+        {
+            return QCoreApplication::sendEvent(messages_view_, key);
+        }
         if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter)
         {
             if (!message_edit_->textCursor().block().layout()->preeditAreaText().isEmpty())
@@ -4569,6 +4579,7 @@ void chat_widget::open_conversation(conversation_data conversation)
                 emit conversation_selected(active_conversation_, active_group_);
             }
         }
+        message_edit_->setFocus(Qt::OtherFocusReason);
         return;
     }
 
@@ -4611,6 +4622,7 @@ void chat_widget::open_conversation(conversation_data conversation)
     history_exhausted_ = false;
     show_loading_status();
     update_compose_state();
+    message_edit_->setFocus(Qt::OtherFocusReason);
     if (connection_available_)
     {
         request_entry_history();
