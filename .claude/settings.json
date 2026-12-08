@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && python3 ops/lint.py >&2 || exit 2"
+          }
+        ]
+      }
+    ]
+  }
+}
