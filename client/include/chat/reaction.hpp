@@ -22,7 +22,7 @@ struct reaction_update
 {
     std::int64_t conversation = 0;
     std::int64_t message = 0;
-    std::int64_t revision = 0;
+    std::int64_t reaction_revision = 0;
     std::vector<reaction> reactions;
 };
 

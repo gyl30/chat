@@ -207,7 +207,7 @@ client_bridge::client_bridge(QObject* parent)
         {
             post_result(connection_generation_.load(),
                         [this, value = std::move(value)]
-                        { emit reaction_changed(value.conversation, value.message, value.revision, to_reactions(value.reactions), {}); });
+                        { emit reaction_changed(value.conversation, value.message, value.reaction_revision, to_reactions(value.reactions), {}); });
         });
     client_->set_read_handler(
         [this](std::int64_t conversation, std::int64_t user, std::int64_t message)
@@ -419,7 +419,7 @@ void client_bridge::get_conversations_page(std::optional<chat::conversation_curs
                                 value.unread = item.unread;
                                 value.hidden = item.hidden;
                                 value.join_requests = item.join_requests;
-                                value.notifications = item.notifications;
+                                value.notifications = item.notification_level;
                                 value.mute_until = item.mute_until;
                                 value.marked_unread = item.marked_unread;
                                 value.unread_mention = item.unread_mention;
@@ -1428,7 +1428,7 @@ void client_bridge::set_message_reaction(qint64 conversation, qint64 message, QS
                                                   {
                                                       emit reaction_changed(conversation,
                                                                             message,
-                                                                            result ? result->revision : 0,
+                                                                            result ? result->reaction_revision : 0,
                                                                             result ? to_reactions(result->reactions) : QList<reaction_data>{},
                                                                             result ? QString{} : display_error(result.error()));
                                                   });

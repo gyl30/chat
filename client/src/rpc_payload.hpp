@@ -13,6 +13,7 @@
 
 #include <simdjson.h>
 
+#include <chat/avatar.hpp>
 #include <chat/error.hpp>
 #include <chat/detail/websocket_limits.hpp>
 
@@ -119,7 +120,7 @@ bool read_payload(dom::element value, T& result);
 template <class T>
 bool read_member(std::optional<dom::element> value, T& result)
 {
-    return value && read_payload(*value, result);
+    return !value || value->is_null() || read_payload(*value, result);
 }
 
 template <class T>
@@ -133,10 +134,58 @@ bool read_member(std::optional<dom::element> value, std::optional<T>& result)
     return read_payload(*value, result.emplace());
 }
 
+inline bool read_flat_avatar(dom::object object, avatar_state& value)
+{
+    return read_member(find_field(object, "avatar_revision"), value.revision) && read_member(find_field(object, "has_avatar"), value.present);
+}
+
+template <class T>
+bool read_fields(dom::object object, T& result)
+{
+    template for (constexpr auto member : std::define_static_array(std::meta::nonstatic_data_members_of(^^T, std::meta::access_context::current())))
+    {
+        auto field = find_field(object, std::meta::identifier_of(member));
+        if constexpr (std::meta::type_of(member) == ^^avatar_state)
+        {
+            if (!field && !read_flat_avatar(object, result.[:member:]))
+            {
+                return false;
+            }
+        }
+        if (!read_member(field, result.[:member:]))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 template <class T>
 bool read_payload(dom::element value, T& result)
 {
-    if constexpr (std::is_same_v<T, std::string>)
+    if constexpr (std::is_enum_v<T>)
+    {
+        if (std::string_view name; !value.get(name))
+        {
+            template for (constexpr auto item : std::define_static_array(std::meta::enumerators_of(^^T)))
+            {
+                if (name == std::meta::identifier_of(item))
+                {
+                    result = [:item:];
+                    return true;
+                }
+            }
+            return false;
+        }
+        std::int64_t number = 0;
+        if (value.get(number))
+        {
+            return false;
+        }
+        result = static_cast<T>(number);
+        return true;
+    }
+    else if constexpr (std::is_same_v<T, std::string>)
     {
         std::string_view string;
         if (value.get(string))
@@ -170,19 +219,7 @@ bool read_payload(dom::element value, T& result)
     else
     {
         dom::object object;
-        if (value.get(object))
-        {
-            return false;
-        }
-        template for (constexpr auto member :
-                      std::define_static_array(std::meta::nonstatic_data_members_of(^^T, std::meta::access_context::current())))
-        {
-            if (!read_member(find_field(object, std::meta::identifier_of(member)), result.[:member:]))
-            {
-                return false;
-            }
-        }
-        return true;
+        return !value.get(object) && read_fields(object, result);
     }
 }
 

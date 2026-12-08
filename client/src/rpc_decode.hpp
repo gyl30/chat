@@ -26,7 +26,7 @@ bool parse_user(simdjson::dom::object object, user& value);
 std::optional<friendship_state> parse_friendship_state(std::optional<simdjson::dom::element> value);
 bool parse_reaction_update(simdjson::dom::object object, reaction_update& value);
 bool parse_message(simdjson::dom::object object, message& value);
-std::expected<messages_result, error> parse_message_page(simdjson::dom::element response, std::int64_t conversation);
+std::expected<messages_result, error> parse_message_page(simdjson::dom::element response);
 bool parse_receipt(simdjson::dom::object fields, message& value);
 bool parse_presence(simdjson::dom::object object, presence& value);
 std::expected<conversation, error> parse_conversation(simdjson::dom::element const& value);

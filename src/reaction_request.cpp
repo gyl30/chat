@@ -62,15 +62,9 @@ boost::capy::task<simdjson::error_code> chat_session::handle_message_reaction(js
                 return *rejected;
             }
             auto& change = std::get<changed_reaction>(*changed);
-            struct wire_result
-            {
-                std::int64_t conversation, message, reaction_revision;
-                std::vector<chat::reaction> reactions;
-            };
-            wire_result value{params.conversation, params.message, change.update.revision, std::move(change.update.reactions)};
             reaction_result result;
             std::string payload;
-            if (simdjson::builder::to_json_string(value).get(payload) || serialize_json_rpc_success(payload, request.id, result.acknowledgement))
+            if (simdjson::builder::to_json_string(change.update).get(payload) || serialize_json_rpc_success(payload, request.id, result.acknowledgement))
             {
                 return std::unexpected(sqlite_error{SQLITE_ERROR, "cannot serialize reaction result"});
             }

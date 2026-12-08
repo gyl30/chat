@@ -1285,7 +1285,7 @@ struct client::impl
                              handler(std::unexpected(std::move(response.error())));
                              return;
                          }
-                         auto page = parse_message_page(*response, conversation);
+                         auto page = parse_message_page(*response);
                          if (page)
                          {
                              for (auto const& item : page->messages)

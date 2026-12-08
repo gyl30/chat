@@ -55,7 +55,7 @@ struct conversation
     message last;
     std::uint64_t unread = 0;
     avatar_state avatar;
-    notification_level notifications = notification_level::all;
+    chat::notification_level notification_level = chat::notification_level::all;
     std::int64_t mute_until = 0;
     bool hidden = false;
     std::int64_t join_requests = 0;
