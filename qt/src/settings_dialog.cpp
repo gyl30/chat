@@ -141,10 +141,10 @@ settings_dialog::settings_dialog(QWidget* parent) : QDialog(parent)
     identity_text->addWidget(account_caption);
     identity->addLayout(identity_text, 1);
     home->addWidget(account_);
-    auto* devices = profile_entry(home->parentWidget(), QStringLiteral("账号安全与登录设备"), u"shield", false, true);
-    devices->setObjectName(QStringLiteral("settingsDevicesButton"));
-    home->addWidget(devices);
-    connect(devices, &QPushButton::clicked, this, &settings_dialog::devices_requested);
+    devices_ = profile_entry(home->parentWidget(), QStringLiteral("账号安全与登录设备"), u"shield", false, true);
+    devices_->setObjectName(QStringLiteral("settingsDevicesButton"));
+    home->addWidget(devices_);
+    connect(devices_, &QPushButton::clicked, this, &settings_dialog::devices_requested);
     static std::array<QString, 3> const section_names = {
         QStringLiteral("settingsNotificationsButton"), QStringLiteral("settingsAppearanceChatButton"), QStringLiteral("settingsDesktopWindowButton")};
     static constexpr QStringView icons[]{u"bell", u"palette", u"monitor"};
@@ -285,6 +285,8 @@ void settings_dialog::set_options(bool desktop, bool preview, bool control_enter
     close_to_tray_->setEnabled(tray_available);
     tray_unavailable_->setVisible(!tray_available);
 }
+
+void settings_dialog::set_online(bool online) { devices_->setEnabled(online); }
 
 void settings_dialog::show_page(int page)
 {

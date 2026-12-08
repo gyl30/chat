@@ -57,6 +57,7 @@
 #include "theme_manager.hpp"
 #include "theme.hpp"
 #include "settings_dialog.hpp"
+#include "group_dialog.hpp"
 
 namespace
 {
@@ -2033,12 +2034,12 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             }
             if (!label.isEmpty())
             {
-                choose_menu_action(conv, pos, label, cmd["destination"].toString());
+                QTimer::singleShot(0, conv, [conv, pos, label, child = cmd["destination"].toString()] { choose_menu_action(conv, pos, label, child); });
             }
         }
         else if (!label.isEmpty())
         {
-            choose_menu_action(conv, QPoint(0, -1), label);
+            QTimer::singleShot(0, conv, [conv, label] { choose_menu_action(conv, QPoint(0, -1), label); });
         }
     }
     else if (op == "mention")
@@ -2170,6 +2171,40 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         if (barrier.completion)
         {
             out["error"] = std::get<1>(*barrier.completion);
+        }
+    }
+    else if (op == "windows")
+    {
+        QJsonArray visible;
+        for (auto* dialog : window.findChildren<QDialog*>())
+        {
+            if (dialog->isVisible())
+            {
+                visible.append(dialog->objectName());
+            }
+        }
+        out["visible"] = visible;
+        if (auto* devices = window.findChild<QPushButton*>("settingsDevicesButton"))
+        {
+            out["devicesEnabled"] = devices->isEnabled();
+        }
+        if (auto* bookmarks = window.findChild<QPushButton*>("profileBookmarks"))
+        {
+            out["bookmarksEnabled"] = bookmarks->isEnabled();
+        }
+        if (cmd["settings"].toBool())
+        {
+            QTimer::singleShot(0, &window, [&window] { window.show_settings(); });
+        }
+        auto* group = window.findChild<group_dialog*>("groupDialog");
+        if (group && cmd.contains("member"))
+        {
+            QTimer::singleShot(0, group, [group, user = cmd["member"].toInteger(), name = cmd["name"].toString()] { emit group->user_requested(user, name); });
+        }
+        auto* message = window.findChild<QAbstractButton*>("profileMessageButton");
+        if (message && message->isVisible() && cmd["message"].toBool())
+        {
+            QTimer::singleShot(0, message, &QAbstractButton::click);
         }
     }
     else if (op == "logout")

@@ -87,6 +87,7 @@ async def run(probe):
                         "send_message", conversation=g, text="待标读", client_id=cid
                     )
                     assert (await room_state(g))["unread"] > 0
+                    await gui.wait("reading", lambda r: r.get("folderCounts", {}).get("工作", 0) > 0)
                     await gui.call("sidebar_action", action=action, **scope)
 
                     async def read():
@@ -171,15 +172,37 @@ async def run(probe):
 
                 await until(unpinned, "menu clears the remote pin")
                 print("PASS open conversation menu follows cross-device read and pin changes", flush=True)
+                await b.ok("send_message", conversation=g, text="免打扰未读", client_id=5)
+                await gui.wait("reading", lambda r: r.get("folderCounts", {}).get("工作") == 1)
+                await a.ok("set_notification_level", conversation=g, level=2, until=0)
+                await gui.wait("reading", lambda r: r.get("folderCounts", {}).get("工作") == 0)
+                assert (await room_state(g))["unread"] == 1
                 await gui.call("toggle_folder", folder=f)
                 await gui.stop()
                 await start()
                 assert "研发" not in (await gui.call("filter"))["names"]
                 assert (await gui.call("filter", query="研发"))["names"] == ["研发"]
+                await gui.call("filter", query="")
+
+                async def folders():
+                    return [x["id"] for x in (await a.ok("get_conversations"))["folders"]]
+
+                await gui.call("sidebar_action", folder=f, action="删除分组")
+                await gui.wait("confirm", lambda r: r["open"], cancel=True)
+                await gui.wait("confirm", lambda r: not r["open"])
+                await asyncio.sleep(0.5)
+                assert await folders() == [f]
+                await gui.call("sidebar_action", folder=f, action="删除分组")
+                await gui.wait("confirm", lambda r: r["open"])
+
+                async def deleted():
+                    return await folders() == []
+
+                await until(deleted, "confirmed folder deletion")
             finally:
                 await gui.stop()
         print(
-            "PASS native Xvfb drag and context-menu moves, retained chat/draft/reply, three read menus, restart/collapse"
+            "PASS native Xvfb drag and context-menu moves, retained chat/draft/reply, three read menus, muted folder unread, restart/collapse, confirmed folder deletion"
         )
 
 

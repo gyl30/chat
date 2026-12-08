@@ -61,7 +61,7 @@ QVariant conversation_model::data(QModelIndex const& index, int role) const
             quint64 count = 0;
             for (auto const& room : conversations_)
             {
-                if (room.folder == id)
+                if (room.folder == id && !room.hidden && !room.muted())
                 {
                     count += room.unread;
                 }

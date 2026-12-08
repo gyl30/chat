@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <ranges>
 #include <utility>
 #include <chat/text.hpp>
 
@@ -64,6 +65,16 @@
 
 namespace
 {
+
+void close_with_children(QDialog& dialog)
+{
+    auto const children = dialog.findChildren<QDialog*>();
+    for (auto* child : children | std::views::reverse)
+    {
+        child->reject();
+    }
+    dialog.reject();
+}
 
 #if defined(Q_OS_LINUX)
 auto const notification_service = QStringLiteral("org.freedesktop.Notifications");
@@ -1079,6 +1090,7 @@ void main_window::show_group_details(qint64 conversation, qint64 self_user, QStr
             &group_dialog::user_requested,
             chat_page_,
             [this, &dialog](qint64 user, QString const& name) { chat_page_->show_user_details(user, name, &dialog); });
+    connect(chat_page_, &chat_widget::direct_conversation_requested, &dialog, [&dialog] { close_with_children(dialog); });
     connect(client_.get(), &client_bridge::presences_received, &dialog, &group_dialog::refresh_member_status);
     connect(client_.get(), &client_bridge::presence_changed, &dialog, &group_dialog::refresh_member_status);
     connect(client_.get(), &client_bridge::profile_changed, &dialog, [this, conversation] { client_->get_members(conversation); });
@@ -1132,11 +1144,7 @@ void main_window::show_group_details(qint64 conversation, qint64 self_user, QStr
             {
                 if (removed && id == conversation)
                 {
-                    for (auto* child : dialog.findChildren<QDialog*>())
-                    {
-                        child->reject();
-                    }
-                    dialog.reject();
+                    close_with_children(dialog);
                 }
             });
     connect(client_.get(), &client_bridge::contacts_received, &dialog, &group_dialog::set_contacts, Qt::AutoConnection);
@@ -1882,6 +1890,7 @@ void main_window::show_settings()
                 this,
                 [this] { chat_page_->show_user_details(chat_page_->self_user(), session_username_, settings_); });
         connect(settings_, &settings_dialog::devices_requested, this, &main_window::show_devices);
+        connect(chat_page_, &chat_widget::connection_availability_changed, settings_, [this] { settings_->set_online(chat_page_->connection_available()); });
         connect(settings_, &settings_dialog::logout_requested, this, &main_window::confirm_logout);
         connect(settings_,
                 &settings_dialog::desktop_notifications_changed,
@@ -1936,6 +1945,7 @@ void main_window::show_settings()
                 });
     }
     settings_->set_account(session_username_, avatar_icon(session_username_, 48, chat_page_->avatars().image(chat_page_->self_user())));
+    settings_->set_online(chat_page_->connection_available());
     settings_->set_options(
         desktop_notifications_, message_preview_, chat_page_->control_enter_send(), close_to_tray_, QSystemTrayIcon::isSystemTrayAvailable());
     if (settings_->isVisible())
@@ -2551,9 +2561,13 @@ void main_window::return_to_login(QString message)
     chat_page_->flush_draft();
     unconfirmed_clears_.clear();
     clear_desktop_notifications();
-    if (settings_)
+    auto const dialogs = findChildren<QDialog*>();
+    for (auto* dialog : dialogs | std::views::reverse)
     {
-        settings_->reject();
+        if (dialog->isVisible())
+        {
+            dialog->reject();
+        }
     }
     pending_notifications_.clear();
     tray_->hide();

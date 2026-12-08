@@ -281,7 +281,6 @@ class chat_widget final : public QWidget
         bool waiting = false;
         bool unavailable = false;
     };
-    void show_conversations_section();
     void show_contacts_dialog();
     void show_contacts_home();
     void show_friend_requests();
@@ -360,7 +359,6 @@ class chat_widget final : public QWidget
     bool avatar_updating_ = false;
     QToolButton* main_menu_button_ = nullptr;
     QAction* self_profile_action_ = nullptr;
-    QAction* chats_action_ = nullptr;
     QAction* contacts_action_ = nullptr;
     QAction* message_search_action_ = nullptr;
     QPushButton* pinned_message_button_ = nullptr;

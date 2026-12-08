@@ -8,6 +8,7 @@ class QCheckBox;
 class QComboBox;
 class QKeyEvent;
 class QLabel;
+class QPushButton;
 class QStackedWidget;
 class QToolButton;
 
@@ -18,6 +19,7 @@ class settings_dialog final : public QDialog
     explicit settings_dialog(QWidget* parent = nullptr);
     void set_account(QString username, QIcon avatar);
     void set_options(bool desktop, bool preview, bool control_enter, bool close_to_tray, bool tray_available);
+    void set_online(bool online);
 
    signals:
     void account_requested();
@@ -42,6 +44,7 @@ class settings_dialog final : public QDialog
     QToolButton* account_ = nullptr;
     QLabel* account_avatar_ = nullptr;
     QLabel* account_name_ = nullptr;
+    QPushButton* devices_ = nullptr;
     QCheckBox* desktop_ = nullptr;
     QCheckBox* preview_ = nullptr;
     QCheckBox* control_enter_ = nullptr;

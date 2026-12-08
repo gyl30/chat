@@ -304,13 +304,9 @@ QWidget* chat_widget::create_sidebar()
     style_menu_icons(*main_menu, chat_theme::menu_avatar_size);
     main_menu->setAccessibleName(QStringLiteral("主菜单"));
     resume_reading_after_menu(*main_menu);
-    chats_action_ = main_menu->addAction(QStringLiteral("聊天"));
-    chats_action_->setObjectName(QStringLiteral("showChatsAction"));
-    chats_action_->setIcon(navigation_menu_icon(u"chat"));
     contacts_action_ = main_menu->addAction(QStringLiteral("好友"));
     contacts_action_->setObjectName(QStringLiteral("showContactsAction"));
     contacts_action_->setIcon(navigation_menu_icon(u"contacts"));
-    chats_action_->setCheckable(true);
     main_menu->addSeparator();
     auto* search_messages = new QAction(QStringLiteral("全局消息搜索"), this);
     search_messages->setObjectName(QStringLiteral("globalSearchAction"));
@@ -2681,7 +2677,6 @@ void chat_widget::connect_chat_controls()
                     }
                 }
             });
-    connect(chats_action_, &QAction::triggered, this, [this] { show_conversations_section(); });
     connect(contacts_action_, &QAction::triggered, this, [this] { show_contacts_dialog(); });
     connect(send_button_, &QToolButton::clicked, this, [this] { send_current_message(); });
     draft_timer_ = new QTimer(this);
@@ -2832,7 +2827,8 @@ void chat_widget::set_user(QString const& username, qint64 user, QString const& 
     add_users_->set_users({});
     add_user_search_->clear();
     set_add_contact_status();
-    show_conversations_section();
+    update_main_menu();
+    conversation_search_->setFocus();
     update_chat_header({});
     set_message_status({});
     message_edit_->clear();
@@ -4051,12 +4047,6 @@ qint64 chat_widget::active_conversation() const noexcept { return active_convers
 
 qint64 chat_widget::latest_message_id() const { return messages_->last_message_id(); }
 
-void chat_widget::show_conversations_section()
-{
-    update_main_menu();
-    conversation_search_->setFocus();
-}
-
 void chat_widget::show_contacts_home()
 {
     contacts_pages_->setCurrentIndex(0);
@@ -4174,7 +4164,6 @@ void chat_widget::refresh_theme()
 {
     main_menu_button_->setIcon(svg_icon(u"menu", themed("text_secondary"), chat_theme::toolbar_icon));
     contacts_add_button_->setIcon(svg_icon(u"user-plus", themed("text_secondary"), QSize(20, 20)));
-    chats_action_->setIcon(navigation_menu_icon(u"chat"));
     contacts_action_->setIcon(navigation_menu_icon(u"contacts"));
     contacts_requests_icon_->setPixmap(svg_icon(u"user-plus", themed("text_secondary"), QSize(22, 22)).pixmap(22, 22));
     contacts_requests_arrow_->setPixmap(svg_icon(u"chevron-right", themed("text_secondary"), QSize(16, 16)).pixmap(16, 16));
@@ -4318,7 +4307,15 @@ void chat_widget::folder_menu(QPoint point, QModelIndex const& index)
         menu.addAction(QStringLiteral("下移"), this, [this, id] { emit reorder_conversation_folder(id, false); })
             ->setEnabled(conversations_->folders().back().first != id);
         menu.addSeparator();
-        menu.addAction(QStringLiteral("删除分组"), this, [this, id] { emit delete_conversation_folder(id); });
+        menu.addAction(QStringLiteral("删除分组"),
+                       this,
+                       [this, id]
+                       {
+                           if (confirm_action(this, QStringLiteral("删除分组"), QStringLiteral("分组内的会话将移回「未分组」。"), QStringLiteral("删除")))
+                           {
+                               emit delete_conversation_folder(id);
+                           }
+                       });
     }
     menu.exec(conversations_view_->viewport()->mapToGlobal(point));
 }
@@ -4373,9 +4370,9 @@ void chat_widget::update_main_menu()
         {
             nearest = item->mute_until;
         }
-        if (!index.data(conversation_model::muted_role).toBool())
+        if (!item->muted())
         {
-            total += index.data(conversation_model::unread_role).toULongLong();
+            total += item->unread;
         }
     }
     if (nearest)
@@ -4386,9 +4383,7 @@ void chat_widget::update_main_menu()
     {
         mute_expiry_timer_->stop();
     }
-    chats_action_->setText(total > 0 ? QStringLiteral("聊天 · %1 条未读").arg(total) : QStringLiteral("聊天"));
     contacts_action_->setText(requests > 0 ? QStringLiteral("好友 · %1 个待处理申请").arg(requests) : QStringLiteral("好友"));
-    chats_action_->setChecked(true);
     auto const count = requests;
     main_menu_badge_->setText(count > 99 ? QStringLiteral("99+") : QString::number(count));
     main_menu_badge_->setVisible(count > 0);
@@ -5550,6 +5545,8 @@ void chat_widget::show_user_details(qint64 user, QString const& username, QWidge
         bookmarks->setObjectName(QStringLiteral("profileBookmarks"));
         info_layout->addWidget(bookmarks);
         connect(bookmarks, &QPushButton::clicked, &dialog, [this, &dialog] { emit profile_bookmarks_requested(&dialog); });
+        bookmarks->setEnabled(connection_available_);
+        connect(this, &chat_widget::connection_availability_changed, bookmarks, [this, bookmarks] { bookmarks->setEnabled(connection_available_); });
     }
     body->addWidget(info);
     if (shared)
