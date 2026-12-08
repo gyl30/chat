@@ -63,7 +63,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_invite(json_r
     }
     if (joining && invite_attempts_.blocked(*user_id_))
     {
-        co_return serialize_json_rpc_error(-32015, "Too many invite attempts", std::move(request.id), response);
+        co_return serialize_json_rpc_error(-32019, "Too many invite attempts", std::move(request.id), response);
     }
     auto const user = *user_id_;
     auto const notification = [](std::int64_t id)

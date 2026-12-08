@@ -18,6 +18,7 @@ from desktop import Desktop, Gate, until
 from isolated import Store, begin, chat, login, put
 
 MUTED = -32015
+INVITE_LIMIT = -32019
 
 
 @contextmanager
@@ -1145,6 +1146,10 @@ async def run(root, probe):
                 pending_key, multipart, key, forward, other_group, other_forward = await dissolve(
                     a, b, c, b2, conv, direct, db, api, store.bucket, token
                 )
+                guest = await login(stack, url, "guest", "e", True)
+                for _ in range(10):
+                    await error(guest, "join_group", -32014, token="22222222")
+                await error(guest, "join_group", INVITE_LIMIT, token="22222222")
                 if probe and "--rejoin-only" in sys.argv:
                     return await qt_search_rejoin(root, probe, url, a, c)
                 if probe:
