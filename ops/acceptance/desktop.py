@@ -233,6 +233,26 @@ async def sidebar_search_cases(ui, gate, reader, sender, conversation):
     print("PASS sidebar loading, real empty state and live friend refresh remain outside the result model")
     print("PASS sidebar preview limits, newest-first IDs, automatic full search and late-response isolation")
 
+    await ui.call("sidebar_search", query="侧栏4条")
+    await ui.wait("sidebar_search", lambda r: r["ids"] == buckets["侧栏4条"])
+    await ui.call("sidebar_search", key="down")
+    await ui.wait("sidebar_search", lambda r: r["resultsFocused"])
+    start = len(gate.messages)
+    await ui.call("sidebar_search", key="enter")
+    first = buckets["侧栏4条"][0]
+    await until(
+        lambda: any(
+            m["method"] == "get_messages" and first in m["params"].values()
+            for m in gate.messages[start:]
+        ),
+        "Enter opens the first sidebar hit in context",
+    )
+    await ui.call("sidebar_search", query="侧栏4条")
+    await ui.wait("sidebar_search", lambda r: r["ids"] == buckets["侧栏4条"])
+    await ui.call("sidebar_search", key="escape")
+    await ui.wait("sidebar_search", lambda r: r["rooms"] and r["query"] == "")
+    print("PASS sidebar search keyboard: Down focuses results, Enter opens the first hit, Escape returns to chats")
+
     await ui.call("sidebar_search", query="侧栏6条")
     await ui.wait("sidebar_search", lambda state: state["ids"] == buckets["侧栏6条"][:5] and state["more"])
     gate.hold.add("resume_session")

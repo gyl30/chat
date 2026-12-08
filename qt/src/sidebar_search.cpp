@@ -8,6 +8,7 @@
 #include "client_bridge.hpp"
 #include "conversation_model.hpp"
 #include "user_model.hpp"
+#include <QKeyEvent>
 #include <QListWidget>
 #include <QLineEdit>
 #include <QVBoxLayout>
@@ -81,29 +82,9 @@ sidebar_search::sidebar_search(client_bridge& client,
                     refresh_directory();
                 }
             });
-    auto activate = [this](QListWidgetItem* row)
-    {
-        auto const id = row->data(preview_role::directory).toLongLong();
-        auto const message = row->data(preview_role::message).toLongLong();
-        if (id < 0)
-        {
-            emit room_requested(-id);
-        }
-        else if (id > 0)
-        {
-            emit contact_requested(id, row->data(preview_role::sender).toString());
-        }
-        else if (message)
-        {
-            emit message_requested(row->data(preview_role::conversation).toLongLong(), message);
-        }
-        else if (row->data(preview_role::more).toBool())
-        {
-            emit more_requested(input_.text());
-        }
-    };
-    connect(results_, &QListWidget::itemClicked, this, activate);
-    connect(results_, &QListWidget::itemActivated, this, activate);
+    connect(results_, &QListWidget::itemClicked, this, &sidebar_search::activate);
+    connect(results_, &QListWidget::itemActivated, this, &sidebar_search::activate);
+    input_.installEventFilter(this);
     connect(&client_,
             &client_bridge::global_search_received,
             this,
@@ -183,6 +164,69 @@ sidebar_search::sidebar_search(client_bridge& client,
             });
     connect(&chat_, &chat_widget::connection_availability_changed, this, &sidebar_search::restart);
 }
+void sidebar_search::activate(QListWidgetItem* row)
+{
+    auto const id = row->data(preview_role::directory).toLongLong();
+    auto const message = row->data(preview_role::message).toLongLong();
+    if (id < 0)
+    {
+        emit room_requested(-id);
+    }
+    else if (id > 0)
+    {
+        emit contact_requested(id, row->data(preview_role::sender).toString());
+    }
+    else if (message)
+    {
+        emit message_requested(row->data(preview_role::conversation).toLongLong(), message);
+    }
+    else if (row->data(preview_role::more).toBool())
+    {
+        emit more_requested(input_.text());
+    }
+}
+
+QListWidgetItem* sidebar_search::first_result() const
+{
+    for (int i = 0; i < results_->count(); ++i)
+    {
+        if (results_->item(i)->flags() & Qt::ItemIsEnabled)
+        {
+            return results_->item(i);
+        }
+    }
+    return nullptr;
+}
+
+bool sidebar_search::eventFilter(QObject* object, QEvent* event)
+{
+    if (object != &input_ || event->type() != QEvent::KeyPress || input_.text().trimmed().isEmpty())
+    {
+        return QWidget::eventFilter(object, event);
+    }
+    auto const key = static_cast<QKeyEvent*>(event)->key();
+    if (key == Qt::Key_Escape)
+    {
+        input_.clear();
+        return true;
+    }
+    auto* first = first_result();
+    if (!first || (key != Qt::Key_Down && key != Qt::Key_Return && key != Qt::Key_Enter))
+    {
+        return QWidget::eventFilter(object, event);
+    }
+    if (key == Qt::Key_Down)
+    {
+        results_->setCurrentItem(first);
+        results_->setFocus(Qt::TabFocusReason);
+    }
+    else
+    {
+        activate(first);
+    }
+    return true;
+}
+
 void sidebar_search::refresh_directory()
 {
     while (results_->count() && directory_item(*results_->item(0)))

@@ -13,6 +13,7 @@ class conversation_model;
 class user_model;
 class QLineEdit;
 class QListWidget;
+class QListWidgetItem;
 
 class sidebar_search final : public QWidget
 {
@@ -32,7 +33,12 @@ class sidebar_search final : public QWidget
     void message_requested(qint64 conversation, qint64 message);
     void more_requested(QString query);
 
+   protected:
+    bool eventFilter(QObject* object, QEvent* event) override;
+
    private:
+    void activate(QListWidgetItem* row);
+    QListWidgetItem* first_result() const;
     void refresh_directory();
     void restart();
     void search();

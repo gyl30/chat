@@ -2112,6 +2112,19 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         out["more"] = more;
         out["rooms"] = conv->isVisible();
         out["query"] = input->text();
+        out["resultsFocused"] = results->window()->focusWidget() == results;
+        out["currentRow"] = results->currentRow();
+        if (auto const key = cmd["key"].toString(); !key.isEmpty())
+        {
+            auto const code = key == "down" ? Qt::Key_Down : key == "enter" ? Qt::Key_Return : Qt::Key_Escape;
+            QTimer::singleShot(0,
+                               input,
+                               [input, code]
+                               {
+                                   QKeyEvent press(QEvent::KeyPress, code, Qt::NoModifier);
+                                   QApplication::sendEvent(input, &press);
+                               });
+        }
     }
     else if (op == "filter")
     {
