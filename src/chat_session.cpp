@@ -11,6 +11,7 @@
 #include <system_error>
 
 #include <boost/capy/when_all.hpp>
+#include <boost/corosio/timeout.hpp>
 
 #include "chat_session.hpp"
 #include "message_payload.hpp"
@@ -43,9 +44,10 @@ chat_session::chat_session(websocket_connection& connection,
                            invite_attempts& invite_attempts,
                            blocking_worker& passwords,
                            database& storage,
-                           s3_objects& objects)
+                           s3_objects& objects,
+                           std::chrono::steady_clock::time_point authentication_deadline)
     : connection_(connection), users_(users), invite_attempts_(invite_attempts), passwords_(passwords), database_(storage), objects_(objects),
-      connection_id_(++next_connection_id)
+      authentication_deadline_(authentication_deadline), connection_id_(++next_connection_id)
 {
 }
 
@@ -299,7 +301,7 @@ boost::capy::task<void> chat_session::exchange_messages()
         {
             continue;
         }
-        auto receive_result = co_await connection_.receive();
+        auto receive_result = user_id_ ? co_await connection_.receive() : co_await boost::corosio::timeout(connection_.receive(), authentication_deadline_);
         auto& [ec, message] = receive_result;
         if (ec == std::errc::interrupted)
         {

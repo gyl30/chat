@@ -1,3 +1,4 @@
+#include <chrono>
 #include <memory>
 #include <string>
 #include <vector>
@@ -14,6 +15,7 @@
 #include <boost/capy/io_task.hpp>
 #include <boost/http/version.hpp>
 #include <boost/http/serializer.hpp>
+#include <boost/corosio/timeout.hpp>
 #include <boost/corosio/tcp_socket.hpp>
 #include <boost/corosio/openssl_stream.hpp>
 #include <boost/capy/io/any_stream.hpp>
@@ -28,6 +30,8 @@
 
 namespace
 {
+
+constexpr auto kAuthenticationPeriod = std::chrono::seconds(30);
 
 class connection_worker final : public boost::corosio::tcp_server::worker_base
 {
@@ -108,10 +112,11 @@ class connection_worker final : public boost::corosio::tcp_server::worker_base
 
     boost::capy::task<void> run_session()
     {
+        auto const authentication_deadline = std::chrono::steady_clock::now() + kAuthenticationPeriod;
         if (tls_)
         {
             tls_->reset();
-            auto [handshake_ec] = co_await tls_->handshake(boost::corosio::tls_role::server);
+            auto [handshake_ec] = co_await boost::corosio::timeout(tls_->handshake(boost::corosio::tls_role::server), authentication_deadline);
             if (handshake_ec)
             {
                 socket_.close();
@@ -125,7 +130,7 @@ class connection_worker final : public boost::corosio::tcp_server::worker_base
 
         for (;;)
         {
-            auto [read_ec] = co_await parser_.read_header(stream_);
+            auto [read_ec] = co_await boost::corosio::timeout(parser_.read_header(stream_), authentication_deadline);
             if (read_ec)
             {
                 break;
@@ -153,7 +158,7 @@ class connection_worker final : public boost::corosio::tcp_server::worker_base
                 if (!upgrade_ec)
                 {
                     websocket_connection connection(socket_, boost::capy::any_stream(&stream_), heartbeat_config_);
-                    chat_session session(connection, users_, invite_attempts_, passwords_, database_, objects_);
+                    chat_session session(connection, users_, invite_attempts_, passwords_, database_, objects_, authentication_deadline);
                     co_await session.run();
                 }
                 break;

@@ -1,6 +1,7 @@
 #ifndef CHAT_SRC_CHAT_SESSION_HPP
 #define CHAT_SRC_CHAT_SESSION_HPP
 
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <expected>
@@ -39,7 +40,8 @@ class chat_session
                  invite_attempts& invite_attempts,
                  blocking_worker& passwords,
                  database& storage,
-                 s3_objects& objects);
+                 s3_objects& objects,
+                 std::chrono::steady_clock::time_point authentication_deadline);
 
     boost::capy::task<void> run();
 
@@ -155,6 +157,7 @@ class chat_session
     blocking_worker& passwords_;
     database& database_;
     s3_objects& objects_;
+    std::chrono::steady_clock::time_point authentication_deadline_;
     std::optional<std::int64_t> user_id_;
     std::int64_t login_id_ = 0;
     std::int64_t login_expires_ = 0;

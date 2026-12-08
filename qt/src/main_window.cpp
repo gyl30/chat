@@ -2398,6 +2398,7 @@ void main_window::show_login_error(QString message)
 {
     pending_action_ = pending_action::none;
     pending_password_.clear();
+    client_->close();
     set_login_busy(false);
     status_label_->show_error(std::move(message));
 }
@@ -2406,6 +2407,7 @@ void main_window::show_registration_error(QString message)
 {
     pending_action_ = pending_action::none;
     pending_password_.clear();
+    client_->close();
     set_registration_busy(false);
     set_login_busy(false);
     registration_status_label_->show_error(std::move(message));

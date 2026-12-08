@@ -257,6 +257,8 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         auto* connection = window.findChild<QAbstractButton*>("connectionStatusButton");
         out["connectionText"] = connection->isVisible() ? connection->text() : QString{};
         out["password_empty"] = window.password_edit_->text().isEmpty();
+        out["connected"] = window.connected_;
+        out["server_editable"] = window.server_edit_->isEnabled();
     }
     else if (op == "draft_debounce")
     {

@@ -538,6 +538,14 @@ async def qt_acceptance(root, db, storage, probe):
                     "SELECT revoked_at IS NOT NULL FROM login_sessions WHERE id=?",
                     aid,
                 ) == [(1,)]
+                await a.call("login", user="a", password="wrong-pass")
+                failed = await a.wait(
+                    "login_state",
+                    lambda r: not r["connected"] and r["server_editable"],
+                )
+                assert failed["user"] == 0 and failed["status"] == "用户名或密码错误"
+                await a.call("login", user="a", password="next-pass", server=urls[0])
+                await a.wait("state", lambda r: r["user"] == 1)
                 print(
                     "PASS real Qt list and confirmations, resume without password, remote and missed-event logout, password change, saved draft/Outbox/MPU",
                     flush=True,
