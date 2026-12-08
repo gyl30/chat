@@ -1,4 +1,5 @@
-#pragma once
+#ifndef CHAT_QT_SRC_MESSAGE_CARD_HPP
+#define CHAT_QT_SRC_MESSAGE_CARD_HPP
 
 #include <QFont>
 #include <QString>
@@ -31,3 +32,5 @@ int layout_poll_card(QPainter* painter,
                      qint64 draft = 0,
                      QString* tooltip = nullptr,
                      avatar_cache const* avatars = nullptr);
+
+#endif

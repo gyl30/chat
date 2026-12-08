@@ -33,7 +33,7 @@ cmake --build build-qt --target server sdk client
 
 ### 代码风格
 
-第一方代码不添加普通注释或仅用于解释代码的 Python docstring。用命名、函数职责和代码结构表达业务语义。保留法律声明、shebang、必需的编码声明、无法等价移除的工具指令，以及运行时读取的 docstring。
+`python3 ops/lint.py` 检查第一方 C++ 不写注释、不使用异常、头文件使用 `CHAT_<路径>` 守卫，以及 README 与验收入口和服务端实现一致；`linux.sh` 首先运行它。Python 同样不加仅解释代码的注释或 docstring，保留法律声明、shebang、必需的编码声明、工具指令和运行时读取的 docstring。
 
 ## 本地运行
 

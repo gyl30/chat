@@ -1,4 +1,5 @@
-#pragma once
+#ifndef CHAT_QT_SRC_SCREENSHOT_DIALOG_HPP
+#define CHAT_QT_SRC_SCREENSHOT_DIALOG_HPP
 
 #include <QDialog>
 #include <QImage>
@@ -29,3 +30,5 @@ class screenshot_dialog final : public QDialog
     QPushButton* send_;
     QString request_path_;
 };
+
+#endif

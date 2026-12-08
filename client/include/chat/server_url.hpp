@@ -1,5 +1,5 @@
-#ifndef CHAT_SERVER_URL_HPP
-#define CHAT_SERVER_URL_HPP
+#ifndef CHAT_CLIENT_INCLUDE_CHAT_SERVER_URL_HPP
+#define CHAT_CLIENT_INCLUDE_CHAT_SERVER_URL_HPP
 
 #include <optional>
 #include <string>

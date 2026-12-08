@@ -1,4 +1,5 @@
-#pragma once
+#ifndef CHAT_QT_SRC_EMOJI_TEXT_HPP
+#define CHAT_QT_SRC_EMOJI_TEXT_HPP
 
 #include <QLabel>
 #include <QFont>
@@ -41,3 +42,5 @@ class emoji_highlighter final : public QSyntaxHighlighter
    private:
     QPlainTextEdit* editor_;
 };
+
+#endif

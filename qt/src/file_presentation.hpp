@@ -1,4 +1,5 @@
-#pragma once
+#ifndef CHAT_QT_SRC_FILE_PRESENTATION_HPP
+#define CHAT_QT_SRC_FILE_PRESENTATION_HPP
 
 #include <QMetaType>
 #include <QString>
@@ -35,3 +36,5 @@ void paint_file_row(QPainter& painter,
                     QString const& details,
                     file_transfer const& transfer = {},
                     QStringView glyph = u"attach");
+
+#endif

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef CHAT_QT_SRC_EMPTY_STATE_HPP
+#define CHAT_QT_SRC_EMPTY_STATE_HPP
 
 #include <QWidget>
 
@@ -19,3 +20,5 @@ class empty_state final : public QWidget
     QLabel* hint_;
     QString glyph_;
 };
+
+#endif

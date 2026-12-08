@@ -1,4 +1,5 @@
-#pragma once
+#ifndef CHAT_QT_SRC_DOWNLOAD_TASKS_HPP
+#define CHAT_QT_SRC_DOWNLOAD_TASKS_HPP
 #include "file_presentation.hpp"
 #include <QObject>
 #include <QMap>
@@ -67,3 +68,5 @@ class download_tasks final : public QObject
     qint64 next_id_ = 0;
     QMap<qint64, task> tasks_;
 };
+
+#endif

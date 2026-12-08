@@ -1,4 +1,5 @@
-#pragma once
+#ifndef CHAT_CLIENT_INCLUDE_CHAT_TEXT_HPP
+#define CHAT_CLIENT_INCLUDE_CHAT_TEXT_HPP
 
 #include <string_view>
 
@@ -60,3 +61,5 @@ inline bool valid_group_title(std::string_view title)
 }
 
 }
+
+#endif

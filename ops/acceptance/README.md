@@ -38,6 +38,11 @@ ops/with-sqlite-runtime.sh "$SQLITE_PREFIX" ops/acceptance/linux.sh /tmp/chat-re
 | `reading_navigation.py` | 真实 RPC 与 Qt：同快照未读锚点、跨月只读定位、滚动和重连补页、提及组合/分页、编辑及失权、迟到回包 |
 | `read_receipts.py <probe>` | 完整历史翻页的 Model 通知及锚点、群成员入群与重入边界、乱序成员列表、实时已读、清空记录与私聊 |
 | `bookmarks.py [--probe 路径] [--previous-server 旧版服务端]` | 个人收藏、隐私和失效、分页顺序、附件引用、Qt 多端与保留草稿定位；可选验证旧库升级 |
+| `profile_media.py <probe>` | Qt 群资料的共享图片与文件：撤回、个人清空、新成员入群水位和退群后的列表与下载权限 |
+| `inflight_notifications.py` | 扣住附件完成回包期间 81 条通知与 80 个流水线 RPC 的顺序、编辑/撤回/已读和心跳；撤销与断线时及时结束仍在等待 Silo 的请求 |
+| `offline_compose.py <probe>` | 断线后在已打开和首次打开的会话中排队文字与回复草稿，恢复连接后按原引用发出 |
+| `dialog_lifecycle.py <probe>` | 群资料、成员、消息、设置和个人资料窗口在退出登录与重新登录时全部关闭，不残留到新账号 |
+| `message_interactions.py <probe>` | Qt xcb 虚拟桌面：消息菜单、编辑冲突与撤回、上传菜单随会话隐藏关闭；通过 libXtst 点击和按键检查输入框焦点、Esc 取消回复、PageUp 翻页及头像和回到最新按钮不抢焦点 |
 | `search_filters.py` | 组合条件、无关键词、隐藏私聊、权限、50/51 页边界及字面空格 |
 | `message_selection.py <probe>` | Qt xcb 隔离虚拟桌面：Ctrl/Shift 多选、撤回、历史补页、待发/失败行、断线、剪贴板顺序与草稿、会话切换、清空及批量转发 |
 | `live_history.py` | 双设备实时编辑与撤回、显示/剪贴板、筛选移除、乱序回包和保留服务端游标 |

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef CHAT_QT_SRC_FRIEND_LIST_MODEL_HPP
+#define CHAT_QT_SRC_FRIEND_LIST_MODEL_HPP
 
 #include "user_delegate.hpp"
 #include <QAbstractListModel>
@@ -57,3 +58,5 @@ class friend_list_delegate final : public user_delegate
     QSize sizeHint(QStyleOptionViewItem const& option, QModelIndex const& index) const override;
     bool editorEvent(QEvent* event, QAbstractItemModel* model, QStyleOptionViewItem const& option, QModelIndex const& index) override;
 };
+
+#endif

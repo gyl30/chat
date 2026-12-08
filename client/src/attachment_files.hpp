@@ -1,5 +1,5 @@
-#ifndef CHAT_CLIENT_ATTACHMENT_FILES_HPP
-#define CHAT_CLIENT_ATTACHMENT_FILES_HPP
+#ifndef CHAT_CLIENT_SRC_ATTACHMENT_FILES_HPP
+#define CHAT_CLIENT_SRC_ATTACHMENT_FILES_HPP
 #include <chat/client.hpp>
 #include "sqlite_database.hpp"
 #include <stop_token>
