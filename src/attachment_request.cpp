@@ -134,7 +134,7 @@ boost::capy::task<simdjson::error_code> chat_session::download_attachment(simdjs
     if (!url)
     {
         chat::diagnostics::log("layer=server event=attachment_sign_failed result=download reason={}", url.error().reason);
-        co_return fail(-32000, "Could not sign download");
+        co_return fail(-32000, "Server error");
     }
     auto still_available = co_await run_db(lookup);
     if (!still_available)
@@ -375,7 +375,7 @@ boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
             {
                 co_await objects_.abort(t.key, *id);
             }
-            co_return fail(-32000, "Multipart reservation failed");
+            co_return fail(-32000, "Server error");
         }
         t.multipart = std::move(*id);
     }
@@ -417,7 +417,7 @@ boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
         auto url = objects_.signed_url(t.key, t.multipart, part->number);
         if (!url)
         {
-            co_return fail(-32000, "Could not sign part");
+            co_return fail(-32000, "Server error");
         }
         g.number = part->number;
         g.offset = part->offset;
