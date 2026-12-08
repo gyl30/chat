@@ -432,6 +432,21 @@ async def run(root, probe, screenshots=None):
                 assert (await ui.call("desktop_environment"))["focus"] == "messageEdit"
                 print("PASS PageUp in the composer scrolls history without moving focus", flush=True)
 
+                def center(env, name):
+                    x, y, w, h = env[name]
+                    return x + w // 2, y + h // 2
+
+                env = await ui.wait("desktop_environment", lambda env: len(env["historyDownButton"]) == 4)
+                paged = (await ui.call("reading"))["topId"]
+                keys.click(center(env, "historyDownButton"))
+                await ui.wait("reading", lambda state: state["topId"] > paged)
+                assert (await ui.call("desktop_environment"))["focus"] == "messageEdit"
+                keys.click(center(env, "chatHeaderButton"))
+                await ui.wait("desktop_environment", lambda env: "modalId" in env)
+                keys.press("Escape")
+                await ui.wait("desktop_environment", lambda env: "modalId" not in env and env["windowFocus"] == "messageEdit")
+                print("PASS header and latest-message buttons leave typing focus in the composer", flush=True)
+
             await menu_cases()
             await edit_cases()
             await keyboard_cases()

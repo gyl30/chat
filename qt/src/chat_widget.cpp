@@ -1490,6 +1490,7 @@ void chat_widget::setup_chat_header(QVBoxLayout* chat_layout)
     chat_title_ = new QPushButton(header);
     chat_title_->setObjectName(QStringLiteral("chatHeaderButton"));
     chat_title_->setFlat(true);
+    chat_title_->setFocusPolicy(Qt::TabFocus);
     chat_title_->setEnabled(false);
     chat_title_->setFixedSize(42, 42);
     chat_title_->setCursor(Qt::PointingHandCursor);
@@ -1876,6 +1877,7 @@ void chat_widget::setup_composer(QVBoxLayout* chat_layout)
     message_edit_->viewport()->setAcceptDrops(true);
     message_edit_->viewport()->installEventFilter(this);
     message_edit_->setEnabled(false);
+    history_down_->setFocusProxy(message_edit_);
     new emoji_highlighter(message_edit_);
     field_layout->addWidget(message_edit_, 1, Qt::AlignVCenter);
     rows->addLayout(field_layout, 1);
