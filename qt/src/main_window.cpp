@@ -53,6 +53,7 @@
 #include "chat_widget.hpp"
 #include "contacts_panel.hpp"
 #include "message_composer.hpp"
+#include "reading_navigator.hpp"
 #include "attachment_dialog.hpp"
 #include "bundle_dialog.hpp"
 #include "create_poll_dialog.hpp"
@@ -1241,7 +1242,7 @@ void main_window::show_message_search(qint64 conversation, qint64 self_user, boo
             });
     if (dialog.exec() == QDialog::Accepted && located > 0 && chat_page_->active_conversation() == conversation)
     {
-        chat_page_->jump_to_message(located);
+        chat_page_->reading().jump_to(located);
     }
 }
 
@@ -1545,7 +1546,7 @@ void main_window::connect_group_actions()
             if (conversation == chat_page_->active_conversation())
             {
                 chat_page_->invalidate_members(conversation);
-                chat_page_->begin_history_refresh();
+                chat_page_->reading().begin_refresh();
             }
         },
         Qt::AutoConnection);
@@ -1714,7 +1715,7 @@ void main_window::connect_messages()
             {
                 if (conversation == chat_page_->active_conversation())
                 {
-                    chat_page_->begin_history_refresh();
+                    chat_page_->reading().begin_refresh();
                 }
             }
         },
@@ -2105,14 +2106,14 @@ void main_window::changeEvent(QEvent* event)
     }
     if (event->type() == QEvent::ActivationChange && isActiveWindow())
     {
-        QTimer::singleShot(0, this, [this] { chat_page_->mark_visible_messages(); });
+        QTimer::singleShot(0, this, [this] { chat_page_->reading().mark_visible(); });
     }
 }
 
 bool main_window::reading_conversation(qint64 conversation) const
 {
     return connected_ && !reconnecting_ && pages_->currentWidget() == chat_page_ && chat_page_->active_conversation() == conversation &&
-           chat_page_->viewing_latest();
+           chat_page_->reading().viewing_latest();
 }
 
 void main_window::restore_window(QString const& activation_token)
@@ -2539,7 +2540,7 @@ void main_window::finish_reconnect()
     auto const user = chat_page_->active_conversation();
     if (user > 0)
     {
-        chat_page_->begin_history_refresh();
+        chat_page_->reading().begin_refresh();
         client_->get_members(user);
     }
     client_->restore_drafts(chat_page_->self_user());

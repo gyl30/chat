@@ -1,4 +1,5 @@
 #include "chat_widget.hpp"
+#include "reading_navigator.hpp"
 #include "message_list_view.hpp"
 #include "client_bridge.hpp"
 #include "message_card.hpp"
@@ -463,5 +464,5 @@ void chat_widget::close_poll_results()
         (target && target->isVisible() ? target : messages_view_)->setFocus();
     }
     poll_return_focus_.clear();
-    mark_visible_messages();
+    reading_->mark_visible();
 }

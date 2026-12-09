@@ -36,6 +36,7 @@ class QPushButton;
 class QMenu;
 class contacts_panel;
 class message_composer;
+class reading_navigator;
 class QStackedWidget;
 class QToolButton;
 class QTimer;
@@ -63,6 +64,7 @@ class chat_widget final : public QWidget
     message_images& images() { return images_; }
     contacts_panel& contacts() { return *contacts_; }
     message_composer& composer() { return *composer_; }
+    reading_navigator& reading() { return *reading_; }
     void finish_avatar_update(QString error);
     void set_user(QString const& username, qint64 user = 0, QString const& server = {});
     void open_conversation(conversation_data conversation);
@@ -72,7 +74,6 @@ class chat_widget final : public QWidget
     void close_conversation(qint64 conversation);
     void invalidate_draft_replies(QList<qint64> const& conversations);
     void locate_message(qint64 conversation, qint64 message);
-    void jump_to_message(qint64 id);
     void refresh_theme();
     void set_members(qint64 conversation, QList<member_data> members, QString const& error);
     void set_loading();
@@ -118,14 +119,9 @@ class chat_widget final : public QWidget
     void set_message_error(qint64 user, QString message);
     void set_history_error(qint64 conversation, QString message);
 
-    void return_to_latest();
     qint64 active_conversation() const noexcept;
     qint64 latest_message_id() const;
-    bool messages_ready() const;
-    bool viewing_latest() const;
     void read_failed(qint64 conversation);
-    void begin_history_refresh();
-    void mark_visible_messages();
     qint64 self_user() const { return self_user_; }
     std::optional<conversation_data> conversation(qint64 id) const;
     void set_notifications(qint64 conversation, chat::notification_level level, qint64 until);
@@ -254,20 +250,10 @@ class chat_widget final : public QWidget
     void set_list_status(QString text);
     void update_main_menu();
     void show_loading_status();
-    void set_messages_loading(bool loading);
     void select_conversation(QModelIndex const& index);
     void open_chat(qint64 user, QString username);
     bool can_send() const;
     void create_group();
-    void request_older_messages();
-    void update_reading_navigation();
-    void resume_reading_after_menu(QMenu& menu);
-    void request_newer_messages();
-    void navigate_down();
-    quint64 conversation_unread() const;
-    bool reading_enabled() const;
-    qint64 effective_read_position() const;
-    void scroll_to_unread(QModelIndex const& index);
     bool handle_file_drop(QEvent* event);
     void send_image(QImage const& image);
     void choose_attachment(qint64 target);
@@ -331,6 +317,7 @@ class chat_widget final : public QWidget
     conversation_model* conversations_ = nullptr;
     contacts_panel* contacts_ = nullptr;
     message_composer* composer_ = nullptr;
+    reading_navigator* reading_ = nullptr;
     message_model* messages_ = nullptr;
     QHash<qint64, presence_data> presence_;
     qint64 self_user_ = 0;
@@ -339,36 +326,7 @@ class chat_widget final : public QWidget
     qint64 active_peer_ = 0;
     bool active_group_ = false;
     QString active_username_;
-    QPushButton* history_down_ = nullptr;
     quint64 conversation_visit_ = 0;
-    qint64 observed_tail_ = 0;
-    qint64 requested_read_ = 0;
-    bool tail_loaded_ = false;
-
-    bool messages_loaded_ = false;
-    struct reading_position
-    {
-        qint64 message = 0;
-        std::optional<int> offset = 0;
-        qint64 client_id = 0;
-    };
-    QHash<qint64, reading_position> reading_positions_;
-    struct history_target
-    {
-        history_page page;
-        reading_position position{};
-    };
-    std::optional<history_target> history_target_;
-    void request_navigation(history_target target);
-    QList<reading_position> reply_returns_;
-    void request_entry_history();
-    void request_position(reading_position position);
-    reading_position capture_reading_position(bool live_anchor = false) const;
-    void restore_reading_position(reading_position position);
-    void preserve_reading(const std::function<void()>& change);
-    bool changing_layout_ = false;
-    bool messages_loading_ = false;
-    bool history_exhausted_ = false;
     bool connection_available_ = true;
 };
 

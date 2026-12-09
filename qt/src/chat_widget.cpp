@@ -2,6 +2,7 @@
 #include "sidebar_search.hpp"
 #include "contacts_panel.hpp"
 #include "message_composer.hpp"
+#include "reading_navigator.hpp"
 #include "friend_list_model.hpp"
 #include "download_tasks.hpp"
 #include "diagnostic_log.hpp"
@@ -249,7 +250,7 @@ chat_widget::chat_widget(QWidget* parent) : QWidget(parent), avatars_(this)
 void chat_widget::connect_composer()
 {
     composer_->set_scroll_target(*messages_view_);
-    composer_->set_focus_proxy_for(*history_down_);
+    composer_->set_focus_proxy_for(reading_->button());
     for (auto* target : composer_->drop_targets())
     {
         target->installEventFilter(this);
@@ -268,10 +269,10 @@ void chat_widget::connect_composer()
             {
                 if (conversation == active_conversation_)
                 {
-                    return_to_latest();
+                    reading_->return_to_latest();
                 }
             });
-    connect(composer_, &message_composer::popup_closed, this, [this] { QTimer::singleShot(0, this, &chat_widget::mark_visible_messages); });
+    connect(composer_, &message_composer::popup_closed, this, [this] { QTimer::singleShot(0, reading_, &reading_navigator::mark_visible); });
 }
 
 bool chat_widget::can_send() const { return composer_->can_send(); }
@@ -391,7 +392,7 @@ QWidget* chat_widget::create_sidebar()
     main_menu->setObjectName(QStringLiteral("mainNavigationMenu"));
     style_menu_icons(*main_menu, chat_theme::kMenuAvatarSize);
     main_menu->setAccessibleName(QStringLiteral("主菜单"));
-    resume_reading_after_menu(*main_menu);
+    reading_->resume_after_menu(*main_menu);
     contacts_action_ = main_menu->addAction(QStringLiteral("好友"));
     contacts_action_->setObjectName(QStringLiteral("showContactsAction"));
     contacts_action_->setIcon(navigation_menu_icon(u"contacts"));
@@ -419,7 +420,7 @@ QWidget* chat_widget::create_sidebar()
     add_button->setPopupMode(QToolButton::InstantPopup);
     auto* add_menu = new QMenu(add_button);
     style_menu_icons(*add_menu, chat_theme::kMenuIconSize);
-    resume_reading_after_menu(*add_menu);
+    reading_->resume_after_menu(*add_menu);
     add_button->setMenu(add_menu);
     auto* create_group = add_menu->addAction(QStringLiteral("创建群聊"));
     create_group->setObjectName(QStringLiteral("createGroupAction"));
@@ -529,7 +530,7 @@ QWidget* chat_widget::create_sidebar()
             this,
             [this]
             {
-                if (active_conversation_ > 0 && messages_loading_ && !messages_loaded_)
+                if (active_conversation_ > 0 && reading_->loading() && !reading_->loaded())
                 {
                     set_message_status(QStringLiteral("正在加载消息…"));
                 }
@@ -743,7 +744,7 @@ void chat_widget::show_conversation_menu(QPoint point)
     if (!item)
     {
         QMenu menu(this);
-        resume_reading_after_menu(menu);
+        reading_->resume_after_menu(menu);
         add_list_actions(menu);
         menu.exec(conversations_view_->viewport()->mapToGlobal(point));
         return;
@@ -751,7 +752,7 @@ void chat_widget::show_conversation_menu(QPoint point)
     if (!connection_available_)
     {
         QMenu menu(this);
-        resume_reading_after_menu(menu);
+        reading_->resume_after_menu(menu);
         add_list_actions(menu);
         menu.exec(conversations_view_->viewport()->mapToGlobal(point));
         return;
@@ -759,7 +760,7 @@ void chat_widget::show_conversation_menu(QPoint point)
     auto const conversation = item->id;
 
     QMenu menu(this);
-    resume_reading_after_menu(menu);
+    reading_->resume_after_menu(menu);
     auto* pin = menu.addAction(QString{},
                                [this, conversation]
                                {
@@ -959,7 +960,7 @@ void chat_widget::setup_chat_header(QVBoxLayout* chat_layout)
                 auto const item = conversation(active_conversation_);
                 if (item && item->pinned_message.id > 0)
                 {
-                    jump_to_message(item->pinned_message.id);
+                    reading_->jump_to(item->pinned_message.id);
                 }
             });
     connect(unpin_message_button_,
@@ -1015,7 +1016,6 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
     messages_ = new message_model(this, &avatars_, &images_);
     auto* list = new message_list_view(chat_panel);
     messages_view_ = list;
-    list->preserve_layout_ = [this](const auto& update) { preserve_reading(update); };
     auto* hint_layout = new QGridLayout(list->viewport());
     hint_layout->setContentsMargins(0, 0, 0, 0);
     empty_conversation_hint_ = new QLabel(QStringLiteral("选择一个对话开始聊天"), list->viewport());
@@ -1023,13 +1023,13 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
     empty_conversation_hint_->setAttribute(Qt::WA_TransparentForMouseEvents);
     empty_conversation_hint_->setAlignment(Qt::AlignCenter);
     hint_layout->addWidget(empty_conversation_hint_, 0, 0, Qt::AlignCenter);
-    history_down_ = new QPushButton(messages_view_->viewport());
-    history_down_->setObjectName(QStringLiteral("historyDownButton"));
-    history_down_->setIcon(svg_icon(u"chevron-down", themed("text"), QSize(20, 20)));
-    history_down_->setIconSize(chat_theme::kActionIcon);
-    history_down_->setAutoDefault(false);
-    history_down_->hide();
-    connect(history_down_, &QPushButton::clicked, this, &chat_widget::navigate_down);
+    reading_ = new reading_navigator(
+        *list, *messages_, *conversations_, [this](qint64 id) { return history_floor(id); }, [this] { return poll_page_ != nullptr; }, this);
+    connect(reading_, &reading_navigator::history_requested, this, &chat_widget::history_requested);
+    connect(reading_, &reading_navigator::read_requested, this, &chat_widget::read_requested);
+    connect(reading_, &reading_navigator::status, this, &chat_widget::set_message_status);
+    connect(reading_, &reading_navigator::scrolled, this, &chat_widget::load_visible_images);
+    connect(reading_, &reading_navigator::page_merged, this, &chat_widget::show_outgoing);
     messages_view_->setMouseTracking(true);
     messages_view_->setObjectName(QStringLiteral("messageList"));
     messages_view_->setAccessibleName(QStringLiteral("消息记录"));
@@ -1057,7 +1057,6 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
     messages_view_->setSpacing(0);
     messages_view_->verticalScrollBar()->setSingleStep(24);
     chat_layout->addWidget(messages_view_, 1);
-    connect(messages_view_->verticalScrollBar(), &QScrollBar::rangeChanged, this, &chat_widget::update_reading_navigation);
 
     selection_bar_ = new QWidget(chat_headers_);
     selection_bar_->setObjectName(QStringLiteral("messageSelectionBar"));
@@ -1127,7 +1126,7 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
     update_message_selection();
     chat_headers_->addWidget(selection_bar_);
     connect(messages_view_, &QListView::customContextMenuRequested, this, &chat_widget::show_message_menu);
-    connect(messages_delegate, &message_delegate::reply_clicked, this, &chat_widget::jump_to_message);
+    connect(messages_delegate, &message_delegate::reply_clicked, reading_, &reading_navigator::jump_to);
     connect(messages_delegate,
             &message_delegate::avatar_clicked,
             this,
@@ -1222,7 +1221,7 @@ QModelIndexList chat_widget::selected_messages() const
 }
 void chat_widget::set_message_selection(bool enabled)
 {
-    preserve_reading(
+    reading_->preserve(
         [&]
         {
             static_cast<message_delegate*>(messages_view_->itemDelegate())->clear_text_selection();
@@ -1301,7 +1300,7 @@ void chat_widget::show_message_menu(QPoint position)
     if (messages_view_->selectionMode() == QAbstractItemView::ExtendedSelection)
     {
         QMenu menu(this);
-        resume_reading_after_menu(menu);
+        reading_->resume_after_menu(menu);
         for (auto* button : {selection_copy_, selection_forward_, selection_retract_})
         {
             if (button->isVisible())
@@ -1328,7 +1327,7 @@ void chat_widget::show_message_menu(QPoint position)
         return;
     }
     QMenu menu(this);
-    resume_reading_after_menu(menu);
+    reading_->resume_after_menu(menu);
     auto const message_id = index.data(message_model::kIdRole).toLongLong();
     auto const conversation = active_conversation_;
     auto const target_index = QPersistentModelIndex(index);
@@ -1508,7 +1507,7 @@ void chat_widget::show_message_menu(QPoint position)
         auto id = target_index.data(message_model::kReplyTargetRole).toLongLong();
         if (connection_available_ && id > history_floor(conversation))
         {
-            jump_to_message(id);
+            reading_->jump_to(id);
         }
         return;
     }
@@ -1822,29 +1821,6 @@ void chat_widget::connect_chat_controls()
                 update_chat_status();
             });
     typing_expiry->start();
-    connect(messages_view_->verticalScrollBar(),
-            &QScrollBar::valueChanged,
-            this,
-            [this, last = 0](int value) mutable
-            {
-                const int previous = std::exchange(last, value);
-                if (changing_layout_)
-                {
-                    return;
-                }
-                load_visible_images();
-                update_reading_navigation();
-                mark_visible_messages();
-                const int threshold = messages_view_->viewport()->height();
-                if (value <= threshold && value < previous)
-                {
-                    request_older_messages();
-                }
-                else if (messages_view_->verticalScrollBar()->maximum() - value <= threshold && value > previous)
-                {
-                    request_newer_messages();
-                }
-            });
     main_menu_button_->installEventFilter(this);
 }
 
@@ -1872,18 +1848,13 @@ void chat_widget::set_user(QString const& username, qint64 user, QString const& 
     self_profile_action_->setIcon(avatar_icon(username, chat_theme::kMenuAvatarSize));
     self_profile_action_->setEnabled(user > 0);
     history_floors_.clear();
-    reading_positions_.clear();
     outgoing_.clear();
     active_peer_ = 0;
     active_group_ = false;
     active_conversation_ = 0;
     composer_->reset(user);
-    history_target_.reset();
-    reply_returns_.clear();
+    reading_->reset(user);
     ++conversation_visit_;
-    observed_tail_ = requested_read_ = 0;
-    tail_loaded_ = false;
-    update_reading_navigation();
     update_pinned_message();
     active_username_.clear();
     presence_.clear();
@@ -1986,21 +1957,6 @@ bool chat_widget::eventFilter(QObject* object, QEvent* event)
             }
         }
     }
-    if (messages_view_ && object == messages_view_->viewport() && event->type() == QEvent::Wheel && messages_ready() && connection_available_)
-    {
-        auto* wheel = static_cast<QWheelEvent*>(event);
-        auto* scroll = messages_view_->verticalScrollBar();
-        if (!history_exhausted_ && scroll->value() == scroll->minimum() && (wheel->pixelDelta().y() > 0 || wheel->angleDelta().y() > 0))
-        {
-            request_older_messages();
-            return true;
-        }
-        if (!tail_loaded_ && scroll->value() == scroll->maximum() && (wheel->pixelDelta().y() < 0 || wheel->angleDelta().y() < 0))
-        {
-            request_newer_messages();
-            return true;
-        }
-    }
     auto const type = event->type();
     auto const dragging = type == QEvent::DragEnter || type == QEvent::DragMove || type == QEvent::DragLeave || type == QEvent::Drop;
     if (dragging && (object->parent() == messages_view_ || composer_->drop_targets().contains(qobject_cast<QWidget*>(object))) &&
@@ -2044,18 +2000,18 @@ bool chat_widget::eventFilter(QObject* object, QEvent* event)
         if (connection_available_ && active_conversation_ > 0 && key->key() == Qt::Key_End &&
             (key->modifiers() == Qt::NoModifier || key->modifiers() == Qt::ControlModifier))
         {
-            return_to_latest();
+            reading_->return_to_latest();
             return true;
         }
         if (key->modifiers() == Qt::NoModifier && (key->key() == Qt::Key_PageUp || key->key() == Qt::Key_PageDown))
         {
             if (key->key() == Qt::Key_PageUp && messages_view_->verticalScrollBar()->value() == messages_view_->verticalScrollBar()->minimum())
             {
-                request_older_messages();
+                reading_->request_older();
             }
             if (key->key() == Qt::Key_PageDown && messages_view_->verticalScrollBar()->value() == messages_view_->verticalScrollBar()->maximum())
             {
-                request_newer_messages();
+                reading_->request_newer();
             }
             messages_view_->verticalScrollBar()->triggerAction(key->key() == Qt::Key_PageUp ? QAbstractSlider::SliderPageStepSub
                                                                                             : QAbstractSlider::SliderPageStepAdd);
@@ -2089,14 +2045,7 @@ bool chat_widget::eventFilter(QObject* object, QEvent* event)
     }
     if (object == messages_view_->viewport() && (event->type() == QEvent::Resize || event->type() == QEvent::Show))
     {
-        update_reading_navigation();
-        QTimer::singleShot(0,
-                           messages_view_,
-                           [this]
-                           {
-                               load_visible_images();
-                               mark_visible_messages();
-                           });
+        QTimer::singleShot(0, messages_view_, [this] { load_visible_images(); });
     }
     return QWidget::eventFilter(object, event);
 }
@@ -2160,11 +2109,7 @@ void chat_widget::set_connection_available(bool available)
     }
     if (!available)
     {
-        const auto* scroll = messages_view_->verticalScrollBar();
-        if (!history_target_ && messages_loaded_ && tail_loaded_ && scroll->value() == scroll->maximum())
-        {
-            history_target_ = history_target{history_page::kLatest};
-        }
+        reading_->connection_lost();
         composer_->stop_typing();
         set_presences({});
         typing_users_.clear();
@@ -2213,12 +2158,7 @@ void chat_widget::set_connection_available(bool available)
             action->setEnabled(available);
         }
     }
-    set_messages_loading(available && active_conversation_ > 0);
-    if (!available)
-    {
-        requested_read_ = 0;
-    }
-    update_reading_navigation();
+    reading_->set_connection_available(available);
     composer_->update_state();
     message_search_action_->setEnabled(available && active_conversation_ > 0);
     update_pinned_message();
@@ -2275,7 +2215,7 @@ void chat_widget::set_conversations(QList<conversation_data> conversations)
         }
     }
     conversations_->set_conversations(std::move(conversations));
-    update_reading_navigation();
+    reading_->update();
     composer_->update_state();
     update_pinned_message();
     for (auto const& item : presence_)
@@ -2417,111 +2357,30 @@ void chat_widget::set_messages(qint64 user,
         return;
     }
 
-    if (page == history_page::kUnread && messages_loaded_ && first_unread && *first_unread > effective_read_position() &&
-        *first_unread < messages_->first_message_id())
-    {
-        set_messages_loading(false);
-        return_to_latest();
-        return;
-    }
     const bool position_page = page == history_page::kLatest || page == history_page::kUnread || page == history_page::kAround;
-    const auto previous = capture_reading_position();
-    const auto previous_first = messages_->first_message_id();
-    const auto previous_tail = messages_->last_message_id();
     const auto page_end = messages.isEmpty() ? 0 : messages.back().id;
-    {
-        QScopedValueRollback guard(changing_layout_, true);
-        for (auto const& message : messages)
-        {
-            settle(message);
-        }
-        for (auto it = messages.begin(); it != messages.end();)
-        {
-            it = visible_message(*it) ? std::next(it) : messages.erase(it);
-        }
-        const auto first = messages.isEmpty() ? 0 : messages.front().id;
-        const auto last = messages.isEmpty() ? 0 : messages.back().id;
-        const bool replaces = position_page && first && previous_first && (first > previous_tail || last < previous_first);
-        if (replaces)
-        {
-            messages_->discard_stored_rows();
-        }
-        messages_->merge_messages(std::move(messages));
-        chat::diagnostics::log("layer=qt event=history_applied user={} conversation={} page={} first={} last={} older={} newer={}",
-                               self_user_, user, static_cast<int>(page), first, last, has_more, has_newer);
-        messages_->set_read_positions(std::move(positions));
-        if (page == history_page::kOlder || (position_page && (replaces || !previous_first || first <= previous_first)))
-        {
-            history_exhausted_ = !has_more;
-        }
-        if (page != history_page::kOlder && (replaces || !has_newer || last >= previous_tail))
-        {
-            tail_loaded_ = !has_newer && observed_tail_ <= messages_->last_message_id();
-        }
-        show_outgoing();
-    }
-    QModelIndex anchor;
-    if (page == history_page::kUnread && first_unread)
-    {
-        anchor = messages_->next_incoming(std::max(*first_unread - 1, effective_read_position()));
-        if (!anchor.isValid() && !tail_loaded_)
-        {
-            messages_->discard_stored_rows();
-            request_navigation({history_page::kUnread});
-            return;
-        }
-    }
-    if (position_page && !anchor.isValid())
-    {
-        messages_->set_unread_boundary(0);
-    }
-    messages_view_->doItemsLayout();
-    if (anchor.isValid())
-    {
-        scroll_to_unread(anchor);
-    }
-    else if (page == history_page::kAround && history_target_)
-    {
-        auto target = std::exchange(history_target_, std::nullopt)->position;
-        auto index = messages_->message_index(target.message);
-        if (index.isValid() && (target.offset || !index.data(message_model::kDeletedRole).toBool()))
-        {
-            restore_reading_position(target);
-        }
-        else
-        {
-            request_entry_history();
-            return;
-        }
-    }
-    else if (position_page || (history_target_ && history_target_->page == history_page::kLatest))
-    {
-        messages_view_->scrollToBottom();
-    }
-    else
-    {
-        restore_reading_position(previous);
-    }
-    if (history_target_ && (history_target_->page == history_page::kUnread || (history_target_->page == history_page::kLatest && tail_loaded_)))
-    {
-        history_target_.reset();
-    }
-    messages_loaded_ = true;
-    set_message_status(messages_->rowCount() == 0 ? QStringLiteral("暂无消息") : QString{});
-    if (page == history_page::kRefresh && has_more && page_end > 0 && page_end < previous_tail)
-    {
-        set_messages_loading(true);
-        emit history_requested(user, history_page::kRefresh, page_end);
-        return;
-    }
-    set_messages_loading(false);
-    if (!tail_loaded_ && ((history_target_ && history_target_->page == history_page::kLatest) || !messages_->last_message_id() ||
-                          (page != history_page::kOlder && !has_newer && observed_tail_ > page_end)))
-    {
-        request_newer_messages();
-    }
-    update_reading_navigation();
-    mark_visible_messages();
+    reading_->apply_page({page, has_more, has_newer, first_unread, page_end},
+                         [&](qint64 previous_first, qint64 previous_tail)
+                         {
+                             for (auto const& message : messages)
+                             {
+                                 settle(message);
+                             }
+                             for (auto it = messages.begin(); it != messages.end();)
+                             {
+                                 it = visible_message(*it) ? std::next(it) : messages.erase(it);
+                             }
+                             const auto first = messages.isEmpty() ? 0 : messages.front().id;
+                             const auto last = messages.isEmpty() ? 0 : messages.back().id;
+                             const bool replaces = position_page && first && previous_first && (first > previous_tail || last < previous_first);
+                             if (replaces)
+                             {
+                                 messages_->discard_stored_rows();
+                             }
+                             messages_->merge_messages(std::move(messages));
+                             messages_->set_read_positions(std::move(positions));
+                             return reading_navigator::page_extent{first, last, replaces};
+                         });
 }
 
 void chat_widget::locate_message(qint64 conversation, qint64 message)
@@ -2534,7 +2393,7 @@ void chat_widget::locate_message(qint64 conversation, qint64 message)
     {
         if (messages_->message_index(message).isValid())
         {
-            jump_to_message(message);
+            reading_->jump_to(message);
             return;
         }
     }
@@ -2546,7 +2405,7 @@ void chat_widget::set_read_message(qint64 conversation, qint64 user, qint64 mess
     if (conversation == active_conversation_)
     {
         messages_->set_read_message(user, message);
-        update_reading_navigation();
+        reading_->update();
     }
 }
 
@@ -2590,21 +2449,21 @@ void chat_widget::add_message(qint64 user, message_data message)
         return;
     }
 
-    observed_tail_ = std::max(observed_tail_, message.id);
-    if (!tail_loaded_ || !messages_loaded_)
+    reading_->observe_tail(message.id);
+    if (!reading_->tail_loaded() || !reading_->loaded())
     {
         settle(message);
         return;
     }
 
-    auto const read = effective_read_position();
+    auto const read = reading_->effective_read_position();
     bool const new_run = !messages_->unread_boundary() || !messages_->next_incoming(read).isValid();
-    const bool at_end = viewing_latest();
+    const bool at_end = reading_->viewing_latest();
     const bool clear_boundary = new_run && at_end && message.id > read;
     auto const boundary = new_run && !at_end && message.from != self_user_ && !message.deleted && message.id > read ? message.id : 0;
     auto const id = message.id;
     auto const poll = message.poll ? id : 0;
-    preserve_reading(
+    reading_->preserve(
         [&]
         {
             settle(message);
@@ -2627,7 +2486,7 @@ void chat_widget::add_message(qint64 user, message_data message)
             }
             set_message_status({});
         });
-    mark_visible_messages();
+    reading_->mark_visible();
 }
 
 void chat_widget::update_message(message_data message)
@@ -2640,7 +2499,7 @@ void chat_widget::update_message(message_data message)
     {
         return;
     }
-    if (message.deleted && message.conversation == active_conversation_ && tail_loaded_ && message.id >= messages_->first_message_id())
+    if (message.deleted && message.conversation == active_conversation_ && reading_->tail_loaded() && message.id >= messages_->first_message_id())
     {
         messages_->add_message(message);
     }
@@ -2661,12 +2520,7 @@ void chat_widget::update_message(message_data message)
     }
     if (message.deleted)
     {
-        reply_returns_.removeIf([&](const reading_position& p) { return p.message == message.id; });
-    }
-    if (message.deleted && message.id == messages_->unread_boundary())
-    {
-        messages_->set_unread_boundary(messages_->next_incoming(message.id).data(message_model::kIdRole).toLongLong());
-        update_reading_navigation();
+        reading_->message_deleted(message.id);
     }
     composer_->update_message(message);
 }
@@ -2674,7 +2528,7 @@ void chat_widget::update_message(message_data message)
 bool chat_widget::set_reactions(qint64 conversation, qint64 message, qint64 revision, QList<reaction_data> reactions)
 {
     return conversation != active_conversation_ || message <= history_floor(conversation) ||
-           messages_->set_reactions(message, revision, std::move(reactions)) || !tail_loaded_;
+           messages_->set_reactions(message, revision, std::move(reactions)) || !reading_->tail_loaded();
 }
 
 void chat_widget::finish_send(qint64 conversation, qint64 client_id, message_data message, QString error, send_status status)
@@ -2770,14 +2624,16 @@ void chat_widget::set_history_error(qint64 conversation, QString message)
 {
     if (conversation == active_conversation_)
     {
-        set_messages_loading(false);
-        update_reading_navigation();
-        const auto target = std::exchange(history_target_, std::nullopt);
-        if (target && target->page == history_page::kAround && !messages_loaded_)
-        {
-            request_entry_history();
-        }
+        reading_->history_failed();
         set_message_status(std::move(message));
+    }
+}
+
+void chat_widget::read_failed(qint64 conversation)
+{
+    if (conversation == active_conversation_)
+    {
+        reading_->read_failed();
     }
 }
 
@@ -2789,7 +2645,7 @@ void chat_widget::refresh_theme()
 {
     main_menu_button_->setIcon(svg_icon(u"menu", themed("text_secondary"), chat_theme::kToolbarIcon));
     contacts_action_->setIcon(navigation_menu_icon(u"contacts"));
-    history_down_->setIcon(svg_icon(u"chevron-down", themed("text"), QSize(20, 20)));
+    reading_->refresh_theme();
     composer_->refresh_theme();
     for (auto* action : findChildren<QAction*>())
     {
@@ -2863,7 +2719,7 @@ void chat_widget::folder_menu(QPoint point, QModelIndex const& index)
     auto id = index.data(conversation_model::kFolderRole).toLongLong();
     auto name = index.data().toString();
     QMenu menu(this);
-    resume_reading_after_menu(menu);
+    reading_->resume_after_menu(menu);
     menu.addAction(QStringLiteral("本分组标为已读"), this, [this, id] { emit mark_read_scope(0, id); });
     menu.addSeparator();
     add_list_actions(*menu.addMenu(QStringLiteral("会话列表")));
@@ -3031,13 +2887,13 @@ void chat_widget::open_conversation(conversation_data conversation)
     {
         update_chat_header(active_username_);
         composer_->update_state();
-        if (!messages_loaded_ && !messages_loading_)
+        if (!reading_->loaded() && !reading_->loading())
         {
-            set_messages_loading(true);
+            reading_->set_loading(true);
             show_loading_status();
             if (connection_available_)
             {
-                request_entry_history();
+                reading_->request_entry_history();
                 emit conversation_selected(active_conversation_, active_group_);
             }
         }
@@ -3051,27 +2907,10 @@ void chat_widget::open_conversation(conversation_data conversation)
     typing_users_.clear();
     update_chat_status();
     images_.discard_queued();
-    if (active_conversation_ && messages_loaded_)
-    {
-        auto position = capture_reading_position(true);
-        if (position.message)
-        {
-            reading_positions_.insert(active_conversation_, position);
-        }
-        else
-        {
-            reading_positions_.remove(active_conversation_);
-        }
-    }
-    history_target_.reset();
-    reply_returns_.clear();
     active_conversation_ = user;
     composer_->open(user, active_group_);
+    reading_->enter(user);
     ++conversation_visit_;
-    observed_tail_ = requested_read_ = 0;
-    messages_loaded_ = false;
-    tail_loaded_ = false;
-    update_reading_navigation();
     update_chat_header(active_username_);
     message_search_action_->setEnabled(connection_available_);
     set_message_selection(false);
@@ -3079,14 +2918,13 @@ void chat_widget::open_conversation(conversation_data conversation)
     composer_->load_draft_reply();
     show_outgoing();
     update_pinned_message();
-    set_messages_loading(true);
-    history_exhausted_ = false;
+    reading_->set_loading(true);
     show_loading_status();
     composer_->update_state();
     composer_->focus_editor();
     if (connection_available_)
     {
-        request_entry_history();
+        reading_->request_entry_history();
         emit conversation_selected(active_conversation_, active_group_);
     }
 }
@@ -3108,10 +2946,7 @@ void chat_widget::discard_history(qint64 conversation, qint64 floor)
         return;
     }
     history_floors_.insert(conversation, floor);
-    if (reading_positions_.value(conversation).message <= floor)
-    {
-        reading_positions_.remove(conversation);
-    }
+    reading_->forget_through(conversation, floor);
     emit history_discarded(conversation, floor);
     conversations_->discard_through(conversation, floor);
     images_.remove(conversation, 1, floor);
@@ -3127,29 +2962,7 @@ void chat_widget::discard_history(qint64 conversation, qint64 floor)
     {
         return;
     }
-    reply_returns_.removeIf([floor](const reading_position& p) { return p.message && p.message <= floor; });
-    preserve_reading(
-        [&]
-        {
-            if (messages_->first_message_id() > 0 && messages_->first_message_id() <= floor)
-            {
-                history_exhausted_ = true;
-            }
-            messages_->discard_through(floor);
-            if (messages_->unread_boundary() <= floor)
-            {
-                messages_->set_unread_boundary(0);
-            }
-        });
-    if (observed_tail_ <= floor)
-    {
-        observed_tail_ = 0;
-    }
-    if (!messages_->last_message_id())
-    {
-        request_newer_messages();
-    }
-    update_reading_navigation();
+    reading_->discard_through(floor);
     update_pinned_message();
     show_outgoing();
 }
@@ -3170,7 +2983,7 @@ void chat_widget::close_conversation(qint64 conversation)
 
 void chat_widget::leave_conversation(qint64 conversation)
 {
-    reading_positions_.remove(conversation);
+    reading_->forget(conversation);
     conversations_->remove_conversation(conversation);
     if (conversations_->rowCount() == 0)
     {
@@ -3190,19 +3003,12 @@ void chat_widget::leave_conversation(qint64 conversation)
     update_chat_status();
     active_conversation_ = 0;
     composer_->leave();
-    history_target_.reset();
-    reply_returns_.clear();
+    reading_->leave();
     ++conversation_visit_;
-    observed_tail_ = requested_read_ = 0;
-    tail_loaded_ = false;
-    update_reading_navigation();
     update_pinned_message();
     active_peer_ = 0;
     active_group_ = false;
     active_username_.clear();
-    messages_loaded_ = false;
-    set_messages_loading(false);
-    history_exhausted_ = false;
     set_message_selection(false);
     messages_->reset(0);
     images_.remove(conversation);
@@ -3356,24 +3162,6 @@ void chat_widget::create_group()
     {
         emit group_create_requested(dialog.group_title(), std::move(members));
     }
-}
-
-void chat_widget::request_older_messages()
-{
-    if (!connection_available_ || active_conversation_ <= 0 || !messages_loaded_ || messages_loading_ || history_exhausted_)
-    {
-        return;
-    }
-
-    auto const before = messages_->first_message_id();
-    if (before <= 0)
-    {
-        history_exhausted_ = true;
-        return;
-    }
-
-    set_messages_loading(true);
-    emit history_requested(active_conversation_, history_page::kOlder, before);
 }
 
 void chat_widget::update_pending_text(qint64 conversation,
@@ -3584,7 +3372,7 @@ void chat_widget::queue_outgoing(outgoing item)
         return;
     }
     composer_->stop_typing();
-    return_to_latest();
+    reading_->return_to_latest();
     show_outgoing();
     composer_->update_state();
     submit(outgoing_.back());
@@ -3597,7 +3385,7 @@ void chat_widget::submit(outgoing const& item)
 
 void chat_widget::show_outgoing()
 {
-    if (messages_loaded_ && !tail_loaded_)
+    if (reading_->loaded() && !reading_->tail_loaded())
     {
         messages_->set_pending({});
         return;
@@ -3637,7 +3425,7 @@ void chat_widget::show_outgoing()
             .thumbnail = item.thumbnail,
         });
     }
-    preserve_reading([&] { messages_->set_pending(std::move(pending)); });
+    reading_->preserve([&] { messages_->set_pending(std::move(pending)); });
 }
 
 void chat_widget::settle(message_data const& message)
@@ -3681,7 +3469,7 @@ void chat_widget::show_outgoing_menu(QModelIndex const& index, QPoint position)
     }
     auto const visit = conversation_visit_;
     QMenu menu(this);
-    resume_reading_after_menu(menu);
+    reading_->resume_after_menu(menu);
     auto* copy = menu.addAction(QStringLiteral("复制"));
     bool const attachment = !found->path.isEmpty();
     if (attachment)

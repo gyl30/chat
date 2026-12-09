@@ -1,6 +1,7 @@
 #include "create_poll_dialog.hpp"
 #include "chat_widget.hpp"
 #include "message_composer.hpp"
+#include "reading_navigator.hpp"
 #include "client_bridge.hpp"
 #include "theme.hpp"
 #include <QButtonGroup>
@@ -419,7 +420,7 @@ void compose_poll(client_bridge& client, chat_widget& chat, qint64 room)
                          {
                              if (chat.active_conversation() == room)
                              {
-                                 chat.return_to_latest();
+                                 chat.reading().return_to_latest();
                              }
                              dialog.accept();
                              return;

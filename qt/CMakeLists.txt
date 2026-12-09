@@ -24,7 +24,8 @@ add_executable(client
     src/chat_history_dialog.hpp
     src/sidebar_search.cpp
     src/sidebar_search.hpp
-    src/reading_navigation.cpp
+    src/reading_navigator.cpp
+    src/reading_navigator.hpp
     src/chat_background.cpp
     src/message_composer.cpp
     src/message_composer.hpp

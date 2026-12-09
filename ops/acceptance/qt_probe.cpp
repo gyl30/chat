@@ -45,6 +45,7 @@
 #include "chat_widget.hpp"
 #include "contacts_panel.hpp"
 #include "message_composer.hpp"
+#include "reading_navigator.hpp"
 #include "friend_list_model.hpp"
 #include "client_bridge.hpp"
 #include "download_tasks.hpp"
@@ -2423,19 +2424,19 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         }
         if (auto id = cmd["jumpReply"].toInteger())
         {
-            chat->jump_to_message(id);
+            chat->reading_->jump_to(id);
         }
         if (auto id = cmd["loadAround"].toInteger())
         {
-            chat->request_position({id, std::nullopt});
+            chat->reading_->request_position({id, std::nullopt});
         }
         if (cmd["requestOlder"].toBool())
         {
-            chat->request_older_messages();
+            chat->reading_->request_older();
         }
         if (cmd["requestNewer"].toBool())
         {
-            chat->request_newer_messages();
+            chat->reading_->request_newer();
         }
         auto kInspect = chat->messages_->message_index(cmd["inspect"].toInteger());
         if (const auto name = cmd["pendingAt"].toString(); !name.isEmpty())
@@ -2487,9 +2488,9 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         out["topClient"] = top.data(message_model::kClientIdRole).toLongLong();
         out["topText"] = top.data(message_model::kTextRole).toString().left(40);
         out["topFailed"] = top.data(message_model::kSendStateRole).toInt() == message_model::kFailed;
-        out["tailLoaded"] = chat->tail_loaded_;
-        out["oldestLoaded"] = chat->history_exhausted_;
-        out["count"] = static_cast<qint64>(chat->conversation_unread());
+        out["tailLoaded"] = chat->reading_->tail_loaded();
+        out["oldestLoaded"] = chat->reading_->exhausted();
+        out["count"] = static_cast<qint64>(chat->reading_->unread());
         for (int row = 0; row < conv->model()->rowCount(); ++row)
         {
             auto ix = conv->model()->index(row, 0);
@@ -2507,9 +2508,9 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         {
             QTimer::singleShot(0, chat, [chat, context] { emit chat->message_context_requested(chat->active_conversation(), context); });
         }
-        out["latest"] = !chat->tail_loaded_ || list->verticalScrollBar()->value() != list->verticalScrollBar()->maximum();
-        out["ready"] = chat->messages_ready();
-        out["viewingLatest"] = chat->viewing_latest();
+        out["latest"] = !chat->reading_->tail_loaded() || list->verticalScrollBar()->value() != list->verticalScrollBar()->maximum();
+        out["ready"] = chat->reading_->ready();
+        out["viewingLatest"] = chat->reading_->viewing_latest();
         out["active"] = window.isActiveWindow();
         out["popup"] = QApplication::activePopupWidget() != nullptr;
         out["scroll"] = list->verticalScrollBar()->value();
@@ -2585,8 +2586,8 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         out["connection"] = qint64(window.client_->connection_generation_.load());
         out["history"] = qint64(window.client_->messages_generation_);
         out["connected"] = chat->connection_available_ && !window.reconnecting_;
-        out["ready"] = chat->messages_ready();
-        out["tail"] = chat->tail_loaded_;
+        out["ready"] = chat->reading_->ready();
+        out["tail"] = chat->reading_->tail_loaded();
         if (cmd["metadataOnly"].toBool())
         {
             return out;
