@@ -47,6 +47,7 @@
 #include "message_composer.hpp"
 #include "reading_navigator.hpp"
 #include "conversation_list.hpp"
+#include "outgoing_queue.hpp"
 #include "friend_list_model.hpp"
 #include "client_bridge.hpp"
 #include "download_tasks.hpp"
@@ -908,7 +909,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
     else if (op == "transfers")
     {
         QJsonArray labels, resumable, confirmed;
-        for (auto const& task : chat->outgoing_)
+        for (auto const& task : chat->outgoing_->items())
         {
             if (task.path.isEmpty())
             {

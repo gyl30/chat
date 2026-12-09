@@ -24,6 +24,8 @@ add_executable(client
     src/chat_history_dialog.hpp
     src/sidebar_search.cpp
     src/sidebar_search.hpp
+    src/outgoing_queue.cpp
+    src/outgoing_queue.hpp
     src/profile_dialog.cpp
     src/profile_dialog.hpp
     src/conversation_list.cpp

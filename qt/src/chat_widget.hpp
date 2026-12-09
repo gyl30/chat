@@ -37,6 +37,8 @@ class QMenu;
 class contacts_panel;
 class conversation_list;
 class message_composer;
+class outgoing_queue;
+struct outgoing_item;
 class reading_navigator;
 class QStackedWidget;
 class QToolButton;
@@ -210,25 +212,6 @@ class chat_widget final : public QWidget
     void take_screenshot();
 
     download_tasks* downloads_ = nullptr;
-    struct outgoing
-    {
-        qint64 client_id = 0;
-        qint64 conversation = 0;
-        QString text;
-        chat::text_options options{};
-        QString filename;
-        QString path;
-        qint64 size = 0;
-        quoted_message_data reply;
-        qint64 created = 0;
-        qint64 confirmed = -1;
-        QPixmap thumbnail;
-        file_transfer upload_transfer() const;
-        bool failed = false;
-        QString error;
-        bool waiting = false;
-        bool unavailable = false;
-    };
 
     void update_author(qint64 user, QString const& name);
     void update_main_menu();
@@ -240,11 +223,10 @@ class chat_widget final : public QWidget
     void send_image(QImage const& image);
     void choose_attachment(qint64 target);
     void send_files(qint64 target, QStringList const& paths, qint64 clipboard_id = 0);
-    void queue_outgoing(outgoing item);
-    void submit(outgoing const& item);
+    void queue_outgoing(outgoing_item item);
+    void submit(outgoing_item const& item);
     void show_outgoing();
     void settle(message_data const& message);
-    void drop_outgoing(qint64 conversation);
     void leave_conversation(qint64 conversation);
     void edit_message(qint64 conversation, QPersistentModelIndex const& target);
     void show_outgoing_menu(QModelIndex const& index, QPoint position);
@@ -291,7 +273,7 @@ class chat_widget final : public QWidget
     message_list_view* messages_view_ = nullptr;
     QHash<qint64, qint64> history_floors_;
     bool visible_message(message_data& message) const;
-    QList<outgoing> outgoing_;
+    outgoing_queue* outgoing_ = nullptr;
     conversation_model* conversations_ = nullptr;
     contacts_panel* contacts_ = nullptr;
     message_composer* composer_ = nullptr;

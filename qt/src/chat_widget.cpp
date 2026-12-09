@@ -5,6 +5,7 @@
 #include "reading_navigator.hpp"
 #include "conversation_list.hpp"
 #include "profile_dialog.hpp"
+#include "outgoing_queue.hpp"
 #include "friend_list_model.hpp"
 #include "download_tasks.hpp"
 #include "diagnostic_log.hpp"
@@ -96,23 +97,6 @@
 
 namespace
 {
-QPixmap upload_thumbnail(QString const& path)
-{
-    QImageReader reader(path);
-    reader.setAutoTransform(true);
-    auto const size = reader.size();
-    if (!size.isValid() || qint64(size.width()) * size.height() > 16 * 1024 * 1024)
-    {
-        return {};
-    }
-    auto const thumbnail = QSize(320, 240);
-    if (size.width() > thumbnail.width() || size.height() > thumbnail.height())
-    {
-        reader.setScaledSize(size.scaled(thumbnail, Qt::KeepAspectRatio));
-    }
-    return QPixmap::fromImage(reader.read());
-}
-
 QIcon navigation_menu_icon(QStringView name)
 {
     constexpr int kCanvas = chat_theme::kMenuAvatarSize;
@@ -564,7 +548,7 @@ void chat_widget::add_local_content(QMenu& menu)
     unavailable_texts->setObjectName(QStringLiteral("unavailableLocalMessages"));
     unavailable_texts->clear();
     composer_->add_unlisted_drafts(*unavailable_texts, listed);
-    for (auto const& item : outgoing_)
+    for (auto const& item : outgoing_->items())
     {
         if (!item.path.isEmpty() || (!item.failed && !item.waiting) || listed(item.conversation))
         {
@@ -588,8 +572,7 @@ void chat_widget::add_local_content(QMenu& menu)
                 this,
                 [this, id]
                 {
-                    auto const found = std::ranges::find(outgoing_, id, &outgoing::client_id);
-                    if (found != outgoing_.end())
+                    if (auto const* found = outgoing_->find(id))
                     {
                         QGuiApplication::clipboard()->setText(found->text);
                     }
@@ -597,7 +580,7 @@ void chat_widget::add_local_content(QMenu& menu)
         auto* discard = actions->addAction(QStringLiteral("删除待发消息"));
         connect(discard, &QAction::triggered, this, [this, id] { emit pending_text_action_requested(id, true); });
     }
-    for (auto const& item : outgoing_)
+    for (auto const& item : outgoing_->items())
     {
         if (!item.path.isEmpty() && !listed(item.conversation))
         {
@@ -775,6 +758,18 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
     connect(reading_, &reading_navigator::status, this, &chat_widget::set_message_status);
     connect(reading_, &reading_navigator::scrolled, this, &chat_widget::load_visible_images);
     connect(reading_, &reading_navigator::page_merged, this, &chat_widget::show_outgoing);
+    outgoing_ = new outgoing_queue(this);
+    connect(outgoing_,
+            &outgoing_queue::changed,
+            this,
+            [this](qint64 conversation)
+            {
+                if (conversation == 0 || conversation == active_conversation_)
+                {
+                    show_outgoing();
+                }
+            });
+    connect(outgoing_, &outgoing_queue::interrupt_requested, this, &chat_widget::attachment_interrupt_requested);
     messages_view_->setMouseTracking(true);
     messages_view_->setObjectName(QStringLiteral("messageList"));
     messages_view_->setAccessibleName(QStringLiteral("消息记录"));
@@ -1587,7 +1582,7 @@ void chat_widget::set_user(QString const& username, qint64 user, QString const& 
     self_profile_action_->setIcon(avatar_icon(username, chat_theme::kMenuAvatarSize));
     self_profile_action_->setEnabled(user > 0);
     history_floors_.clear();
-    outgoing_.clear();
+    outgoing_->clear();
     active_peer_ = 0;
     active_group_ = false;
     active_conversation_ = 0;
@@ -1845,20 +1840,9 @@ void chat_widget::set_connection_available(bool available)
         set_presences({});
         typing_users_.clear();
         update_chat_status();
-        for (auto& item : outgoing_)
-        {
-            if (item.path.isEmpty())
-            {
-                item.waiting = !item.failed;
-            }
-            else if (!item.failed)
-            {
-                item.failed = true;
-                item.error = QStringLiteral("连接已断开，上传已暂停");
-            }
-        }
+        outgoing_->pause();
         show_outgoing();
-        if (std::ranges::any_of(outgoing_, [](outgoing const& item) { return !item.failed; }))
+        if (outgoing_->sending())
         {
             set_message_status(QStringLiteral("连接已断开，未发送的消息会在重新连接后自动发送"));
         }
@@ -1917,30 +1901,7 @@ void chat_widget::set_conversations(QList<conversation_data> conversations)
     }
     if (connection_available_)
     {
-        bool paused = false;
-        for (auto& pending : outgoing_)
-        {
-            if (pending.path.isEmpty())
-            {
-                continue;
-            }
-            auto const target = std::ranges::find(conversations, pending.conversation, &conversation_data::id);
-            if (target == conversations.end())
-            {
-                continue;
-            }
-            if (pending.unavailable)
-            {
-                pending.unavailable = false;
-                pending.error = QStringLiteral("上传已暂停");
-            }
-            if (!pending.failed && target->speech_blocked())
-            {
-                paused = pending.failed = true;
-                pending.error = QStringLiteral("群聊禁言，上传已暂停");
-                emit attachment_interrupt_requested(pending.client_id, false, pending.path);
-            }
-        }
+        bool const paused = outgoing_->apply_rooms(conversations);
         if (paused)
         {
             show_outgoing();
@@ -2265,7 +2226,7 @@ void chat_widget::finish_send(qint64 conversation, qint64 client_id, message_dat
 {
     if (status == send_status::kUnavailable)
     {
-        drop_outgoing(conversation);
+        outgoing_->interrupt_conversation(conversation, connection_available_);
         if (conversation == active_conversation_)
         {
             show_outgoing();
@@ -2278,70 +2239,15 @@ void chat_widget::finish_send(qint64 conversation, qint64 client_id, message_dat
         add_message(conversation, std::move(message));
         return;
     }
-    auto found = std::ranges::find(outgoing_, client_id, &outgoing::client_id);
-    if (found == outgoing_.end())
-    {
-        return;
-    }
-    found->failed = true;
-    if (!found->unavailable)
-    {
-        found->error = error;
-    }
-    if (conversation != active_conversation_)
-    {
-        return;
-    }
-    show_outgoing();
+    outgoing_->fail(conversation, client_id, error);
 }
 
 void chat_widget::restore_attachment(qint64 conversation, qint64 id, QString path, qint64 size, qint64 reply, qint64 confirmed)
 {
-    if (std::ranges::find(outgoing_, id, &outgoing::client_id) != outgoing_.end())
-    {
-        return;
-    }
-    outgoing item;
-    item.client_id = id;
-    item.conversation = conversation;
-    item.filename = QFileInfo(path).fileName();
-    item.path = std::move(path);
-    item.size = size;
-    item.reply.id = reply;
-    item.failed = true;
-    item.confirmed = confirmed;
-    item.error = QStringLiteral("已暂停");
-    item.thumbnail = upload_thumbnail(item.path);
-    outgoing_.push_back(std::move(item));
-    if (active_conversation_ == conversation)
-    {
-        show_outgoing();
-    }
+    outgoing_->restore_attachment(conversation, id, std::move(path), size, reply, confirmed);
 }
-void chat_widget::attachment_progress(qint64 id, qint64 bytes, qint64)
-{
-    auto item = std::ranges::find(outgoing_, id, &outgoing::client_id);
-    if (item == outgoing_.end() || item->failed)
-    {
-        return;
-    }
-    if (item->confirmed != bytes)
-    {
-        item->confirmed = bytes;
-        item->error.clear();
-        if (item->conversation == active_conversation_)
-        {
-            show_outgoing();
-        }
-    }
-}
-void chat_widget::attachment_cancelled(qint64 id)
-{
-    if (outgoing_.removeIf([&](outgoing const& item) { return item.client_id == id; }))
-    {
-        show_outgoing();
-    }
-}
+void chat_widget::attachment_progress(qint64 id, qint64 bytes, qint64) { outgoing_->progress(id, bytes); }
+void chat_widget::attachment_cancelled(qint64 id) { outgoing_->cancel(id); }
 void chat_widget::set_message_error(qint64 user, QString message)
 {
     if (user == active_conversation_)
@@ -2553,13 +2459,7 @@ void chat_widget::discard_history(qint64 conversation, qint64 floor)
     emit history_discarded(conversation, floor);
     conversations_->discard_through(conversation, floor);
     images_.remove(conversation, 1, floor);
-    for (auto& item : outgoing_)
-    {
-        if (item.conversation == conversation && item.reply.id > 0 && item.reply.id <= floor)
-        {
-            item.reply = {};
-        }
-    }
+    outgoing_->discard_replies(conversation, floor);
     composer_->discard_draft_reply(conversation, floor);
     if (conversation != active_conversation_)
     {
@@ -2580,7 +2480,7 @@ void chat_widget::invalidate_draft_replies(QList<qint64> const& conversations)
 void chat_widget::close_conversation(qint64 conversation)
 {
     composer_->discard_draft_reply(conversation, std::numeric_limits<qint64>::max());
-    drop_outgoing(conversation);
+    outgoing_->interrupt_conversation(conversation, connection_available_);
     leave_conversation(conversation);
 }
 
@@ -2776,71 +2676,19 @@ void chat_widget::update_pending_text(qint64 conversation,
                                       bool unavailable,
                                       chat::text_options options)
 {
-    auto item = std::ranges::find(outgoing_, client_id, &outgoing::client_id);
-    bool const added = item == outgoing_.end();
-    if (added)
-    {
-        outgoing entry;
-        entry.client_id = client_id;
-        entry.conversation = conversation;
-        entry.text = std::move(text);
-        entry.options = options;
-        entry.created = created;
-        entry.reply = conversation == active_conversation_ ? composer_->quote(reply) : quoted_message_data{};
-        entry.reply.id = reply;
-        outgoing_.push_back(std::move(entry));
-        item = std::prev(outgoing_.end());
-    }
-    if (!reply)
-    {
-        item->reply = {};
-    }
-    item->failed = !rejection.isEmpty();
-    item->unavailable = unavailable;
-    item->waiting = !sending && !item->failed;
-    item->error = std::move(rejection);
-    if (conversation == active_conversation_)
-    {
-        show_outgoing();
-    }
+    auto quote = conversation == active_conversation_ ? composer_->quote(reply) : quoted_message_data{};
+    outgoing_->set_text(
+        conversation, client_id, std::move(text), std::move(quote), reply, created, sending, std::move(rejection), unavailable, options);
 }
 
-void chat_widget::discard_pending_text(qint64 client_id)
-{
-    if (outgoing_.removeIf([client_id](outgoing const& item) { return item.path.isEmpty() && item.client_id == client_id; }) > 0)
-    {
-        show_outgoing();
-    }
-}
+void chat_widget::discard_pending_text(qint64 client_id) { outgoing_->discard_text(client_id); }
 
-void chat_widget::reconcile_pending_texts(QList<qint64> client_ids)
-{
-    QSet<qint64> const restored(client_ids.begin(), client_ids.end());
-    if (outgoing_.removeIf([&restored](outgoing const& item) { return item.path.isEmpty() && !restored.contains(item.client_id); }) > 0)
-    {
-        show_outgoing();
-    }
-}
-
-file_transfer chat_widget::outgoing::upload_transfer() const
-{
-    auto const progress = confirmed >= 0 && size > 0 ? double(confirmed) / size : -1;
-    auto const amount = confirmed < 0 ? file_size(size) : QStringLiteral("%1 / %2").arg(file_size(confirmed), file_size(size));
-    if (failed)
-    {
-        return {unavailable ? file_action::kNone : file_action::kResume, QStringLiteral("已暂停 · ") + amount, progress};
-    }
-    if (confirmed < 0)
-    {
-        return {file_action::kCancel, error + QStringLiteral(" · ") + amount};
-    }
-    return {file_action::kPause, amount, progress};
-}
+void chat_widget::reconcile_pending_texts(QList<qint64> client_ids) { outgoing_->keep_texts(client_ids); }
 
 void chat_widget::activate_upload(qint64 id, file_action action)
 {
-    auto item = std::ranges::find(outgoing_, id, &outgoing::client_id);
-    if (!connection_available_ || item == outgoing_.end() || item->path.isEmpty())
+    auto const* item = outgoing_->find(id);
+    if (!connection_available_ || !item || item->path.isEmpty())
     {
         return;
     }
@@ -2855,9 +2703,7 @@ void chat_widget::activate_upload(qint64 id, file_action action)
         {
             return;
         }
-        item->failed = false;
-        item->confirmed = -1;
-        item->error = QStringLiteral("正在校验文件…");
+        outgoing_->resume(id);
         show_outgoing();
         submit(*item);
     }
@@ -2865,8 +2711,8 @@ void chat_widget::activate_upload(qint64 id, file_action action)
 
 void chat_widget::add_upload_actions(QMenu& menu, qint64 id, std::optional<quint64> visit)
 {
-    auto item = std::ranges::find(outgoing_, id, &outgoing::client_id);
-    if (item == outgoing_.end() || item->path.isEmpty())
+    auto const* item = outgoing_->find(id);
+    if (!item || item->path.isEmpty())
     {
         return;
     }
@@ -2943,7 +2789,7 @@ void chat_widget::send_files(qint64 target, QStringList const& paths, qint64 cli
             }
             continue;
         }
-        outgoing item;
+        outgoing_item item;
         item.client_id = clipboard_id != 0 ? clipboard_id : chat::client::new_client_id();
         item.conversation = target;
         item.filename = file.fileName();
@@ -2964,26 +2810,22 @@ void chat_widget::send_files(qint64 target, QStringList const& paths, qint64 cli
     }
 }
 
-void chat_widget::queue_outgoing(outgoing item)
+void chat_widget::queue_outgoing(outgoing_item item)
 {
-    item.created = QDateTime::currentMSecsSinceEpoch();
-    outgoing_.push_back(std::move(item));
-    if (outgoing_.back().conversation != active_conversation_)
+    auto const& queued = outgoing_->add(std::move(item));
+    if (queued.conversation != active_conversation_)
     {
-        submit(outgoing_.back());
+        submit(queued);
         return;
     }
     composer_->stop_typing();
     reading_->return_to_latest();
     show_outgoing();
     composer_->update_state();
-    submit(outgoing_.back());
+    submit(queued);
 }
 
-void chat_widget::submit(outgoing const& item)
-{
-    emit attachment_send_requested(item.conversation, item.path, item.reply.id, item.client_id);
-}
+void chat_widget::submit(outgoing_item const& item) { emit attachment_send_requested(item.conversation, item.path, item.reply.id, item.client_id); }
 
 void chat_widget::show_outgoing()
 {
@@ -2993,7 +2835,7 @@ void chat_widget::show_outgoing()
         return;
     }
     QList<message_model::pending_message> pending;
-    for (auto const& item : outgoing_)
+    for (auto const& item : outgoing_->items())
     {
         if (item.conversation != active_conversation_)
         {
@@ -3030,42 +2872,14 @@ void chat_widget::show_outgoing()
     reading_->preserve([&] { messages_->set_pending(std::move(pending)); });
 }
 
-void chat_widget::settle(message_data const& message)
-{
-    if (message.from != self_user_ || message.client_id <= 0)
-    {
-        return;
-    }
-    if (outgoing_.removeIf([&](outgoing const& item) { return item.client_id == message.client_id; }) > 0 &&
-        message.conversation == active_conversation_)
-    {
-        show_outgoing();
-    }
-}
-
-void chat_widget::drop_outgoing(qint64 conversation)
-{
-    for (auto& item : outgoing_)
-    {
-        if (item.conversation == conversation && !item.path.isEmpty())
-        {
-            item.failed = true;
-            item.unavailable = true;
-            item.error = QStringLiteral("会话不可用，上传已暂停");
-            if (connection_available_)
-            {
-                emit attachment_interrupt_requested(item.client_id, false, item.path);
-            }
-        }
-    }
-}
+void chat_widget::settle(message_data const& message) { outgoing_->settle(message, self_user_); }
 
 void chat_widget::show_outgoing_menu(QModelIndex const& index, QPoint position)
 {
     auto const client_id = index.data(message_model::kClientIdRole).toLongLong();
     auto const failed = index.data(message_model::kSendStateRole).toInt() == message_model::kFailed;
-    auto const found = std::ranges::find(outgoing_, client_id, &outgoing::client_id);
-    if (found == outgoing_.end())
+    auto const* found = outgoing_->find(client_id);
+    if (!found)
     {
         return;
     }
@@ -3089,8 +2903,8 @@ void chat_widget::show_outgoing_menu(QModelIndex const& index, QPoint position)
                 }
             });
     auto* selected = menu.exec(messages_view_->viewport()->mapToGlobal(position));
-    auto item = std::ranges::find(outgoing_, client_id, &outgoing::client_id);
-    if (!selected || item == outgoing_.end() || visit != conversation_visit_)
+    auto const* item = outgoing_->find(client_id);
+    if (!selected || !item || visit != conversation_visit_)
     {
         return;
     }
