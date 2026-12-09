@@ -68,6 +68,10 @@ class chat_widget final : public QWidget
     reading_navigator& reading() { return *reading_; }
     conversation_list& list() { return *conversation_list_; }
     void finish_avatar_update(QString error);
+    bool avatar_updating() const { return avatar_updating_; }
+    void set_avatar(QByteArray data);
+    void clear_avatar();
+    conversation_model& rooms() { return *conversations_; }
     void set_user(QString const& username, qint64 user = 0, QString const& server = {});
     void open_conversation(conversation_data conversation);
     void hide_conversation(qint64 conversation);
@@ -191,13 +195,6 @@ class chat_widget final : public QWidget
     QWidget* timeline_;
     QWidget* poll_page_ = nullptr;
     QPointer<QWidget> poll_return_focus_;
-    void setup_profile_friendship(QDialog& dialog,
-                                  QVBoxLayout* info_layout,
-                                  QLabel* relationship,
-                                  QToolButton* message_button,
-                                  qint64 user,
-                                  QString const& username);
-    void setup_profile_avatar(QDialog& dialog, QVBoxLayout* info_layout, QToolButton* change, qint64 user);
     void setup_chat_header(QVBoxLayout* chat_layout);
     void setup_message_list(QVBoxLayout* chat_layout);
     void set_message_selection(bool enabled);
