@@ -1,4 +1,5 @@
 #include "client_bridge.hpp"
+#include "sdk_conversion.hpp"
 #include "clipboard_image.hpp"
 
 #include <optional>
@@ -24,24 +25,19 @@ void client_bridge::send_attachment(qint64 conversation, QString path, qint64 re
 }
 void client_bridge::restore_attachments()
 {
-    client_->get_pending_attachments(
-        [this, g = connection_generation_.load()](auto result)
+    client_->get_pending_attachments(deliver(
+        [this](auto result)
         {
-            post_result(g,
-                        [this, result = std::move(result)]
-                        {
-                            if (!result)
-                            {
-                                emit error(display_error(result.error()));
-                                return;
-                            }
-                            for (auto const& t : *result)
-                            {
-                                emit attachment_restored(
-                                    t.conversation, t.client_id, QString::fromStdString(t.path), t.size, t.reply_to, t.confirmed);
-                            }
-                        });
-        });
+            if (!result)
+            {
+                emit error(display_error(result.error()));
+                return;
+            }
+            for (auto const& t : *result)
+            {
+                emit attachment_restored(t.conversation, t.client_id, QString::fromStdString(t.path), t.size, t.reply_to, t.confirmed);
+            }
+        }));
 }
 void client_bridge::interrupt_attachment(qint64 id, bool cancel, QString path)
 {
@@ -88,11 +84,8 @@ std::function<void(std::expected<chat::message, chat::error>)> client_bridge::se
                                          ? send_status::kUnavailable
                                          : send_status::kFailed;
                         }
-                        emit send_finished(conversation,
-                                           client_id,
-                                           result ? to_message_data(*result) : message_data{},
-                                           result ? QString{} : display_error(result.error()),
-                                           status);
+                        emit send_finished(
+                            conversation, client_id, result ? to_message_data(*result, friend_remark_) : message_data{}, error_text(result), status);
                     });
     };
 }
@@ -118,7 +111,7 @@ void client_bridge::start_download(qint64 id,
     };
     auto done = [this, id, attempt](auto result)
     {
-        auto error = result ? QString{} : display_error(result.error());
+        auto error = error_text(result);
         QMetaObject::invokeMethod(
             this, [this, id, attempt, error = std::move(error)] { emit download_finished(id, attempt, error); }, Qt::QueuedConnection);
     };
@@ -155,7 +148,7 @@ quint64 client_bridge::get_message_image(qint64 conversation, qint64 message, qi
         [this, request, tmp, path, conversation, message, item, g = connection_generation_.load()](auto result)
         {
             QFile file(path);
-            auto error = result ? QString{} : display_error(result.error());
+            auto error = error_text(result);
             QByteArray bytes;
             if (result)
             {

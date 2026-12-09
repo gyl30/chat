@@ -36,6 +36,8 @@ add_executable(client
     src/client_bridge.cpp
     src/client_bridge_transfers.cpp
     src/client_bridge.hpp
+    src/sdk_conversion.cpp
+    src/sdk_conversion.hpp
     src/conversation_data.hpp
     src/conversation_delegate.cpp
     src/conversation_delegate.hpp

@@ -25,6 +25,7 @@
 #include "presence_data.hpp"
 #include "user_data.hpp"
 #include "member_data.hpp"
+#include "sdk_conversion.hpp"
 
 namespace chat
 {
@@ -257,11 +258,9 @@ class client_bridge final : public QObject
 
    private:
     download_tasks* downloads_;
-    static QString display_error(chat::error const& value);
     chat::client_events events();
     chat::result_handler<chat::message> message_update_result(qint64 conversation);
     chat::result_handler<chat::poll_state> poll_result(quint64 request, qint64 room, qint64 message, bool write);
-    chat::result_handler<bool> settings_result();
     void publish_pending_text(chat::pending_text const& item);
     chat::result_handler<chat::friendship_result> friend_request_result(qint64 user);
     chat::result_handler<bool> group_action_result(qint64 conversation, bool leaving = false);
@@ -283,13 +282,41 @@ class client_bridge final : public QObject
             },
             Qt::QueuedConnection);
     }
-    QList<message_data> to_messages(std::vector<chat::message> const& values);
-    message_data to_message_data(chat::message const& value);
-    quoted_message_data to_reply_data(std::optional<chat::quoted_message> const& reply);
-    void get_conversations_page(std::optional<chat::conversation_cursor> before,
-                                QList<conversation_data> conversations,
-                                std::uint64_t generation,
-                                std::uint64_t connection);
+    template <class TFunction>
+    auto deliver(TFunction function)
+    {
+        return [this, generation = connection_generation_.load(), function = std::move(function)](auto result)
+        { post_result(generation, [function, result = std::move(result)]() mutable { function(std::move(result)); }); };
+    }
+    template <class TFunction>
+    auto deliver_latest(std::uint64_t& latest, TFunction function)
+    {
+        return deliver(
+            [&latest, request = ++latest, function = std::move(function)](auto result) mutable
+            {
+                if (request == latest)
+                {
+                    function(std::move(result));
+                }
+            });
+    }
+    auto report_failure()
+    {
+        return deliver(
+            [this](auto const& result)
+            {
+                if (!result)
+                {
+                    emit error(display_error(result.error()));
+                }
+            });
+    }
+    template <class T>
+    static QString error_text(std::expected<T, chat::error> const& result)
+    {
+        return result ? QString{} : display_error(result.error());
+    }
+    void get_conversations_page(std::optional<chat::conversation_cursor> before, QList<conversation_data> conversations, std::uint64_t generation);
     quint64 content_request_ = 0;
     std::uint64_t conversations_generation_ = 0;
     std::uint64_t contacts_generation_ = 0;

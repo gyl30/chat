@@ -1,5 +1,6 @@
 #include "client_bridge.hpp"
 #include "download_tasks.hpp"
+#include "sdk_conversion.hpp"
 
 #include <QSysInfo>
 
@@ -18,139 +19,6 @@
 
 #include <chat/client.hpp>
 #include <chat/error_text.hpp>
-
-namespace
-{
-
-std::string to_utf8(QString const& value)
-{
-    auto const bytes = value.toUtf8();
-    return {bytes.constData(), static_cast<std::size_t>(bytes.size())};
-}
-
-QString from_utf8(std::string const& value) { return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size())); }
-
-QString conversation_preview(chat::message const& last)
-{
-    if (last.deleted)
-    {
-        return QStringLiteral("消息已撤回");
-    }
-    if (last.attachment)
-    {
-        return (last.attachment->media_type.starts_with("image/") ? QStringLiteral("[图片] ") : QStringLiteral("[文件] ")) +
-               from_utf8(last.attachment->filename);
-    }
-    auto text = from_utf8(last.text);
-    return last.content == "poll" ? QStringLiteral("[投票] ") + text : text;
-}
-
-QList<reaction_data> to_reactions(std::vector<chat::reaction> const& values)
-{
-    QList<reaction_data> result;
-    for (auto const& value : values)
-    {
-        reaction_data item{from_utf8(value.emoji), {}};
-        for (auto user : value.users)
-        {
-            item.users.push_back(user);
-        }
-        result.push_back(std::move(item));
-    }
-    return result;
-}
-
-QList<mention_data> to_mentions(std::vector<chat::mention> const& values)
-{
-    QList<mention_data> result;
-    for (auto const& value : values)
-    {
-        result.push_back({value.user, from_utf8(value.username)});
-    }
-    return result;
-}
-
-read_positions to_read_positions(std::vector<chat::read_position> const& values)
-{
-    read_positions positions;
-    for (auto const& value : values)
-    {
-        positions.insert(value.user, value.message);
-    }
-    return positions;
-}
-
-user_data to_user_data(chat::user const& user)
-{
-    return {user.id, from_utf8(user.username), false, 0, user.avatar, {}, {}, from_utf8(user.nickname)};
-}
-
-presence_data to_presence_data(chat::presence const& value)
-{
-    presence_data presence;
-    presence.user = value.user;
-    presence.online = value.online;
-    presence.last_seen = value.last_seen;
-    return presence;
-}
-
-}
-
-QString client_bridge::display_error(chat::error const& value) { return from_utf8(chat::error_text(value)); }
-
-quoted_message_data client_bridge::to_reply_data(std::optional<chat::quoted_message> const& reply)
-{
-    return reply ? quoted_message_data{reply->id,
-                                       user_display_name(from_utf8(reply->username), from_utf8(reply->nickname), friend_remark_(reply->from)),
-                                       from_utf8(reply->text),
-                                       reply->edited_at.value_or(0),
-                                       reply->deleted,
-                                       reply->from}
-                 : quoted_message_data{};
-}
-
-message_data client_bridge::to_message_data(chat::message const& value)
-{
-    message_data message;
-    message.forwarded_user = value.forwarded_user;
-    message.forwarded_from = user_display_name(from_utf8(value.forwarded_from), {}, friend_remark_(value.forwarded_user));
-    message.id = value.id;
-    message.acknowledgement_only = value.acknowledgement_only;
-    message.conversation = value.conversation;
-    message.from = value.from;
-    message.username = user_display_name(from_utf8(value.username), from_utf8(value.nickname), friend_remark_(value.from));
-    message.avatar = value.avatar;
-    message.reaction_revision = value.reaction_revision;
-    message.reactions = to_reactions(value.reactions);
-    message.mentions = to_mentions(value.mentions);
-    message.timestamp = value.timestamp;
-    message.text = from_utf8(value.text);
-    message.poll = value.poll;
-    message.content = QString::fromStdString(value.content);
-    message.markdown = value.markdown;
-    message.mention_all = value.mention_all;
-    message.edited_at = value.edited_at.value_or(0);
-    message.deleted = value.deleted;
-    message.reply = to_reply_data(value.reply);
-    message.client_id = value.client_id.value_or(0);
-    if (value.attachment)
-    {
-        message.attachment = attachment_data{from_utf8(value.attachment->filename),
-                                             from_utf8(value.attachment->media_type),
-                                             value.attachment->size};
-    }
-    return message;
-}
-
-QList<message_data> client_bridge::to_messages(std::vector<chat::message> const& values)
-{
-    QList<message_data> messages;
-    for (auto const& value : values)
-    {
-        messages.push_back(to_message_data(value));
-    }
-    return messages;
-}
 
 client_bridge::client_bridge(QObject* parent)
     : QObject(parent),
@@ -200,9 +68,9 @@ chat::client_events client_bridge::events()
         .error_reported = [this](chat::error const& value) { emit error(display_error(value)); },
         .outbox_changed = [this, post](chat::pending_text item) { post([this, item = std::move(item)] { publish_pending_text(item); }); },
         .message_received = [this, post](chat::message message)
-        { post([this, message = std::move(message)] { emit message_received(to_message_data(message)); }); },
+        { post([this, message = std::move(message)] { emit message_received(to_message_data(message, friend_remark_)); }); },
         .message_updated = [this, post](chat::message value)
-        { post([this, value = std::move(value)] { emit message_updated(value.conversation, to_message_data(value), {}); }); },
+        { post([this, value = std::move(value)] { emit message_updated(value.conversation, to_message_data(value, friend_remark_), {}); }); },
         .messages_read = [this, post](std::int64_t conversation, std::int64_t user, std::int64_t message)
         { post([this, conversation, user, message] { emit messages_read(conversation, user, message); }); },
         .view_changed =
@@ -234,7 +102,8 @@ chat::client_events client_bridge::events()
         .presence_changed = [this, post](chat::presence value) { post([this, value] { emit presence_changed(to_presence_data(value)); }); },
         .typing_changed = [this, post](chat::typing_event value)
         { post([this, value = std::move(value)] { emit typing_changed(value.conversation, value.user, from_utf8(value.username), value.typing); }); },
-        .avatar_changed = [this, post](std::int64_t user, chat::avatar_state state) { post([this, user, state] { emit avatar_changed(user, state); }); },
+        .avatar_changed = [this, post](std::int64_t user, chat::avatar_state state)
+        { post([this, user, state] { emit avatar_changed(user, state); }); },
         .reaction_changed =
             [this, post](chat::reaction_update value)
         {
@@ -279,21 +148,16 @@ void client_bridge::close(bool keep_local_account)
 
 void client_bridge::authenticate(QString const& username, QString const& password)
 {
-    auto const generation = connection_generation_.load();
-    auto done = [this, generation](auto result)
-    {
-        post_result(generation,
-                    [this, result = std::move(result)]
-                    {
-                        if (!result)
-                        {
-                            emit authentication_finished(
-                                false, 0, display_error(result.error()), result.error().kind == chat::error_kind::kTransport, {});
-                            return;
-                        }
-                        emit authentication_finished(result->authenticated, result->user, {}, false, result->avatar);
-                    });
-    };
+    auto done = deliver(
+        [this](auto result)
+        {
+            if (!result)
+            {
+                emit authentication_finished(false, 0, display_error(result.error()), result.error().kind == chat::error_kind::kTransport, {});
+                return;
+            }
+            emit authentication_finished(result->authenticated, result->user, {}, false, result->avatar);
+        });
     if (password.isEmpty())
     {
         client_->resume_session(to_utf8(username), std::move(done));
@@ -310,27 +174,15 @@ quint64 client_bridge::get_login_sessions()
 {
     auto const request = ++login_sessions_request_;
     client_->get_login_sessions(
-        [this, request, generation = connection_generation_.load()](auto result)
-        {
-            post_result(generation,
-                        [this, request, result = std::move(result)]() mutable
-                        {
-                            emit login_sessions_received(request,
-                                                         result ? std::move(*result) : std::vector<chat::login_session>{},
-                                                         result ? QString{} : display_error(result.error()));
-                        });
-        });
+        deliver([this, request](auto result) mutable
+                { emit login_sessions_received(request, result ? std::move(*result) : std::vector<chat::login_session>{}, error_text(result)); }));
     return request;
 }
 
 chat::result_handler<bool> client_bridge::login_management_result(QString success)
 {
-    return [this, success = std::move(success), generation = connection_generation_.load()](auto result)
-    {
-        post_result(generation,
-                    [this, success, result = std::move(result)]
-                    { emit login_management_finished(result ? success : display_error(result.error()), result.has_value()); });
-    };
+    return deliver([this, success = std::move(success)](auto result)
+                   { emit login_management_finished(result ? success : display_error(result.error()), result.has_value()); });
 }
 
 void client_bridge::revoke_login_session(qint64 id) { client_->revoke_login_session(id, login_management_result(QStringLiteral("该会话已退出"))); }
@@ -344,207 +196,140 @@ void client_bridge::change_password(QString const& current, QString const& repla
 
 void client_bridge::logout_session()
 {
-    client_->logout_session([this](auto result) { emit logout_finished(result ? QString{} : display_error(result.error())); });
+    client_->logout_session([this](auto result) { emit logout_finished(error_text(result)); });
 }
 
 void client_bridge::register_user(QString const& username, QString const& password)
 {
-    auto const generation = connection_generation_.load();
-    client_->register_user(to_utf8(username),
-                           to_utf8(password),
-                           [this, generation](auto result)
-                           {
-                               post_result(generation,
-                                           [this, result = std::move(result)]
-                                           { emit registration_finished(result ? QString{} : display_error(result.error())); });
-                           });
+    client_->register_user(to_utf8(username), to_utf8(password), deliver([this](auto result) { emit registration_finished(error_text(result)); }));
 }
 
-void client_bridge::get_conversations() { get_conversations_page({}, {}, ++conversations_generation_, connection_generation_.load()); }
+void client_bridge::get_conversations() { get_conversations_page({}, {}, ++conversations_generation_); }
 
 void client_bridge::get_conversations_page(std::optional<chat::conversation_cursor> before,
                                            QList<conversation_data> conversations,
-                                           std::uint64_t generation,
-                                           std::uint64_t connection)
+                                           std::uint64_t generation)
 {
-    client_->get_conversations(
-        before,
-        true,
-        [this, generation, connection, conversations = std::move(conversations)](auto result) mutable
-        {
-            post_result(connection,
-                        [this, generation, connection, conversations = std::move(conversations), result = std::move(result)]() mutable
-                        {
-                            if (generation != conversations_generation_)
-                            {
-                                return;
-                            }
-                            if (!result)
-                            {
-                                emit conversations_received({}, display_error(result.error()));
-                                return;
-                            }
-                            for (auto const& item : result->conversations)
-                            {
-                                conversation_data value;
-                                value.id = item.id;
-                                value.folder = item.folder;
-                                value.nickname = from_utf8(item.nickname);
-                                value.group = item.kind == chat::conversation_kind::kGroup;
-                                value.user = item.user;
-                                value.username = from_utf8(item.username);
-                                value.remark = from_utf8(item.remark);
-                                value.avatar = item.avatar;
-                                value.member_count = item.member_count;
-                                value.last_message_id = item.last.id;
-                                value.last_timestamp = item.last.timestamp;
-                                value.last_text = conversation_preview(item.last);
-                                value.unread = item.unread;
-                                value.hidden = item.hidden;
-                                value.join_requests = item.join_requests;
-                                value.notifications = item.notification_level;
-                                value.mute_until = item.mute_until;
-                                value.marked_unread = item.marked_unread;
-                                value.unread_mention = item.unread_mention;
-                                value.pinned = item.pinned;
-                                value.pinned_message = to_reply_data(item.pinned_message);
-                                value.announcement = from_utf8(item.announcement);
-                                value.description = from_utf8(item.description);
-                                value.join_approval = item.join_approval;
-                                value.speech_role = item.speech_role;
-                                value.group_muted = item.group_muted;
-                                value.speech_until = item.speech_until;
-                                value.server_clock_delta = item.server_time - QDateTime::currentMSecsSinceEpoch();
-                                if (std::ranges::find(conversations, value.id, &conversation_data::id) == conversations.end())
-                                {
-                                    conversations.push_back(std::move(value));
-                                }
-                            }
-                            if (result->next)
-                            {
-                                if (connection == connection_generation_)
-                                {
-                                    get_conversations_page(result->next, std::move(conversations), generation, connection);
-                                }
-                            }
-                            else
-                            {
-                                conversation_folder_list folders;
-                                for (auto const& folder : result->folders)
-                                {
-                                    folders.append({folder.id, from_utf8(folder.name)});
-                                }
-                                emit conversation_folders_received(std::move(folders));
-                                emit conversations_received(std::move(conversations), {});
-                            }
-                        });
-        });
+    client_->get_conversations(before,
+                               true,
+                               deliver(
+                                   [this, generation, conversations = std::move(conversations)](auto result) mutable
+                                   {
+                                       if (generation != conversations_generation_)
+                                       {
+                                           return;
+                                       }
+                                       if (!result)
+                                       {
+                                           emit conversations_received({}, display_error(result.error()));
+                                           return;
+                                       }
+                                       for (auto const& item : result->conversations)
+                                       {
+                                           auto value = to_conversation_data(item, friend_remark_);
+                                           if (std::ranges::find(conversations, value.id, &conversation_data::id) == conversations.end())
+                                           {
+                                               conversations.push_back(std::move(value));
+                                           }
+                                       }
+                                       if (result->next)
+                                       {
+                                           get_conversations_page(result->next, std::move(conversations), generation);
+                                           return;
+                                       }
+                                       conversation_folder_list folders;
+                                       for (auto const& folder : result->folders)
+                                       {
+                                           folders.append({folder.id, from_utf8(folder.name)});
+                                       }
+                                       emit conversation_folders_received(std::move(folders));
+                                       emit conversations_received(std::move(conversations), {});
+                                   }));
 }
 
 void client_bridge::change_history_view(qint64 conversation, bool hide)
 {
-    auto done = [this, generation = connection_generation_.load()](auto result)
-    {
-        if (!result)
-        {
-            post_result(generation, [this, message = display_error(result.error())] { emit error(message); });
-        }
-    };
     if (hide)
     {
-        client_->hide_conversation(conversation, std::move(done));
+        client_->hide_conversation(conversation, report_failure());
+        return;
     }
-    else
-    {
-        client_->get_messages({.conversation = conversation},
-                              [this, conversation, g = connection_generation_.load()](auto r)
+    client_->get_messages({.conversation = conversation},
+                          deliver(
+                              [this, conversation](auto r)
                               {
                                   if (!r)
                                   {
-                                      post_result(g, [this, msg = display_error(r.error())] { emit error(msg); });
+                                      emit error(display_error(r.error()));
                                       return;
                                   }
-                                  auto through = r->messages.empty() ? r->visible_after : r->messages.back().id;
-                                  post_result(g, [this, conversation, through] { emit clear_boundary_ready(conversation, through); });
-                              });
-    }
+                                  emit clear_boundary_ready(conversation, r->messages.empty() ? r->visible_after : r->messages.back().id);
+                              }));
 }
 void client_bridge::clear_history(qint64 conversation, qint64 through)
 {
     client_->clear_history(conversation,
                            through,
-                           [this, conversation, g = connection_generation_.load()](auto r)
-                           {
-                               post_result(g,
-                                           [this, conversation, r = std::move(r)]
-                                           {
-                                               if (r)
-                                               {
-                                                   emit personal_view_changed(conversation, QStringLiteral("clear"), *r);
-                                               }
-                                               else
-                                               {
-                                                   emit error(display_error(r.error()));
-                                               }
-                                           });
-                           });
+                           deliver(
+                               [this, conversation](auto r)
+                               {
+                                   if (r)
+                                   {
+                                       emit personal_view_changed(conversation, QStringLiteral("clear"), *r);
+                                   }
+                                   else
+                                   {
+                                       emit error(display_error(r.error()));
+                                   }
+                               }));
 }
 void client_bridge::set_notification_level(qint64 conversation, chat::notification_level level, qint64 until)
 {
-    client_->set_notification_level(conversation, level, until, settings_result());
+    client_->set_notification_level(conversation, level, until, report_failure());
 }
-void client_bridge::create_conversation_folder(QString name) { client_->create_conversation_folder(to_utf8(name), settings_result()); }
+void client_bridge::create_conversation_folder(QString name) { client_->create_conversation_folder(to_utf8(name), report_failure()); }
 void client_bridge::rename_conversation_folder(qint64 folder, QString name)
 {
-    client_->rename_conversation_folder(folder, to_utf8(name), settings_result());
+    client_->rename_conversation_folder(folder, to_utf8(name), report_failure());
 }
-void client_bridge::delete_conversation_folder(qint64 folder) { client_->delete_conversation_folder(folder, settings_result()); }
-void client_bridge::reorder_conversation_folder(qint64 folder, bool up) { client_->reorder_conversation_folder(folder, up, settings_result()); }
+void client_bridge::delete_conversation_folder(qint64 folder) { client_->delete_conversation_folder(folder, report_failure()); }
+void client_bridge::reorder_conversation_folder(qint64 folder, bool up) { client_->reorder_conversation_folder(folder, up, report_failure()); }
 void client_bridge::move_conversation_to_folder(qint64 conversation, qint64 folder)
 {
-    client_->move_conversation_to_folder(conversation, folder, settings_result());
+    client_->move_conversation_to_folder(conversation, folder, report_failure());
 }
 void client_bridge::mark_read_scope(qint64 conversation, qint64 folder)
 {
     client_->mark_conversations_read(
-        conversation > 0 ? std::optional(conversation) : std::nullopt, folder >= 0 ? std::optional(folder) : std::nullopt, settings_result());
+        conversation > 0 ? std::optional(conversation) : std::nullopt, folder >= 0 ? std::optional(folder) : std::nullopt, report_failure());
 }
-void client_bridge::set_unread_mark(qint64 conversation, bool marked) { client_->set_unread_mark(conversation, marked, settings_result()); }
+void client_bridge::set_unread_mark(qint64 conversation, bool marked) { client_->set_unread_mark(conversation, marked, report_failure()); }
 void client_bridge::set_conversation_pinned(qint64 conversation, bool pinned)
 {
-    auto const generation = connection_generation_.load();
-    client_->set_conversation_pinned(
-        conversation,
-        pinned,
-        [this, conversation, generation](auto result)
-        {
-            post_result(generation,
-                        [this, conversation, result = std::move(result)]
-                        {
-                            if (result)
-                            {
-                                ++conversations_generation_;
-                            }
-                            emit pin_finished(conversation, result ? *result : false, result ? QString{} : display_error(result.error()));
-                        });
-        });
+    client_->set_conversation_pinned(conversation,
+                                     pinned,
+                                     deliver(
+                                         [this, conversation](auto result)
+                                         {
+                                             if (result)
+                                             {
+                                                 ++conversations_generation_;
+                                             }
+                                             emit pin_finished(conversation, result ? *result : false, error_text(result));
+                                         }));
 }
 
 void client_bridge::set_group_pinned_message(qint64 conversation, std::optional<qint64> message)
 {
-    auto const generation = connection_generation_.load();
-    auto finished = [this, conversation, generation](auto result)
-    {
-        post_result(generation,
-                    [this, conversation, result = std::move(result)]
-                    {
-                        if (result)
-                        {
-                            ++conversations_generation_;
-                        }
-                        emit group_pin_finished(conversation, result ? QString{} : display_error(result.error()));
-                    });
-    };
+    auto finished = deliver(
+        [this, conversation](auto result)
+        {
+            if (result)
+            {
+                ++conversations_generation_;
+            }
+            emit group_pin_finished(conversation, error_text(result));
+        });
     if (message)
     {
         client_->pin_group_message(conversation, *message, std::move(finished));
@@ -557,106 +342,88 @@ void client_bridge::set_group_pinned_message(qint64 conversation, std::optional<
 
 void client_bridge::open_direct_conversation(qint64 user, QString username)
 {
-    auto const generation = connection_generation_.load();
     client_->open_direct_conversation(user,
-                                      [this, user, username = std::move(username), generation](auto result)
-                                      {
-                                          post_result(generation,
-                                                      [this, user, username, result = std::move(result)]
-                                                      {
-                                                          conversation_data value;
-                                                          if (result)
-                                                          {
-                                                              value.id = *result;
-                                                              value.user = user;
-                                                              value.username = username;
-                                                          }
-                                                          emit conversation_opened(value, result ? QString{} : display_error(result.error()));
-                                                      });
-                                      });
+                                      deliver(
+                                          [this, user, username = std::move(username)](auto result)
+                                          {
+                                              conversation_data value;
+                                              if (result)
+                                              {
+                                                  value.id = *result;
+                                                  value.user = user;
+                                                  value.username = username;
+                                              }
+                                              emit conversation_opened(value, error_text(result));
+                                          }));
 }
 
 void client_bridge::create_group(QString title, QList<qint64> members)
 {
     std::vector<std::int64_t> values(members.begin(), members.end());
     auto request_title = to_utf8(title);
-    auto const generation = connection_generation_.load();
     client_->create_group(std::move(request_title),
                           std::move(values),
-                          [this, title = std::move(title), count = members.size() + 1, generation](auto result)
-                          {
-                              post_result(generation,
-                                          [this, title, count, result = std::move(result)]
-                                          {
-                                              conversation_data value;
-                                              if (result)
-                                              {
-                                                  value.id = *result;
-                                                  value.group = true;
-                                                  value.username = title;
-                                                  value.member_count = count;
-                                              }
-                                              emit conversation_opened(value, result ? QString{} : display_error(result.error()));
-                                          });
-                          });
+                          deliver(
+                              [this, title = std::move(title), count = members.size() + 1](auto result)
+                              {
+                                  conversation_data value;
+                                  if (result)
+                                  {
+                                      value.id = *result;
+                                      value.group = true;
+                                      value.username = title;
+                                      value.member_count = count;
+                                  }
+                                  emit conversation_opened(value, error_text(result));
+                              }));
 }
 
 void client_bridge::join_group(QString token)
 {
-    auto const generation = connection_generation_.load();
     client_->join_group(to_utf8(token),
-                        [this, generation](auto result)
-                        {
-                            post_result(generation,
-                                        [this, result = std::move(result)]
-                                        {
-                                            conversation_data value;
-                                            if (result && result->state == chat::group_join_state::kPending)
-                                            {
-                                                emit group_join_feedback(
-                                                    QStringLiteral("已申请加入 %1，等待管理员处理").arg(from_utf8(result->title)));
-                                                return;
-                                            }
-                                            if (result)
-                                            {
-                                                ++conversations_generation_;
-                                                value.id = result->conversation;
-                                                value.group = true;
-                                                value.username = from_utf8(result->title);
-                                                value.member_count = result->member_count;
-                                            }
-                                            emit conversation_opened(value, result ? QString{} : display_error(result.error()));
-                                            if (result)
-                                            {
-                                                emit group_join_feedback((result->state == chat::group_join_state::kMember
-                                                                              ? QStringLiteral("你已是 %1 的成员")
-                                                                              : QStringLiteral("已加入 %1"))
-                                                                             .arg(value.username));
-                                            }
-                                        });
-                        });
+                        deliver(
+                            [this](auto result)
+                            {
+                                conversation_data value;
+                                if (result && result->state == chat::group_join_state::kPending)
+                                {
+                                    emit group_join_feedback(QStringLiteral("已申请加入 %1，等待管理员处理").arg(from_utf8(result->title)));
+                                    return;
+                                }
+                                if (result)
+                                {
+                                    ++conversations_generation_;
+                                    value.id = result->conversation;
+                                    value.group = true;
+                                    value.username = from_utf8(result->title);
+                                    value.member_count = result->member_count;
+                                }
+                                emit conversation_opened(value, error_text(result));
+                                if (result)
+                                {
+                                    emit group_join_feedback((result->state == chat::group_join_state::kMember ? QStringLiteral("你已是 %1 的成员")
+                                                                                                               : QStringLiteral("已加入 %1"))
+                                                                 .arg(value.username));
+                                }
+                            }));
 }
 
 void client_bridge::group_invite(qint64 conversation, std::optional<bool> create)
 {
-    auto const generation = connection_generation_.load();
-    auto finished = [this, conversation, create, generation](auto result)
-    {
-        post_result(generation,
-                    [this, conversation, create, result = std::move(result)]
-                    {
-                        auto const error = result ? QString{} : display_error(result.error());
-                        if (create.has_value())
-                        {
-                            if (result)
-                            {
-                                ++conversations_generation_;
-                            }
-                            emit group_action_finished(conversation, false, error);
-                        }
-                        emit group_invite_received(conversation, result && *result ? from_utf8(**result) : QString{}, error);
-                    });
-    };
+    auto finished = deliver(
+        [this, conversation, create](auto result)
+        {
+            auto const error = error_text(result);
+            if (create.has_value())
+            {
+                if (result)
+                {
+                    ++conversations_generation_;
+                }
+                emit group_action_finished(conversation, false, error);
+            }
+            emit group_invite_received(conversation, result && *result ? from_utf8(**result) : QString{}, error);
+        });
     if (!create)
     {
         client_->get_group_invite(conversation, std::move(finished));
@@ -678,29 +445,23 @@ void client_bridge::set_group_join_approval(qint64 conversation, bool required)
 
 void client_bridge::get_group_join_requests(qint64 conversation, qint64 before)
 {
-    auto const generation = connection_generation_.load();
-    client_->get_group_join_requests(conversation,
-                                     before > 0 ? std::optional<std::int64_t>(before) : std::nullopt,
-                                     [this, conversation, before, generation](auto result)
-                                     {
-                                         post_result(generation,
-                                                     [this, conversation, before, result = std::move(result)]
-                                                     {
-                                                         QList<user_data> values;
-                                                         if (result)
-                                                         {
-                                                             for (auto const& request : result->requests)
-                                                             {
-                                                                 values.push_back(to_user_data(request.applicant));
-                                                             }
-                                                         }
-                                                         emit group_join_requests_received(conversation,
-                                                                                           std::move(values),
-                                                                                           result ? result->next.value_or(0) : 0,
-                                                                                           before > 0,
-                                                                                           result ? QString{} : display_error(result.error()));
-                                                     });
-                                     });
+    client_->get_group_join_requests(
+        conversation,
+        before > 0 ? std::optional<std::int64_t>(before) : std::nullopt,
+        deliver(
+            [this, conversation, before](auto result)
+            {
+                QList<user_data> values;
+                if (result)
+                {
+                    for (auto const& request : result->requests)
+                    {
+                        values.push_back(to_user_data(request.applicant));
+                    }
+                }
+                emit group_join_requests_received(
+                    conversation, std::move(values), result ? result->next.value_or(0) : 0, before > 0, error_text(result));
+            }));
 }
 
 void client_bridge::respond_group_join_request(qint64 conversation, qint64 user, bool accept)
@@ -710,40 +471,29 @@ void client_bridge::respond_group_join_request(qint64 conversation, qint64 user,
 
 void client_bridge::get_members(qint64 conversation)
 {
-    auto const generation = connection_generation_.load();
     auto const request = ++member_request_;
     member_requests_.insert(conversation, request);
     client_->get_members(conversation,
-                         [this, conversation, generation, request](auto result)
-                         {
-                             post_result(generation,
-                                         [this, conversation, request, result = std::move(result)]
-                                         {
-                                             if (member_requests_.value(conversation) != request)
-                                             {
-                                                 return;
-                                             }
-                                             member_requests_.remove(conversation);
-                                             if (!result)
-                                             {
-                                                 emit members_received(conversation, {}, display_error(result.error()));
-                                                 return;
-                                             }
-                                             QList<member_data> values;
-                                             for (auto const& user : *result)
-                                             {
-                                                 values.push_back(member_data{user.id,
-                                                                              from_utf8(user.username),
-                                                                              user.role,
-                                                                              user.avatar,
-                                                                              user.speech_until,
-                                                                              from_utf8(user.nickname),
-                                                                              from_utf8(user.remark),
-                                                                              user.joined_message_id});
-                                             }
-                                             emit members_received(conversation, std::move(values), {});
-                                         });
-                         });
+                         deliver(
+                             [this, conversation, request](auto result)
+                             {
+                                 if (member_requests_.value(conversation) != request)
+                                 {
+                                     return;
+                                 }
+                                 member_requests_.remove(conversation);
+                                 if (!result)
+                                 {
+                                     emit members_received(conversation, {}, display_error(result.error()));
+                                     return;
+                                 }
+                                 QList<member_data> values;
+                                 for (auto const& user : *result)
+                                 {
+                                     values.push_back(to_member_data(user));
+                                 }
+                                 emit members_received(conversation, std::move(values), {});
+                             }));
 }
 
 void client_bridge::set_group_admin(qint64 conversation, qint64 user, bool admin)
@@ -762,8 +512,7 @@ void client_bridge::set_group_description(qint64 conversation, QString text)
 }
 void client_bridge::set_group_avatar(qint64 group, QByteArray data)
 {
-    auto done = [this, group, g = connection_generation_.load()](auto r)
-    { post_result(g, [this, group, r = std::move(r)] { emit group_action_finished(group, false, r ? QString{} : display_error(r.error())); }); };
+    auto done = deliver([this, group](auto r) { emit group_action_finished(group, false, error_text(r)); });
     if (data.isEmpty())
     {
         client_->clear_group_avatar(group, std::move(done));
@@ -806,129 +555,91 @@ void client_bridge::leave_group(qint64 conversation) { client_->leave_group(conv
 
 std::function<void(std::expected<bool, chat::error>)> client_bridge::group_action_result(qint64 conversation, bool leaving)
 {
-    return [this, conversation, leaving, generation = connection_generation_.load()](auto result)
-    {
-        post_result(generation,
-                    [this, conversation, leaving, result = std::move(result)]
-                    {
-                        if (result)
-                        {
-                            ++conversations_generation_;
-                        }
-                        emit group_action_finished(conversation, leaving && result.has_value(), result ? QString{} : display_error(result.error()));
-                    });
-    };
+    return deliver(
+        [this, conversation, leaving](auto result)
+        {
+            if (result)
+            {
+                ++conversations_generation_;
+            }
+            emit group_action_finished(conversation, leaving && result.has_value(), error_text(result));
+        });
 }
 
-chat::result_handler<bool> client_bridge::settings_result()
-{
-    return [this, generation = connection_generation_.load()](auto r)
-    {
-        if (!r)
-        {
-            post_result(generation, [this, message = display_error(r.error())] { emit error(message); });
-        }
-    };
-}
-void client_bridge::set_friend_remark(qint64 user, QString remark) { client_->set_friend_remark(user, to_utf8(remark), settings_result()); }
-void client_bridge::move_friend(qint64 user, QString group) { client_->move_friend(user, to_utf8(group), settings_result()); }
-void client_bridge::create_friend_group(QString name) { client_->create_friend_group(to_utf8(name), settings_result()); }
+void client_bridge::set_friend_remark(qint64 user, QString remark) { client_->set_friend_remark(user, to_utf8(remark), report_failure()); }
+void client_bridge::move_friend(qint64 user, QString group) { client_->move_friend(user, to_utf8(group), report_failure()); }
+void client_bridge::create_friend_group(QString name) { client_->create_friend_group(to_utf8(name), report_failure()); }
 void client_bridge::rename_friend_group(QString group, QString name)
 {
-    client_->rename_friend_group(to_utf8(group), to_utf8(name), settings_result());
+    client_->rename_friend_group(to_utf8(group), to_utf8(name), report_failure());
 }
-void client_bridge::delete_friend_group(QString group) { client_->delete_friend_group(to_utf8(group), settings_result()); }
+void client_bridge::delete_friend_group(QString group) { client_->delete_friend_group(to_utf8(group), report_failure()); }
 void client_bridge::get_contacts()
 {
-    auto const generation = connection_generation_.load();
-    auto const request = ++contacts_generation_;
-    client_->get_contacts(
-        [this, generation, request](auto result)
-        {
-            post_result(generation,
-                        [this, request, result = std::move(result)]
-                        {
-                            if (request != contacts_generation_)
-                            {
-                                return;
-                            }
-                            if (!result)
-                            {
-                                emit contacts_received({}, display_error(result.error()));
-                                return;
-                            }
+    client_->get_contacts(deliver_latest(contacts_generation_,
+                                         [this](auto result)
+                                         {
+                                             if (!result)
+                                             {
+                                                 emit contacts_received({}, display_error(result.error()));
+                                                 return;
+                                             }
 
-                            QList<user_data> contacts;
-                            contacts.reserve(static_cast<qsizetype>(result->users.size()));
-                            for (auto const& item : result->users)
-                            {
-                                contacts.push_back({item.id,
-                                                    from_utf8(item.username),
-                                                    false,
-                                                    0,
-                                                    {item.avatar_revision, item.has_avatar},
-                                                    from_utf8(item.remark),
-                                                    from_utf8(item.group),
-                                                    from_utf8(item.nickname)});
-                            }
-                            QStringList groups;
-                            for (auto const& name : result->groups)
-                            {
-                                groups.append(from_utf8(name));
-                            }
-                            emit friend_groups_received(std::move(groups));
-                            emit contacts_received(std::move(contacts), {});
-                        });
-        });
+                                             QList<user_data> contacts;
+                                             contacts.reserve(static_cast<qsizetype>(result->users.size()));
+                                             for (auto const& item : result->users)
+                                             {
+                                                 contacts.push_back(to_contact_data(item));
+                                             }
+                                             QStringList groups;
+                                             for (auto const& name : result->groups)
+                                             {
+                                                 groups.append(from_utf8(name));
+                                             }
+                                             emit friend_groups_received(std::move(groups));
+                                             emit contacts_received(std::move(contacts), {});
+                                         }));
 }
 
 void client_bridge::get_user_profile(qint64 user)
 {
     client_->get_user_profile(user,
-                              [this, user, g = connection_generation_.load()](auto result)
-                              {
-                                  post_result(g,
-                                              [this, user, result = std::move(result)]
-                                              {
-                                                  if (!result)
-                                                  {
-                                                      emit error(display_error(result.error()));
-                                                      return;
-                                                  }
-                                                  emit profile_received(
-                                                      user, from_utf8(result->username), from_utf8(result->nickname), from_utf8(result->signature));
-                                              });
-                              });
+                              deliver(
+                                  [this, user](auto result)
+                                  {
+                                      if (!result)
+                                      {
+                                          emit error(display_error(result.error()));
+                                          return;
+                                      }
+                                      emit profile_received(
+                                          user, from_utf8(result->username), from_utf8(result->nickname), from_utf8(result->signature));
+                                  }));
 }
 void client_bridge::set_user_profile(QString nickname, QString signature)
 {
-    client_->set_user_profile(to_utf8(nickname), to_utf8(signature), settings_result());
+    client_->set_user_profile(to_utf8(nickname), to_utf8(signature), report_failure());
 }
 
 void client_bridge::get_presence()
 {
-    auto const generation = connection_generation_.load();
-    client_->get_presence(
-        [this, generation](auto result)
+    client_->get_presence(deliver(
+        [this](auto result)
         {
-            post_result(generation,
-                        [this, result = std::move(result)]
-                        {
-                            if (!result)
-                            {
-                                emit presences_received({}, display_error(result.error()));
-                                return;
-                            }
+            if (!result)
+            {
+                emit presences_received({}, display_error(result.error()));
+                return;
+            }
 
-                            QList<presence_data> users;
-                            users.reserve(static_cast<qsizetype>(result->size()));
-                            for (auto const& item : *result)
-                            {
-                                users.push_back(to_presence_data(item));
-                            }
-                            emit presences_received(std::move(users), {});
-                        });
-        });
+            QList<presence_data> users;
+            users.reserve(static_cast<qsizetype>(result->size()));
+            for (auto const& item : *result)
+            {
+                users.push_back(to_presence_data(item));
+            }
+            emit presences_received(std::move(users), {});
+        }));
 }
 
 void client_bridge::get_messages(qint64 conversation, history_page page, qint64 cursor)
@@ -946,18 +657,11 @@ void client_bridge::get_messages(qint64 conversation, history_page page, qint64 
     {
         query.around = cursor;
     }
-    auto const generation = ++messages_generation_;
-    auto const connection = connection_generation_.load();
-    auto receive = [this, conversation, page, generation, connection](auto result)
-    {
-        post_result(
-            connection,
-            [this, conversation, page, generation, result = std::move(result)]() mutable
+    auto receive =
+        deliver_latest(
+            messages_generation_,
+            [this, conversation, page](auto result) mutable
             {
-                if (generation != messages_generation_)
-                {
-                    return;
-                }
                 if (!result)
                 {
                     if (result.error().kind == chat::error_kind::kTransport)
@@ -973,14 +677,13 @@ void client_bridge::get_messages(qint64 conversation, history_page page, qint64 
                     emit messages_received(conversation, {}, {}, page, false, false, {}, display_error(result.error()));
                     return;
                 }
-                auto messages = to_messages(result->messages);
+                auto messages = to_messages(result->messages, friend_remark_);
                 auto positions = to_read_positions(result->read_positions);
                 emit history_boundary(
                     conversation, result->visible_after, (page == history_page::kRefresh || page == history_page::kLatest) && result->hidden);
                 emit messages_received(
                     conversation, std::move(messages), std::move(positions), page, result->has_more, result->has_newer, result->first_unread, {});
             });
-    };
     client_->get_messages(std::move(query), std::move(receive));
 }
 
@@ -1001,64 +704,54 @@ void client_bridge::create_poll(qint64 room, qint64 request, QString question, Q
                          std::move(labels),
                          std::move(settings),
                          request,
-                         [this, request, g = connection_generation_.load()](auto result)
-                         {
-                             post_result(g,
-                                         [this, request, result = std::move(result)]
-                                         {
-                                             if (result)
-                                             {
-                                                 emit message_received(to_message_data(*result));
-                                             }
-                                             const bool refused = !result && result.error().kind == chat::error_kind::kRpc &&
-                                                                  (result.error().code == -32602 || result.error().code == chat::kGroupSpeechMuted);
-                                             emit poll_created(request, result ? QString{} : display_error(result.error()), refused);
-                                         });
-                         });
+                         deliver(
+                             [this, request](auto result)
+                             {
+                                 if (result)
+                                 {
+                                     emit message_received(to_message_data(*result, friend_remark_));
+                                 }
+                                 const bool refused = !result && result.error().kind == chat::error_kind::kRpc &&
+                                                      (result.error().code == -32602 || result.error().code == chat::kGroupSpeechMuted);
+                                 emit poll_created(request, error_text(result), refused);
+                             }));
 }
 chat::result_handler<chat::poll_state> client_bridge::poll_result(quint64 request, qint64 room, qint64 message, bool write)
 {
-    return [this, request, room, message, write, g = connection_generation_.load()](auto result)
-    {
-        post_result(g,
-                    [this, request, room, message, write, result = std::move(result)]
-                    {
-                        emit poll_received(
-                            request, room, message, result ? *result : chat::poll_state{}, result ? QString{} : display_error(result.error()));
-                        if (write)
-                        {
-                            emit poll_write_finished(room, message, result ? QString{} : display_error(result.error()));
-                        }
-                        if (result && write)
-                        {
-                            emit poll_changed({room, message, result->summary});
-                        }
-                    });
-    };
+    return deliver(
+        [this, request, room, message, write](auto result)
+        {
+            emit poll_received(request, room, message, result ? *result : chat::poll_state{}, error_text(result));
+            if (write)
+            {
+                emit poll_write_finished(room, message, error_text(result));
+            }
+            if (result && write)
+            {
+                emit poll_changed({room, message, result->summary});
+            }
+        });
 }
 void client_bridge::refresh_live_poll(qint64 room, qint64 message)
 {
-    client_->get_messages(
-        {.conversation = room, .after = message - 1},
-        [this, room, message, g = connection_generation_.load()](auto result)
-        {
-            if (!result || result->messages.empty() || result->messages.front().id != message)
-            {
-                return;
-            }
-            post_result(g,
-                        [this, room, m = std::move(result->messages.front())]
-                        {
-                            if (m.deleted)
-                            {
-                                emit message_updated(room, to_message_data(m), {});
-                            }
-                            else if (m.poll)
-                            {
-                                emit poll_changed({room, m.id, *m.poll});
-                            }
-                        });
-        });
+    client_->get_messages({.conversation = room, .after = message - 1},
+                          deliver(
+                              [this, room, message](auto result)
+                              {
+                                  if (!result || result->messages.empty() || result->messages.front().id != message)
+                                  {
+                                      return;
+                                  }
+                                  auto const& m = result->messages.front();
+                                  if (m.deleted)
+                                  {
+                                      emit message_updated(room, to_message_data(m, friend_remark_), {});
+                                  }
+                                  else if (m.poll)
+                                  {
+                                      emit poll_changed({room, m.id, *m.poll});
+                                  }
+                              }));
 }
 
 quint64 client_bridge::get_poll(qint64 room, qint64 message)
@@ -1087,36 +780,19 @@ quint64 client_bridge::get_poll_voters(qint64 room, qint64 message, qint64 choic
         message,
         choice,
         after,
-        [this, request, message, choice, after, g = connection_generation_.load()](auto result)
-        {
-            post_result(
-                g,
-                [this, request, message, choice, after, result = std::move(result)]
-                {
-                    emit voters_received(
-                        request, message, choice, after, result ? *result : chat::poll_voters{}, result ? QString{} : display_error(result.error()));
-                });
-        });
+        deliver([this, request, message, choice, after](auto result)
+                { emit voters_received(request, message, choice, after, result ? *result : chat::poll_voters{}, error_text(result)); }));
     return request;
 }
 quint64 client_bridge::get_bundle(qint64 conversation, qint64 message, qint64 after)
 {
     auto request = ++content_request_;
-    client_->get_forwarded_messages(conversation,
-                                    message,
-                                    after,
-                                    [this, request, conversation, message, g = connection_generation_.load()](auto result)
-                                    {
-                                        post_result(g,
-                                                    [this, request, conversation, message, result = std::move(result)]
-                                                    {
-                                                        emit bundle_received(request,
-                                                                             conversation,
-                                                                             message,
-                                                                             result ? *result : chat::forwarded_page{},
-                                                                             result ? QString{} : display_error(result.error()));
-                                                    });
-                                    });
+    client_->get_forwarded_messages(
+        conversation,
+        message,
+        after,
+        deliver([this, request, conversation, message](auto result)
+                { emit bundle_received(request, conversation, message, result ? *result : chat::forwarded_page{}, error_text(result)); }));
     return request;
 }
 void client_bridge::forward_bundle(qint64 target, QList<qint64> messages)
@@ -1124,44 +800,38 @@ void client_bridge::forward_bundle(qint64 target, QList<qint64> messages)
     client_->forward_bundle(target,
                             {messages.begin(), messages.end()},
                             chat::client::new_client_id(),
-                            [this, g = connection_generation_.load()](auto result)
-                            {
-                                post_result(g,
-                                            [this, result = std::move(result)]
-                                            {
-                                                if (result)
-                                                {
-                                                    emit message_received(to_message_data(*result));
-                                                }
-                                                else
-                                                {
-                                                    emit error(display_error(result.error()));
-                                                }
-                                            });
-                            });
+                            deliver(
+                                [this](auto result)
+                                {
+                                    if (result)
+                                    {
+                                        emit message_received(to_message_data(*result, friend_remark_));
+                                    }
+                                    else
+                                    {
+                                        emit error(display_error(result.error()));
+                                    }
+                                }));
 }
 void client_bridge::forward_to_contact(qint64 peer, QList<qint64> messages, bool bundle)
 {
     client_->open_direct_conversation(peer,
-                                      [this, generation = connection_generation_.load(), messages = std::move(messages), bundle](auto result) mutable
-                                      {
-                                          post_result(generation,
-                                                      [this, result = std::move(result), messages = std::move(messages), bundle]() mutable
-                                                      {
-                                                          if (!result)
-                                                          {
-                                                              emit error(display_error(result.error()));
-                                                          }
-                                                          else if (bundle)
-                                                          {
-                                                              forward_bundle(*result, std::move(messages));
-                                                          }
-                                                          else
-                                                          {
-                                                              forward_messages(*result, std::move(messages));
-                                                          }
-                                                      });
-                                      });
+                                      deliver(
+                                          [this, messages = std::move(messages), bundle](auto result)
+                                          {
+                                              if (!result)
+                                              {
+                                                  emit error(display_error(result.error()));
+                                              }
+                                              else if (bundle)
+                                              {
+                                                  forward_bundle(*result, messages);
+                                              }
+                                              else
+                                              {
+                                                  forward_messages(*result, messages);
+                                              }
+                                          }));
 }
 
 void client_bridge::forward_messages(qint64 target, QList<qint64> messages)
@@ -1175,21 +845,17 @@ void client_bridge::forward_messages(qint64 target, QList<qint64> messages)
         target,
         source,
         chat::client::new_client_id(),
-        [this, target, messages = std::move(messages), generation = connection_generation_.load()](auto result) mutable
-        {
-            post_result(
-                generation,
-                [this, target, messages = std::move(messages), result = std::move(result)]() mutable
+        deliver(
+            [this, target, messages = std::move(messages)](auto result)
+            {
+                if (!result)
                 {
-                    if (!result)
-                    {
-                        emit error(QStringLiteral("转发中断，剩余 %1 条尚未确认。%2").arg(messages.size() + 1).arg(display_error(result.error())));
-                        return;
-                    }
-                    emit message_received(to_message_data(*result));
-                    forward_messages(target, std::move(messages));
-                });
-        });
+                    emit error(QStringLiteral("转发中断，剩余 %1 条尚未确认。%2").arg(messages.size() + 1).arg(display_error(result.error())));
+                    return;
+                }
+                emit message_received(to_message_data(*result, friend_remark_));
+                forward_messages(target, messages);
+            }));
 }
 
 void client_bridge::send_message(qint64 conversation, QString text, qint64 reply_to, qint64 client_id, qint64 revision, chat::text_options options)
@@ -1205,98 +871,78 @@ void client_bridge::send_message(qint64 conversation, QString text, qint64 reply
         },
         [this, client_id](auto result)
         {
-            auto error = result ? QString{} : display_error(result.error());
+            auto error = error_text(result);
             QMetaObject::invokeMethod(this, [this, client_id, error = std::move(error)] { emit text_saved(client_id, error); }, Qt::QueuedConnection);
         });
 }
 
 void client_bridge::save_draft(qint64 user, qint64 conversation, qint64 revision, qint64 reply, QString text, chat::text_options options)
 {
-    client_->save_draft(user,
-                        {conversation, revision, reply, to_utf8(text), options},
-                        [this, g = connection_generation_.load()](auto result)
-                        {
-                            if (!result)
-                            {
-                                post_result(g, [this, error = display_error(result.error())] { emit this->error(error); });
-                            }
-                        });
+    client_->save_draft(user, {conversation, revision, reply, to_utf8(text), options}, report_failure());
 }
 
 void client_bridge::restore_drafts(qint64 user)
 {
-    client_->load_drafts(user,
-                         [this, user, g = connection_generation_.load()](auto result)
-                         {
-                             post_result(g,
-                                         [this, user, result = std::move(result)]() mutable
-                                         {
-                                             if (!result)
-                                             {
-                                                 emit error(display_error(result.error()));
-                                                 return;
-                                             }
-                                             QList<qint64> referenced;
-                                             for (auto const& value : *result)
-                                             {
-                                                 if (value.reply)
-                                                 {
-                                                     referenced.push_back(value.conversation);
-                                                 }
-                                             }
-                                             emit drafts_restored(user, std::move(*result));
-                                             if (referenced.isEmpty())
-                                             {
-                                                 return;
-                                             }
-                                             client_->get_message_search_scopes(
-                                                 [this, referenced = std::move(referenced), generation = connection_generation_.load()](
-                                                     auto scopes) mutable
-                                                 {
-                                                     if (scopes)
-                                                     {
-                                                         referenced.removeIf(
-                                                             [&](auto id)
-                                                             {
-                                                                 return std::ranges::find(*scopes, id, &chat::message_search_scope::id) !=
-                                                                        scopes->end();
-                                                             });
-                                                         post_result(generation,
-                                                                     [this, referenced = std::move(referenced)]
-                                                                     { emit draft_conversations_unavailable(referenced); });
-                                                     }
-                                                 });
-                                         });
-                         });
+    client_->load_drafts(
+        user,
+        deliver(
+            [this, user](auto result) mutable
+            {
+                if (!result)
+                {
+                    emit error(display_error(result.error()));
+                    return;
+                }
+                QList<qint64> referenced;
+                for (auto const& value : *result)
+                {
+                    if (value.reply)
+                    {
+                        referenced.push_back(value.conversation);
+                    }
+                }
+                emit drafts_restored(user, std::move(*result));
+                if (referenced.isEmpty())
+                {
+                    return;
+                }
+                client_->get_message_search_scopes(deliver(
+                    [this, referenced = std::move(referenced)](auto scopes) mutable
+                    {
+                        if (scopes)
+                        {
+                            referenced.removeIf([&](auto id)
+                                                { return std::ranges::find(*scopes, id, &chat::message_search_scope::id) != scopes->end(); });
+                            emit draft_conversations_unavailable(referenced);
+                        }
+                    }));
+            }));
 }
 
 void client_bridge::validate_draft_reply(qint64 conversation, qint64 anchor, qint64 revision)
 {
     client_->get_messages({.conversation = conversation, .around = anchor},
-                                 [this, conversation, anchor, revision, g = connection_generation_.load()](auto result)
-                                 {
-                                     post_result(g,
-                                                 [this, conversation, anchor, revision, result = std::move(result)]
-                                                 {
-                                                     if (!result && result.error().code != chat::kConversationUnavailable)
-                                                     {
-                                                         return;
-                                                     }
-                                                     if (result)
-                                                     {
-                                                         for (auto const& message : result->messages)
-                                                         {
-                                                             if (message.id == anchor && !message.deleted)
-                                                             {
-                                                                 emit draft_reply_validated(
-                                                                     conversation, anchor, revision, to_message_data(message), false);
-                                                                 return;
-                                                             }
-                                                         }
-                                                     }
-                                                     emit draft_reply_validated(conversation, anchor, revision, {}, true);
-                                                 });
-                                 });
+                          deliver(
+                              [this, conversation, anchor, revision](auto result)
+                              {
+                                  if (!result && result.error().code != chat::kConversationUnavailable)
+                                  {
+                                      return;
+                                  }
+                                  if (result)
+                                  {
+                                      for (auto const& message : result->messages)
+                                      {
+                                          if (message.id == anchor && !message.deleted)
+                                          {
+                                              emit draft_reply_validated(
+                                                  conversation, anchor, revision, to_message_data(message, friend_remark_), false);
+                                              return;
+                                          }
+                                      }
+                                  }
+                                  emit draft_reply_validated(conversation, anchor, revision, {}, true);
+                              }));
 }
 
 void client_bridge::publish_pending_text(chat::pending_text const& item)
@@ -1321,50 +967,43 @@ void client_bridge::publish_pending_text(chat::pending_text const& item)
 
 void client_bridge::restore_texts()
 {
-    client_->get_pending_texts(
-        [this, generation = connection_generation_.load()](auto result)
+    client_->get_pending_texts(deliver(
+        [this](auto result)
         {
-            post_result(generation,
-                        [this, result = std::move(result)]
-                        {
-                            if (!result)
-                            {
-                                emit error(display_error(result.error()));
-                                return;
-                            }
-                            QList<qint64> ids;
-                            ids.reserve(static_cast<qsizetype>(result->size()));
-                            for (auto const& item : *result)
-                            {
-                                ids.push_back(item.client_id);
-                                publish_pending_text(item);
-                            }
-                            emit pending_texts_restored(std::move(ids));
-                        });
-        });
+            if (!result)
+            {
+                emit error(display_error(result.error()));
+                return;
+            }
+            QList<qint64> ids;
+            ids.reserve(static_cast<qsizetype>(result->size()));
+            for (auto const& item : *result)
+            {
+                ids.push_back(item.client_id);
+                publish_pending_text(item);
+            }
+            emit pending_texts_restored(std::move(ids));
+        }));
 }
 
 void client_bridge::change_pending_text(qint64 client_id, bool discard)
 {
-    auto handler = [this, client_id, discard, generation = connection_generation_.load()](auto result)
-    {
-        post_result(generation,
-                    [this, client_id, discard, result = std::move(result)]
-                    {
-                        if (!result)
-                        {
-                            emit error(display_error(result.error()));
-                        }
-                        else if (discard)
-                        {
-                            emit pending_text_discarded(client_id);
-                        }
-                        else
-                        {
-                            restore_texts();
-                        }
-                    });
-    };
+    auto handler = deliver(
+        [this, client_id, discard](auto result)
+        {
+            if (!result)
+            {
+                emit error(display_error(result.error()));
+            }
+            else if (discard)
+            {
+                emit pending_text_discarded(client_id);
+            }
+            else
+            {
+                restore_texts();
+            }
+        });
     if (discard)
     {
         client_->discard_text(client_id, std::move(handler));
@@ -1377,16 +1016,8 @@ void client_bridge::change_pending_text(qint64 client_id, bool discard)
 
 chat::result_handler<chat::message> client_bridge::message_update_result(qint64 conversation)
 {
-    return [this, conversation, generation = connection_generation_.load()](auto result)
-    {
-        post_result(generation,
-                    [this, conversation, result = std::move(result)]
-                    {
-                        emit message_updated(conversation,
-                                             result ? to_message_data(*result) : message_data{},
-                                             result ? QString{} : display_error(result.error()));
-                    });
-    };
+    return deliver([this, conversation](auto result)
+                   { emit message_updated(conversation, result ? to_message_data(*result, friend_remark_) : message_data{}, error_text(result)); });
 }
 
 void client_bridge::delete_message(qint64 conversation, qint64 message)
@@ -1401,124 +1032,91 @@ void client_bridge::edit_message(qint64 conversation, qint64 message, QString te
 
 void client_bridge::set_message_reaction(qint64 conversation, qint64 message, QString emoji)
 {
-    auto const generation = connection_generation_.load();
     client_->set_message_reaction(conversation,
                                   message,
                                   to_utf8(emoji),
-                                  [this, conversation, message, generation](auto result) mutable
-                                  {
-                                      post_result(generation,
-                                                  [this, conversation, message, result = std::move(result)]() mutable
-                                                  {
-                                                      emit reaction_changed(conversation,
-                                                                            message,
-                                                                            result ? result->reaction_revision : 0,
-                                                                            result ? to_reactions(result->reactions) : QList<reaction_data>{},
-                                                                            result ? QString{} : display_error(result.error()));
-                                                  });
-                                  });
+                                  deliver(
+                                      [this, conversation, message](auto result) mutable
+                                      {
+                                          emit reaction_changed(conversation,
+                                                                message,
+                                                                result ? result->reaction_revision : 0,
+                                                                result ? to_reactions(result->reactions) : QList<reaction_data>{},
+                                                                error_text(result));
+                                      }));
 }
 
 void client_bridge::search_users(QString query, quint64 request)
 {
-    auto const generation = connection_generation_.load();
     client_->search_users(to_utf8(query),
-                          [this, generation, request](auto result)
-                          {
-                              post_result(generation,
-                                          [this, request, result = std::move(result)]
-                                          {
-                                              if (!result)
-                                              {
-                                                  emit users_received({}, display_error(result.error()), request);
-                                                  return;
-                                              }
+                          deliver(
+                              [this, request](auto result)
+                              {
+                                  if (!result)
+                                  {
+                                      emit users_received({}, display_error(result.error()), request);
+                                      return;
+                                  }
 
-                                              QList<user_data> users;
-                                              users.reserve(static_cast<qsizetype>(result->size()));
-                                              for (auto const& item : *result)
-                                              {
-                                                  users.push_back(to_user_data(item));
-                                              }
-                                              emit users_received(std::move(users), {}, request);
-                                          });
-                          });
+                                  QList<user_data> users;
+                                  users.reserve(static_cast<qsizetype>(result->size()));
+                                  for (auto const& item : *result)
+                                  {
+                                      users.push_back(to_user_data(item));
+                                  }
+                                  emit users_received(std::move(users), {}, request);
+                              }));
 }
 
 void client_bridge::search_messages(qint64 conversation, QString query, qint64 before)
 {
     auto request_query = to_utf8(query);
-    auto const generation = ++search_generation_;
-    auto const connection = connection_generation_.load();
     client_->get_messages(
         {
             .conversation = conversation,
             .before = before > 0 ? std::optional<std::int64_t>{before} : std::nullopt,
             .query = std::move(request_query),
         },
-        [this, conversation, query = std::move(query), before, generation, connection](auto result) mutable
-        {
-            post_result(connection,
-                        [this, conversation, query = std::move(query), before, generation, result = std::move(result)]() mutable
-                        {
-                            if (generation != search_generation_)
-                            {
-                                return;
-                            }
-                            if (!result)
-                            {
-                                emit message_search_received(conversation, std::move(query), before, {}, {}, false, display_error(result.error()));
-                                return;
-                            }
-                            auto messages = to_messages(result->messages);
-                            auto positions = to_read_positions(result->read_positions);
-                            emit message_search_received(
-                                conversation, std::move(query), before, std::move(messages), std::move(positions), result->has_more, {});
-                        });
-        });
+        deliver_latest(search_generation_,
+                       [this, conversation, query = std::move(query), before](auto result)
+                       {
+                           if (!result)
+                           {
+                               emit message_search_received(conversation, query, before, {}, {}, false, display_error(result.error()));
+                               return;
+                           }
+                           emit message_search_received(conversation,
+                                                        query,
+                                                        before,
+                                                        to_messages(result->messages, friend_remark_),
+                                                        to_read_positions(result->read_positions),
+                                                        result->has_more,
+                                                        {});
+                       }));
 }
 
 quint64 client_bridge::get_message_bookmark(qint64 message)
 {
     auto const request = ++bookmark_request_;
     client_->get_message_bookmark(
-        message,
-        [this, request, generation = connection_generation_.load()](auto result)
-        {
-            post_result(generation,
-                        [this, request, result = std::move(result)]
-                        { emit bookmark_state_received(request, result && result->bookmarked, result ? QString{} : display_error(result.error())); });
-        });
+        message, deliver([this, request](auto result) { emit bookmark_state_received(request, result && result->bookmarked, error_text(result)); }));
     return request;
 }
 
 void client_bridge::set_message_bookmark(qint64 message, bool bookmarked)
 {
-    client_->set_message_bookmark(message,
-                                  bookmarked,
-                                  [this, message, bookmarked, generation = connection_generation_.load()](auto result)
-                                  {
-                                      post_result(generation,
-                                                  [this, message, bookmarked, result = std::move(result)]
-                                                  { emit bookmark_saved(message, bookmarked, result ? QString{} : display_error(result.error())); });
-                                  });
+    client_->set_message_bookmark(
+        message, bookmarked, deliver([this, message, bookmarked](auto result) { emit bookmark_saved(message, bookmarked, error_text(result)); }));
 }
 
 quint64 client_bridge::list_message_bookmarks(QString const& query, qint64 before)
 {
     auto const request = ++bookmark_request_;
-    client_->list_message_bookmarks(to_utf8(query),
-                                    before ? std::optional<std::int64_t>(before) : std::nullopt,
-                                    [this, request, generation = connection_generation_.load()](auto result)
-                                    {
-                                        post_result(generation,
-                                                    [this, request, result = std::move(result)]() mutable
-                                                    {
-                                                        emit bookmarks_received(request,
-                                                                                result ? std::move(*result) : chat::bookmark_page{},
-                                                                                result ? QString{} : display_error(result.error()));
-                                                    });
-                                    });
+    client_->list_message_bookmarks(
+        to_utf8(query),
+        before ? std::optional<std::int64_t>(before) : std::nullopt,
+        deliver([this, request](auto result) mutable
+                { emit bookmarks_received(request, result ? std::move(*result) : chat::bookmark_page{}, error_text(result)); }));
     return request;
 }
 
@@ -1527,38 +1125,29 @@ quint64 client_bridge::search_all_messages(chat::message_search_filter const& fi
     auto request = ++global_search_request_;
     client_->search_all_messages(filter,
                                  before ? std::optional<std::int64_t>{before} : std::nullopt,
-                                 [this, request, g = connection_generation_.load()](auto result)
-                                 {
-                                     post_result(g,
-                                                 [this, request, result = std::move(result)]() mutable
-                                                 {
-                                                     if (result)
-                                                     {
-                                                         emit global_search_received(request, std::move(*result), {});
-                                                     }
-                                                     else
-                                                     {
-                                                         emit global_search_received(request, {}, display_error(result.error()));
-                                                     }
-                                                 });
-                                 });
+                                 deliver(
+                                     [this, request](auto result) mutable
+                                     {
+                                         if (result)
+                                         {
+                                             emit global_search_received(request, std::move(*result), {});
+                                         }
+                                         else
+                                         {
+                                             emit global_search_received(request, {}, display_error(result.error()));
+                                         }
+                                     }));
     return request;
 }
 
 quint64 client_bridge::get_message_search_scopes()
 {
     auto const request = ++global_search_request_;
-    client_->get_message_search_scopes(
-        [this, request, g = connection_generation_.load()](auto result)
+    client_->get_message_search_scopes(deliver(
+        [this, request](auto result) mutable
         {
-            post_result(g,
-                        [this, request, result = std::move(result)]() mutable
-                        {
-                            emit message_search_scopes_received(request,
-                                                                result ? std::move(*result) : std::vector<chat::message_search_scope>{},
-                                                                result ? QString{} : display_error(result.error()));
-                        });
-        });
+            emit message_search_scopes_received(request, result ? std::move(*result) : std::vector<chat::message_search_scope>{}, error_text(result));
+        }));
     return request;
 }
 
@@ -1573,44 +1162,31 @@ quint64 client_bridge::get_search_context(qint64 conversation, qint64 anchor)
 {
     auto request = ++global_search_request_;
     client_->get_messages({.conversation = conversation, .around = anchor},
-                                 [this, request, anchor, g = connection_generation_.load()](auto result)
-                                 {
-                                     post_result(g,
-                                                 [this, request, anchor, result = std::move(result)]
-                                                 {
-                                                     emit search_context_received(
-                                                         request,
-                                                         anchor,
-                                                         result ? to_messages(result->messages) : QList<message_data>{},
-                                                         result ? to_read_positions(result->read_positions) : read_positions{},
-                                                         result ? QString{} : display_error(result.error()),
-                                                         !result && result.error().code == chat::kConversationUnavailable);
-                                                 });
-                                 });
+                          deliver(
+                              [this, request, anchor](auto result)
+                              {
+                                  emit search_context_received(request,
+                                                               anchor,
+                                                               result ? to_messages(result->messages, friend_remark_) : QList<message_data>{},
+                                                               result ? to_read_positions(result->read_positions) : read_positions{},
+                                                               error_text(result),
+                                                               !result && result.error().code == chat::kConversationUnavailable);
+                              }));
     return request;
 }
 
 void client_bridge::get_history(qint64 conversation, chat::message_category category, QString query, qint64 before)
 {
-    auto const generation = ++history_generation_;
-    auto const connection = connection_generation_.load();
-    auto receive = [this, conversation, generation, connection](auto result)
-    {
-        post_result(connection,
-                    [this, conversation, generation, result = std::move(result)]
-                    {
-                        if (generation != history_generation_)
-                        {
-                            return;
-                        }
-                        if (!result)
-                        {
-                            emit history_received(conversation, {}, false, display_error(result.error()));
-                            return;
-                        }
-                        emit history_received(conversation, to_messages(result->messages), result->has_more, {});
-                    });
-    };
+    auto receive = deliver_latest(history_generation_,
+                                  [this, conversation](auto result)
+                                  {
+                                      if (!result)
+                                      {
+                                          emit history_received(conversation, {}, false, display_error(result.error()));
+                                          return;
+                                      }
+                                      emit history_received(conversation, to_messages(result->messages, friend_remark_), result->has_more, {});
+                                  });
     client_->get_messages(
         {
             .conversation = conversation,
@@ -1626,72 +1202,51 @@ void client_bridge::get_history_head(qint64 conversation,
                                      QObject& receiver,
                                      std::function<void(std::expected<qint64, chat::error>)> callback)
 {
-    client_->get_messages(
-        {.conversation = conversation, .limit = 1, .category = category},
-        [this, connection = connection_generation_.load(), owner = QPointer(&receiver), callback = std::move(callback)](auto result) mutable
-        {
-            std::expected<qint64, chat::error> head;
-            if (!result)
-            {
-                head = std::unexpected(std::move(result.error()));
-            }
-            else if (!result->messages.empty())
-            {
-                head = result->messages.front().id;
-            }
-            post_result(connection,
-                        [owner = std::move(owner), callback = std::move(callback), head = std::move(head)]() mutable
-                        {
-                            if (owner)
-                            {
-                                callback(std::move(head));
-                            }
-                        });
-        });
+    client_->get_messages({.conversation = conversation, .limit = 1, .category = category},
+                          deliver(
+                              [owner = QPointer(&receiver), callback = std::move(callback)](auto result)
+                              {
+                                  if (!owner)
+                                  {
+                                      return;
+                                  }
+                                  if (!result)
+                                  {
+                                      callback(std::unexpected(std::move(result.error())));
+                                      return;
+                                  }
+                                  callback(result->messages.empty() ? std::expected<qint64, chat::error>{} : result->messages.front().id);
+                              }));
 }
 
 std::function<void(std::expected<chat::friendship_result, chat::error>)> client_bridge::friend_request_result(qint64 user)
 {
-    return [this, generation = connection_generation_.load(), user](auto result)
-    {
-        auto error = result ? QString{} : display_error(result.error());
-        post_result(generation, [this, user, error = std::move(error)] { emit friend_request_finished(user, error); });
-    };
+    return deliver([this, user](auto result) { emit friend_request_finished(user, error_text(result)); });
 }
 
 void client_bridge::add_contact(qint64 user) { client_->send_friend_request(user, friend_request_result(user)); }
 
 void client_bridge::get_friend_requests()
 {
-    auto const generation = connection_generation_.load();
-    auto const request = ++friend_requests_generation_;
-    client_->get_friend_requests(
-        [this, generation, request](auto result)
-        {
-            post_result(generation,
-                        [this, request, result = std::move(result)]
-                        {
-                            if (request != friend_requests_generation_)
-                            {
-                                return;
-                            }
-                            QList<user_data> incoming, outgoing;
-                            if (!result)
-                            {
-                                emit friend_requests_received({}, {}, display_error(result.error()));
-                                return;
-                            }
-                            for (auto const& request : result->incoming)
-                            {
-                                incoming.push_back(to_user_data(request.user));
-                            }
-                            for (auto const& request : result->outgoing)
-                            {
-                                outgoing.push_back(to_user_data(request.user));
-                            }
-                            emit friend_requests_received(std::move(incoming), std::move(outgoing), {});
-                        });
-        });
+    client_->get_friend_requests(deliver_latest(friend_requests_generation_,
+                                                [this](auto result)
+                                                {
+                                                    QList<user_data> incoming, outgoing;
+                                                    if (!result)
+                                                    {
+                                                        emit friend_requests_received({}, {}, display_error(result.error()));
+                                                        return;
+                                                    }
+                                                    for (auto const& request : result->incoming)
+                                                    {
+                                                        incoming.push_back(to_user_data(request.user));
+                                                    }
+                                                    for (auto const& request : result->outgoing)
+                                                    {
+                                                        outgoing.push_back(to_user_data(request.user));
+                                                    }
+                                                    emit friend_requests_received(std::move(incoming), std::move(outgoing), {});
+                                                }));
 }
 
 void client_bridge::respond_friend_request(qint64 user, bool accept) { client_->respond_friend_request(user, accept, friend_request_result(user)); }
@@ -1700,44 +1255,26 @@ void client_bridge::cancel_friend_request(qint64 user) { client_->cancel_friend_
 
 void client_bridge::remove_contact(qint64 user)
 {
-    auto const generation = connection_generation_.load();
-    client_->remove_contact(
-        user,
-        [this, generation](auto result)
-        {
-            post_result(generation, [this, result = std::move(result)] { emit contact_removed(result ? QString{} : display_error(result.error())); });
-        });
+    client_->remove_contact(user, deliver([this](auto result) { emit contact_removed(error_text(result)); }));
 }
 
 void client_bridge::mark_read(qint64 user, qint64 message)
 {
-    auto const generation = connection_generation_.load();
-    client_->mark_read(user,
-                       message,
-                       [this, user, generation](std::expected<std::int64_t, chat::error> result)
-                       {
-                           post_result(generation,
-                                       [this, user, result = std::move(result)]
-                                       { emit read_marked(user, result ? *result : 0, result ? QString{} : display_error(result.error())); });
-                       });
+    client_->mark_read(user, message, deliver([this, user](auto result) { emit read_marked(user, result ? *result : 0, error_text(result)); }));
 }
 
 void client_bridge::get_avatar(qint64 user, qint64 revision)
 {
-    auto const generation = connection_generation_.load();
-    auto done = [this, generation, user, revision](auto result)
-    {
-        post_result(generation,
-                    [this, user, revision, result = std::move(result)]
-                    {
-                        if (!result)
-                        {
-                            emit avatar_received(user, {revision, true}, {});
-                            return;
-                        }
-                        emit avatar_received(user, result->state, QByteArray(result->data.data(), result->data.size()));
-                    });
-    };
+    auto done = deliver(
+        [this, user, revision](auto result)
+        {
+            if (!result)
+            {
+                emit avatar_received(user, {revision, true}, {});
+                return;
+            }
+            emit avatar_received(user, result->state, QByteArray(result->data.data(), result->data.size()));
+        });
     if (user < 0)
     {
         client_->get_group_avatar(-user, revision, std::move(done));
@@ -1750,23 +1287,11 @@ void client_bridge::get_avatar(qint64 user, qint64 revision)
 
 void client_bridge::set_avatar(QByteArray data)
 {
-    auto const generation = connection_generation_.load();
     client_->set_avatar(std::string(data.constData(), data.size()),
-                        [this, generation](auto result)
-                        {
-                            post_result(generation,
-                                        [this, result = std::move(result)]
-                                        { emit avatar_update_finished(result ? QString{} : display_error(result.error())); });
-                        });
+                        deliver([this](auto result) { emit avatar_update_finished(error_text(result)); }));
 }
 
 void client_bridge::clear_avatar()
 {
-    auto const generation = connection_generation_.load();
-    client_->clear_avatar(
-        [this, generation](auto result)
-        {
-            post_result(generation,
-                        [this, result = std::move(result)] { emit avatar_update_finished(result ? QString{} : display_error(result.error())); });
-        });
+    client_->clear_avatar(deliver([this](auto result) { emit avatar_update_finished(error_text(result)); }));
 }
