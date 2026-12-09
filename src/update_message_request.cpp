@@ -14,14 +14,6 @@
 
 boost::capy::task<simdjson::error_code> chat_session::handle_update_message(json_rpc_request& request, std::string& response)
 {
-    if (!request.id.present)
-    {
-        co_return simdjson::SUCCESS;
-    }
-    if (!user_id_)
-    {
-        co_return serialize_json_rpc_error(-32001, "Authentication required", std::move(request.id), response);
-    }
     struct[[= simdjson::deny_unknown_fields]] update_params
     {
         std::int64_t conversation = 0;

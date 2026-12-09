@@ -23,28 +23,10 @@ struct[[= simdjson::deny_unknown_fields]] search_users_params
 
 boost::capy::task<simdjson::error_code> chat_session::handle_search_users(json_rpc_request& request, std::string& response)
 {
-    if (!user_id_)
-    {
-        if (request.id.present)
-        {
-            co_return serialize_json_rpc_error(-32001, "Authentication required", std::move(request.id), response);
-        }
-        co_return simdjson::SUCCESS;
-    }
-
     search_users_params params{};
     if (!request.params.read(params) || params.query.empty())
     {
-        if (request.id.present)
-        {
-            co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
-        }
-        co_return simdjson::SUCCESS;
-    }
-
-    if (!request.id.present)
-    {
-        co_return simdjson::SUCCESS;
+        co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
 
     auto users = co_await run_db([&, user = *user_id_](sqlite_database& db) { return search_accounts(db, user, params.query); });

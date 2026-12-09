@@ -25,14 +25,6 @@ struct[[= simdjson::deny_unknown_fields]] reaction_params
 
 boost::capy::task<simdjson::error_code> chat_session::handle_message_reaction(json_rpc_request& request, std::string& response)
 {
-    if (!request.id.present)
-    {
-        co_return simdjson::SUCCESS;
-    }
-    if (!user_id_)
-    {
-        co_return serialize_json_rpc_error(-32001, "Authentication required", std::move(request.id), response);
-    }
     reaction_params params;
     if (!request.params.read(params) || params.conversation <= 0 || params.message <= 0 || !params.emoji ||
         (!params.emoji->empty() && std::ranges::find(chat::kReactionChoices, *params.emoji) == chat::kReactionChoices.end()))

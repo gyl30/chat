@@ -61,18 +61,8 @@ std::string_view folder_sql(std::string_view method, folder_params const& p)
 
 boost::capy::task<simdjson::error_code> chat_session::handle_conversation_folder(json_rpc_request& request, std::string& response)
 {
-    if (!request.id.present)
-    {
-        co_return simdjson::SUCCESS;
-    }
-    if (!user_id_)
-    {
-        co_return serialize_json_rpc_error(-32001, "Authentication required", std::move(request.id), response);
-    }
-    simdjson::ondemand::parser parser;
-    simdjson::ondemand::document doc;
     folder_params p;
-    if (!request.params.present || parser.iterate(request.params.json).get(doc) || doc.get(p) || !doc.at_end())
+    if (!request.params.read(p))
     {
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }

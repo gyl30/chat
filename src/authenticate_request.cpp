@@ -51,14 +51,6 @@ struct authenticate_result
     std::string token;
 };
 
-template <class T>
-bool parse_params(json_rpc_request& request, T& value)
-{
-    simdjson::ondemand::parser parser;
-    simdjson::ondemand::document document;
-    return request.params.present && !parser.iterate(request.params.json).get(document) && !document.get(value) && document.at_end();
-}
-
 }
 
 std::error_code chat_session::password_queue_error(blocking_worker::unavailable reason)
@@ -78,10 +70,6 @@ simdjson::error_code chat_session::password_failure(std::error_code error, json_
 
 boost::capy::task<simdjson::error_code> chat_session::handle_authenticate(json_rpc_request& request, std::string& response)
 {
-    if (!request.id.present)
-    {
-        co_return simdjson::SUCCESS;
-    }
     auto fail = [&](int code, std::string_view message) { return serialize_json_rpc_error(code, message, std::move(request.id), response); };
     auto invalid = [&] { return serialize_json_rpc_invalid_params(std::move(request.id), response); };
     if (user_id_)
@@ -95,7 +83,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_authenticate(json_r
     if (request.method == "resume_session")
     {
         resume_params params;
-        if (!parse_params(request, params) || !valid_login_token(params.token) || (params.device_secret && !valid_login_token(*params.device_secret)))
+        if (!request.params.read(params) || !valid_login_token(params.token) || (params.device_secret && !valid_login_token(*params.device_secret)))
         {
             co_return invalid();
         }
@@ -106,7 +94,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_authenticate(json_r
     else
     {
         authenticate_params params;
-        if (!parse_params(request, params) || params.username.empty() || !valid_password(params.password) ||
+        if (!request.params.read(params) || params.username.empty() || !valid_password(params.password) ||
             (params.device_secret && !valid_login_token(*params.device_secret)) || (params.device_name && params.device_name->size() > 128) ||
             (params.client_type && params.client_type->size() > 48))
         {
@@ -196,15 +184,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_authenticate(json_r
 
 boost::capy::task<simdjson::error_code> chat_session::handle_login_management(json_rpc_request& request, std::string& response)
 {
-    if (!request.id.present)
-    {
-        co_return simdjson::SUCCESS;
-    }
     auto fail = [&](int code, std::string_view message) { return serialize_json_rpc_error(code, message, std::move(request.id), response); };
-    if (!user_id_)
-    {
-        co_return fail(-32001, "Authentication required");
-    }
     if (request.method == "list_login_sessions")
     {
         auto sessions = co_await run_db([this](sqlite_database& db) { return list_logins(db, *user_id_, login_id_, epoch_milliseconds()); });
@@ -221,7 +201,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_login_management(js
     if (request.method == "change_password")
     {
         password_params params;
-        if (!parse_params(request, params) || !valid_password(params.current_password) || !valid_password(params.new_password))
+        if (!request.params.read(params) || !valid_password(params.current_password) || !valid_password(params.new_password))
         {
             co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
         }
@@ -263,7 +243,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_login_management(js
     if (request.method == "revoke_login_session")
     {
         revoke_params params;
-        if (!parse_params(request, params) || params.session <= 0 || params.session == login_id_)
+        if (!request.params.read(params) || params.session <= 0 || params.session == login_id_)
         {
             co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
         }

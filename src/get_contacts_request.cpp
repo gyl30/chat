@@ -15,19 +15,6 @@
 
 boost::capy::task<simdjson::error_code> chat_session::handle_get_contacts(json_rpc_request& request, std::string& response)
 {
-    if (!user_id_)
-    {
-        if (request.id.present)
-        {
-            co_return serialize_json_rpc_error(-32001, "Authentication required", std::move(request.id), response);
-        }
-        co_return simdjson::SUCCESS;
-    }
-
-    if (!request.id.present)
-    {
-        co_return simdjson::SUCCESS;
-    }
 
     auto users = co_await run_db([&, user = *user_id_](sqlite_database& db) { return read_contacts(db, user); });
     if (!users)
@@ -94,18 +81,8 @@ std::optional<std::string_view> contact_settings_sql(std::string_view method, co
 }
 boost::capy::task<simdjson::error_code> chat_session::handle_contact_settings(json_rpc_request& request, std::string& response)
 {
-    if (!request.id.present)
-    {
-        co_return simdjson::SUCCESS;
-    }
-    if (!user_id_)
-    {
-        co_return serialize_json_rpc_error(-32001, "Authentication required", std::move(request.id), response);
-    }
-    simdjson::ondemand::parser parser;
-    simdjson::ondemand::document doc;
     contact_settings_params p;
-    if (!request.params.present || parser.iterate(request.params.json).get(doc) || doc.get(p) || !doc.at_end())
+    if (!request.params.read(p))
     {
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }

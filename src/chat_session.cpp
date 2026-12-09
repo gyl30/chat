@@ -25,15 +25,6 @@
 namespace
 {
 
-constexpr std::string_view kAuthenticateMethod = "authenticate";
-constexpr std::string_view kGetContactsMethod = "get_contacts";
-constexpr std::string_view kGetConversationsMethod = "get_conversations";
-constexpr std::string_view kGetMessagesMethod = "get_messages";
-constexpr std::string_view kGetPresenceMethod = "get_presence";
-constexpr std::string_view kMarkReadMethod = "mark_read";
-constexpr std::string_view kRegisterMethod = "register";
-constexpr std::string_view kSendMessageMethod = "send_message";
-constexpr std::string_view kSearchUsersMethod = "search_users";
 constexpr std::size_t kMaxQueuedMessages = 64;
 std::atomic_uint64_t next_connection_id{};
 
@@ -381,6 +372,104 @@ boost::capy::task<void> chat_session::exchange_messages()
     }
 }
 
+chat_session::route const* chat_session::find_route(std::string_view method)
+{
+    static constexpr route kRoutes[] = {
+        {"authenticate", &chat_session::handle_authenticate, true},
+        {"resume_session", &chat_session::handle_authenticate, true},
+        {"register", &chat_session::handle_register, true},
+        {"list_login_sessions", &chat_session::handle_login_management},
+        {"revoke_login_session", &chat_session::handle_login_management},
+        {"revoke_other_login_sessions", &chat_session::handle_login_management},
+        {"logout_session", &chat_session::handle_login_management},
+        {"change_password", &chat_session::handle_login_management},
+        {"send_friend_request", &chat_session::handle_contact_change},
+        {"respond_friend_request", &chat_session::handle_contact_change},
+        {"cancel_friend_request", &chat_session::handle_contact_change},
+        {"get_friend_requests", &chat_session::handle_contact_change},
+        {"remove_contact", &chat_session::handle_contact_change},
+        {"begin_avatar_upload", &chat_session::handle_avatar},
+        {"upload_avatar_chunk", &chat_session::handle_avatar},
+        {"finish_avatar_upload", &chat_session::handle_avatar},
+        {"cancel_avatar_upload", &chat_session::handle_avatar},
+        {"get_avatar", &chat_session::handle_avatar},
+        {"clear_avatar", &chat_session::handle_avatar},
+        {"edit_message", &chat_session::handle_update_message},
+        {"delete_message", &chat_session::handle_update_message},
+        {"set_message_reaction", &chat_session::handle_message_reaction},
+        {"mark_conversations_read", &chat_session::handle_bulk_read},
+        {"get_user_profile", &chat_session::handle_user_profile},
+        {"set_user_profile", &chat_session::handle_user_profile},
+        {"set_notification_level", &chat_session::handle_conversation_preference},
+        {"set_unread_mark", &chat_session::handle_conversation_preference},
+        {"set_conversation_pinned", &chat_session::handle_conversation_preference},
+        {"clear_history", &chat_session::handle_conversation_preference},
+        {"hide_conversation", &chat_session::handle_conversation_preference},
+        {"create_conversation_folder", &chat_session::handle_conversation_folder},
+        {"rename_conversation_folder", &chat_session::handle_conversation_folder},
+        {"delete_conversation_folder", &chat_session::handle_conversation_folder},
+        {"reorder_conversation_folder", &chat_session::handle_conversation_folder},
+        {"move_conversation_to_folder", &chat_session::handle_conversation_folder},
+        {"set_friend_remark", &chat_session::handle_contact_settings},
+        {"move_friend", &chat_session::handle_contact_settings},
+        {"create_friend_group", &chat_session::handle_contact_settings},
+        {"rename_friend_group", &chat_session::handle_contact_settings},
+        {"delete_friend_group", &chat_session::handle_contact_settings},
+        {"get_contacts", &chat_session::handle_get_contacts},
+        {"open_direct_conversation", &chat_session::handle_create_conversation},
+        {"create_group", &chat_session::handle_create_conversation},
+        {"get_members", &chat_session::handle_get_members},
+        {"get_group_invite", &chat_session::handle_group_invite},
+        {"create_group_invite", &chat_session::handle_group_invite},
+        {"revoke_group_invite", &chat_session::handle_group_invite},
+        {"join_group", &chat_session::handle_group_invite},
+        {"set_group_join_approval", &chat_session::handle_group_join_request},
+        {"get_group_join_requests", &chat_session::handle_group_join_request},
+        {"respond_group_join_request", &chat_session::handle_group_join_request},
+        {"set_group_member_mute", &chat_session::handle_group_management},
+        {"set_group_mute", &chat_session::handle_group_management},
+        {"dissolve_group", &chat_session::handle_group_management},
+        {"set_group_admin", &chat_session::handle_group_management},
+        {"rename_group", &chat_session::handle_group_management},
+        {"invite_group_members", &chat_session::handle_group_management},
+        {"leave_group", &chat_session::handle_group_management},
+        {"transfer_group_owner", &chat_session::handle_group_management},
+        {"remove_group_member", &chat_session::handle_group_management},
+        {"pin_group_message", &chat_session::handle_group_management},
+        {"unpin_group_message", &chat_session::handle_group_management},
+        {"set_group_announcement", &chat_session::handle_group_management},
+        {"set_group_description", &chat_session::handle_group_management},
+        {"get_conversations", &chat_session::handle_get_conversations},
+        {"set_message_bookmark", &chat_session::handle_message_bookmarks},
+        {"get_message_bookmark", &chat_session::handle_message_bookmarks},
+        {"list_message_bookmarks", &chat_session::handle_message_bookmarks},
+        {"get_poll", &chat_session::handle_poll},
+        {"vote_poll", &chat_session::handle_poll},
+        {"close_poll", &chat_session::handle_poll},
+        {"get_poll_voters", &chat_session::handle_poll},
+        {"get_forwarded_messages", &chat_session::handle_bundle},
+        {"get_messages", &chat_session::handle_get_messages},
+        {"search_messages", &chat_session::handle_get_messages},
+        {"search_all_messages", &chat_session::handle_get_messages},
+        {"message_search_scopes", &chat_session::handle_get_messages},
+        {"get_presence", &chat_session::handle_get_presence},
+        {"mark_read", &chat_session::handle_mark_read},
+        {"set_typing", &chat_session::handle_set_typing},
+        {"begin_attachment", &chat_session::handle_attachment},
+        {"confirm_attachment", &chat_session::handle_attachment},
+        {"pause_attachment", &chat_session::handle_attachment},
+        {"resume_attachment", &chat_session::handle_attachment},
+        {"query_attachment", &chat_session::handle_attachment},
+        {"cancel_attachment", &chat_session::handle_attachment},
+        {"get_attachment", &chat_session::handle_attachment},
+        {"send_message", &chat_session::handle_send_message},
+        {"finish_attachment", &chat_session::handle_send_message},
+        {"search_users", &chat_session::handle_search_users},
+    };
+    auto const found = std::ranges::find(kRoutes, method, &route::method);
+    return found == std::ranges::end(kRoutes) ? nullptr : found;
+}
+
 boost::capy::task<simdjson::error_code> chat_session::dispatch_request(json_rpc_request& request, std::string& response)
 {
     if (login_id_)
@@ -402,139 +491,19 @@ boost::capy::task<simdjson::error_code> chat_session::dispatch_request(json_rpc_
             next_login_touch_ = now + kLoginActivityIntervalMs;
         }
     }
-    if (request.method == "list_login_sessions" || request.method == "revoke_login_session" || request.method == "revoke_other_login_sessions" ||
-        request.method == "logout_session" || request.method == "change_password")
+    if (!request.id.present)
     {
-        co_return co_await handle_login_management(request, response);
+        co_return simdjson::SUCCESS;
     }
-    if (request.method == "send_friend_request" || request.method == "respond_friend_request" || request.method == "cancel_friend_request" ||
-        request.method == "get_friend_requests" || request.method == "remove_contact")
-    {
-        co_return co_await handle_contact_change(request, response);
-    }
-    if (request.method == kAuthenticateMethod || request.method == "resume_session")
-    {
-        co_return co_await handle_authenticate(request, response);
-    }
-    if (request.method == "begin_avatar_upload" || request.method == "upload_avatar_chunk" || request.method == "finish_avatar_upload" ||
-        request.method == "cancel_avatar_upload" || request.method == "get_avatar" || request.method == "clear_avatar")
-    {
-        co_return co_await handle_avatar(request, response);
-    }
-    if (request.method == "edit_message" || request.method == "delete_message")
-    {
-        co_return co_await handle_update_message(request, response);
-    }
-    if (request.method == "set_message_reaction")
-    {
-        co_return co_await handle_message_reaction(request, response);
-    }
-    if (request.method == "mark_conversations_read")
-    {
-        co_return co_await handle_bulk_read(request, response);
-    }
-    if (request.method == "get_user_profile" || request.method == "set_user_profile")
-    {
-        co_return co_await handle_user_profile(request, response);
-    }
-    if (request.method == "set_notification_level" || request.method == "set_unread_mark" || request.method == "set_conversation_pinned" ||
-        request.method == "clear_history" || request.method == "hide_conversation")
-    {
-        co_return co_await handle_conversation_preference(request, response);
-    }
-    if (request.method == "create_conversation_folder" || request.method == "rename_conversation_folder" ||
-        request.method == "delete_conversation_folder" || request.method == "reorder_conversation_folder" ||
-        request.method == "move_conversation_to_folder")
-    {
-        co_return co_await handle_conversation_folder(request, response);
-    }
-    if (request.method == "set_friend_remark" || request.method == "move_friend" || request.method == "create_friend_group" ||
-        request.method == "rename_friend_group" || request.method == "delete_friend_group")
-    {
-        co_return co_await handle_contact_settings(request, response);
-    }
-    if (request.method == kGetContactsMethod)
-    {
-        co_return co_await handle_get_contacts(request, response);
-    }
-    if (request.method == "open_direct_conversation" || request.method == "create_group")
-    {
-        co_return co_await handle_create_conversation(request, response);
-    }
-    if (request.method == "get_members")
-    {
-        co_return co_await handle_get_members(request, response);
-    }
-    if (request.method == "get_group_invite" || request.method == "create_group_invite" || request.method == "revoke_group_invite" ||
-        request.method == "join_group")
-    {
-        co_return co_await handle_group_invite(request, response);
-    }
-    if (request.method == "set_group_join_approval" || request.method == "get_group_join_requests" || request.method == "respond_group_join_request")
-    {
-        co_return co_await handle_group_join_request(request, response);
-    }
-    if (request.method == "set_group_member_mute" || request.method == "set_group_mute" || request.method == "dissolve_group" ||
-        request.method == "set_group_admin" || request.method == "rename_group" || request.method == "invite_group_members" ||
-        request.method == "leave_group" || request.method == "transfer_group_owner" || request.method == "remove_group_member" ||
-        request.method == "pin_group_message" || request.method == "unpin_group_message" || request.method == "set_group_announcement" ||
-        request.method == "set_group_description")
-    {
-        co_return co_await handle_group_management(request, response);
-    }
-    if (request.method == kGetConversationsMethod)
-    {
-        co_return co_await handle_get_conversations(request, response);
-    }
-    if (request.method == "set_message_bookmark" || request.method == "get_message_bookmark" || request.method == "list_message_bookmarks")
-    {
-        co_return co_await handle_message_bookmarks(request, response);
-    }
-    if (request.method == "get_poll" || request.method == "vote_poll" || request.method == "close_poll" || request.method == "get_poll_voters")
-    {
-        co_return co_await handle_poll(request, response);
-    }
-    if (request.method == "get_forwarded_messages")
-    {
-        co_return co_await handle_bundle(request, response);
-    }
-    if (request.method == kGetMessagesMethod || request.method == "search_messages" || request.method == "search_all_messages" ||
-        request.method == "message_search_scopes")
-    {
-        co_return co_await handle_get_messages(request, response);
-    }
-    if (request.method == kGetPresenceMethod)
-    {
-        co_return co_await handle_get_presence(request, response);
-    }
-    if (request.method == kMarkReadMethod)
-    {
-        co_return co_await handle_mark_read(request, response);
-    }
-    if (request.method == "set_typing")
-    {
-        co_return co_await handle_set_typing(request, response);
-    }
-    if (request.method == kRegisterMethod)
-    {
-        co_return co_await handle_register(request, response);
-    }
-    if (request.method == "begin_attachment" || request.method == "confirm_attachment" || request.method == "pause_attachment" || request.method == "resume_attachment" ||
-        request.method == "query_attachment" || request.method == "cancel_attachment" || request.method == "get_attachment")
-    {
-        co_return co_await handle_attachment(request, response);
-    }
-    if (request.method == kSendMessageMethod || request.method == "finish_attachment")
-    {
-        co_return co_await handle_send_message(request, response);
-    }
-    if (request.method == kSearchUsersMethod)
-    {
-        co_return co_await handle_search_users(request, response);
-    }
-    if (request.id.present)
+    auto const* found = find_route(request.method);
+    if (!found)
     {
         co_return serialize_json_rpc_method_not_found(std::move(request.id), response);
     }
-    co_return simdjson::SUCCESS;
+    if (!found->public_method && !user_id_)
+    {
+        co_return serialize_json_rpc_error(-32001, "Authentication required", std::move(request.id), response);
+    }
+    auto task = (this->*found->handle)(request, response);
+    co_return co_await std::move(task);
 }

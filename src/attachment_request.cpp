@@ -157,16 +157,8 @@ boost::capy::task<simdjson::error_code> chat_session::download_attachment(simdjs
 
 boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc_request& request, std::string& response)
 {
-    if (!request.id.present)
-    {
-        co_return simdjson::SUCCESS;
-    }
     auto fail = [&](int code, std::string_view msg) { return serialize_json_rpc_error(code, msg, std::move(request.id), response); };
     auto invalid = [&] { return serialize_json_rpc_invalid_params(std::move(request.id), response); };
-    if (!user_id_)
-    {
-        co_return fail(-32001, "Authentication required");
-    }
     simdjson::ondemand::parser parser;
     simdjson::ondemand::document doc;
     if (!request.params.present || parser.iterate(request.params.json).get(doc))

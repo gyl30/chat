@@ -53,6 +53,14 @@ class chat_session
     boost::capy::task<simdjson::error_code> get_avatar_chunk(simdjson::ondemand::document& document,
                                                              json_rpc_request& request,
                                                              std::string& response);
+    using handler = boost::capy::task<simdjson::error_code> (chat_session::*)(json_rpc_request&, std::string&);
+    struct route
+    {
+        std::string_view method;
+        handler handle;
+        bool public_method = false;
+    };
+    static route const* find_route(std::string_view method);
     boost::capy::task<simdjson::error_code> dispatch_request(json_rpc_request& request, std::string& response);
     void invalidate_login();
     void publish_login_changes(std::span<std::int64_t const> revoked);

@@ -26,14 +26,6 @@ struct[[= simdjson::deny_unknown_fields]] create_conversation_params
 
 boost::capy::task<simdjson::error_code> chat_session::handle_create_conversation(json_rpc_request& request, std::string& response)
 {
-    if (!request.id.present)
-    {
-        co_return simdjson::SUCCESS;
-    }
-    if (!user_id_)
-    {
-        co_return serialize_json_rpc_error(-32001, "Authentication required", std::move(request.id), response);
-    }
     create_conversation_params params;
     if (!request.params.read(params))
     {
@@ -68,14 +60,6 @@ boost::capy::task<simdjson::error_code> chat_session::handle_create_conversation
 
 boost::capy::task<simdjson::error_code> chat_session::handle_get_members(json_rpc_request& request, std::string& response)
 {
-    if (!request.id.present)
-    {
-        co_return simdjson::SUCCESS;
-    }
-    if (!user_id_)
-    {
-        co_return serialize_json_rpc_error(-32001, "Authentication required", std::move(request.id), response);
-    }
     struct[[= simdjson::deny_unknown_fields]] params_type
     {
         std::int64_t conversation = 0;

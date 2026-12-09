@@ -57,21 +57,8 @@ bool valid_search(std::string_view query) { return !query.empty() && query.size(
 
 boost::capy::task<simdjson::error_code> chat_session::handle_get_messages(json_rpc_request& request, std::string& response)
 {
-    if (!user_id_)
-    {
-        if (request.id.present)
-        {
-            co_return serialize_json_rpc_error(-32001, "Authentication required", std::move(request.id), response);
-        }
-        co_return simdjson::SUCCESS;
-    }
-
     if (request.method == "message_search_scopes")
     {
-        if (!request.id.present)
-        {
-            co_return simdjson::SUCCESS;
-        }
         auto scopes = co_await database_.search([user = *user_id_](sqlite_database& db) { return read_message_search_scopes(db, user); });
         if (!scopes)
         {
@@ -81,10 +68,6 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_messages(json_r
     }
     if (request.method == "search_all_messages")
     {
-        if (!request.id.present)
-        {
-            co_return simdjson::SUCCESS;
-        }
         search_all_params params{};
         bool const parsed = request.params.read(params);
         auto const category = params.category ? chat::parse_message_category(*params.category) : chat::message_category::kAll;
@@ -118,11 +101,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_messages(json_r
         (params.query && (!valid_search(*params.query) || (!searching && !category))) || (searching && (!params.query || params.after || category)) ||
         (params.limit && (!category || limit < 1 || limit > static_cast<std::int64_t>(kMessageHistoryPageSize))))
     {
-        if (request.id.present)
-        {
-            co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
-        }
-        co_return simdjson::SUCCESS;
+        co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
 
     auto read = [&, user = *user_id_](sqlite_database& db)
@@ -139,10 +118,6 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_messages(json_r
                                     static_cast<std::size_t>(limit));
     };
     auto history = category || searching || params.around ? co_await database_.search(read) : co_await run_db(read);
-    if (!request.id.present)
-    {
-        co_return simdjson::SUCCESS;
-    }
     if (!history || !*history)
     {
         co_return history ? serialize_json_rpc_error(-32006, "Conversation unavailable", std::move(request.id), response)
@@ -175,14 +150,6 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_messages(json_r
 
 boost::capy::task<simdjson::error_code> chat_session::handle_message_bookmarks(json_rpc_request& request, std::string& response)
 {
-    if (!request.id.present)
-    {
-        co_return simdjson::SUCCESS;
-    }
-    if (!user_id_)
-    {
-        co_return serialize_json_rpc_error(-32001, "Authentication required", std::move(request.id), response);
-    }
     if (request.method == "list_message_bookmarks")
     {
         bookmark_list_params params;

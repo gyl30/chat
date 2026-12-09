@@ -124,14 +124,6 @@ std::expected<std::optional<chat::forwarded_page>, sqlite_error> read_bundle(sql
 
 boost::capy::task<simdjson::error_code> chat_session::handle_bundle(json_rpc_request& request, std::string& response)
 {
-    if (!request.id.present)
-    {
-        co_return simdjson::SUCCESS;
-    }
-    if (!user_id_)
-    {
-        co_return serialize_json_rpc_error(-32001, "Authentication required", std::move(request.id), response);
-    }
     bundle_params p;
     if (!request.params.read(p) || p.conversation <= 0 || p.message <= 0 || p.after.value_or(0) < 0)
     {

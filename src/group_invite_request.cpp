@@ -17,14 +17,6 @@
 
 boost::capy::task<simdjson::error_code> chat_session::handle_group_invite(json_rpc_request& request, std::string& response)
 {
-    if (!request.id.present)
-    {
-        co_return simdjson::SUCCESS;
-    }
-    if (!user_id_)
-    {
-        co_return serialize_json_rpc_error(-32001, "Authentication required", std::move(request.id), response);
-    }
     auto const joining = request.method == "join_group";
     auto const creating = request.method == "create_group_invite";
     auto const revoking = request.method == "revoke_group_invite";

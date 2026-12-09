@@ -27,14 +27,6 @@ struct[[= simdjson::deny_unknown_fields]] respond_params
 
 boost::capy::task<simdjson::error_code> chat_session::handle_contact_change(json_rpc_request& request, std::string& response)
 {
-    if (!request.id.present)
-    {
-        co_return simdjson::SUCCESS;
-    }
-    if (!user_id_)
-    {
-        co_return serialize_json_rpc_error(-32001, "Authentication required", std::move(request.id), response);
-    }
     if (request.method == "get_friend_requests")
     {
         auto requests = co_await run_db([user = *user_id_](sqlite_database& db) { return read_friend_requests(db, user); });
@@ -111,15 +103,13 @@ boost::capy::task<simdjson::error_code> chat_session::handle_contact_change(json
     auto const& change = std::get<friendship_change>(*result);
     if (change.previous != change.result.state)
     {
-        auto notify = [&](std::int64_t recipient, std::int64_t peer)
+        for (auto recipient : {*user_id_, params.user})
         {
             for (auto* session : users_.sessions(recipient))
             {
                 session->enqueue_message(R"({"jsonrpc":"2.0","method":"friendship","params":{}})");
             }
-        };
-        notify(*user_id_, params.user);
-        notify(params.user, *user_id_);
+        }
     }
     if (action == friendship_action::kRemove)
     {

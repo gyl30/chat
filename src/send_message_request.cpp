@@ -157,14 +157,14 @@ std::expected<send_outcome, sqlite_error> format_delivery(sqlite_database& db,
             return message_write_rejection::kUnavailable;
         }
         hidden_receipt receipt{sent.id, input.conversation, input.sender, input.client_id};
-        if (request_id.present && serialize_json_rpc_value(receipt, request_id, result.acknowledgement))
+        if (serialize_json_rpc_value(receipt, request_id, result.acknowledgement))
         {
             return std::unexpected(sqlite_error{SQLITE_ERROR, "cannot serialize stored receipt"});
         }
         return result;
     }
     auto value = make_message_payload(**message, true);
-    if (request_id.present && serialize_json_rpc_value(value, request_id, result.acknowledgement))
+    if (serialize_json_rpc_value(value, request_id, result.acknowledgement))
     {
         return std::unexpected(sqlite_error{SQLITE_ERROR, "cannot serialize message acknowledgement"});
     }
@@ -252,33 +252,16 @@ std::expected<std::optional<send_outcome>, sqlite_error> check_attachment_delive
 
 boost::capy::task<simdjson::error_code> chat_session::handle_send_message(json_rpc_request& request, std::string& response)
 {
-    if (!user_id_)
-    {
-        if (request.id.present)
-        {
-            co_return serialize_json_rpc_error(-32001, "Authentication required", std::move(request.id), response);
-        }
-        co_return simdjson::SUCCESS;
-    }
-
     send_message_params params{};
     bool const attaching = request.method == "finish_attachment";
     if (!read_send_params(request.params, params, attaching))
     {
-        if (request.id.present)
-        {
-            co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
-        }
-        co_return simdjson::SUCCESS;
+        co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
     auto const user = *user_id_;
     std::expected<send_outcome, sqlite_error> delivered;
     if (attaching)
     {
-        if (!request.id.present)
-        {
-            co_return simdjson::SUCCESS;
-        }
         auto task = co_await run_db([&](sqlite_database& db) { return read_upload(db, user, device_, *params.upload); });
         if (!task)
         {
@@ -352,10 +335,6 @@ boost::capy::task<simdjson::error_code> chat_session::handle_send_message(json_r
         {
             spdlog::warn("attachment publication failed (SQLite {})", delivered.error().code);
         }
-        if (!request.id.present)
-        {
-            co_return simdjson::SUCCESS;
-        }
         co_return delivered.error().code == SQLITE_TOOBIG ? serialize_json_rpc_invalid_params(std::move(request.id), response)
                                                           : serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
     }
@@ -363,10 +342,6 @@ boost::capy::task<simdjson::error_code> chat_session::handle_send_message(json_r
     {
         chat::diagnostics::log("layer=server event=message_rejected user={} conversation={} rejection={}",
                                user, params.conversation, static_cast<int>(*rejected));
-        if (!request.id.present)
-        {
-            co_return simdjson::SUCCESS;
-        }
         if (*rejected == message_write_rejection::kMuted)
         {
             co_return serialize_json_rpc_error(chat::kGroupSpeechMuted, "Group speech is muted", std::move(request.id), response);

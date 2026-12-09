@@ -274,14 +274,6 @@ simdjson::error_code serialize_group_rejection(group_member_rejection rejected, 
 
 boost::capy::task<simdjson::error_code> chat_session::handle_group_management(json_rpc_request& request, std::string& response)
 {
-    if (!request.id.present)
-    {
-        co_return simdjson::SUCCESS;
-    }
-    if (!user_id_)
-    {
-        co_return serialize_json_rpc_error(-32001, "Authentication required", std::move(request.id), response);
-    }
     auto const change = parse_group_change(request, *user_id_);
     if (!change)
     {

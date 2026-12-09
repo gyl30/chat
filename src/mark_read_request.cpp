@@ -23,33 +23,16 @@ struct[[= simdjson::deny_unknown_fields]] mark_read_params
 
 boost::capy::task<simdjson::error_code> chat_session::handle_mark_read(json_rpc_request& request, std::string& response)
 {
-    if (!user_id_)
-    {
-        if (request.id.present)
-        {
-            co_return serialize_json_rpc_error(-32001, "Authentication required", std::move(request.id), response);
-        }
-        co_return simdjson::SUCCESS;
-    }
-
     mark_read_params params{};
     if (!request.params.read(params) || params.conversation <= 0 || params.message <= 0)
     {
-        if (request.id.present)
-        {
-            co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
-        }
-        co_return simdjson::SUCCESS;
+        co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
 
     auto position =
         co_await run_db([=, user = *user_id_](sqlite_database& db) { return update_read_position(db, user, params.conversation, params.message); });
     if (!position || !*position)
     {
-        if (!request.id.present)
-        {
-            co_return simdjson::SUCCESS;
-        }
         co_return position ? serialize_json_rpc_invalid_params(std::move(request.id), response)
                            : serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
     }
@@ -57,11 +40,6 @@ boost::capy::task<simdjson::error_code> chat_session::handle_mark_read(json_rpc_
     if ((*position)->advanced)
     {
         co_await publish_read(params.conversation, (*position)->message);
-    }
-
-    if (!request.id.present)
-    {
-        co_return simdjson::SUCCESS;
     }
 
     struct read_result
@@ -149,18 +127,8 @@ std::expected<std::vector<read_target>, sqlite_error> mark_listed_read(sqlite_da
 
 boost::capy::task<simdjson::error_code> chat_session::handle_bulk_read(json_rpc_request& request, std::string& response)
 {
-    if (!request.id.present)
-    {
-        co_return simdjson::SUCCESS;
-    }
-    if (!user_id_)
-    {
-        co_return serialize_json_rpc_error(-32001, "Authentication required", std::move(request.id), response);
-    }
-    simdjson::ondemand::parser parser;
-    simdjson::ondemand::document doc;
     read_scope scope;
-    if (!request.params.present || parser.iterate(request.params.json).get(doc) || doc.get(scope) || !doc.at_end() ||
+    if (!request.params.read(scope) ||
         (scope.conversation && (scope.folder || *scope.conversation <= 0)) || scope.folder.value_or(0) < 0)
     {
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);

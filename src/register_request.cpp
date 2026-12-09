@@ -31,37 +31,20 @@ boost::capy::task<simdjson::error_code> chat_session::handle_register(json_rpc_r
     register_params params{};
     if (!request.params.read(params) || !chat::valid_username(params.username) || !valid_password(params.password))
     {
-        if (request.id.present)
-        {
-            co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
-        }
-        co_return simdjson::SUCCESS;
+        co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
 
     auto password_hash = co_await passwords_.run([&] { return hash_password(params.password); }, password_queue_error);
     if (!password_hash)
     {
-        if (request.id.present)
-        {
-            co_return password_failure(password_hash.error(), request, response);
-        }
-        co_return simdjson::SUCCESS;
+        co_return password_failure(password_hash.error(), request, response);
     }
 
     auto created = co_await database_.run([&](sqlite_database& db) { return register_account(db, params.username, *password_hash); });
     if (!created || !*created)
     {
-        if (request.id.present)
-        {
-            co_return created ? serialize_json_rpc_error(-32002, "Username already exists", std::move(request.id), response)
-                              : serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
-        }
-        co_return simdjson::SUCCESS;
-    }
-
-    if (!request.id.present)
-    {
-        co_return simdjson::SUCCESS;
+        co_return created ? serialize_json_rpc_error(-32002, "Username already exists", std::move(request.id), response)
+                          : serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
     }
 
     co_return serialize_json_rpc_value(register_result{**created}, std::move(request.id), response);

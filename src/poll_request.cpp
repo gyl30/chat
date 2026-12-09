@@ -285,14 +285,6 @@ std::expected<chat::poll_summary, sqlite_error> read_poll_summary(sqlite_databas
 
 boost::capy::task<simdjson::error_code> chat_session::handle_poll(json_rpc_request& request, std::string& response)
 {
-    if (!request.id.present)
-    {
-        co_return simdjson::SUCCESS;
-    }
-    if (!user_id_)
-    {
-        co_return serialize_json_rpc_error(-32001, "Authentication required", std::move(request.id), response);
-    }
     auto invalid = [&] { return serialize_json_rpc_invalid_params(std::move(request.id), response); };
     bool const voters = request.method == "get_poll_voters";
     poll_params p;
