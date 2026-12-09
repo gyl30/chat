@@ -684,7 +684,11 @@ async def qt_scenarios(root, probe, url, owner, member, db):
                 members=True,
                 showList=True,
             )
-            rpc_count = len(management.messages)
+            seen = -1
+            while seen != len(management.messages):
+                seen = len(management.messages)
+                await asyncio.sleep(0.5)
+            rpc_count = seen
             await ui.call("draft", text="限时到期后继续发")
             assert not (await ui.call("state"))["sendEnabled"]
             await ui.wait("state", lambda r: r["sendEnabled"] and not r["speech"])
@@ -703,7 +707,8 @@ async def qt_scenarios(root, probe, url, owner, member, db):
             assert [row["id"] for row in after["list"]] == [
                 row["id"] for row in before["list"]
             ]
-            assert not management.messages[rpc_count:]
+            extra = management.messages[rpc_count:]
+            assert not extra, extra
             print(
                 "PASS Qt natural mute expiry updates member list, accessibility and own publishing without an RPC",
                 flush=True,
