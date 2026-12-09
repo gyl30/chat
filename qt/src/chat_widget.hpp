@@ -35,6 +35,7 @@ class QListView;
 class QPushButton;
 class QMenu;
 class contacts_panel;
+class conversation_list;
 class message_composer;
 class reading_navigator;
 class QStackedWidget;
@@ -65,6 +66,7 @@ class chat_widget final : public QWidget
     contacts_panel& contacts() { return *contacts_; }
     message_composer& composer() { return *composer_; }
     reading_navigator& reading() { return *reading_; }
+    conversation_list& list() { return *conversation_list_; }
     void finish_avatar_update(QString error);
     void set_user(QString const& username, qint64 user = 0, QString const& server = {});
     void open_conversation(conversation_data conversation);
@@ -171,17 +173,9 @@ class chat_widget final : public QWidget
     void attachment_open_requested(qint64 conversation, qint64 message, QString filename, bool preview);
     void read_requested(qint64 conversation, qint64 message);
     void history_discarded(qint64 conversation, qint64 through);
-    void history_view_requested(qint64 conversation, bool hide);
     void notification_expired();
     void notification_level_requested(qint64 conversation, chat::notification_level level, qint64 until);
-    void create_conversation_folder(QString name);
-    void rename_conversation_folder(qint64 folder, QString name);
-    void delete_conversation_folder(qint64 folder);
-    void reorder_conversation_folder(qint64 folder, bool up);
-    void move_conversation_to_folder(qint64 conversation, qint64 folder);
-    void mark_read_scope(qint64 conversation, qint64 folder);
     void unread_mark_requested(qint64 conversation, bool marked);
-    void pin_requested(qint64 conversation, bool pinned);
 
    protected:
     void resizeEvent(QResizeEvent* event) override;
@@ -190,9 +184,7 @@ class chat_widget final : public QWidget
    private:
     QPointer<client_bridge> client_;
     QWidget* create_sidebar();
-    void add_list_actions(QMenu& menu);
     void add_local_content(QMenu& menu);
-    void show_conversation_menu(QPoint point);
     QWidget* create_chat_panel();
     void close_poll_results();
     void layout_poll_results();
@@ -240,17 +232,10 @@ class chat_widget final : public QWidget
         bool waiting = false;
         bool unavailable = false;
     };
-    QString folder_settings_key_;
 
-    void edit_folder_name(qint64 folder, QString current = {});
-    void folder_menu(QPoint point, QModelIndex const& index);
-    void toggle_folder(qint64 folder);
     void update_author(qint64 user, QString const& name);
-    void filter_conversations();
-    void set_list_status(QString text);
     void update_main_menu();
     void show_loading_status();
-    void select_conversation(QModelIndex const& index);
     void open_chat(qint64 user, QString username);
     bool can_send() const;
     void create_group();
@@ -283,9 +268,6 @@ class chat_widget final : public QWidget
     QPushButton* pinned_message_button_ = nullptr;
     QToolButton* unpin_message_button_ = nullptr;
     QLabel* file_drop_hint_ = nullptr;
-    QListView* conversations_view_ = nullptr;
-    empty_state* conversations_empty_;
-    QLabel* conversations_status_ = nullptr;
     QLabel* main_menu_badge_ = nullptr;
     QLineEdit* conversation_search_ = nullptr;
     feedback_label* notice_ = nullptr;
@@ -294,7 +276,6 @@ class chat_widget final : public QWidget
     QPushButton* chat_title_ = nullptr;
     QLabel* chat_name_ = nullptr;
     QLabel* chat_status_ = nullptr;
-    QTimer* mute_expiry_timer_ = nullptr;
     struct peer_typing
     {
         QString username;
@@ -318,6 +299,7 @@ class chat_widget final : public QWidget
     contacts_panel* contacts_ = nullptr;
     message_composer* composer_ = nullptr;
     reading_navigator* reading_ = nullptr;
+    conversation_list* conversation_list_ = nullptr;
     message_model* messages_ = nullptr;
     QHash<qint64, presence_data> presence_;
     qint64 self_user_ = 0;

@@ -46,6 +46,7 @@
 #include "contacts_panel.hpp"
 #include "message_composer.hpp"
 #include "reading_navigator.hpp"
+#include "conversation_list.hpp"
 #include "friend_list_model.hpp"
 #include "client_bridge.hpp"
 #include "download_tasks.hpp"
@@ -948,7 +949,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
     else if (op == "clear")
     {
         auto id = cmd["conv"].toInteger();
-        emit chat->history_view_requested(id, false);
+        emit chat->conversation_list_->history_view_requested(id, false);
     }
     else if (op == "confirm")
     {
