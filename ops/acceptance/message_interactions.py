@@ -437,7 +437,7 @@ async def run(root, probe, screenshots=None):
                     return x + w // 2, y + h // 2
 
                 env = await ui.wait("desktop_environment", lambda env: len(env["historyDownButton"]) == 4)
-                paged = (await ui.call("reading"))["topId"]
+                paged = (await ui.wait("reading", lambda state: state["ready"]))["topId"]
                 keys.click(center(env, "historyDownButton"))
                 await ui.wait("reading", lambda state: state["topId"] > paged)
                 assert (await ui.call("desktop_environment"))["focus"] == "messageEdit"
