@@ -1,6 +1,6 @@
-#include <QShortcut>
 #include "chat_widget.hpp"
 #include "sidebar_search.hpp"
+#include "contacts_panel.hpp"
 #include "friend_list_model.hpp"
 #include "download_tasks.hpp"
 #include "diagnostic_log.hpp"
@@ -267,6 +267,56 @@ chat_widget::chat_widget(QWidget* parent) : QWidget(parent), avatars_(this)
     layout->addWidget(make_separator(this));
     layout->addWidget(timeline_, 1);
     connect_chat_controls();
+    connect_contacts();
+}
+
+void chat_widget::connect_contacts()
+{
+    connect(contacts_,
+            &contacts_panel::changed,
+            this,
+            [this]
+            {
+                update_main_menu();
+                update_compose_state();
+            });
+    connect(contacts_,
+            &contacts_panel::contacts_updated,
+            this,
+            [this]
+            {
+                if (active_conversation_ > 0 && !active_group_ && !contacts_->is_contact(active_peer_))
+                {
+                    leave_conversation(active_conversation_);
+                }
+                for (auto it = presence_.begin(); it != presence_.end();)
+                {
+                    if (contacts_->is_contact(it.key()))
+                    {
+                        contacts_->set_presence(it->user, it->online, it->last_seen);
+                        ++it;
+                        continue;
+                    }
+                    conversations_->set_online(it.key(), false);
+                    it = presence_.erase(it);
+                }
+            });
+    connect(contacts_, &contacts_panel::contact_renamed, this, &chat_widget::update_author);
+    connect(contacts_, &contacts_panel::contact_removed, this, &chat_widget::profile_requested);
+    connect(contacts_, &contacts_panel::notice, this, &chat_widget::set_error);
+    connect(contacts_, &contacts_panel::chat_requested, this, &chat_widget::open_chat);
+    connect(contacts_, &contacts_panel::conversation_requested, this, &chat_widget::open_conversation);
+    connect(contacts_,
+            &contacts_panel::members_requested,
+            this,
+            [this](qint64 conversation, QString title, bool requests)
+            { emit members_requested(conversation, self_user_, std::move(title), requests); });
+    connect(contacts_, &contacts_panel::group_create_requested, this, &chat_widget::create_group);
+    connect(contacts_, &contacts_panel::group_join_requested, this, [this] { findChild<QAction*>(QStringLiteral("joinGroupAction"))->trigger(); });
+    connect(contacts_,
+            &contacts_panel::user_details_requested,
+            this,
+            [this](qint64 user, QString const& username) { show_user_details(user, username); });
 }
 
 void chat_widget::resizeEvent(QResizeEvent* event)
@@ -415,9 +465,7 @@ QWidget* chat_widget::create_sidebar()
     conversations_view_->setContextMenuPolicy(Qt::CustomContextMenu);
     conversations_view_->verticalScrollBar()->setSingleStep(24);
     conversations_layout->addWidget(conversations_view_, 1);
-    setup_contacts_dialog();
-    setup_add_contact_dialog();
-    setup_friend_requests();
+    contacts_ = new contacts_panel(*this, avatars_, *conversations_);
     notice_ = new feedback_label(conversation_panel);
     notice_->setObjectName(QStringLiteral("sidebarNotice"));
     notice_->setWordWrap(true);
@@ -433,8 +481,7 @@ QWidget* chat_widget::create_sidebar()
             {
                 notice_->clear();
                 notice_->hide();
-                contacts_feedback_->clear();
-                contacts_feedback_->hide();
+                contacts_->clear_feedback();
             });
     loading_status_timer_ = new QTimer(this);
     loading_status_timer_->setSingleShot(true);
@@ -451,7 +498,7 @@ QWidget* chat_widget::create_sidebar()
             });
     conversation_layout->addWidget(conversations_page, 1);
     connect(create_group, &QAction::triggered, this, [this] { this->create_group(); });
-    connect(add_friend, &QAction::triggered, this, [this] { show_add_contact_dialog(); });
+    connect(add_friend, &QAction::triggered, this, [this] { contacts_->show_add_dialog(); });
     connect(join_group,
             &QAction::triggered,
             this,
@@ -551,7 +598,7 @@ void chat_widget::bind_client(client_bridge& client)
     client_ = &client;
     auto* rooms = findChild<QWidget*>(QStringLiteral("sidebarRooms"));
     auto* layout = qobject_cast<QVBoxLayout*>(rooms->parentWidget()->layout());
-    auto* panel = new sidebar_search(client, *this, *conversation_search_, *contacts_, *conversations_, avatars_, rooms->parentWidget());
+    auto* panel = new sidebar_search(client, *this, *conversation_search_, contacts_->model(), *conversations_, avatars_, rooms->parentWidget());
     layout->addWidget(panel);
     connect(panel, &sidebar_search::more_requested, this, [this](QString query) { emit global_search_requested(std::move(query), true); });
     auto update = [this, rooms, panel]
@@ -805,661 +852,6 @@ void chat_widget::show_conversation_menu(QPoint point)
                    QStringLiteral("清空聊天记录"),
                    [this, conversation] { emit history_view_requested(conversation, false); });
     menu.exec(conversations_view_->viewport()->mapToGlobal(point));
-}
-
-void chat_widget::set_friend_groups(QStringList const& groups) { friends_list_->set_groups(groups); }
-
-void chat_widget::friend_group_menu(QPoint point, QString const& group)
-{
-    QMenu menu(contacts_dialog_);
-    auto* create = menu.addAction(QStringLiteral("新建分组"));
-    auto* rename = group.isEmpty() ? nullptr : menu.addAction(QStringLiteral("重命名分组"));
-    auto* remove = group.isEmpty() ? nullptr : menu.addAction(QStringLiteral("删除分组"));
-    auto* action = menu.exec(contacts_view_->viewport()->mapToGlobal(point));
-    if (!action || !connection_available_ || !friends_list_->groups().contains(group))
-    {
-        return;
-    }
-    if (action == remove)
-    {
-        if (confirm_action(contacts_dialog_, QStringLiteral("删除分组"), QStringLiteral("该组好友将移回「我的好友」。"), QStringLiteral("删除")) &&
-            connection_available_ && friends_list_->groups().contains(group))
-        {
-            emit delete_friend_group_requested(group);
-        }
-        return;
-    }
-    bool ok = false;
-    auto name = prompt_text(contacts_dialog_, action->text(), QStringLiteral("分组名称（最多 32 个字符）"), action == rename ? group : QString{}, ok)
-                    .trimmed();
-    if (!ok || !connection_available_ || (action == rename && !friends_list_->groups().contains(group)))
-    {
-        return;
-    }
-    if (name.isEmpty() || name.toUcs4().size() > 32 || name == QStringLiteral("我的好友"))
-    {
-        set_contacts_error(QStringLiteral("请输入 1–32 个字符的自定义分组名称"));
-        return;
-    }
-    if (action == create)
-    {
-        emit create_friend_group_requested(name);
-    }
-    else
-    {
-        emit rename_friend_group_requested(group, name);
-    }
-}
-
-void chat_widget::show_friend_menu(QPoint point)
-{
-    if (!connection_available_)
-    {
-        return;
-    }
-    auto const index = contacts_view_->indexAt(point);
-    auto const* item = contacts_->user_at(friends_list_->source_index(index));
-    if (!item)
-    {
-        friend_group_menu(point, index.data(user_model::kFriendGroupRole).toString());
-        return;
-    }
-    auto const user = item->id;
-    auto const current_remark = item->remark;
-    QMenu menu(contacts_dialog_);
-    auto* remark = menu.addAction(QStringLiteral("编辑备注"));
-    auto* move = menu.addMenu(QStringLiteral("移动到分组"));
-    for (auto const& name : friends_list_->groups())
-    {
-        auto* group = move->addAction(name.isEmpty() ? QStringLiteral("我的好友") : name);
-        group->setData(name);
-        group->setEnabled(item->group != name);
-    }
-    auto* action = menu.exec(contacts_view_->viewport()->mapToGlobal(point));
-    if (!action || !connection_available_ || !is_contact(user))
-    {
-        return;
-    }
-    if (action != remark)
-    {
-        auto const group = action->data().toString();
-        if (friends_list_->groups().contains(group))
-        {
-            emit move_friend_requested(user, group);
-        }
-        return;
-    }
-    bool ok = false;
-    auto value = prompt_text(contacts_dialog_,
-                             QStringLiteral("编辑备注"),
-                             QStringLiteral("备注（最多 32 个字符，留空恢复用户名）"),
-                             current_remark,
-                             ok);
-    if (!ok || !connection_available_ || !is_contact(user))
-    {
-        return;
-    }
-    if (value.toUcs4().size() > 32)
-    {
-        set_contacts_error(QStringLiteral("好友备注最多 32 个字符"));
-        return;
-    }
-    emit set_friend_remark_requested(user, value);
-}
-
-void chat_widget::setup_contacts_dialog()
-{
-    contacts_dialog_ = new QDialog(this);
-    contacts_dialog_->setObjectName(QStringLiteral("contactsDialog"));
-    contacts_dialog_->setWindowTitle(QStringLiteral("好友"));
-    contacts_dialog_->setAccessibleName(QStringLiteral("好友"));
-    contacts_dialog_->setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
-    contacts_dialog_->setWindowModality(Qt::WindowModal);
-    contacts_dialog_->resize(460, 560);
-    contacts_dialog_->setMinimumSize(390, 460);
-    auto* contacts_layout = new QVBoxLayout(contacts_dialog_);
-    contacts_layout->setContentsMargins(0, 0, 0, 0);
-    contacts_layout->setSpacing(0);
-    frame_dialog(*contacts_dialog_, false);
-    contacts_pages_ = new QStackedWidget(contacts_dialog_);
-    contacts_pages_->setObjectName(QStringLiteral("contactsPages"));
-    auto* contacts_home = new QWidget(contacts_pages_);
-    auto* contacts_home_layout = new QVBoxLayout(contacts_home);
-    contacts_home_layout->setContentsMargins(0, 0, 0, 0);
-    contacts_home_layout->setSpacing(0);
-    contacts_pages_->addWidget(contacts_home);
-    contacts_layout->addWidget(contacts_pages_, 1);
-    contacts_feedback_ = new feedback_label(contacts_dialog_);
-    contacts_feedback_->setObjectName(QStringLiteral("contactsRequestFeedback"));
-    contacts_feedback_->setWordWrap(true);
-    contacts_feedback_->hide();
-    contacts_layout->addWidget(contacts_feedback_);
-    connect(contacts_dialog_, &QDialog::finished, this, [this] { show_contacts_home(); });
-    contact_search_ = new QLineEdit(contacts_dialog_);
-    contact_search_->setObjectName(QStringLiteral("userSearchEdit"));
-    contact_search_->setPlaceholderText(QStringLiteral("搜索好友"));
-    contact_search_->setAccessibleName(QStringLiteral("搜索好友"));
-    style_search_field(*contact_search_);
-    auto* contact_search_layout = new QHBoxLayout;
-    contact_search_layout->setContentsMargins(16, 2, 16, 4);
-    contact_search_layout->addWidget(contact_search_, 1);
-    contacts_add_button_ = new QToolButton(contacts_dialog_);
-    contacts_add_button_->setObjectName(QStringLiteral("contactsAddButton"));
-    contacts_add_button_->setAccessibleName(QStringLiteral("添加好友"));
-    contacts_add_button_->setToolTip(QStringLiteral("添加好友"));
-    contacts_add_button_->setFixedHeight(36);
-    contacts_add_button_->setCursor(Qt::PointingHandCursor);
-    contacts_add_button_->setIcon(svg_icon(u"user-plus", themed("text_secondary"), QSize(20, 20)));
-    connect(contacts_add_button_, &QToolButton::clicked, this, [this] { show_add_contact_dialog(); });
-    contacts_home_layout->addLayout(contact_search_layout);
-    auto* tabs = new QTabWidget(contacts_home);
-    tabs->setObjectName(QStringLiteral("contactCategories"));
-    auto* friends_page = new QWidget(tabs);
-    auto* friends_layout = new QVBoxLayout(friends_page);
-    friends_layout->setContentsMargins(0, 0, 0, 0);
-    friends_layout->setSpacing(0);
-    tabs->addTab(friends_page, QStringLiteral("好友"));
-    contacts_home_layout->addWidget(tabs, 1);
-    contacts_requests_button_ = new QPushButton(contacts_home);
-    contacts_requests_button_->setAutoDefault(false);
-    contacts_requests_button_->setObjectName(QStringLiteral("contactsRequestsButton"));
-    contacts_requests_button_->setAccessibleName(QStringLiteral("好友申请"));
-    contacts_requests_button_->setToolTip(QStringLiteral("查看收到和发出的好友申请"));
-    contacts_requests_button_->setFixedHeight(56);
-    contacts_requests_button_->setCursor(Qt::PointingHandCursor);
-    auto* requests_entry_layout = new QHBoxLayout(contacts_requests_button_);
-    requests_entry_layout->setContentsMargins(16, 4, 16, 4);
-    requests_entry_layout->setSpacing(12);
-    contacts_requests_icon_ = new QLabel(contacts_requests_button_);
-    contacts_requests_icon_->setObjectName(QStringLiteral("contactsRequestsIcon"));
-    contacts_requests_icon_->setFixedSize(40, 40);
-    contacts_requests_icon_->setAlignment(Qt::AlignCenter);
-    contacts_requests_icon_->setPixmap(svg_icon(u"user-plus", themed("text_secondary"), QSize(22, 22)).pixmap(22, 22));
-    requests_entry_layout->addWidget(contacts_requests_icon_);
-    auto* requests_entry_text = new QVBoxLayout;
-    requests_entry_text->setContentsMargins(0, 0, 0, 0);
-    requests_entry_text->setSpacing(3);
-    auto* requests_entry_title = new QLabel(QStringLiteral("好友申请"), contacts_requests_button_);
-    requests_entry_title->setObjectName(QStringLiteral("contactsRequestsTitle"));
-    requests_entry_text->addWidget(requests_entry_title);
-    contacts_requests_summary_ = new QLabel(contacts_requests_button_);
-    contacts_requests_summary_->setObjectName(QStringLiteral("contactsRequestsSummary"));
-    requests_entry_text->addWidget(contacts_requests_summary_);
-    requests_entry_layout->addLayout(requests_entry_text, 1);
-    contacts_requests_badge_ = new QLabel(contacts_requests_button_);
-    contacts_requests_badge_->setObjectName(QStringLiteral("contactsRequestsBadge"));
-    contacts_requests_badge_->setAlignment(Qt::AlignCenter);
-    requests_entry_layout->addWidget(contacts_requests_badge_);
-    contacts_requests_arrow_ = new QLabel(contacts_requests_button_);
-    contacts_requests_arrow_->setFixedSize(16, 16);
-    contacts_requests_arrow_->setPixmap(svg_icon(u"chevron-right", themed("text_secondary"), QSize(16, 16)).pixmap(16, 16));
-    requests_entry_layout->addWidget(contacts_requests_arrow_);
-    for (auto* label : contacts_requests_button_->findChildren<QLabel*>())
-    {
-        label->setAttribute(Qt::WA_TransparentForMouseEvents);
-    }
-    friends_layout->addWidget(contacts_requests_button_);
-    connect(contacts_requests_button_, &QPushButton::clicked, this, [this] { show_friend_requests(); });
-    contacts_status_ = new QLabel(QStringLiteral("暂无好友"), contacts_dialog_);
-    contacts_status_->setObjectName(QStringLiteral("contactsStatus"));
-    contacts_status_->setContentsMargins(18, 8, 14, 8);
-    contacts_status_->setWordWrap(true);
-    friends_layout->addWidget(contacts_status_);
-
-    contacts_ = new user_model(this, &avatars_);
-    friends_list_ = new friend_list_model(*contacts_);
-    connect(friends_list_,
-            &friend_list_model::move_requested,
-            this,
-            [this](qint64 user, QString group)
-            {
-                if (connection_available_)
-                {
-                    emit move_friend_requested(user, group);
-                }
-            });
-    contacts_view_ = new QListView(contacts_dialog_);
-    contacts_view_->setObjectName(QStringLiteral("userList"));
-    contacts_view_->setAccessibleName(QStringLiteral("好友列表"));
-    contacts_view_->setModel(friends_list_);
-    contacts_view_->setDragDropMode(QAbstractItemView::DragDrop);
-    contacts_view_->setDefaultDropAction(Qt::CopyAction);
-    contacts_view_->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(contacts_view_, &QWidget::customContextMenuRequested, this, &chat_widget::show_friend_menu);
-    auto* contacts_delegate = new friend_list_delegate(contacts_view_);
-    contacts_view_->setItemDelegate(contacts_delegate);
-    contacts_view_->setSelectionMode(QAbstractItemView::SingleSelection);
-    contacts_view_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-    contacts_view_->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    contacts_view_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    contacts_view_->setMouseTracking(true);
-    contacts_view_->verticalScrollBar()->setSingleStep(24);
-    friends_layout->addWidget(contacts_view_, 1);
-    contacts_empty_ = new empty_state(*contacts_view_->viewport(), QStringLiteral("friendsEmpty"));
-    update_contact_status();
-    contacts_status_->setAlignment(Qt::AlignCenter);
-    auto* groups_page = new QWidget(tabs);
-    auto* groups_layout = new QVBoxLayout(groups_page);
-    groups_layout->setContentsMargins(0, 0, 0, 0);
-    groups_layout->setSpacing(0);
-    auto* groups = new QListWidget(groups_page);
-    groups->setObjectName(QStringLiteral("joinedGroupsList"));
-    groups->setContextMenuPolicy(Qt::CustomContextMenu);
-    groups->setIconSize(QSize(34, 34));
-    groups_layout->addWidget(groups, 1);
-    auto* empty_groups = new empty_state(*groups->viewport(), QStringLiteral("groupsEmpty"));
-    tabs->addTab(groups_page, QStringLiteral("群聊"));
-    auto* pending = new QToolButton(groups_page);
-    pending->setObjectName(QStringLiteral("groupApplicationsButton"));
-    pending->setProperty("navigationTool", true);
-    pending->setText(QStringLiteral("待处理入群申请"));
-    pending->setPopupMode(QToolButton::InstantPopup);
-    groups_layout->insertWidget(0, pending);
-    auto* applications = new QMenu(pending);
-    pending->setMenu(applications);
-    connect(applications,
-            &QMenu::aboutToShow,
-            this,
-            [this, applications]
-            {
-                applications->clear();
-                for (auto const& room : conversations_->items())
-                {
-                    if (room.join_requests > 0)
-                    {
-                        applications->addAction(QStringLiteral("%1 (%2)").arg(room.username).arg(room.join_requests),
-                                                this,
-                                                [this, id = room.id]
-                                                {
-                                                    if (auto current = conversation(id); current && current->join_requests > 0)
-                                                    {
-                                                        contacts_dialog_->accept();
-                                                        emit members_requested(id, self_user_, current->username, true);
-                                                    }
-                                                });
-                    }
-                }
-            });
-    auto refresh_groups = [this, groups, empty_groups, pending]
-    {
-        groups->clear();
-        pending->setVisible(std::ranges::any_of(conversations_->items(), [](auto const& room) { return room.join_requests > 0; }));
-        auto const query = contact_search_->text().trimmed();
-        for (bool owned : {true, false})
-        {
-            QListWidgetItem* heading = nullptr;
-            for (auto const& room : conversations_->items())
-            {
-                if (!room.group || (room.speech_role == chat::member_role::kOwner) != owned || !room.username.contains(query, Qt::CaseInsensitive))
-                {
-                    continue;
-                }
-                if (!heading)
-                {
-                    heading = new QListWidgetItem(owned ? QStringLiteral("我创建的群聊") : QStringLiteral("我加入的群聊"), groups);
-                    heading->setFlags(Qt::NoItemFlags);
-                }
-                QString label = room.username + QStringLiteral("  ·  %1 人").arg(room.member_count);
-                if (room.speech_role == chat::member_role::kAdmin)
-                {
-                    label += QStringLiteral(" · 管理员");
-                }
-                if (room.join_requests)
-                {
-                    label += QStringLiteral("  ·  %1 个入群申请").arg(room.join_requests);
-                }
-                auto* row = new QListWidgetItem(avatar_icon(room.username, 34, avatars_.image(room.avatar_key()), room.id), label, groups);
-                row->setData(Qt::UserRole, room.id);
-                row->setToolTip(label);
-                row->setSizeHint(QSize(0, 46));
-            }
-        }
-        empty_groups->set_message(groups->count()   ? QString{}
-                                  : query.isEmpty() ? QStringLiteral("暂无群聊")
-                                                    : QStringLiteral("未找到群聊"),
-                                  query.isEmpty() ? u"groups" : u"search");
-    };
-    connect(tabs,
-            &QTabWidget::currentChanged,
-            this,
-            [this, refresh_groups](int tab)
-            {
-                contact_search_->setPlaceholderText(tab ? QStringLiteral("搜索群聊") : QStringLiteral("搜索好友"));
-                refresh_groups();
-            });
-    connect(contact_search_, &QLineEdit::textChanged, groups, refresh_groups);
-    connect(conversations_, &QAbstractItemModel::modelReset, groups, refresh_groups);
-    connect(&avatars_,
-            &avatar_cache::changed,
-            groups,
-            [groups, refresh_groups](qint64 key)
-            {
-                if (key < 0 && groups->isVisible())
-                {
-                    refresh_groups();
-                }
-            });
-    auto open = [this](QListWidgetItem* row)
-    {
-        if (auto room = conversation(row->data(Qt::UserRole).toLongLong()))
-        {
-            contacts_dialog_->accept();
-            open_conversation(*room);
-        }
-    };
-    connect(groups, &QListWidget::itemClicked, this, open);
-    connect(groups, &QListWidget::itemActivated, this, open);
-    connect(groups,
-            &QWidget::customContextMenuRequested,
-            this,
-            [this, groups](QPoint pos)
-            {
-                auto* row = groups->itemAt(pos);
-                if (!row)
-                {
-                    return;
-                }
-                auto const id = row->data(Qt::UserRole).toLongLong();
-                if (!id)
-                {
-                    return;
-                }
-                QMenu menu(groups);
-                auto* info = menu.addAction(QStringLiteral("群资料"));
-                if (menu.exec(groups->viewport()->mapToGlobal(pos)) == info)
-                {
-                    if (auto room = conversation(id))
-                    {
-                        contacts_dialog_->accept();
-                        emit members_requested(id, self_user_, room->username);
-                    }
-                }
-            });
-    auto* group_create = new QPushButton(QStringLiteral("创建群聊"), contacts_home);
-    auto* group_join = new QPushButton(QStringLiteral("加入群聊"), contacts_home);
-    connect(group_create,
-            &QPushButton::clicked,
-            this,
-            [this]
-            {
-                contacts_dialog_->accept();
-                create_group();
-            });
-    connect(group_join,
-            &QPushButton::clicked,
-            this,
-            [this]
-            {
-                contacts_dialog_->accept();
-                findChild<QAction*>(QStringLiteral("joinGroupAction"))->trigger();
-            });
-    auto* footer_row = new QHBoxLayout;
-    footer_row->setContentsMargins(16, 6, 16, 10);
-    footer_row->addWidget(contacts_add_button_);
-    contacts_add_button_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    contacts_add_button_->setText(QStringLiteral("添加好友"));
-    contacts_add_button_->setMinimumWidth(100);
-    footer_row->addWidget(group_create);
-    footer_row->addWidget(group_join);
-    footer_row->addStretch();
-    contacts_home_layout->addLayout(footer_row);
-    for (auto* button : {group_create, group_join})
-    {
-        button->setFixedHeight(36);
-    }
-    auto update_page_actions = [this, tabs, group_create, group_join]
-    {
-        bool const friends = tabs->currentIndex() == 0;
-        contacts_add_button_->setVisible(friends);
-        group_create->setVisible(!friends);
-        group_join->setVisible(!friends);
-    };
-    connect(tabs, &QTabWidget::currentChanged, this, update_page_actions);
-    connect(contacts_pages_, &QStackedWidget::currentChanged, this, update_page_actions);
-    update_page_actions();
-    refresh_groups();
-    connect(contact_search_,
-            &QLineEdit::returnPressed,
-            this,
-            [this]
-            {
-                if (!contacts_view_->isVisible() || friends_list_->rowCount() == 0)
-                {
-                    return;
-                }
-                auto index = contacts_view_->currentIndex();
-                if (!index.isValid())
-                {
-                    index = friends_list_->index(friends_list_->rowCount() > 1 && !contact_search_->text().isEmpty() ? 1 : 0, 0);
-                }
-                contacts_view_->setCurrentIndex(index);
-                contacts_view_->setFocus();
-            });
-    connect(contact_search_, &QLineEdit::textChanged, this, [this](QString const& query) { filter_contacts(query); });
-    connect(contacts_delegate, &user_delegate::body_clicked, this, [this](QModelIndex const& index) { select_contact(index); });
-    connect(contacts_view_, &QListView::activated, this, &chat_widget::select_contact);
-    connect(contacts_delegate,
-            &user_delegate::avatar_clicked,
-            this,
-            [this](QModelIndex index)
-            {
-                auto const* user = contacts_->user_at(friends_list_->source_index(index));
-                if (user)
-                {
-                    show_user_details(user->id, user->username);
-                }
-            });
-}
-
-void chat_widget::setup_add_contact_dialog()
-{
-    add_contact_dialog_ = new QDialog(this);
-    add_contact_dialog_->setObjectName(QStringLiteral("addContactDialog"));
-    add_contact_dialog_->setWindowTitle(QStringLiteral("添加好友"));
-    add_contact_dialog_->setAccessibleName(QStringLiteral("添加好友"));
-    add_contact_dialog_->setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
-    add_contact_dialog_->setWindowModality(Qt::WindowModal);
-    add_contact_dialog_->setMinimumWidth(420);
-    auto* add_contacts_layout = new QVBoxLayout(add_contact_dialog_);
-    add_contacts_layout->setContentsMargins(16, 4, 16, 16);
-    add_contacts_layout->setSpacing(12);
-    frame_dialog(*add_contact_dialog_, false);
-    add_user_search_ = new QLineEdit(add_contact_dialog_);
-    add_user_search_->setObjectName(QStringLiteral("userSearchEdit"));
-    add_user_search_->setPlaceholderText(QStringLiteral("用户名或昵称"));
-    add_user_search_->setAccessibleName(QStringLiteral("搜索用户"));
-    style_search_field(*add_user_search_);
-    auto* add_search_layout = new QHBoxLayout;
-    add_search_layout->addWidget(add_user_search_, 1);
-    add_search_button_ = new QPushButton(QStringLiteral("搜索"), add_contact_dialog_);
-    add_search_button_->setObjectName(QStringLiteral("addContactSearchButton"));
-    add_search_button_->setProperty("primary", true);
-    add_search_button_->setAutoDefault(false);
-    add_search_button_->setEnabled(false);
-    add_search_layout->addWidget(add_search_button_);
-    add_contacts_layout->addLayout(add_search_layout);
-    add_users_status_ = new QLabel(add_contact_dialog_);
-    add_users_status_->setTextFormat(Qt::PlainText);
-    add_users_status_->setWordWrap(true);
-    add_users_status_->setObjectName(QStringLiteral("addUsersStatus"));
-    add_users_status_->hide();
-    add_contacts_layout->addWidget(add_users_status_);
-
-    add_users_ = new user_model(this, &avatars_);
-    add_users_view_ = new QListView(add_contact_dialog_);
-    add_users_view_->setObjectName(QStringLiteral("userList"));
-    add_users_view_->setAccessibleName(QStringLiteral("用户搜索结果"));
-    add_users_view_->setModel(add_users_);
-    auto* add_users_delegate = new user_delegate(add_users_view_,
-                                                 [this](QModelIndex const& index)
-                                                 {
-                                                     auto const user = index.data(user_model::kIdRole).toLongLong();
-                                                     if (user == self_user_)
-                                                     {
-                                                         return QStringLiteral("这是你");
-                                                     }
-                                                     switch (friend_state(user))
-                                                     {
-                                                         case chat::friendship_state::kAccepted:
-                                                             return QStringLiteral("已是好友");
-                                                         case chat::friendship_state::kIncomingPending:
-                                                             return QStringLiteral("对方向你发送了好友申请");
-                                                         case chat::friendship_state::kOutgoingPending:
-                                                             return QStringLiteral("已发出申请，等待对方确认");
-                                                         default:
-                                                             return QString{};
-                                                     }
-                                                 });
-    add_users_view_->setItemDelegate(add_users_delegate);
-    add_users_view_->setSelectionMode(QAbstractItemView::SingleSelection);
-    add_users_view_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-    add_users_view_->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    add_users_view_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    add_users_view_->setMouseTracking(true);
-    add_users_view_->verticalScrollBar()->setSingleStep(24);
-    add_users_view_->hide();
-    add_contacts_layout->addWidget(add_users_view_);
-    connect(add_search_button_, &QPushButton::clicked, this, &chat_widget::search_users);
-    connect(add_user_search_, &QLineEdit::returnPressed, add_search_button_, &QPushButton::click);
-    connect(add_user_search_,
-            &QLineEdit::textChanged,
-            this,
-            [this]
-            {
-                ++add_search_request_;
-                add_users_->set_users({});
-                add_users_view_->hide();
-                add_search_button_->setEnabled(connection_available_ && !add_user_search_->text().trimmed().isEmpty());
-                set_add_contact_status(connection_available_ ? QString{} : QStringLiteral("当前离线"));
-            });
-    connect(add_contact_dialog_, &QDialog::finished, this, [this] { ++add_search_request_; });
-    connect(add_users_delegate,
-            &user_delegate::avatar_clicked,
-            this,
-            [this](QModelIndex const& index)
-            {
-                if (auto const* item = add_users_->user_at(index))
-                {
-                    show_user_details(item->id, item->username);
-                }
-            });
-    connect(add_users_delegate,
-            &user_delegate::body_clicked,
-            this,
-            [this](QModelIndex const& index)
-            {
-                add_users_view_->setCurrentIndex(index);
-                select_add_user(index);
-            });
-    add_users_view_->installEventFilter(this);
-}
-
-void chat_widget::setup_friend_requests()
-{
-    auto* requests_page = new QWidget(contacts_pages_);
-    auto* requests_layout = new QVBoxLayout(requests_page);
-    requests_layout->setContentsMargins(0, 0, 0, 0);
-    requests_layout->setSpacing(0);
-    friend_requests_status_ = new QLabel(requests_page);
-    friend_requests_status_->setObjectName(QStringLiteral("friendRequestsStatus"));
-    friend_requests_status_->setWordWrap(true);
-    friend_requests_status_->setContentsMargins(18, 8, 18, 8);
-    friend_requests_status_->hide();
-    requests_layout->addWidget(friend_requests_status_);
-    auto make_request_group = [requests_page, requests_layout](QString name, QString accessible, QListWidget*& list, QLabel*& heading)
-    {
-        auto* group = new QWidget(requests_page);
-        auto* group_layout = new QVBoxLayout(group);
-        group_layout->setContentsMargins(0, 0, 0, 8);
-        group_layout->setSpacing(0);
-        heading = new QLabel(group);
-        heading->setObjectName(QStringLiteral("friendRequestHeading"));
-        auto* heading_layout = new QHBoxLayout;
-        heading_layout->setContentsMargins(18, 12, 18, 8);
-        heading_layout->addWidget(heading);
-        group_layout->addLayout(heading_layout);
-        list = new QListWidget(group);
-        list->setObjectName(std::move(name));
-        list->setAccessibleName(std::move(accessible));
-        group_layout->addWidget(list, 1);
-        requests_layout->addWidget(group, 1);
-        return group_layout;
-    };
-    auto* incoming_layout =
-        make_request_group(QStringLiteral("incomingFriendRequests"), QStringLiteral("收到的好友申请"), incoming_friends_, incoming_friends_title_);
-    auto* outgoing_layout =
-        make_request_group(QStringLiteral("outgoingFriendRequests"), QStringLiteral("发出的好友申请"), outgoing_friends_, outgoing_friends_title_);
-    auto make_request_button = [](QVBoxLayout* group_layout, QString text, QString name)
-    {
-        auto* button = new QPushButton(std::move(text), group_layout->parentWidget());
-        button->setAutoDefault(false);
-        button->setObjectName(std::move(name));
-        button->setAccessibleName(button->text());
-        button->setMinimumHeight(36);
-        button->setCursor(Qt::PointingHandCursor);
-        return button;
-    };
-    incoming_accept_button_ = make_request_button(incoming_layout, QStringLiteral("接受"), QStringLiteral("friendRequestAcceptButton"));
-    incoming_accept_button_->setProperty("primary", true);
-    incoming_reject_button_ = make_request_button(incoming_layout, QStringLiteral("拒绝"), QStringLiteral("friendRequestRejectButton"));
-    outgoing_cancel_button_ = make_request_button(outgoing_layout, QStringLiteral("撤回申请"), QStringLiteral("friendRequestCancelButton"));
-    auto* incoming_actions = new QHBoxLayout;
-    incoming_actions->setContentsMargins(18, 8, 18, 0);
-    incoming_actions->addStretch();
-    incoming_actions->addWidget(incoming_reject_button_);
-    incoming_actions->addWidget(incoming_accept_button_);
-    incoming_layout->addLayout(incoming_actions);
-    auto* outgoing_actions = new QHBoxLayout;
-    outgoing_actions->setContentsMargins(18, 8, 18, 0);
-    outgoing_actions->addStretch();
-    outgoing_actions->addWidget(outgoing_cancel_button_);
-    outgoing_layout->addLayout(outgoing_actions);
-    auto request_selected = [this](QListWidget* list, int action)
-    {
-        if (auto* item = list->currentItem())
-        {
-            request_friend_action(item->data(Qt::UserRole).toLongLong(), item->data(Qt::UserRole + 1).toString(), action);
-        }
-    };
-    connect(incoming_accept_button_,
-            &QPushButton::clicked,
-            this,
-            [request_selected, this] { request_selected(incoming_friends_, static_cast<int>(chat::friendship_state::kIncomingPending)); });
-    connect(incoming_reject_button_, &QPushButton::clicked, this, [request_selected, this] { request_selected(incoming_friends_, -1); });
-    connect(outgoing_cancel_button_,
-            &QPushButton::clicked,
-            this,
-            [request_selected, this] { request_selected(outgoing_friends_, static_cast<int>(chat::friendship_state::kOutgoingPending)); });
-    requests_layout->addStretch();
-    contacts_pages_->addWidget(requests_page);
-    auto* back = new QShortcut(QKeySequence(Qt::Key_Escape), requests_page);
-    back->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(back, &QShortcut::activated, this, &chat_widget::show_contacts_home);
-    for (auto* list : {incoming_friends_, outgoing_friends_})
-    {
-        auto* delegate = new user_delegate(list);
-        list->setItemDelegate(delegate);
-        connect(delegate,
-                &user_delegate::avatar_clicked,
-                this,
-                [this](QModelIndex const& index)
-                { show_user_details(index.data(Qt::UserRole).toLongLong(), index.data(Qt::UserRole + 1).toString()); });
-        connect(delegate,
-                &user_delegate::body_clicked,
-                this,
-                [this, list](QModelIndex const& index)
-                {
-                    list->setCurrentRow(index.row());
-                    show_user_details(index.data(Qt::UserRole).toLongLong(), index.data(Qt::UserRole + 1).toString());
-                });
-        connect(list, &QListWidget::currentItemChanged, this, [this] { update_request_actions(); });
-        list->setUniformItemSizes(true);
-        list->setFrameShape(QFrame::NoFrame);
-        list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-        list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        list->setMouseTracking(true);
-        list->installEventFilter(this);
-    }
 }
 
 QWidget* chat_widget::create_chat_panel()
@@ -1998,7 +1390,7 @@ void chat_widget::setup_composer(QVBoxLayout* chat_layout)
                     {
                         continue;
                     }
-                    auto const name = user_display_name(member.username, member.nickname, friend_remark(member.id));
+                    auto const name = user_display_name(member.username, member.nickname, contacts_->remark(member.id));
                     auto* action = candidates->addAction(name == member.username ? name : QStringLiteral("%1 (@%2)").arg(name, member.username));
                     connect(action,
                             &QAction::triggered,
@@ -2630,7 +2022,7 @@ void chat_widget::connect_chat_controls()
             [this](qint64 id, QString const& login, QString const& nickname)
             {
                 messages_->update_member_nickname(id, nickname);
-                update_author(id, user_display_name(login, nickname, friend_remark(id)));
+                update_author(id, user_display_name(login, nickname, contacts_->remark(id)));
             });
     connect(conversation_search_, &QLineEdit::textChanged, this, [this] { filter_conversations(); });
     connect(conversations_,
@@ -2667,19 +2059,8 @@ void chat_widget::connect_chat_controls()
                 {
                     update_chat_header(active_username_);
                 }
-                for (auto* list : {incoming_friends_, outgoing_friends_})
-                {
-                    for (int row = 0; row < list->count(); ++row)
-                    {
-                        auto* item = list->item(row);
-                        if (item->data(Qt::UserRole).toLongLong() == user)
-                        {
-                            item->setData(Qt::DecorationRole, avatars_.image(user));
-                        }
-                    }
-                }
             });
-    connect(contacts_action_, &QAction::triggered, this, [this] { show_contacts_dialog(); });
+    connect(contacts_action_, &QAction::triggered, this, [this] { contacts_->show(); });
     connect(send_button_, &QToolButton::clicked, this, [this] { send_current_message(); });
     draft_timer_ = new QTimer(this);
     draft_timer_->setSingleShot(true);
@@ -2759,11 +2140,6 @@ void chat_widget::connect_chat_controls()
                 }
             });
     main_menu_button_->installEventFilter(this);
-    contacts_requests_button_->installEventFilter(this);
-    for (auto* button : {incoming_accept_button_, incoming_reject_button_, outgoing_cancel_button_})
-    {
-        button->installEventFilter(this);
-    }
 }
 
 void chat_widget::set_user(QString const& username, qint64 user, QString const& server)
@@ -2771,11 +2147,6 @@ void chat_widget::set_user(QString const& username, qint64 user, QString const& 
     close_poll_results();
     flush_draft();
     conversation_search_->clear();
-    contacts_feedback_->clear();
-    contacts_feedback_->hide();
-    contacts_dialog_->reject();
-    add_contact_dialog_->reject();
-    ++add_search_request_;
     stop_typing();
     typing_users_.clear();
     update_chat_status();
@@ -2819,16 +2190,7 @@ void chat_widget::set_user(QString const& username, qint64 user, QString const& 
     messages_->set_self_user(user);
     set_message_selection(false);
     messages_->reset(0);
-    contacts_->set_users({});
-    friends_list_->set_account(QStringLiteral("friendGroups/") + folder_settings_key_);
-    pending_friend_actions_.clear();
-    set_friend_requests({}, {}, {});
-    friends_list_->set_query(QString{});
-    contact_search_->clear();
-    contacts_status_->setText(QStringLiteral("暂无好友"));
-    add_users_->set_users({});
-    add_user_search_->clear();
-    set_add_contact_status();
+    contacts_->reset(folder_settings_key_, user);
     update_main_menu();
     conversation_search_->setFocus();
     update_chat_header({});
@@ -3019,45 +2381,12 @@ bool chat_widget::eventFilter(QObject* object, QEvent* event)
             resume_reading_after_menu(*menu);
         }
     }
-    if ((object == contacts_requests_button_ || object == incoming_accept_button_ || object == incoming_reject_button_ ||
-         object == outgoing_cancel_button_) &&
-        event->type() == QEvent::KeyPress)
-    {
-        auto const* key = static_cast<QKeyEvent*>(event);
-        if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter)
-        {
-            static_cast<QAbstractButton*>(object)->click();
-            return true;
-        }
-    }
     if (object == main_menu_button_ && event->type() == QEvent::KeyPress)
     {
         auto const* key = static_cast<QKeyEvent*>(event);
         if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter)
         {
             main_menu_button_->showMenu();
-            return true;
-        }
-    }
-    if (object == add_users_view_ && event->type() == QEvent::KeyPress)
-    {
-        auto const* key = static_cast<QKeyEvent*>(event);
-        if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter)
-        {
-            select_add_user(add_users_view_->currentIndex());
-            return true;
-        }
-    }
-    if ((object == incoming_friends_ || object == outgoing_friends_) && event->type() == QEvent::KeyPress)
-    {
-        auto* key = static_cast<QKeyEvent*>(event);
-        if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter)
-        {
-            auto* item = static_cast<QListWidget*>(object)->currentItem();
-            if (item)
-            {
-                show_user_details(item->data(Qt::UserRole).toLongLong(), item->data(Qt::UserRole + 1).toString());
-            }
             return true;
         }
     }
@@ -3203,19 +2532,13 @@ void chat_widget::load_visible_images()
 
 void chat_widget::set_loading()
 {
-    contacts_status_->setText(QStringLiteral("正在加载好友…"));
-    update_contact_status();
-    update_request_actions();
+    contacts_->set_loading();
     set_list_status(QStringLiteral("正在加载…"));
 }
 
 void chat_widget::set_error(QString message)
 {
-    if (contacts_dialog_->isVisible())
-    {
-        contacts_feedback_->setVisible(!message.isEmpty());
-        contacts_feedback_->show_error(message);
-    }
+    contacts_->show_feedback(message);
     notice_->setVisible(!message.isEmpty());
     notice_->show_error(std::move(message));
     notice_timer_->start();
@@ -3277,7 +2600,6 @@ void chat_widget::set_connection_available(bool available)
     connection_available_ = available;
     emit connection_availability_changed();
     update_message_selection();
-    emit friendship_updated();
     images_.retry();
     if (available)
     {
@@ -3307,21 +2629,7 @@ void chat_widget::set_connection_available(bool available)
     message_search_action_->setEnabled(available && active_conversation_ > 0);
     history_button_->setEnabled(available && active_conversation_ > 0);
     update_pinned_message();
-    update_request_actions();
-    add_user_search_->setEnabled(available);
-    contacts_add_button_->setEnabled(available);
-    add_search_button_->setEnabled(available && !add_user_search_->text().trimmed().isEmpty());
-    if (!available)
-    {
-        ++add_search_request_;
-        add_users_->set_users({});
-        add_users_view_->hide();
-        set_add_contact_status(QStringLiteral("当前离线"));
-    }
-    else if (add_users_->rowCount() == 0)
-    {
-        set_add_contact_status();
-    }
+    contacts_->set_connection_available(available);
 }
 
 void chat_widget::set_connection_status(QString text, bool retry_enabled)
@@ -3422,69 +2730,6 @@ void chat_widget::update_author(qint64 user, QString const& name)
     }
 }
 
-void chat_widget::set_contacts(QList<user_data> contacts)
-{
-    auto const selected = contacts_view_->currentIndex().data(user_model::kIdRole).toLongLong();
-    auto const scroll = contacts_view_->verticalScrollBar()->value();
-    QHash<qint64, QString> previous_names;
-    for (int i = 0; i < contacts_->rowCount(); ++i)
-    {
-        auto const* previous = contacts_->user_at(contacts_->index(i, 0));
-        previous_names.insert(previous->id, previous->display_name());
-    }
-    for (auto const& contact : contacts)
-    {
-        auto const name = contact.display_name();
-        if (previous_names.take(contact.id) != name)
-        {
-            update_author(contact.id, name);
-        }
-    }
-    for (auto id : previous_names.keys())
-    {
-        emit profile_requested(id);
-    }
-    contacts_->set_users(std::move(contacts));
-    if (active_conversation_ > 0 && !active_group_ && !is_contact(active_peer_))
-    {
-        leave_conversation(active_conversation_);
-    }
-    contacts_status_->setText(contacts_->rowCount() == 0 ? QStringLiteral("暂无好友") : QString{});
-    if (selected > 0)
-    {
-        for (int row = 0; row < friends_list_->rowCount(); ++row)
-        {
-            auto const index = friends_list_->index(row, 0);
-            if (index.data(user_model::kIdRole).toLongLong() == selected)
-            {
-                contacts_view_->setCurrentIndex(index);
-                break;
-            }
-        }
-    }
-    contacts_view_->verticalScrollBar()->setValue(scroll);
-    for (auto it = presence_.begin(); it != presence_.end();)
-    {
-        if (!is_contact(it.key()))
-        {
-            conversations_->set_online(it.key(), false);
-            it = presence_.erase(it);
-        }
-        else
-        {
-            ++it;
-        }
-    }
-    for (auto const& item : presence_)
-    {
-        contacts_->set_presence(item.user, item.online, item.last_seen);
-    }
-    filter_contacts(contact_search_->text());
-    update_compose_state();
-    update_request_actions();
-    emit friendship_updated();
-}
-
 void chat_widget::set_presences(QList<presence_data> users)
 {
     for (auto const& old : presence_)
@@ -3502,7 +2747,7 @@ void chat_widget::set_presences(QList<presence_data> users)
 
 void chat_widget::set_presence(presence_data user)
 {
-    if (user.user <= 0 || !is_contact(user.user))
+    if (user.user <= 0 || !contacts_->is_contact(user.user))
     {
         return;
     }
@@ -3515,162 +2760,6 @@ void chat_widget::set_presence(presence_data user)
     }
     conversations_->set_online(user.user, user.online);
     contacts_->set_presence(user.user, user.online, user.last_seen);
-}
-
-void chat_widget::set_contacts_error(QString message)
-{
-    contacts_status_->setText(std::move(message));
-    update_contact_status();
-}
-
-void chat_widget::set_add_contact_search_results(QList<user_data> users, quint64 request)
-{
-    if (!add_contact_dialog_->isVisible() || request != add_search_request_)
-    {
-        return;
-    }
-    add_users_->set_users(std::move(users));
-    auto const count = add_users_->rowCount();
-    add_users_view_->setFixedHeight(std::min(count, 6) * chat_theme::kUserRowHeight);
-    add_users_view_->setVisible(count > 0);
-    add_search_button_->setEnabled(true);
-    set_add_contact_status(count ? QString{} : QStringLiteral("未找到用户"));
-}
-
-void chat_widget::set_add_contact_search_error(QString message, quint64 request)
-{
-    if (!add_contact_dialog_->isVisible() || request != add_search_request_)
-    {
-        return;
-    }
-    add_users_->set_users({});
-    add_users_view_->hide();
-    add_search_button_->setEnabled(true);
-    set_add_contact_status(std::move(message));
-}
-
-void chat_widget::finish_add_contact(qint64 user, QString error)
-{
-    auto const pending = pending_friend_actions_.take(user);
-    emit contact_add_finished(user, error);
-    if (!error.isEmpty())
-    {
-        set_error(error);
-    }
-    else if (!pending.second.isEmpty())
-    {
-        auto const action = pending.first;
-        auto const name = pending.second;
-        if (action < 0)
-        {
-            set_error(QStringLiteral("已拒绝 %1 的好友申请").arg(name));
-        }
-        else if (action == static_cast<int>(chat::friendship_state::kIncomingPending))
-        {
-            set_error(QStringLiteral("已添加 %1 为好友").arg(name));
-        }
-        else if (action == static_cast<int>(chat::friendship_state::kOutgoingPending))
-        {
-            set_error(QStringLiteral("已撤回给 %1 的好友申请").arg(name));
-        }
-        else
-        {
-            set_error(QStringLiteral("已向 %1 发送好友申请，等待对方验证").arg(name));
-        }
-    }
-    if (error.isEmpty() && incoming_requests_.isEmpty() && outgoing_requests_.isEmpty() && pending_friend_actions_.isEmpty() &&
-        contacts_pages_->currentIndex() == 1)
-    {
-        show_contacts_home();
-    }
-    update_request_actions();
-    emit friendship_updated();
-}
-
-void chat_widget::set_friend_requests(QList<user_data> incoming, QList<user_data> outgoing, QString error)
-{
-    if (!error.isEmpty())
-    {
-        friend_requests_status_->setText(error);
-        friend_requests_status_->show();
-        return;
-    }
-    incoming_requests_ = std::move(incoming);
-    outgoing_requests_ = std::move(outgoing);
-
-    auto populate = [this](QListWidget* list, QList<user_data> const& users, QString const& hint)
-    {
-        auto const selected_user = list->currentItem() ? list->currentItem()->data(Qt::UserRole).toLongLong() : 0;
-        auto const scroll_position = list->verticalScrollBar()->value();
-        QSignalBlocker const blocked(list);
-        list->clear();
-        for (auto const& user : users)
-        {
-            avatars_.observe(user.id, user.avatar);
-            auto* item = new QListWidgetItem(user.display_name(), list);
-            item->setData(Qt::UserRole, user.id);
-            item->setData(Qt::UserRole + 1, user.username);
-            item->setData(Qt::StatusTipRole, hint);
-            item->setData(Qt::DecorationRole, avatars_.image(user.id));
-            item->setToolTip(user.username + QStringLiteral(" · ") + hint);
-            if (user.id == selected_user)
-            {
-                list->setCurrentItem(item);
-            }
-        }
-        list->setMaximumHeight(list->count() * chat_theme::kUserRowHeight);
-        auto* group = list->parentWidget();
-        group->setVisible(!users.isEmpty());
-        group->setMaximumHeight(group->layout()->sizeHint().height());
-        list->doItemsLayout();
-        list->verticalScrollBar()->setValue(scroll_position);
-    };
-    populate(incoming_friends_, incoming_requests_, QStringLiteral("请求添加你为好友"));
-    populate(outgoing_friends_, outgoing_requests_, QStringLiteral("等待对方确认"));
-    incoming_friends_title_->setText(QStringLiteral("收到的申请 · %1").arg(incoming_requests_.size()));
-    outgoing_friends_title_->setText(QStringLiteral("发出的申请 · %1").arg(outgoing_requests_.size()));
-    auto const incoming_count = incoming_requests_.size();
-    auto const outgoing_count = outgoing_requests_.size();
-    auto const has_requests = incoming_count > 0 || outgoing_count > 0;
-    contacts_requests_button_->setVisible(has_requests);
-    friend_requests_status_->setText(has_requests ? QString{} : QStringLiteral("暂无好友申请"));
-    friend_requests_status_->setAlignment(Qt::AlignCenter);
-    friend_requests_status_->setVisible(!has_requests);
-    contacts_requests_badge_->setText(incoming_count > 99 ? QStringLiteral("99+") : QString::number(incoming_count));
-    contacts_requests_badge_->setVisible(incoming_count > 0);
-    contacts_requests_summary_->setText(incoming_count > 0   ? outgoing_count > 0
-                                                                   ? QStringLiteral("%1 条待处理 · %2 条已发送").arg(incoming_count).arg(outgoing_count)
-                                                                   : QStringLiteral("%1 条待处理").arg(incoming_count)
-                                          : outgoing_count > 0 ? QStringLiteral("%1 条已发送，等待确认").arg(outgoing_count)
-                                                             : QStringLiteral("查看收到和已发送的申请"));
-    contacts_requests_button_->setAccessibleDescription(contacts_requests_summary_->text());
-    update_main_menu();
-    update_request_actions();
-    update_compose_state();
-    emit friendship_updated();
-}
-
-chat::friendship_state chat_widget::friend_state(qint64 user) const
-{
-    if (is_contact(user))
-    {
-        return chat::friendship_state::kAccepted;
-    }
-    for (auto const& request : incoming_requests_)
-    {
-        if (request.id == user)
-        {
-            return chat::friendship_state::kIncomingPending;
-        }
-    }
-    for (auto const& request : outgoing_requests_)
-    {
-        if (request.id == user)
-        {
-            return chat::friendship_state::kOutgoingPending;
-        }
-    }
-    return chat::friendship_state::kNone;
 }
 
 void chat_widget::set_messages(qint64 user,
@@ -4059,126 +3148,10 @@ qint64 chat_widget::active_conversation() const noexcept { return active_convers
 
 qint64 chat_widget::latest_message_id() const { return messages_->last_message_id(); }
 
-void chat_widget::show_contacts_home()
-{
-    contacts_pages_->setCurrentIndex(0);
-    contacts_dialog_->setWindowTitle(QStringLiteral("好友"));
-    if (contacts_dialog_->isVisible())
-    {
-        contact_search_->setFocus();
-    }
-}
-
-void chat_widget::show_friend_requests()
-{
-    contacts_pages_->setCurrentIndex(1);
-    contacts_dialog_->setWindowTitle(QStringLiteral("好友申请"));
-    contacts_dialog_->setFocus(Qt::OtherFocusReason);
-}
-
-void chat_widget::show_contacts_dialog()
-{
-    if (contacts_dialog_->isVisible())
-    {
-        contacts_dialog_->raise();
-        contacts_dialog_->activateWindow();
-        return;
-    }
-    show_contacts_home();
-    contact_search_->clear();
-    contacts_dialog_->open();
-    contact_search_->setFocus();
-}
-
-void chat_widget::show_add_contact_dialog()
-{
-    if (add_contact_dialog_->isVisible())
-    {
-        add_contact_dialog_->raise();
-        add_contact_dialog_->activateWindow();
-        return;
-    }
-    add_contact_dialog_->setParent(contacts_dialog_->isVisible() ? contacts_dialog_ : static_cast<QWidget*>(this),
-                                   Qt::Dialog | Qt::FramelessWindowHint);
-    add_contact_dialog_->setWindowModality(Qt::WindowModal);
-    add_user_search_->clear();
-    add_users_->set_users({});
-    add_users_view_->hide();
-    set_add_contact_status(connection_available_ ? QString{} : QStringLiteral("当前离线"));
-    add_contact_dialog_->open();
-    add_user_search_->setFocus();
-}
-
-void chat_widget::filter_contacts(QString const& query)
-{
-    friends_list_->set_query(query);
-    if (contacts_->rowCount() > 0)
-    {
-        contacts_status_->setText(friends_list_->rowCount() == 0 ? QStringLiteral("未找到好友") : QString{});
-    }
-    update_contact_status();
-}
-
-void chat_widget::update_contact_status()
-{
-    const bool empty = !friends_list_->rowCount();
-    const auto text = contacts_status_->text();
-    contacts_empty_->set_message(empty ? text : QString{},
-                                 text == QStringLiteral("暂无好友")     ? u"contacts"
-                                 : text == QStringLiteral("未找到好友") ? u"search"
-                                                                        : QStringView{});
-    contacts_status_->setVisible(!text.isEmpty() && !empty);
-}
-
-void chat_widget::set_add_contact_status(QString message)
-{
-    add_users_status_->setText(std::move(message));
-    add_users_status_->setVisible(!add_users_status_->text().isEmpty());
-    add_contact_dialog_->adjustSize();
-}
-
-void chat_widget::search_users()
-{
-    if (!add_search_button_->isEnabled())
-    {
-        return;
-    }
-    add_search_button_->setEnabled(false);
-    add_users_->set_users({});
-    add_users_view_->hide();
-    set_add_contact_status(QStringLiteral("正在搜索…"));
-    emit add_contact_search_requested(add_user_search_->text().trimmed(), ++add_search_request_);
-}
-
-void chat_widget::select_contact(QModelIndex const& index)
-{
-    if (index.data(friend_list_model::kHeaderRole).toBool())
-    {
-        friends_list_->toggle(index);
-        return;
-    }
-    if (!contacts_dialog_->isVisible() || !connection_available_)
-    {
-        return;
-    }
-    auto const* item = contacts_->user_at(friends_list_->source_index(index));
-    if (!item || !is_contact(item->id))
-    {
-        return;
-    }
-    auto const user = item->id;
-    auto const username = item->username;
-    contacts_dialog_->accept();
-    open_chat(user, username);
-}
-
 void chat_widget::refresh_theme()
 {
     main_menu_button_->setIcon(svg_icon(u"menu", themed("text_secondary"), chat_theme::kToolbarIcon));
-    contacts_add_button_->setIcon(svg_icon(u"user-plus", themed("text_secondary"), QSize(20, 20)));
     contacts_action_->setIcon(navigation_menu_icon(u"contacts"));
-    contacts_requests_icon_->setPixmap(svg_icon(u"user-plus", themed("text_secondary"), QSize(22, 22)).pixmap(22, 22));
-    contacts_requests_arrow_->setPixmap(svg_icon(u"chevron-right", themed("text_secondary"), QSize(16, 16)).pixmap(16, 16));
     cancel_reply_button_->setIcon(svg_icon(QStringLiteral("close"), themed("text"), QSize(20, 20)));
     send_button_->setIcon(composer_send_icon());
     history_down_->setIcon(svg_icon(u"chevron-down", themed("text"), QSize(20, 20)));
@@ -4206,60 +3179,11 @@ void chat_widget::refresh_theme()
     {
         update_chat_header(active_username_);
     }
-    update_request_actions();
+    contacts_->refresh_theme();
     for (auto* view : findChildren<QAbstractItemView*>())
     {
         view->viewport()->update();
     }
-}
-
-void chat_widget::update_request_actions()
-{
-    add_users_view_->viewport()->update();
-    auto enabled = [this](QListWidget* list)
-    {
-        auto const* item = list->currentItem();
-        return connection_available_ && item && !pending_friend_actions_.contains(item->data(Qt::UserRole).toLongLong());
-    };
-    incoming_accept_button_->setEnabled(enabled(incoming_friends_));
-    incoming_reject_button_->setEnabled(enabled(incoming_friends_));
-    outgoing_cancel_button_->setEnabled(enabled(outgoing_friends_));
-}
-
-void chat_widget::request_friend_action(qint64 user, QString const& username, int action)
-{
-    if (!connection_available_ || user <= 0 || pending_friend_actions_.contains(user))
-    {
-        return;
-    }
-    auto const state = friend_state(user);
-    if (action >= 0 && action != static_cast<int>(state))
-    {
-        return;
-    }
-    if (action < 0 && state != chat::friendship_state::kIncomingPending)
-    {
-        return;
-    }
-    pending_friend_actions_.insert(user, {action, username});
-    if (action < 0)
-    {
-        emit friend_request_respond_requested(user, false);
-    }
-    else if (state == chat::friendship_state::kIncomingPending)
-    {
-        emit friend_request_respond_requested(user, true);
-    }
-    else if (state == chat::friendship_state::kOutgoingPending)
-    {
-        emit friend_request_cancel_requested(user);
-    }
-    else
-    {
-        emit contact_add_requested(user);
-    }
-    update_request_actions();
-    emit friendship_updated();
 }
 
 void chat_widget::set_folders(conversation_folder_list folders) { conversations_->set_folders(std::move(folders)); }
@@ -4364,7 +3288,7 @@ void chat_widget::update_main_menu()
     auto now = QDateTime::currentMSecsSinceEpoch();
     qint64 nearest = 0;
     quint64 total = 0;
-    qint64 requests = incoming_requests_.size();
+    qint64 requests = contacts_->incoming_count();
     for (int row = 0; row < conversations_->rowCount(); ++row)
     {
         auto const index = conversations_->index(row, 0);
@@ -4466,22 +3390,6 @@ void chat_widget::show_loading_status()
     loading_status_timer_->start();
 }
 
-void chat_widget::select_add_user(QModelIndex const& index)
-{
-    if (!add_contact_dialog_->isVisible() || !connection_available_)
-    {
-        return;
-    }
-
-    auto const* item = add_users_->user_at(index);
-    if (!item)
-    {
-        return;
-    }
-
-    show_user_details(item->id, item->username);
-}
-
 void chat_widget::select_conversation(QModelIndex const& index)
 {
     auto const* item = conversations_->conversation_at(index);
@@ -4493,37 +3401,11 @@ void chat_widget::select_conversation(QModelIndex const& index)
 
 void chat_widget::open_chat(qint64 user, QString username)
 {
-    if (connection_available_ && is_contact(user))
+    if (connection_available_ && contacts_->is_contact(user))
     {
-        contacts_dialog_->reject();
-        add_contact_dialog_->reject();
+        contacts_->close();
         emit direct_conversation_requested(user, std::move(username));
     }
-}
-
-QString chat_widget::friend_remark(qint64 user) const
-{
-    for (int i = 0; i < contacts_->rowCount(); ++i)
-    {
-        auto const* person = contacts_->user_at(contacts_->index(i, 0));
-        if (person->id == user)
-        {
-            return person->remark;
-        }
-    }
-    return {};
-}
-
-bool chat_widget::is_contact(qint64 user) const
-{
-    for (int row = 0; row < contacts_->rowCount(); ++row)
-    {
-        if (contacts_->user_at(contacts_->index(row, 0))->id == user)
-        {
-            return true;
-        }
-    }
-    return false;
 }
 
 void chat_widget::open_conversation(conversation_data conversation)
@@ -4890,15 +3772,15 @@ void chat_widget::create_group()
         return;
     }
     create_group_dialog dialog(this);
-    auto refresh = [this, &dialog] { dialog.set_contacts(*contacts_, self_user_, avatars_); };
-    connect(contacts_, &QAbstractItemModel::modelReset, &dialog, refresh);
+    auto refresh = [this, &dialog] { dialog.set_contacts(contacts_->model(), self_user_, avatars_); };
+    connect(&contacts_->model(), &QAbstractItemModel::modelReset, &dialog, refresh);
     refresh();
     if (dialog.exec() != QDialog::Accepted || !connection_available_)
     {
         return;
     }
     auto members = dialog.selected_members();
-    members.removeIf([this](qint64 user) { return !is_contact(user); });
+    members.removeIf([this](qint64 user) { return !contacts_->is_contact(user); });
     if (!members.empty())
     {
         emit group_create_requested(dialog.group_title(), std::move(members));
@@ -5307,10 +4189,8 @@ void chat_widget::show_user_details(qint64 user, QString const& username, QWidge
         return;
     }
 
-    QDialog dialog(profile_parent                     ? profile_parent
-                   : add_contact_dialog_->isVisible() ? add_contact_dialog_
-                   : contacts_dialog_->isVisible()    ? contacts_dialog_
-                                                      : static_cast<QWidget*>(this));
+    auto* contacts_parent = contacts_->dialog_parent();
+    QDialog dialog(profile_parent ? profile_parent : contacts_parent ? contacts_parent : static_cast<QWidget*>(this));
     dialog.setObjectName(QStringLiteral("profileDialog"));
     dialog.setWindowTitle(username);
     dialog.setModal(true);
@@ -5443,7 +4323,7 @@ void chat_widget::show_user_details(qint64 user, QString const& username, QWidge
                 {
                     return;
                 }
-                const auto alias = friend_remark(id);
+                const auto alias = contacts_->remark(id);
                 name->setText(user_display_name(login, nick, alias));
                 auto set_value = [](QLabel* field, QString const& value)
                 {
@@ -5463,7 +4343,7 @@ void chat_widget::show_user_details(qint64 user, QString const& username, QWidge
                     dialog.resize(dialog.width(), std::clamp(body->sizeHint().height() + 48, 365, 620));
                 }
             });
-    connect(contacts_, &QAbstractItemModel::modelReset, &dialog, [this, user] { emit profile_requested(user); });
+    connect(&contacts_->model(), &QAbstractItemModel::modelReset, &dialog, [this, user] { emit profile_requested(user); });
     connect(copy_username, &QToolButton::clicked, &dialog, [account] { QGuiApplication::clipboard()->setText(account->text()); });
     connect(edit_profile,
             &QToolButton::clicked,
@@ -5510,7 +4390,7 @@ void chat_widget::show_user_details(qint64 user, QString const& username, QWidge
     {
         auto const& rooms = conversations_->items();
         auto const found = std::ranges::find_if(rooms, [user](auto const& room) { return !room.group && room.user == user; });
-        return found != rooms.end() && is_contact(user) ? std::optional{*found} : std::nullopt;
+        return found != rooms.end() && contacts_->is_contact(user) ? std::optional{*found} : std::nullopt;
     };
     auto update_shared = [this, direct, mute, shared]
     {
@@ -5523,7 +4403,7 @@ void chat_widget::show_user_details(qint64 user, QString const& username, QWidge
         mute->setEnabled(connection_available_);
         display_notification_action(*mute, room && room->muted());
     };
-    connect(this, &chat_widget::friendship_updated, &dialog, update_shared);
+    connect(contacts_, &contacts_panel::changed, &dialog, update_shared);
     connect(this, &chat_widget::notification_expired, &dialog, update_shared);
     connect(&theme_manager::instance(), &theme_manager::changed, &dialog, update_shared);
     connect(conversations_, &QAbstractItemModel::modelReset, &dialog, update_shared);
@@ -5617,7 +4497,7 @@ void chat_widget::setup_profile_friendship(
     info_layout->addWidget(cancel_request);
     auto update_contact = [this, user, relationship, message_button, remove_contact_button, reject_request, cancel_request]
     {
-        auto const state = friend_state(user);
+        auto const state = contacts_->state(user);
         if (user == self_user_)
         {
             relationship->setText(QStringLiteral("我的账号"));
@@ -5639,7 +4519,7 @@ void chat_widget::setup_profile_friendship(
                                 : state == chat::friendship_state::kIncomingPending ? QStringLiteral("接受申请")
                                 : state == chat::friendship_state::kOutgoingPending ? QStringLiteral("等待验证")
                                                                                     : QStringLiteral("添加好友"));
-        auto const pending = pending_friend_actions_.contains(user);
+        auto const pending = contacts_->action_pending(user);
         message_button->setEnabled(connection_available_ && !pending && state != chat::friendship_state::kOutgoingPending);
         if (remove_contact_button)
         {
@@ -5652,36 +4532,36 @@ void chat_widget::setup_profile_friendship(
         cancel_request->setEnabled(connection_available_ && !pending);
     };
     update_contact();
-    connect(contacts_, &QAbstractItemModel::modelReset, &dialog, update_contact);
-    connect(contacts_, &QAbstractItemModel::dataChanged, &dialog, update_contact);
-    connect(this, &chat_widget::friendship_updated, &dialog, update_contact);
+    connect(&contacts_->model(), &QAbstractItemModel::modelReset, &dialog, update_contact);
+    connect(&contacts_->model(), &QAbstractItemModel::dataChanged, &dialog, update_contact);
+    connect(contacts_, &contacts_panel::changed, &dialog, update_contact);
     connect(reject_request,
             &QPushButton::clicked,
             &dialog,
             [this, user, username, reject_request, message_button]
             {
-                if (!connection_available_ || friend_state(user) != chat::friendship_state::kIncomingPending)
+                if (!connection_available_ || contacts_->state(user) != chat::friendship_state::kIncomingPending)
                 {
                     return;
                 }
                 reject_request->setEnabled(false);
                 message_button->setEnabled(false);
-                request_friend_action(user, username, -1);
+                contacts_->request_action(user, username, friend_action::kReject);
             });
     connect(cancel_request,
             &QPushButton::clicked,
             &dialog,
             [this, user, username, cancel_request]
             {
-                if (!connection_available_ || friend_state(user) != chat::friendship_state::kOutgoingPending)
+                if (!connection_available_ || contacts_->state(user) != chat::friendship_state::kOutgoingPending)
                 {
                     return;
                 }
                 cancel_request->setEnabled(false);
-                request_friend_action(user, username, static_cast<int>(chat::friendship_state::kOutgoingPending));
+                contacts_->request_action(user, username, friend_action::kCancel);
             });
-    connect(this,
-            &chat_widget::contact_add_finished,
+    connect(contacts_,
+            &contacts_panel::action_finished,
             &dialog,
             [user, contact_status, update_contact](qint64 changed, QString error)
             {
@@ -5710,17 +4590,20 @@ void chat_widget::setup_profile_friendship(
                 {
                     return;
                 }
-                if (is_contact(user))
+                if (contacts_->is_contact(user))
                 {
                     dialog.accept();
                     open_chat(user, username);
                 }
-                else if (friend_state(user) != chat::friendship_state::kOutgoingPending)
+                else if (contacts_->state(user) != chat::friendship_state::kOutgoingPending)
                 {
                     message_button->setEnabled(false);
                     message_button->setText(QStringLiteral("正在处理…"));
                     contact_status->hide();
-                    request_friend_action(user, username, static_cast<int>(friend_state(user)));
+                    contacts_->request_action(
+                        user,
+                        username,
+                        contacts_->state(user) == chat::friendship_state::kIncomingPending ? friend_action::kAccept : friend_action::kAdd);
                 }
             });
 }

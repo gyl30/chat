@@ -27,7 +27,7 @@ bool directory_item(QListWidgetItem const& row)
 sidebar_search::sidebar_search(client_bridge& client,
                                chat_widget const& chat,
                                QLineEdit& input,
-                               user_model& contacts,
+                               user_model const& contacts,
                                conversation_model& rooms,
                                avatar_cache& avatars,
                                QWidget* parent)

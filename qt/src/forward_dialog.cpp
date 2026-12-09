@@ -3,6 +3,7 @@
 #include "conversation_model.hpp"
 #include "message_model.hpp"
 #include "theme.hpp"
+#include "contacts_panel.hpp"
 #include "user_model.hpp"
 #include "user_delegate.hpp"
 #include <QButtonGroup>
@@ -172,9 +173,10 @@ void chat_widget::choose_forward_target(QList<QPersistentModelIndex> const& rows
                 add(room.id, room.group ? 0 : room.user, room.display_name(), room.username, room.nickname, room.avatar_key());
             }
         }
-        for (int i = 0; i < contacts_->rowCount(); ++i)
+        auto const& contacts = contacts_->model();
+        for (int i = 0; i < contacts.rowCount(); ++i)
         {
-            auto* user = contacts_->user_at(contacts_->index(i));
+            auto* user = contacts.user_at(contacts.index(i));
             if (!peers.contains(user->id))
             {
                 add(0, user->id, user->display_name(), user->username, user->nickname, user->id);
@@ -199,7 +201,7 @@ void chat_widget::choose_forward_target(QList<QPersistentModelIndex> const& rows
                 }
             });
     connect(conversations_, &QAbstractItemModel::modelReset, &dialog, populate);
-    connect(contacts_, &QAbstractItemModel::modelReset, &dialog, populate);
+    connect(&contacts_->model(), &QAbstractItemModel::modelReset, &dialog, populate);
     connect(&avatars_, &avatar_cache::changed, &dialog, populate);
     connect(messages_, &QAbstractItemModel::dataChanged, &dialog, update);
     connect(messages_, &QAbstractItemModel::rowsRemoved, &dialog, update);
@@ -207,7 +209,7 @@ void chat_widget::choose_forward_target(QList<QPersistentModelIndex> const& rows
     connect(this, &chat_widget::conversation_selected, &dialog, &QDialog::reject);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    connect(this, &chat_widget::friendship_updated, &dialog, update);
+    connect(contacts_, &contacts_panel::changed, &dialog, update);
     populate();
     search->setFocus();
     if (dialog.exec() != QDialog::Accepted || !connection_available_ || self_user_ != owner || visit != conversation_visit_)
@@ -225,7 +227,7 @@ void chat_widget::choose_forward_target(QList<QPersistentModelIndex> const& rows
     if (!id)
     {
         auto peer = target->data(Qt::UserRole + 1).toLongLong();
-        if (!is_contact(peer))
+        if (!contacts_->is_contact(peer))
         {
             return;
         }

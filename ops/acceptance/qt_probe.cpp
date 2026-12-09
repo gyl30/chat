@@ -43,6 +43,7 @@
 #include <QPushButton>
 #include "main_window.hpp"
 #include "chat_widget.hpp"
+#include "contacts_panel.hpp"
 #include "friend_list_model.hpp"
 #include "client_bridge.hpp"
 #include "download_tasks.hpp"
@@ -293,14 +294,14 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
     {
         if (cmd["open"].toBool())
         {
-            chat->show_contacts_dialog();
+            chat->contacts_->show();
         }
-        auto* dialog = chat->contacts_dialog_;
+        auto* dialog = chat->contacts_->dialog_;
         if (cmd.contains("filter"))
         {
-            chat->contact_search_->setText(cmd["filter"].toString());
+            chat->contacts_->search_->setText(cmd["filter"].toString());
         }
-        auto* friends = chat->friends_list_;
+        auto* friends = chat->contacts_->friends_;
         if (cmd["remarkRace"].toBool())
         {
             for (int row = 0; row < friends->rowCount(); ++row)
@@ -310,9 +311,9 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                 {
                     continue;
                 }
-                auto* view = chat->contacts_view_;
+                auto* view = chat->contacts_->view_;
                 int emitted = 0;
-                auto const signal = QObject::connect(chat, &chat_widget::set_friend_remark_requested, view, [&] { ++emitted; });
+                auto const signal = QObject::connect(chat->contacts_, &contacts_panel::remark_requested, view, [&] { ++emitted; });
                 QTimer watch;
                 QObject::connect(&watch,
                                  &QTimer::timeout,
@@ -329,7 +330,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                                      {
                                          watch.stop();
                                          out["remarkOpened"] = true;
-                                         chat->set_contacts({});
+                                         chat->contacts_->set_contacts({});
                                          editor->setTextValue(QStringLiteral("已失效的备注"));
                                          editor->accept();
                                      }
@@ -349,7 +350,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                 auto ix = friends->index(row, 0);
                 if (ix.data(friend_list_model::kHeaderRole).toBool() && ix.data() == cmd["toggle"].toString())
                 {
-                    auto* view = chat->contacts_view_;
+                    auto* view = chat->contacts_->view_;
                     view->scrollTo(ix);
                     auto pos = view->visualRect(ix).center();
                     for (auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease})
@@ -368,11 +369,11 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         }
         if (cmd["requests"].toBool())
         {
-            chat->contacts_requests_button_->click();
+            chat->contacts_->requests_button_->click();
         }
         if (cmd["selectRequest"].toBool())
         {
-            chat->incoming_friends_->setCurrentRow(0);
+            chat->contacts_->incoming_list_->setCurrentRow(0);
         }
         if (cmd["accept"].toBool())
         {
@@ -492,8 +493,8 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         }
         out["names"] = contacts;
         out["groups"] = groups;
-        out["requestsEntry"] = !chat->contacts_requests_button_->isHidden();
-        out["requests"] = chat->incoming_friends_->count();
+        out["requestsEntry"] = !chat->contacts_->requests_button_->isHidden();
+        out["requests"] = chat->contacts_->incoming_list_->count();
         if (cmd["close"].toBool())
         {
             dialog->reject();

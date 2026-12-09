@@ -29,6 +29,8 @@ add_executable(client
     src/chat_composer.cpp
     src/chat_widget.cpp
     src/chat_widget.hpp
+    src/contacts_panel.cpp
+    src/contacts_panel.hpp
     src/forward_dialog.cpp
     src/create_group_dialog.cpp
     src/create_group_dialog.hpp

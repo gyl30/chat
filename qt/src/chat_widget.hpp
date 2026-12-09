@@ -34,11 +34,10 @@ class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
 class QListView;
-class QListWidget;
 class QPushButton;
 class QMenu;
 class attachment_menu;
-class friend_list_model;
+class contacts_panel;
 class QStackedWidget;
 class QToolButton;
 class QTimer;
@@ -47,7 +46,6 @@ class empty_state;
 class feedback_label;
 class message_model;
 class message_list_view;
-class user_model;
 
 class QVBoxLayout;
 
@@ -65,6 +63,7 @@ class chat_widget final : public QWidget
     bool connection_available() const { return connection_available_; }
     avatar_cache& avatars() { return avatars_; }
     message_images& images() { return images_; }
+    contacts_panel& contacts() { return *contacts_; }
     void finish_avatar_update(QString error);
     void set_user(QString const& username, qint64 user = 0, QString const& server = {});
     void open_conversation(conversation_data conversation);
@@ -84,16 +83,8 @@ class chat_widget final : public QWidget
     void set_connection_status(QString text, bool retry_enabled);
     void set_folders(conversation_folder_list folders);
     void set_conversations(QList<conversation_data> conversations);
-    QString friend_remark(qint64 user) const;
-    void set_friend_groups(QStringList const& groups);
-    void set_contacts(QList<user_data> contacts);
-    void set_friend_requests(QList<user_data> incoming, QList<user_data> outgoing, QString error);
     void set_presences(QList<presence_data> users);
     void set_presence(presence_data user);
-    void set_contacts_error(QString message);
-    void set_add_contact_search_results(QList<user_data> users, quint64 request);
-    void set_add_contact_search_error(QString message, quint64 request);
-    void finish_add_contact(qint64 user, QString error);
     void set_messages(qint64 conversation,
                       QList<message_data> messages,
                       read_positions positions,
@@ -163,25 +154,14 @@ class chat_widget final : public QWidget
     void delete_message_requested(qint64 conversation, qint64 message);
     void edit_message_requested(qint64 conversation, qint64 message, QString text);
     void reaction_requested(qint64 conversation, qint64 message, QString emoji);
-    void add_contact_search_requested(QString query, quint64 request);
-    void set_friend_remark_requested(qint64 user, QString remark);
-    void move_friend_requested(qint64 user, QString group);
-    void create_friend_group_requested(QString name);
-    void rename_friend_group_requested(QString group, QString name);
-    void delete_friend_group_requested(QString group);
-    void contact_add_requested(qint64 user);
-    void friend_request_respond_requested(qint64 user, bool accept);
-    void friend_request_cancel_requested(qint64 user);
 
     void profile_access_changed();
     void profile_requested(qint64 user);
     void profile_received(qint64 user, QString username, QString nickname, QString signature);
     void profile_edit_requested(QString nickname, QString signature);
     void connection_availability_changed();
-    void friendship_updated();
     void poll_creation_availability(qint64 room, bool allowed);
     void contact_remove_requested(qint64 user);
-    void contact_add_finished(qint64 user, QString error);
     void settings_requested();
     void reconnect_requested();
     void direct_conversation_requested(qint64 user, QString username);
@@ -231,11 +211,6 @@ class chat_widget final : public QWidget
     void add_list_actions(QMenu& menu);
     void add_local_content(QMenu& menu);
     void show_conversation_menu(QPoint point);
-    void setup_contacts_dialog();
-    void friend_group_menu(QPoint point, QString const& group);
-    void show_friend_menu(QPoint point);
-    void setup_add_contact_dialog();
-    void setup_friend_requests();
     QWidget* create_chat_panel();
     void close_poll_results();
     void layout_poll_results();
@@ -260,6 +235,7 @@ class chat_widget final : public QWidget
     void retract_selected_messages();
     void show_message_menu(QPoint position);
     void connect_chat_controls();
+    void connect_contacts();
 
     download_tasks* downloads_ = nullptr;
     struct outgoing
@@ -281,17 +257,6 @@ class chat_widget final : public QWidget
         bool waiting = false;
         bool unavailable = false;
     };
-    void show_contacts_dialog();
-    void show_contacts_home();
-    void show_friend_requests();
-    void update_request_actions();
-    void show_add_contact_dialog();
-    void filter_contacts(QString const& query);
-    void update_contact_status();
-    void search_users();
-    void set_add_contact_status(QString message = {});
-    void select_contact(QModelIndex const& index);
-    void request_friend_action(qint64 user, QString const& username, int action);
     QString folder_settings_key_;
 
     void edit_folder_name(qint64 folder, QString current = {});
@@ -304,11 +269,8 @@ class chat_widget final : public QWidget
     void show_loading_status();
     void set_messages_loading(bool loading);
     void show_emoji_picker();
-    void select_add_user(QModelIndex const& index);
     void select_conversation(QModelIndex const& index);
     void open_chat(qint64 user, QString username);
-    bool is_contact(qint64 user) const;
-    chat::friendship_state friend_state(qint64 user) const;
     bool can_queue_text() const;
     bool can_send() const;
     void update_compose_state();
@@ -365,21 +327,6 @@ class chat_widget final : public QWidget
     QToolButton* unpin_message_button_ = nullptr;
     QLabel* file_drop_hint_ = nullptr;
     QToolButton* attachment_button_ = nullptr;
-    QDialog* contacts_dialog_ = nullptr;
-    QStackedWidget* contacts_pages_ = nullptr;
-    QPushButton* contacts_requests_button_ = nullptr;
-    QLabel* contacts_requests_icon_ = nullptr;
-    QLabel* contacts_requests_arrow_ = nullptr;
-    QLabel* contacts_requests_summary_ = nullptr;
-    QLabel* contacts_requests_badge_ = nullptr;
-    feedback_label* contacts_feedback_ = nullptr;
-    QPushButton* incoming_accept_button_ = nullptr;
-    QPushButton* incoming_reject_button_ = nullptr;
-    QPushButton* outgoing_cancel_button_ = nullptr;
-    QDialog* add_contact_dialog_ = nullptr;
-    QToolButton* contacts_add_button_ = nullptr;
-    QPushButton* add_search_button_ = nullptr;
-    quint64 add_search_request_ = 0;
     QListView* conversations_view_ = nullptr;
     empty_state* conversations_empty_;
     QLabel* conversations_status_ = nullptr;
@@ -393,23 +340,9 @@ class chat_widget final : public QWidget
     QToolButton* markdown_button_ = nullptr;
     QToolButton* emoji_button_ = nullptr;
     QToolButton* history_button_ = nullptr;
-    QHash<qint64, QPair<int, QString>> pending_friend_actions_;
     feedback_label* notice_ = nullptr;
     QTimer* notice_timer_ = nullptr;
     QTimer* loading_status_timer_ = nullptr;
-    QLineEdit* contact_search_ = nullptr;
-    QListView* contacts_view_ = nullptr;
-    empty_state* contacts_empty_;
-    QLabel* contacts_status_ = nullptr;
-    QListWidget* incoming_friends_ = nullptr;
-    QListWidget* outgoing_friends_ = nullptr;
-    QLabel* incoming_friends_title_ = nullptr;
-    QLabel* outgoing_friends_title_ = nullptr;
-    QLabel* friend_requests_status_ = nullptr;
-    QList<user_data> incoming_requests_, outgoing_requests_;
-    QLineEdit* add_user_search_ = nullptr;
-    QListView* add_users_view_ = nullptr;
-    QLabel* add_users_status_ = nullptr;
     QPushButton* chat_title_ = nullptr;
     QLabel* chat_name_ = nullptr;
     QLabel* chat_status_ = nullptr;
@@ -462,9 +395,7 @@ class chat_widget final : public QWidget
     qint64 draft_reply_request_ = 0;
     QToolButton* send_button_ = nullptr;
     conversation_model* conversations_ = nullptr;
-    user_model* contacts_ = nullptr;
-    friend_list_model* friends_list_ = nullptr;
-    user_model* add_users_ = nullptr;
+    contacts_panel* contacts_ = nullptr;
     message_model* messages_ = nullptr;
     QHash<qint64, presence_data> presence_;
     qint64 self_user_ = 0;

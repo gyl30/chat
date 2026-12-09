@@ -51,6 +51,7 @@
 #include "bookmarks_dialog.hpp"
 #include "download_tasks.hpp"
 #include "chat_widget.hpp"
+#include "contacts_panel.hpp"
 #include "attachment_dialog.hpp"
 #include "bundle_dialog.hpp"
 #include "create_poll_dialog.hpp"
@@ -371,7 +372,7 @@ void main_window::setup_chat_page()
 {
     chat_page_ = new chat_widget(pages_);
     chat_page_->bind_client(*client_);
-    client_->friend_remark_ = [this](qint64 id) { return chat_page_->friend_remark(id); };
+    client_->friend_remark_ = [this](qint64 id) { return chat_page_->contacts().remark(id); };
     connect(client_.get(), &client_bridge::friendship_changed, chat_page_, &chat_widget::profile_access_changed);
     connect(client_.get(), &client_bridge::conversation_changed, chat_page_, &chat_widget::profile_access_changed);
     connect(chat_page_, &chat_widget::profile_requested, client_.get(), &client_bridge::get_user_profile);
@@ -933,10 +934,10 @@ void main_window::connect_conversations_and_contacts()
         {
             if (!error_message.isEmpty())
             {
-                chat_page_->set_contacts_error(error_message);
+                chat_page_->contacts().show_status(error_message);
                 return;
             }
-            chat_page_->set_contacts(std::move(contacts));
+            chat_page_->contacts().set_contacts(std::move(contacts));
             client_->get_presence();
         },
         Qt::AutoConnection);
@@ -965,8 +966,9 @@ void main_window::connect_conversations_and_contacts()
 
     connect(chat_page_, &chat_widget::settings_requested, this, &main_window::show_settings);
 
-    connect(chat_page_,
-            &chat_widget::add_contact_search_requested,
+    auto& contacts = chat_page_->contacts();
+    connect(&contacts,
+            &contacts_panel::user_search_requested,
             this,
             [this](QString query, quint64 request) { client_->search_users(std::move(query), request); });
 
@@ -978,14 +980,14 @@ void main_window::connect_conversations_and_contacts()
         {
             if (!error_message.isEmpty())
             {
-                chat_page_->set_add_contact_search_error(error_message, request);
+                chat_page_->contacts().set_search_error(error_message, request);
                 return;
             }
-            chat_page_->set_add_contact_search_results(std::move(users), request);
+            chat_page_->contacts().set_search_results(std::move(users), request);
         },
         Qt::AutoConnection);
 
-    connect(client_.get(), &client_bridge::friend_requests_received, chat_page_, &chat_widget::set_friend_requests);
+    connect(client_.get(), &client_bridge::friend_requests_received, &contacts, &contacts_panel::set_requests);
     connect(client_.get(),
             &client_bridge::friendship_changed,
             this,
@@ -995,15 +997,15 @@ void main_window::connect_conversations_and_contacts()
                 client_->get_friend_requests();
                 client_->get_conversations();
             });
-    connect(chat_page_, &chat_widget::friend_request_respond_requested, client_.get(), &client_bridge::respond_friend_request);
-    connect(chat_page_, &chat_widget::friend_request_cancel_requested, client_.get(), &client_bridge::cancel_friend_request);
-    connect(chat_page_, &chat_widget::set_friend_remark_requested, client_.get(), &client_bridge::set_friend_remark);
-    connect(chat_page_, &chat_widget::move_friend_requested, client_.get(), &client_bridge::move_friend);
-    connect(client_.get(), &client_bridge::friend_groups_received, chat_page_, &chat_widget::set_friend_groups);
-    connect(chat_page_, &chat_widget::create_friend_group_requested, client_.get(), &client_bridge::create_friend_group);
-    connect(chat_page_, &chat_widget::rename_friend_group_requested, client_.get(), &client_bridge::rename_friend_group);
-    connect(chat_page_, &chat_widget::delete_friend_group_requested, client_.get(), &client_bridge::delete_friend_group);
-    connect(chat_page_, &chat_widget::contact_add_requested, this, [this](qint64 user) { client_->add_contact(user); });
+    connect(&contacts, &contacts_panel::respond_requested, client_.get(), &client_bridge::respond_friend_request);
+    connect(&contacts, &contacts_panel::cancel_requested, client_.get(), &client_bridge::cancel_friend_request);
+    connect(&contacts, &contacts_panel::remark_requested, client_.get(), &client_bridge::set_friend_remark);
+    connect(&contacts, &contacts_panel::friend_move_requested, client_.get(), &client_bridge::move_friend);
+    connect(client_.get(), &client_bridge::friend_groups_received, &contacts, &contacts_panel::set_groups);
+    connect(&contacts, &contacts_panel::friend_group_create_requested, client_.get(), &client_bridge::create_friend_group);
+    connect(&contacts, &contacts_panel::friend_group_rename_requested, client_.get(), &client_bridge::rename_friend_group);
+    connect(&contacts, &contacts_panel::friend_group_delete_requested, client_.get(), &client_bridge::delete_friend_group);
+    connect(&contacts, &contacts_panel::add_requested, client_.get(), &client_bridge::add_contact);
 
     connect(
         client_.get(),
@@ -1011,7 +1013,7 @@ void main_window::connect_conversations_and_contacts()
         this,
         [this](qint64 user, QString const& error_message)
         {
-            chat_page_->finish_add_contact(user, error_message);
+            chat_page_->contacts().finish_action(user, error_message);
             if (!error_message.isEmpty())
             {
                 return;

@@ -22,7 +22,7 @@ class sidebar_search final : public QWidget
     sidebar_search(client_bridge& client,
                    chat_widget const& chat,
                    QLineEdit& input,
-                   user_model& contacts,
+                   user_model const& contacts,
                    conversation_model& rooms,
                    avatar_cache& avatars,
                    QWidget* parent);
@@ -46,7 +46,7 @@ class sidebar_search final : public QWidget
     client_bridge& client_;
     chat_widget const& chat_;
     QLineEdit& input_;
-    user_model& contacts_;
+    user_model const& contacts_;
     conversation_model& rooms_;
     avatar_cache& avatars_;
     QListWidget* results_;
