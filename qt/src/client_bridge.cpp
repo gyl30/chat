@@ -153,7 +153,8 @@ QList<message_data> client_bridge::to_messages(std::vector<chat::message> const&
 }
 
 client_bridge::client_bridge(QObject* parent)
-    : QObject(parent), client_(std::make_unique<chat::client>(to_utf8(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation))))
+    : QObject(parent),
+      client_(std::make_unique<chat::client>(events(), to_utf8(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation))))
 {
     downloads_ = new download_tasks(*this);
     qRegisterMetaType<chat::avatar_state>();
@@ -170,113 +171,94 @@ client_bridge::client_bridge(QObject* parent)
     qRegisterMetaType<QList<user_data>>();
     qRegisterMetaType<presence_data>();
     qRegisterMetaType<QList<presence_data>>();
-    client_->set_avatar_handler([this](std::int64_t user, chat::avatar_state state)
-                                { post_result(connection_generation_.load(), [this, user, state] { emit avatar_changed(user, state); }); });
-    client_->set_connected_handler([this] { emit connected(); });
-    client_->set_disconnected_handler(
-        [this]
+}
+
+chat::client_events client_bridge::events()
+{
+    auto post = [this](auto function) { post_result(connection_generation_.load(), std::move(function)); };
+    return {
+        .connected = [this] { emit connected(); },
+        .disconnected =
+            [this]
         {
             ++connection_generation_;
             emit disconnected();
-        });
-    client_->set_login_revoked_handler([this] { emit login_revoked(); });
-    client_->set_login_sessions_changed_handler([this] { post_result(connection_generation_.load(), [this] { emit login_sessions_changed(); }); });
-    client_->set_error_handler([this](chat::error const& value) { emit error(display_error(value)); });
-    client_->set_outbox_handler([this](chat::pending_text item)
-                                { post_result(connection_generation_.load(), [this, item = std::move(item)] { publish_pending_text(item); }); });
-    client_->set_message_handler(
-        [this](chat::message message)
-        { post_result(connection_generation_.load(), [this, message = std::move(message)] { emit message_received(to_message_data(message)); }); });
-    client_->set_poll_change_handler(
-        [this](chat::poll_update update)
-        { post_result(connection_generation_.load(), [this, update = std::move(update)] { emit poll_changed(update); }); });
-    client_->set_message_updated_handler(
-        [this](chat::message value)
+        },
+        .login_revoked = [this] { emit login_revoked(); },
+        .login_sessions_changed = [this, post] { post([this] { emit login_sessions_changed(); }); },
+        .contacts_changed =
+            [this, post]
         {
-            post_result(connection_generation_.load(),
-                        [this, value = std::move(value)] { emit message_updated(value.conversation, to_message_data(value), {}); });
-        });
-    client_->set_bookmark_changed_handler(
-        [this](qint64 message)
+            post(
+                [this]
+                {
+                    get_contacts();
+                    get_conversations();
+                });
+        },
+        .friendship_changed = [this, post] { post([this] { emit friendship_changed(); }); },
+        .error_reported = [this](chat::error const& value) { emit error(display_error(value)); },
+        .outbox_changed = [this, post](chat::pending_text item) { post([this, item = std::move(item)] { publish_pending_text(item); }); },
+        .message_received = [this, post](chat::message message)
+        { post([this, message = std::move(message)] { emit message_received(to_message_data(message)); }); },
+        .message_updated = [this, post](chat::message value)
+        { post([this, value = std::move(value)] { emit message_updated(value.conversation, to_message_data(value), {}); }); },
+        .messages_read = [this, post](std::int64_t conversation, std::int64_t user, std::int64_t message)
+        { post([this, conversation, user, message] { emit messages_read(conversation, user, message); }); },
+        .view_changed =
+            [this, post](chat::conversation_view_event view)
         {
-            auto const generation = connection_generation_.load();
-            post_result(generation, [this, message] { emit bookmark_changed(message); });
-        });
-    client_->set_reaction_handler(
-        [this](chat::reaction_update value)
+            post(
+                [this, view = std::move(view)]
+                {
+                    if (view.action == "notifications")
+                    {
+                        emit notifications_changed(view.conversation, static_cast<chat::notification_level>(*view.level), *view.until);
+                    }
+                    emit personal_view_changed(view.conversation, from_utf8(view.action), view.through.value_or(0));
+                });
+        },
+        .conversation_changed =
+            [this, post](std::int64_t id, bool removed)
         {
-            post_result(connection_generation_.load(),
-                        [this, value = std::move(value)]
-                        { emit reaction_changed(value.conversation, value.message, value.reaction_revision, to_reactions(value.reactions), {}); });
-        });
-    client_->set_read_handler(
-        [this](std::int64_t conversation, std::int64_t user, std::int64_t message)
-        { post_result(connection_generation_.load(), [this, conversation, user, message] { emit messages_read(conversation, user, message); }); });
-    client_->set_typing_handler(
-        [this](chat::typing_event value)
+            post(
+                [this, id, removed]
+                {
+                    if (removed)
+                    {
+                        ++conversations_generation_;
+                    }
+                    emit conversation_changed(id, removed);
+                });
+        },
+        .presence_changed = [this, post](chat::presence value) { post([this, value] { emit presence_changed(to_presence_data(value)); }); },
+        .typing_changed = [this, post](chat::typing_event value)
+        { post([this, value = std::move(value)] { emit typing_changed(value.conversation, value.user, from_utf8(value.username), value.typing); }); },
+        .avatar_changed = [this, post](std::int64_t user, chat::avatar_state state) { post([this, user, state] { emit avatar_changed(user, state); }); },
+        .reaction_changed =
+            [this, post](chat::reaction_update value)
         {
-            post_result(connection_generation_.load(),
-                        [this, value = std::move(value)]
-                        { emit typing_changed(value.conversation, value.user, from_utf8(value.username), value.typing); });
-        });
-    client_->set_conversation_view_handler(
-        [this](chat::conversation_view_event view)
+            post([this, value = std::move(value)]
+                 { emit reaction_changed(value.conversation, value.message, value.reaction_revision, to_reactions(value.reactions), {}); });
+        },
+        .poll_changed = [this, post](chat::poll_update update) { post([this, update = std::move(update)] { emit poll_changed(update); }); },
+        .bookmark_changed = [this, post](std::int64_t message) { post([this, message] { emit bookmark_changed(message); }); },
+        .join_request_changed = [this, post](chat::group_join_request_event value)
+        { post([this, value] { emit group_join_request_changed(value.conversation, value.user, value.state); }); },
+        .profile_changed =
+            [this, post](std::int64_t id)
         {
-            post_result(connection_generation_.load(),
-                        [this, view = std::move(view)]
-                        {
-                            if (view.action == "notifications")
-                            {
-                                emit notifications_changed(view.conversation, static_cast<chat::notification_level>(*view.level), *view.until);
-                            }
-                            emit personal_view_changed(view.conversation, from_utf8(view.action), view.through.value_or(0));
-                        });
-        });
-    client_->set_conversation_handler(
-        [this](std::int64_t id, bool removed)
-        {
-            post_result(connection_generation_.load(),
-                        [this, id, removed]
-                        {
-                            if (removed)
-                            {
-                                ++conversations_generation_;
-                            }
-                            emit conversation_changed(id, removed);
-                        });
-        });
-    client_->set_contacts_changed_handler(
-        [this]
-        {
-            post_result(connection_generation_.load(),
-                        [this]
-                        {
-                            get_contacts();
-                            get_conversations();
-                        });
-        });
-    client_->set_profile_changed_handler(
-        [this](std::int64_t id)
-        {
-            post_result(connection_generation_.load(),
-                        [this, id]
-                        {
-                            get_contacts();
-                            get_conversations();
-                            get_friend_requests();
-                            get_user_profile(id);
-                            emit profile_changed(id);
-                        });
-        });
-    client_->set_friendship_handler([this] { post_result(connection_generation_.load(), [this] { emit friendship_changed(); }); });
-    client_->set_presence_handler([this](chat::presence value)
-                                  { post_result(connection_generation_.load(), [this, value] { emit presence_changed(to_presence_data(value)); }); });
-    client_->set_group_join_request_handler(
-        [this](chat::group_join_request_event value)
-        {
-            post_result(connection_generation_.load(),
-                        [this, value] { emit group_join_request_changed(value.conversation, value.user, value.state); });
-        });
+            post(
+                [this, id]
+                {
+                    get_contacts();
+                    get_conversations();
+                    get_friend_requests();
+                    get_user_profile(id);
+                    emit profile_changed(id);
+                });
+        },
+    };
 }
 
 client_bridge::~client_bridge() { client_.reset(); }
@@ -319,9 +301,9 @@ void client_bridge::authenticate(QString const& username, QString const& passwor
     }
     client_->authenticate(to_utf8(username),
                           to_utf8(password),
-                          std::move(done),
                           to_utf8(QSysInfo::prettyProductName().left(32)),
-                          to_utf8(QSysInfo::kernelType().left(10) + QStringLiteral(" desktop")));
+                          to_utf8(QSysInfo::kernelType().left(10) + QStringLiteral(" desktop")),
+                          std::move(done));
 }
 
 quint64 client_bridge::get_login_sessions()
@@ -341,7 +323,7 @@ quint64 client_bridge::get_login_sessions()
     return request;
 }
 
-chat::client::group_action_handler client_bridge::login_management_result(QString success)
+chat::result_handler<bool> client_bridge::login_management_result(QString success)
 {
     return [this, success = std::move(success), generation = connection_generation_.load()](auto result)
     {
@@ -387,6 +369,7 @@ void client_bridge::get_conversations_page(std::optional<chat::conversation_curs
 {
     client_->get_conversations(
         before,
+        true,
         [this, generation, connection, conversations = std::move(conversations)](auto result) mutable
         {
             post_result(connection,
@@ -455,8 +438,7 @@ void client_bridge::get_conversations_page(std::optional<chat::conversation_curs
                                 emit conversations_received(std::move(conversations), {});
                             }
                         });
-        },
-        true);
+        });
 }
 
 void client_bridge::change_history_view(qint64 conversation, bool hide)
@@ -474,8 +456,7 @@ void client_bridge::change_history_view(qint64 conversation, bool hide)
     }
     else
     {
-        client_->get_messages(conversation,
-                              {},
+        client_->get_messages({.conversation = conversation},
                               [this, conversation, g = connection_generation_.load()](auto r)
                               {
                                   if (!r)
@@ -785,11 +766,11 @@ void client_bridge::set_group_avatar(qint64 group, QByteArray data)
     { post_result(g, [this, group, r = std::move(r)] { emit group_action_finished(group, false, r ? QString{} : display_error(r.error())); }); };
     if (data.isEmpty())
     {
-        client_->clear_avatar(std::move(done), group);
+        client_->clear_group_avatar(group, std::move(done));
     }
     else
     {
-        client_->set_avatar(std::string(data.constData(), data.size()), std::move(done), group);
+        client_->set_group_avatar(group, std::string(data.constData(), data.size()), std::move(done));
     }
 }
 void client_bridge::set_group_announcement(qint64 conversation, QString text)
@@ -839,7 +820,7 @@ std::function<void(std::expected<bool, chat::error>)> client_bridge::group_actio
     };
 }
 
-chat::client::group_action_handler client_bridge::settings_result()
+chat::result_handler<bool> client_bridge::settings_result()
 {
     return [this, generation = connection_generation_.load()](auto r)
     {
@@ -952,8 +933,19 @@ void client_bridge::get_presence()
 
 void client_bridge::get_messages(qint64 conversation, history_page page, qint64 cursor)
 {
-    auto const before = page == history_page::kOlder ? std::optional(cursor) : std::nullopt;
-    auto const after = (page == history_page::kNewer || page == history_page::kRefresh) ? std::optional(cursor) : std::nullopt;
+    chat::history_query query{.conversation = conversation, .capture_unread = page == history_page::kUnread};
+    if (page == history_page::kOlder)
+    {
+        query.before = cursor;
+    }
+    else if (page == history_page::kNewer || page == history_page::kRefresh)
+    {
+        query.after = cursor;
+    }
+    else if (page == history_page::kAround)
+    {
+        query.around = cursor;
+    }
     auto const generation = ++messages_generation_;
     auto const connection = connection_generation_.load();
     auto receive = [this, conversation, page, generation, connection](auto result)
@@ -989,14 +981,7 @@ void client_bridge::get_messages(qint64 conversation, history_page page, qint64 
                     conversation, std::move(messages), std::move(positions), page, result->has_more, result->has_newer, result->first_unread, {});
             });
     };
-    if (page == history_page::kAround)
-    {
-        client_->get_messages_around(conversation, cursor, std::move(receive));
-    }
-    else
-    {
-        client_->get_messages(conversation, before, std::move(receive), after, page == history_page::kUnread);
-    }
+    client_->get_messages(std::move(query), std::move(receive));
 }
 
 void client_bridge::set_typing(qint64 conversation, bool typing)
@@ -1031,7 +1016,7 @@ void client_bridge::create_poll(qint64 room, qint64 request, QString question, Q
                                          });
                          });
 }
-chat::client::poll_handler client_bridge::poll_result(quint64 request, qint64 room, qint64 message, bool write)
+chat::result_handler<chat::poll_state> client_bridge::poll_result(quint64 request, qint64 room, qint64 message, bool write)
 {
     return [this, request, room, message, write, g = connection_generation_.load()](auto result)
     {
@@ -1054,8 +1039,7 @@ chat::client::poll_handler client_bridge::poll_result(quint64 request, qint64 ro
 void client_bridge::refresh_live_poll(qint64 room, qint64 message)
 {
     client_->get_messages(
-        room,
-        {},
+        {.conversation = room, .after = message - 1},
         [this, room, message, g = connection_generation_.load()](auto result)
         {
             if (!result || result->messages.empty() || result->messages.front().id != message)
@@ -1074,8 +1058,7 @@ void client_bridge::refresh_live_poll(qint64 room, qint64 message)
                                 emit poll_changed({room, m.id, *m.poll});
                             }
                         });
-        },
-        message - 1);
+        });
 }
 
 quint64 client_bridge::get_poll(qint64 room, qint64 message)
@@ -1212,17 +1195,19 @@ void client_bridge::forward_messages(qint64 target, QList<qint64> messages)
 void client_bridge::send_message(qint64 conversation, QString text, qint64 reply_to, qint64 client_id, qint64 revision, chat::text_options options)
 {
     client_->send_message(
-        conversation,
-        to_utf8(text),
+        {
+            .conversation = conversation,
+            .text = to_utf8(text),
+            .reply_to = reply_to,
+            .client_id = client_id,
+            .draft_revision = revision,
+            .options = options,
+        },
         [this, client_id](auto result)
         {
             auto error = result ? QString{} : display_error(result.error());
             QMetaObject::invokeMethod(this, [this, client_id, error = std::move(error)] { emit text_saved(client_id, error); }, Qt::QueuedConnection);
-        },
-        reply_to > 0 ? std::optional<std::int64_t>(reply_to) : std::nullopt,
-        client_id,
-        revision,
-        options);
+        });
 }
 
 void client_bridge::save_draft(qint64 user, qint64 conversation, qint64 revision, qint64 reply, QString text, chat::text_options options)
@@ -1287,8 +1272,7 @@ void client_bridge::restore_drafts(qint64 user)
 
 void client_bridge::validate_draft_reply(qint64 conversation, qint64 anchor, qint64 revision)
 {
-    client_->get_messages_around(conversation,
-                                 anchor,
+    client_->get_messages({.conversation = conversation, .around = anchor},
                                  [this, conversation, anchor, revision, g = connection_generation_.load()](auto result)
                                  {
                                      post_result(g,
@@ -1337,7 +1321,7 @@ void client_bridge::publish_pending_text(chat::pending_text const& item)
 
 void client_bridge::restore_texts()
 {
-    client_->pending_texts(
+    client_->get_pending_texts(
         [this, generation = connection_generation_.load()](auto result)
         {
             post_result(generation,
@@ -1391,7 +1375,7 @@ void client_bridge::change_pending_text(qint64 client_id, bool discard)
     }
 }
 
-chat::client::message_result_handler client_bridge::message_update_result(qint64 conversation)
+chat::result_handler<chat::message> client_bridge::message_update_result(qint64 conversation)
 {
     return [this, conversation, generation = connection_generation_.load()](auto result)
     {
@@ -1466,10 +1450,12 @@ void client_bridge::search_messages(qint64 conversation, QString query, qint64 b
     auto request_query = to_utf8(query);
     auto const generation = ++search_generation_;
     auto const connection = connection_generation_.load();
-    client_->search_messages(
-        conversation,
-        std::move(request_query),
-        before > 0 ? std::optional<std::int64_t>{before} : std::nullopt,
+    client_->get_messages(
+        {
+            .conversation = conversation,
+            .before = before > 0 ? std::optional<std::int64_t>{before} : std::nullopt,
+            .query = std::move(request_query),
+        },
         [this, conversation, query = std::move(query), before, generation, connection](auto result) mutable
         {
             post_result(connection,
@@ -1586,8 +1572,7 @@ quint64 client_bridge::find_search_senders(QString query)
 quint64 client_bridge::get_search_context(qint64 conversation, qint64 anchor)
 {
     auto request = ++global_search_request_;
-    client_->get_messages_around(conversation,
-                                 anchor,
+    client_->get_messages({.conversation = conversation, .around = anchor},
                                  [this, request, anchor, g = connection_generation_.load()](auto result)
                                  {
                                      post_result(g,
@@ -1609,7 +1594,6 @@ void client_bridge::get_history(qint64 conversation, chat::message_category cate
 {
     auto const generation = ++history_generation_;
     auto const connection = connection_generation_.load();
-    auto const cursor = before > 0 ? std::optional<std::int64_t>{before} : std::nullopt;
     auto receive = [this, conversation, generation, connection](auto result)
     {
         post_result(connection,
@@ -1627,7 +1611,14 @@ void client_bridge::get_history(qint64 conversation, chat::message_category cate
                         emit history_received(conversation, to_messages(result->messages), result->has_more, {});
                     });
     };
-    client_->get_categorized_history(conversation, category, to_utf8(query), cursor, std::move(receive));
+    client_->get_messages(
+        {
+            .conversation = conversation,
+            .before = before > 0 ? std::optional<std::int64_t>{before} : std::nullopt,
+            .query = query.isEmpty() ? std::nullopt : std::optional(to_utf8(query)),
+            .category = category,
+        },
+        std::move(receive));
 }
 
 void client_bridge::get_history_head(qint64 conversation,
@@ -1635,12 +1626,8 @@ void client_bridge::get_history_head(qint64 conversation,
                                      QObject& receiver,
                                      std::function<void(std::expected<qint64, chat::error>)> callback)
 {
-    client_->get_categorized_history(
-        conversation,
-        category,
-        {},
-        {},
-        1,
+    client_->get_messages(
+        {.conversation = conversation, .limit = 1, .category = category},
         [this, connection = connection_generation_.load(), owner = QPointer(&receiver), callback = std::move(callback)](auto result) mutable
         {
             std::expected<qint64, chat::error> head;

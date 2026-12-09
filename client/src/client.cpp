@@ -68,8 +68,9 @@ struct client::impl
         kConnected,
     };
 
-    explicit impl(std::string directory)
-        : transfer_directory(std::move(directory)),
+    impl(client_events handlers, std::string directory)
+        : events(std::move(handlers)),
+          transfer_directory(std::move(directory)),
           websocket(io),
           work(boost::capy::make_work_guard(io.get_executor())),
           network_thread([this] { io.run(); })
@@ -82,7 +83,7 @@ struct client::impl
 
         std::promise<void> stopped;
         auto stopped_future = stopped.get_future();
-        boost::capy::run_async(io.get_executor())(shutdown(&stopped));
+        spawn(shutdown(&stopped));
         stopped_future.wait();
 
         work.reset();
@@ -119,20 +120,50 @@ struct client::impl
     }
 
     template <class THandler, class... TArgs>
-    void notify(THandler const& registered, TArgs&&... args)
+    void notify(THandler const& handler, TArgs&&... args)
     {
-        THandler handler;
-        {
-            std::lock_guard lock(handler_mutex);
-            handler = registered;
-        }
         if (handler && !suppress_callbacks.load())
         {
             handler(std::forward<TArgs>(args)...);
         }
     }
 
-    void report_error(error const& value) { notify(error_reported, value); }
+    template <class TFunction>
+    static boost::capy::task<> invoke(TFunction function)
+    {
+        function();
+        co_return;
+    }
+
+    void spawn(boost::capy::task<> task) { boost::capy::run_async(io.get_executor())(std::move(task)); }
+
+    template <class TFunction>
+    void post(TFunction function)
+    {
+        spawn(invoke(std::move(function)));
+    }
+
+    template <class T>
+    void call(std::string method, request_params params, result_handler<T> handler)
+    {
+        post([this, method = std::move(method), params = std::move(params), handler = std::move(handler)] mutable
+             { request_page<T>(std::move(method), std::move(params), std::move(handler)); });
+    }
+
+    template <class T>
+    void call(std::string method, request_params params, char const* field, result_handler<T> handler)
+    {
+        post([this, method = std::move(method), params = std::move(params), field, handler = std::move(handler)] mutable
+             { request_field<T>(std::move(method), std::move(params), field, std::move(handler)); });
+    }
+
+    void call_message(std::string method, request_params params, result_handler<message> handler)
+    {
+        post([this, method = std::move(method), params = std::move(params), handler = std::move(handler)] mutable
+             { request_message(std::move(method), std::move(params), std::move(handler)); });
+    }
+
+    void report_error(error const& value) { notify(events.error_reported, value); }
 
     void fail_pending(error value)
     {
@@ -216,7 +247,7 @@ struct client::impl
                 websocket.cancel();
                 stop_file_transfers();
             }
-            notify(revoked ? login_revoked : login_sessions_changed);
+            notify(revoked ? events.login_revoked : events.login_sessions_changed);
             return;
         }
 
@@ -226,22 +257,22 @@ struct client::impl
             diagnostics::log("layer=sdk event=notification_decoded method={} connection={} user={} conversation={} sender={} message_id={} bytes={}",
                              method_name, connection_id, account, notification.conversation, notification.from, notification.id, notification.text.size());
             retire_published_attachment(notification);
-            notify(method_name == "message_updated" ? message_updated : message_received, std::move(notification));
+            notify(method_name == "message_updated" ? events.message_updated : events.message_received, std::move(notification));
             return;
         }
         if (method_name == "message_bookmark_changed")
         {
-            notify(bookmark_changed, integer_field(fields, "message").value_or(0));
+            notify(events.bookmark_changed, integer_field(fields, "message").value_or(0));
             return;
         }
         if (method_name == "poll_updated")
         {
-            notify(poll_change, read_params<poll_update>(fields));
+            notify(events.poll_changed, read_params<poll_update>(fields));
             return;
         }
         if (method_name == "reaction")
         {
-            notify(reaction_changed, read_params<reaction_update>(fields));
+            notify(events.reaction_changed, read_params<reaction_update>(fields));
             return;
         }
         if (method_name == "read")
@@ -251,32 +282,32 @@ struct client::impl
                 std::int64_t conversation = 0, user = 0, message = 0;
             };
             auto const event = read_params<read_event>(fields);
-            notify(read, event.conversation, event.user, event.message);
+            notify(events.messages_read, event.conversation, event.user, event.message);
             return;
         }
         if (method_name == "typing")
         {
-            notify(typing, read_params<typing_event>(fields));
+            notify(events.typing_changed, read_params<typing_event>(fields));
             return;
         }
         if (method_name == "presence")
         {
-            notify(presence_changed, read_params<presence>(fields));
+            notify(events.presence_changed, read_params<presence>(fields));
             return;
         }
         if (method_name == "contacts_changed" || method_name == "friendship")
         {
-            notify(method_name == "friendship" ? friendship : contacts_changed);
+            notify(method_name == "friendship" ? events.friendship_changed : events.contacts_changed);
             return;
         }
         if (method_name == "profile_changed")
         {
-            notify(profile, integer_field(fields, "user").value_or(0));
+            notify(events.profile_changed, integer_field(fields, "user").value_or(0));
             return;
         }
         if (method_name == "conversation_view")
         {
-            notify(view, read_params<conversation_view_event>(fields));
+            notify(events.view_changed, read_params<conversation_view_event>(fields));
             return;
         }
         if (method_name == "conversation")
@@ -303,17 +334,17 @@ struct client::impl
                     {
                         if (item.conversation == event.conversation)
                         {
-                            notify(outbox, std::move(item));
+                            notify(events.outbox_changed, std::move(item));
                         }
                     }
                 }
             }
-            notify(conversation_changed, event.conversation, event.removed);
+            notify(events.conversation_changed, event.conversation, event.removed);
             return;
         }
         if (method_name == "join_request")
         {
-            notify(join_request, read_params<group_join_request_event>(fields));
+            notify(events.join_request_changed, read_params<group_join_request_event>(fields));
             return;
         }
         if (method_name == "avatar")
@@ -324,7 +355,7 @@ struct client::impl
                 avatar_state avatar;
             };
             auto const event = read_params<avatar_event>(fields);
-            notify(avatar_changed, event.user, event.avatar);
+            notify(events.avatar_changed, event.user, event.avatar);
             return;
         }
         report_error(make_error(error_kind::kProtocol, "Invalid JSON-RPC notification"));
@@ -409,7 +440,7 @@ struct client::impl
         connection = connection_state::kConnected;
         ++connection_id;
         diagnostics::log("layer=sdk event=connection_open connection={}", connection_id);
-        notify(connected);
+        notify(events.connected);
 
         std::optional<std::error_code> connection_error;
         for (;;)
@@ -479,7 +510,7 @@ struct client::impl
             report_error(make_error(error_kind::kTransport, connection_error->message()));
         }
         closing = false;
-        notify(disconnected);
+        notify(events.disconnected);
     }
 
     boost::capy::task<> close(bool keep_local_account)
@@ -519,7 +550,7 @@ struct client::impl
     }
 
     boost::capy::task<> authenticate(
-        std::string username, std::optional<std::string> password, std::string device_name, std::string client_type, authenticate_handler handler)
+        std::string username, std::optional<std::string> password, std::string device_name, std::string client_type, result_handler<authentication_result> handler)
     {
         request_params params;
         if (!account)
@@ -627,22 +658,7 @@ struct client::impl
         co_return;
     }
 
-    boost::capy::task<> list_login_sessions(login_sessions_handler handler)
-    {
-        co_await request_page<login_session_list>("list_login_sessions",
-                                                  {},
-                                                  [handler = std::move(handler)](std::expected<login_session_list, error> result)
-                                                  {
-                                                      if (!result)
-                                                      {
-                                                          handler(std::unexpected(std::move(result.error())));
-                                                          return;
-                                                      }
-                                                      handler(std::move(result->sessions));
-                                                  });
-    }
-
-    boost::capy::task<> logout_session(group_action_handler handler)
+    boost::capy::task<> logout_session(result_handler<bool> handler)
     {
         send_request("logout_session",
                      {},
@@ -661,110 +677,8 @@ struct client::impl
         co_return;
     }
 
-    boost::capy::task<> register_user(std::string username, std::string password, register_handler handler)
-    {
-        request_params params;
-        params.add("username", std::move(username));
-        params.add("password", std::move(password));
-
-        send_request("register",
-                     std::move(params),
-                     [handler = std::move(handler)](auto response) mutable
-                     {
-                         if (!response)
-                         {
-                             handler(std::unexpected(std::move(response.error())));
-                             return;
-                         }
-                         handler(integer_field(*response, "user").value_or(0));
-                     });
-
-        co_return;
-    }
-
-    boost::capy::task<> get_conversations(std::optional<conversation_cursor> before, conversations_handler handler, bool include_hidden)
-    {
-        request_params params;
-        if (before)
-        {
-            params.add("before", *before);
-        }
-        if (include_hidden)
-        {
-            params.add("include_hidden", true);
-        }
-        co_await request_page<conversations_result>("get_conversations", std::move(params), std::move(handler));
-    }
-
-    boost::capy::task<> open_direct_conversation(std::int64_t user, conversation_handler handler)
-    {
-        send_request("open_direct_conversation",
-                     make_params("user", user),
-                     [handler = std::move(handler)](auto response) mutable
-                     {
-                         if (!response)
-                         {
-                             handler(std::unexpected(std::move(response.error())));
-                             return;
-                         }
-                         handler(integer_field(*response, "conversation").value_or(0));
-                     });
-        co_return;
-    }
-
-    boost::capy::task<> create_group(std::string title, std::vector<std::int64_t> members, conversation_handler handler)
-    {
-        send_request("create_group",
-                     make_params("title", std::move(title), "members", std::move(members)),
-                     [handler = std::move(handler)](auto response) mutable
-                     {
-                         if (!response)
-                         {
-                             handler(std::unexpected(std::move(response.error())));
-                             return;
-                         }
-                         handler(integer_field(*response, "conversation").value_or(0));
-                     });
-        co_return;
-    }
-
-    boost::capy::task<> get_members(std::int64_t conversation, members_handler handler)
-    {
-        co_await request_field<std::vector<conversation_member>>("get_members", make_params("conversation", conversation), "members", std::move(handler));
-    }
-
-    boost::capy::task<> group_invite(std::string method, std::int64_t conversation, group_invite_handler handler)
-    {
-        co_await request_field<std::optional<std::string>>(std::move(method), make_params("conversation", conversation), "token", std::move(handler));
-    }
-
-    boost::capy::task<> join_group(std::string token, group_join_handler handler)
-    {
-        co_await request_page<group_join_result>("join_group", make_params("token", std::move(token)), std::move(handler));
-    }
-
-    boost::capy::task<> get_group_join_requests(std::int64_t conversation, std::optional<std::int64_t> before, group_join_requests_handler handler)
-    {
-        request_params params = make_params("conversation", conversation);
-        if (before)
-        {
-            params.add("before", *before);
-        }
-        co_await request_page<group_join_requests_result>("get_group_join_requests", std::move(params), std::move(handler));
-    }
-
-    boost::capy::task<> request_bool(std::string method, request_params params, char const* field, std::function<void(std::expected<bool, error>)> handler)
-    {
-        co_await request_field<bool>(std::move(method), std::move(params), field, std::move(handler));
-    }
-
-    boost::capy::task<> group_action(std::string method, request_params params, group_action_handler handler)
-    {
-        return request_bool(std::move(method), std::move(params), "changed", std::move(handler));
-    }
-
     template <class TPage, class THandler>
-    boost::capy::task<> request_page(std::string method, request_params params, THandler handler)
+    void request_page(std::string method, request_params params, THandler handler)
     {
         send_request(std::move(method),
                      std::move(params),
@@ -779,11 +693,10 @@ struct client::impl
                          read_payload(*r, page);
                          handler(std::move(page));
                      });
-        co_return;
     }
 
     template <class TValue, class THandler>
-    boost::capy::task<> request_field(std::string method, request_params params, char const* key, THandler handler)
+    void request_field(std::string method, request_params params, char const* key, THandler handler)
     {
         send_request(std::move(method),
                      std::move(params),
@@ -798,58 +711,38 @@ struct client::impl
                          read_member(find_field(*r, key), value);
                          handler(std::move(value));
                      });
-        co_return;
     }
 
-    boost::capy::task<> get_presence(presences_handler handler)
-    {
-        co_await request_field<std::vector<presence>>("get_presence", {}, "users", std::move(handler));
-    }
-
-    boost::capy::task<> get_messages(std::int64_t conversation,
-                                     std::optional<std::int64_t> before,
-                                     messages_handler handler,
-                                     std::optional<std::int64_t> after,
-                                     std::optional<std::string> query = {},
-                                     std::optional<std::int64_t> around = {},
-                                     std::optional<message_category> category = {},
-                                     bool capture_unread = false,
-                                     std::optional<std::int64_t> limit = {})
+    boost::capy::task<> get_messages(history_query query, result_handler<messages_result> handler)
     {
         request_params params;
-        params.add("conversation", conversation);
-        if (before)
+        params.add("conversation", query.conversation);
+        auto add = [&params](char const* key, std::optional<std::int64_t> value)
         {
-            params.add("before", *before);
-        }
-
-        if (after)
+            if (value)
+            {
+                params.add(key, *value);
+            }
+        };
+        add("before", query.before);
+        add("after", query.after);
+        add("around", query.around);
+        if (query.query)
         {
-            params.add("after", *after);
+            params.add("query", *query.query);
         }
-        if (around)
+        if (query.category)
         {
-            params.add("around", *around);
+            params.add("category", category_name(*query.category));
         }
-        if (query)
-        {
-            params.add("query", std::move(*query));
-        }
-        if (category)
-        {
-            params.add("category", category_name(*category));
-        }
-        if (limit)
-        {
-            params.add("limit", *limit);
-        }
-        if (capture_unread)
+        add("limit", query.limit);
+        if (query.capture_unread)
         {
             params.add("capture_unread", true);
         }
-        send_request(query && !category ? "search_messages" : "get_messages",
+        send_request(query.query && !query.category ? "search_messages" : "get_messages",
                      std::move(params),
-                     [this, conversation, before, after, around, category, handler = std::move(handler)](auto response) mutable
+                     [this, query, handler = std::move(handler)](auto response) mutable
                      {
                          if (!response)
                          {
@@ -865,11 +758,11 @@ struct client::impl
                          diagnostics::log("layer=sdk event=history_decoded connection={} user={} conversation={} before={} after={} around={} category={} rows={}",
                                           connection_id,
                                           account,
-                                          conversation,
-                                          before.value_or(0),
-                                          after.value_or(0),
-                                          around.value_or(0),
-                                          category ? category_name(*category) : "",
+                                          query.conversation,
+                                          query.before.value_or(0),
+                                          query.after.value_or(0),
+                                          query.around.value_or(0),
+                                          query.category ? category_name(*query.category) : "",
                                           page.messages.size());
                          handler(std::move(page));
                      });
@@ -1001,7 +894,7 @@ struct client::impl
     void send_pending_text(pending_text item)
     {
         item.state = outbox_state::kSending;
-        notify(outbox, item);
+        notify(events.outbox_changed, item);
         diagnostics::log("layer=sdk event=outbox_attempt connection={} user={} conversation={} client_id={}",
                          connection_id, account, item.conversation, item.client_id);
         auto params = text_params(item);
@@ -1017,7 +910,7 @@ struct client::impl
                              {
                                  diagnostics::log("layer=sdk event=outbox_removed user={} conversation={} client_id={} message_id={}",
                                                   user, item.conversation, item.client_id, value.id);
-                                 notify(message_received, std::move(value));
+                                 notify(events.message_received, std::move(value));
                                  send_next_text();
                                  return;
                              }
@@ -1047,7 +940,7 @@ struct client::impl
                                      {
                                          if (row.conversation == item.conversation && row.rejection == code)
                                          {
-                                             notify(outbox, std::move(row));
+                                             notify(events.outbox_changed, std::move(row));
                                          }
                                      }
                                  }
@@ -1064,12 +957,12 @@ struct client::impl
                                           user, item.conversation, item.client_id);
                          deferred_text_conversations.emplace(item.conversation, item.client_id);
                          item.state = outbox_state::kQueued;
-                         notify(outbox, std::move(item));
+                         notify(events.outbox_changed, std::move(item));
                          send_next_text();
                      });
     }
 
-    boost::capy::task<> save_draft(std::int64_t user, compose_draft value, outbox_operation_handler done)
+    boost::capy::task<> save_draft(std::int64_t user, compose_draft value, result_handler<void> done)
     {
         if (user <= 0 || user != outbox_account || value.conversation <= 0 || value.revision <= 0 || value.reply < 0)
         {
@@ -1094,7 +987,7 @@ struct client::impl
         done(error ? std::unexpected(outbox_error("无法保存草稿，请检查本地存储")) : std::expected<void, chat::error>{});
     }
 
-    boost::capy::task<> load_drafts(std::int64_t user, drafts_handler done)
+    boost::capy::task<> load_drafts(std::int64_t user, result_handler<std::vector<compose_draft>> done)
     {
         if (user <= 0 || user != outbox_account)
         {
@@ -1129,7 +1022,7 @@ struct client::impl
         }
     }
 
-    boost::capy::task<> queue_text(pending_text item, std::int64_t draft_revision, outbox_operation_handler handler)
+    boost::capy::task<> queue_text(pending_text item, std::int64_t draft_revision, result_handler<void> handler)
     {
         if (outbox_account == 0)
         {
@@ -1172,11 +1065,11 @@ struct client::impl
         diagnostics::log("layer=sdk event=outbox_commit user={} conversation={} client_id={} bytes={}",
                          outbox_account, item.conversation, item.client_id, item.text.size());
         handler({});
-        notify(outbox, std::move(item));
+        notify(events.outbox_changed, std::move(item));
         send_next_text();
     }
 
-    boost::capy::task<> list_texts(pending_texts_handler handler)
+    boost::capy::task<> list_texts(result_handler<std::vector<pending_text>> handler)
     {
         if (outbox_account == 0)
         {
@@ -1189,10 +1082,10 @@ struct client::impl
             handler(std::move(items));
             co_return;
         }
-        co_await request_page<std::vector<message_search_scope>>(
+        request_page<std::vector<message_search_scope>>(
             "message_search_scopes",
             {},
-            message_search_scopes_handler{
+            result_handler<std::vector<message_search_scope>>{
                 [this, user = outbox_account, items = std::move(*items), handler = std::move(handler)](auto scopes) mutable
                 {
                     if (scopes && user == outbox_account)
@@ -1224,7 +1117,7 @@ struct client::impl
                 }});
     }
 
-    boost::capy::task<> change_text(std::int64_t id, bool discard, outbox_operation_handler handler)
+    boost::capy::task<> change_text(std::int64_t id, bool discard, result_handler<void> handler)
     {
         if (outbox_account == 0 || (!discard && account == 0) ||
             std::ranges::any_of(sending_texts, [id](auto const& active) { return active.second == id; }))
@@ -1255,8 +1148,8 @@ struct client::impl
         detail::inspected_file file;
         std::stop_source stop;
         bool putting = false;
-        message_result_handler handler;
-        progress_handler progress;
+        result_handler<message> handler;
+        std::function<void(std::int64_t, std::int64_t)> progress;
     };
     using job_ptr = std::shared_ptr<upload_job>;
     static error file_queue_error(blocking_worker::unavailable) { return make_error(error_kind::kFileTransfer, "附件工作线程繁忙，请稍后继续"); }
@@ -1382,7 +1275,7 @@ struct client::impl
                          account, job->task.client_id, n, offset, job->file.size);
         if (n)
         {
-            boost::capy::run_async(io.get_executor())(
+            spawn(
                 transfer_part(job, std::move(grant.url), static_cast<int>(n), offset, length));
             return;
         }
@@ -1445,7 +1338,7 @@ struct client::impl
         return upload_record{std::string(query->column_text(4)), query->column_int64(5) > 0};
     }
 
-    boost::capy::task<> send_file(pending_attachment task, message_result_handler handler, progress_handler progress)
+    boost::capy::task<> send_file(pending_attachment task, result_handler<message> handler, std::function<void(std::int64_t, std::int64_t)> progress)
     {
         if (!journal.is_open())
         {
@@ -1528,7 +1421,7 @@ struct client::impl
                                  job->file.checksum),
                      [this, job](auto r) { on_grant(job, std::move(r)); });
     }
-    boost::capy::task<> restore_attachments(pending_attachments_handler handler)
+    boost::capy::task<> restore_attachments(result_handler<std::vector<pending_attachment>> handler)
     {
         std::vector<pending_attachment> records;
         std::vector<std::size_t> awaiting_receipts;
@@ -1586,7 +1479,7 @@ struct client::impl
         {
             std::vector<pending_attachment> records;
             std::size_t outstanding;
-            pending_attachments_handler handler;
+            result_handler<std::vector<pending_attachment>> handler;
         };
         auto restored = std::make_shared<restore_result>(
             restore_result{std::move(records), awaiting_receipts.size(), std::move(handler)});
@@ -1612,7 +1505,7 @@ struct client::impl
         }
         co_return;
     }
-    boost::capy::task<> interrupt_attachment(std::int64_t id, bool cancel, group_action_handler handler)
+    boost::capy::task<> interrupt_attachment(std::int64_t id, bool cancel, result_handler<bool> handler)
     {
         if (!journal.is_open())
         {
@@ -1648,7 +1541,7 @@ struct client::impl
                      });
         co_return;
     }
-    static void complete_download(detail::download_trace trace, attachment_handler const& handler,
+    static void complete_download(detail::download_trace trace, result_handler<std::string> const& handler,
                                   detail::file_result<std::string> result, detail::download_statistics statistics = {})
     {
         diagnostics::log("layer=sdk event=download_end transfer={} conversation={} message_id={} item={} bytes={} ok={} checksum_validated={} error_kind={} code={}",
@@ -1664,18 +1557,18 @@ struct client::impl
                                       std::string checksum,
                                       std::int64_t size,
                                       std::string target,
-                                      attachment_handler handler,
+                                      result_handler<std::string> handler,
                                       std::stop_token stop,
                                       download_options options)
     {
         detail::download_statistics statistics;
         auto result = co_await file_worker.run([&] { return detail::download_file(url, size, checksum, target, stop, options, trace, statistics); },
                                                 file_queue_error);
-        complete_download(trace, suppress_callbacks ? attachment_handler{} : std::move(handler), std::move(result), statistics);
+        complete_download(trace, suppress_callbacks ? result_handler<std::string>{} : std::move(handler), std::move(result), statistics);
     }
     boost::capy::task<> get_attachment(
-        std::int64_t conversation, std::int64_t message, std::int64_t item, std::string target, std::int64_t limit,
-        attachment_handler handler, download_options options)
+        std::int64_t conversation, std::int64_t message, std::int64_t item, std::string target, download_options options,
+        result_handler<std::string> handler)
     {
         static std::atomic_uint64_t next_transfer_id{};
         detail::download_trace const trace{diagnostics::enabled() ? ++next_transfer_id : 0, conversation, message, item};
@@ -1689,7 +1582,7 @@ struct client::impl
         send_request(
             "get_attachment",
             std::move(params),
-            [this, trace, target = std::move(target), limit, handler = std::move(handler), options = std::move(options),
+            [this, trace, target = std::move(target), handler = std::move(handler), options = std::move(options),
              stop = transfer_stop.get_token()](auto r) mutable
             {
                 if (stop.stop_requested() || (options.control && options.control->cancelled()))
@@ -1709,12 +1602,12 @@ struct client::impl
                 };
                 download_grant grant;
                 read_payload(*r, grant);
-                if (grant.size > limit)
+                if (grant.size > options.limit)
                 {
                     complete_download(trace, handler, std::unexpected(make_error(error_kind::kFileTransfer, "附件过大")));
                     return;
                 }
-                boost::capy::run_async(io.get_executor())(save_download(trace,
+                spawn(save_download(trace,
                                                                                  std::move(grant.url),
                                                                                  std::move(grant.checksum),
                                                                                  grant.size,
@@ -1739,13 +1632,7 @@ struct client::impl
             }
         }
     }
-    boost::capy::task<> set_message_reaction(std::int64_t conversation, std::int64_t id, std::string emoji, reaction_result_handler handler)
-    {
-        co_await request_page<reaction_update>(
-            "set_message_reaction", make_params("conversation", conversation, "message", id, "emoji", std::move(emoji)), std::move(handler));
-    }
-
-    boost::capy::task<> request_message(std::string method, request_params params, message_result_handler handler)
+    void request_message(std::string method, request_params params, result_handler<message> handler)
     {
         send_request(std::move(method),
                      std::move(params),
@@ -1758,32 +1645,6 @@ struct client::impl
                          }
                          handler(read_receipt(*result));
                      });
-        co_return;
-    }
-
-    boost::capy::task<> search_users(std::string query, users_handler handler)
-    {
-        co_await request_field<std::vector<user>>("search_users", make_params("query", std::move(query)), "users", std::move(handler));
-    }
-
-    boost::capy::task<> change_friendship(std::string method, request_params params, friendship_handler handler)
-    {
-        co_await request_page<friendship_result>(std::move(method), std::move(params), std::move(handler));
-    }
-
-    boost::capy::task<> get_friend_requests(friend_requests_handler handler)
-    {
-        co_await request_page<friend_requests_result>("get_friend_requests", {}, std::move(handler));
-    }
-
-    boost::capy::task<> clear_history(std::int64_t conversation, std::int64_t through, mark_read_handler handler)
-    {
-        co_await request_field<std::int64_t>("clear_history", make_params("conversation", conversation, "through", through), "through", std::move(handler));
-    }
-
-    boost::capy::task<> mark_read(std::int64_t conversation, std::int64_t message_id, mark_read_handler handler)
-    {
-        co_await request_field<std::int64_t>("mark_read", make_params("conversation", conversation, "message", message_id), "message", std::move(handler));
     }
 
     struct avatar_upload_job
@@ -1791,7 +1652,7 @@ struct client::impl
         std::int64_t upload = 0;
         std::string data;
         std::size_t offset = 0;
-        avatar_state_handler handler;
+        result_handler<avatar_state> handler;
     };
 
     void fail_avatar_upload(std::shared_ptr<avatar_upload_job> const& job, error value)
@@ -1837,7 +1698,7 @@ struct client::impl
             });
     }
 
-    boost::capy::task<> set_avatar(std::string data, avatar_state_handler handler, std::int64_t group)
+    boost::capy::task<> set_avatar(std::string data, result_handler<avatar_state> handler, std::int64_t group)
     {
         if (suppress_callbacks.load())
         {
@@ -1874,7 +1735,7 @@ struct client::impl
     struct avatar_download_job
     {
         avatar value;
-        avatar_handler handler;
+        result_handler<avatar> handler;
     };
 
     void download_avatar_next(std::shared_ptr<avatar_download_job> job)
@@ -1920,7 +1781,7 @@ struct client::impl
                      });
     }
 
-    boost::capy::task<> get_avatar(std::int64_t user, std::int64_t revision, avatar_handler handler, std::int64_t group = 0)
+    boost::capy::task<> get_avatar(std::int64_t user, std::int64_t revision, result_handler<avatar> handler, std::int64_t group = 0)
     {
         auto job = std::make_shared<avatar_download_job>();
         job->value.user = user;
@@ -1931,7 +1792,7 @@ struct client::impl
         co_return;
     }
 
-    boost::capy::task<> clear_avatar(avatar_state_handler handler, std::int64_t group)
+    boost::capy::task<> clear_avatar(result_handler<avatar_state> handler, std::int64_t group)
     {
         request_params params;
         if (group)
@@ -1952,6 +1813,7 @@ struct client::impl
         co_return;
     }
 
+    client_events events;
     std::string transfer_directory, endpoint;
     sqlite_database journal;
     std::string login_username, login_token;
@@ -1960,7 +1822,6 @@ struct client::impl
     std::string outbox_username;
     std::unordered_map<std::int64_t, std::int64_t> sending_texts;
     std::unordered_map<std::int64_t, std::int64_t> deferred_text_conversations;
-    outbox_handler outbox;
     blocking_worker file_worker{64, 2};
     std::stop_source transfer_stop;
     boost::corosio::io_context io{1};
@@ -1982,30 +1843,10 @@ struct client::impl
     connection_state connection = connection_state::kDisconnected;
     bool closing = false;
 
-    std::mutex handler_mutex;
-    connection_handler connected;
-    connection_handler disconnected;
-    connection_handler login_revoked, login_sessions_changed;
-    error_handler error_reported;
-    message_handler message_received;
-    message_handler message_updated;
-    read_handler read;
-    conversation_view_handler view;
-    conversation_changed_handler conversation_changed;
-    presence_handler presence_changed;
-    typing_handler typing;
-    avatar_changed_handler avatar_changed;
-    reaction_handler reaction_changed;
-    poll_change_handler poll_change;
-    bookmark_changed_handler bookmark_changed;
-    group_join_request_handler join_request;
-    connection_handler contacts_changed;
-    profile_changed_handler profile;
-    connection_handler friendship;
     std::atomic_bool suppress_callbacks = false;
 };
 
-client::client(std::string directory) : impl_(std::make_unique<impl>(std::move(directory))) {}
+client::client(client_events events, std::string directory) : impl_(std::make_unique<impl>(std::move(events), std::move(directory))) {}
 
 client::~client()
 {
@@ -2016,174 +1857,84 @@ client::~client()
     }
 }
 
-void client::set_avatar_handler(avatar_changed_handler handler)
+std::int64_t client::new_client_id()
 {
-    std::lock_guard lock(impl_->handler_mutex);
-    impl_->avatar_changed = std::move(handler);
+    static std::mutex mutex;
+    static std::mt19937_64 engine{std::random_device{}()};
+    std::lock_guard lock(mutex);
+    return static_cast<std::int64_t>((engine() >> 1U) | 1ULL);
 }
 
-void client::set_avatar(std::string data, avatar_state_handler handler, std::int64_t group)
+void client::connect(std::string url) { impl_->spawn(impl_->open(std::move(url))); }
+
+void client::close(bool keep_local_account) { impl_->spawn(impl_->close(keep_local_account)); }
+
+void client::authenticate(
+    std::string username, std::string password, std::string device_name, std::string client_type, result_handler<authentication_result> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(impl_->set_avatar(std::move(data), std::move(handler), group));
+    impl_->spawn(impl_->authenticate(std::move(username), std::move(password), std::move(device_name), std::move(client_type), std::move(handler)));
 }
 
-void client::get_group_avatar(std::int64_t group, std::int64_t revision, avatar_handler handler)
+void client::resume_session(std::string username, result_handler<authentication_result> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(impl_->get_avatar(0, revision, std::move(handler), group));
+    impl_->spawn(impl_->authenticate(std::move(username), {}, {}, {}, std::move(handler)));
 }
 
-void client::get_avatar(std::int64_t user, std::int64_t revision, avatar_handler handler)
+void client::register_user(std::string username, std::string password, result_handler<std::int64_t> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(impl_->get_avatar(user, revision, std::move(handler)));
+    impl_->call("register", make_params("username", std::move(username), "password", std::move(password)), "user", std::move(handler));
 }
 
-void client::clear_avatar(avatar_state_handler handler, std::int64_t group)
+void client::get_login_sessions(result_handler<std::vector<login_session>> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(impl_->clear_avatar(std::move(handler), group));
+    impl_->call<login_session_list>("list_login_sessions",
+                                    {},
+                                    [handler = std::move(handler)](std::expected<login_session_list, error> result)
+                                    { handler(std::move(result).transform([](login_session_list list) { return std::move(list.sessions); })); });
 }
 
-void client::set_connected_handler(connection_handler handler)
+void client::revoke_login_session(std::int64_t session, result_handler<bool> handler)
 {
-    std::lock_guard lock(impl_->handler_mutex);
-    impl_->connected = std::move(handler);
+    impl_->call("revoke_login_session", make_params("session", session), "changed", std::move(handler));
 }
 
-void client::set_disconnected_handler(connection_handler handler)
+void client::revoke_other_login_sessions(result_handler<bool> handler) { impl_->call("revoke_other_login_sessions", {}, "changed", std::move(handler)); }
+
+void client::logout_session(result_handler<bool> handler) { impl_->spawn(impl_->logout_session(std::move(handler))); }
+
+void client::change_password(std::string current, std::string replacement, result_handler<bool> handler)
 {
-    std::lock_guard lock(impl_->handler_mutex);
-    impl_->disconnected = std::move(handler);
+    impl_->call("change_password", make_params("current_password", std::move(current), "new_password", std::move(replacement)), "changed", std::move(handler));
 }
 
-void client::set_login_revoked_handler(connection_handler handler)
+void client::get_conversations(std::optional<conversation_cursor> before, bool include_hidden, result_handler<conversations_result> handler)
 {
-    std::lock_guard lock(impl_->handler_mutex);
-    impl_->login_revoked = std::move(handler);
+    request_params params;
+    if (before)
+    {
+        params.add("before", *before);
+    }
+    if (include_hidden)
+    {
+        params.add("include_hidden", true);
+    }
+    impl_->call("get_conversations", std::move(params), std::move(handler));
 }
 
-void client::set_login_sessions_changed_handler(connection_handler handler)
+void client::open_direct_conversation(std::int64_t user, result_handler<std::int64_t> handler)
 {
-    std::lock_guard lock(impl_->handler_mutex);
-    impl_->login_sessions_changed = std::move(handler);
+    impl_->call("open_direct_conversation", make_params("user", user), "conversation", std::move(handler));
 }
 
-void client::set_error_handler(error_handler handler)
+void client::set_notification_level(std::int64_t conversation, notification_level level, std::int64_t until, result_handler<bool> handler)
 {
-    std::lock_guard lock(impl_->handler_mutex);
-    impl_->error_reported = std::move(handler);
+    impl_->call("set_notification_level",
+                make_params("conversation", conversation, "level", static_cast<int>(level), "until", until),
+                "changed",
+                std::move(handler));
 }
 
-void client::set_message_handler(message_handler handler)
-{
-    std::lock_guard lock(impl_->handler_mutex);
-    impl_->message_received = std::move(handler);
-}
-
-void client::set_message_updated_handler(message_handler handler)
-{
-    std::lock_guard lock(impl_->handler_mutex);
-    impl_->message_updated = std::move(handler);
-}
-
-void client::set_bookmark_changed_handler(bookmark_changed_handler handler)
-{
-    std::lock_guard lock(impl_->handler_mutex);
-    impl_->bookmark_changed = std::move(handler);
-}
-
-void client::set_poll_change_handler(poll_change_handler handler)
-{
-    std::lock_guard lock(impl_->handler_mutex);
-    impl_->poll_change = std::move(handler);
-}
-
-void client::set_reaction_handler(reaction_handler handler)
-{
-    std::lock_guard lock(impl_->handler_mutex);
-    impl_->reaction_changed = std::move(handler);
-}
-
-void client::set_group_join_request_handler(group_join_request_handler handler)
-{
-    std::lock_guard lock(impl_->handler_mutex);
-    impl_->join_request = std::move(handler);
-}
-
-void client::set_read_handler(read_handler handler)
-{
-    std::lock_guard lock(impl_->handler_mutex);
-    impl_->read = std::move(handler);
-}
-
-void client::set_presence_handler(presence_handler handler)
-{
-    std::lock_guard lock(impl_->handler_mutex);
-    impl_->presence_changed = std::move(handler);
-}
-
-void client::set_typing_handler(typing_handler handler)
-{
-    std::lock_guard lock(impl_->handler_mutex);
-    impl_->typing = std::move(handler);
-}
-
-void client::connect(std::string url) { boost::capy::run_async(impl_->io.get_executor())(impl_->open(std::move(url))); }
-
-void client::close(bool keep_local_account) { boost::capy::run_async(impl_->io.get_executor())(impl_->close(keep_local_account)); }
-
-void client::authenticate(std::string username, std::string password, authenticate_handler handler, std::string device_name, std::string client_type)
-{
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->authenticate(std::move(username), std::move(password), std::move(device_name), std::move(client_type), std::move(handler)));
-}
-
-void client::resume_session(std::string username, authenticate_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(impl_->authenticate(std::move(username), {}, {}, {}, std::move(handler)));
-}
-
-void client::get_login_sessions(login_sessions_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(impl_->list_login_sessions(std::move(handler)));
-}
-
-void client::revoke_login_session(std::int64_t session, group_action_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("revoke_login_session", make_params("session", session), std::move(handler)));
-}
-
-void client::revoke_other_login_sessions(group_action_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(impl_->group_action("revoke_other_login_sessions", {}, std::move(handler)));
-}
-
-void client::logout_session(group_action_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(impl_->logout_session(std::move(handler)));
-}
-
-void client::change_password(std::string current, std::string replacement, group_action_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(impl_->group_action(
-        "change_password", make_params("current_password", std::move(current), "new_password", std::move(replacement)), std::move(handler)));
-}
-
-void client::register_user(std::string username, std::string password, register_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(impl_->register_user(std::move(username), std::move(password), std::move(handler)));
-}
-
-void client::get_conversations(std::optional<conversation_cursor> before, conversations_handler handler, bool include_hidden)
-{
-    boost::capy::run_async(impl_->io.get_executor())(impl_->get_conversations(before, std::move(handler), include_hidden));
-}
-
-void client::set_notification_level(std::int64_t conversation, notification_level level, std::int64_t until, group_action_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(impl_->group_action(
-        "set_notification_level", make_params("conversation", conversation, "level", static_cast<int>(level), "until", until), std::move(handler)));
-}
-void client::mark_conversations_read(std::optional<std::int64_t> conversation, std::optional<std::int64_t> folder, group_action_handler handler)
+void client::mark_conversations_read(std::optional<std::int64_t> conversation, std::optional<std::int64_t> folder, result_handler<bool> handler)
 {
     request_params params;
     if (conversation)
@@ -2194,273 +1945,251 @@ void client::mark_conversations_read(std::optional<std::int64_t> conversation, s
     {
         params.add("folder", *folder);
     }
-    boost::capy::run_async(impl_->io.get_executor())(impl_->group_action("mark_conversations_read", std::move(params), std::move(handler)));
+    impl_->call("mark_conversations_read", std::move(params), "changed", std::move(handler));
 }
 
-void client::set_unread_mark(std::int64_t conversation, bool marked, group_action_handler handler)
+void client::mark_read(std::int64_t conversation, std::int64_t message, result_handler<std::int64_t> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("set_unread_mark", make_params("conversation", conversation, "marked", marked), std::move(handler)));
-}
-void client::create_conversation_folder(std::string name, group_action_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("create_conversation_folder", make_params("name", std::move(name)), std::move(handler)));
+    impl_->call("mark_read", make_params("conversation", conversation, "message", message), "message", std::move(handler));
 }
 
-void client::rename_conversation_folder(std::int64_t folder, std::string name, group_action_handler handler)
+void client::set_unread_mark(std::int64_t conversation, bool marked, result_handler<bool> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("rename_conversation_folder", make_params("folder", folder, "name", std::move(name)), std::move(handler)));
+    impl_->call("set_unread_mark", make_params("conversation", conversation, "marked", marked), "changed", std::move(handler));
 }
 
-void client::delete_conversation_folder(std::int64_t folder, group_action_handler handler)
+void client::set_conversation_pinned(std::int64_t conversation, bool pinned, result_handler<bool> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("delete_conversation_folder", make_params("folder", folder), std::move(handler)));
+    impl_->call("set_conversation_pinned", make_params("conversation", conversation, "pinned", pinned), "pinned", std::move(handler));
 }
 
-void client::reorder_conversation_folder(std::int64_t folder, bool up, group_action_handler handler)
+void client::clear_history(std::int64_t conversation, std::int64_t through, result_handler<std::int64_t> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("reorder_conversation_folder", make_params("folder", folder, "up", up), std::move(handler)));
+    impl_->call("clear_history", make_params("conversation", conversation, "through", through), "through", std::move(handler));
 }
 
-void client::move_conversation_to_folder(std::int64_t conversation, std::int64_t folder, group_action_handler handler)
+void client::hide_conversation(std::int64_t conversation, result_handler<bool> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("move_conversation_to_folder", make_params("conversation", conversation, "folder", folder), std::move(handler)));
+    impl_->call("hide_conversation", make_params("conversation", conversation), "changed", std::move(handler));
 }
 
-void client::set_conversation_pinned(std::int64_t conversation, bool pinned, pin_handler handler)
+void client::create_conversation_folder(std::string name, result_handler<bool> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(impl_->request_bool(
-        "set_conversation_pinned", make_params("conversation", conversation, "pinned", pinned), "pinned", std::move(handler)));
+    impl_->call("create_conversation_folder", make_params("name", std::move(name)), "changed", std::move(handler));
 }
 
-void client::open_direct_conversation(std::int64_t user, conversation_handler handler)
+void client::rename_conversation_folder(std::int64_t folder, std::string name, result_handler<bool> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(impl_->open_direct_conversation(user, std::move(handler)));
+    impl_->call("rename_conversation_folder", make_params("folder", folder, "name", std::move(name)), "changed", std::move(handler));
 }
 
-void client::create_group(std::string title, std::vector<std::int64_t> members, conversation_handler handler)
+void client::delete_conversation_folder(std::int64_t folder, result_handler<bool> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(impl_->create_group(std::move(title), std::move(members), std::move(handler)));
+    impl_->call("delete_conversation_folder", make_params("folder", folder), "changed", std::move(handler));
 }
 
-void client::get_members(std::int64_t conversation, members_handler handler)
+void client::reorder_conversation_folder(std::int64_t folder, bool up, result_handler<bool> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(impl_->get_members(conversation, std::move(handler)));
+    impl_->call("reorder_conversation_folder", make_params("folder", folder, "up", up), "changed", std::move(handler));
 }
 
-void client::set_group_admin(std::int64_t conversation, std::int64_t user, bool admin, group_action_handler handler)
+void client::move_conversation_to_folder(std::int64_t conversation, std::int64_t folder, result_handler<bool> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("set_group_admin", make_params("conversation", conversation, "user", user, "admin", admin), std::move(handler)));
+    impl_->call("move_conversation_to_folder", make_params("conversation", conversation, "folder", folder), "changed", std::move(handler));
 }
 
-void client::transfer_group_owner(std::int64_t conversation, std::int64_t user, group_action_handler handler)
+void client::set_typing(std::int64_t conversation, bool typing, result_handler<bool> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("transfer_group_owner", make_params("conversation", conversation, "user", user), std::move(handler)));
+    impl_->call("set_typing", make_params("conversation", conversation, "typing", typing), "realtime", std::move(handler));
 }
 
-void client::set_group_mute(std::int64_t conversation, bool muted, group_action_handler handler)
+void client::create_group(std::string title, std::vector<std::int64_t> members, result_handler<std::int64_t> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("set_group_mute", make_params("conversation", conversation, "muted", muted), std::move(handler)));
-}
-void client::set_group_member_mute(std::int64_t conversation, std::int64_t user, std::int64_t seconds, group_action_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(impl_->group_action(
-        "set_group_member_mute", make_params("conversation", conversation, "user", user, "seconds", seconds), std::move(handler)));
-}
-void client::dissolve_group(std::int64_t conversation, group_action_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("dissolve_group", make_params("conversation", conversation), std::move(handler)));
-}
-void client::remove_group_member(std::int64_t conversation, std::int64_t user, group_action_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("remove_group_member", make_params("conversation", conversation, "user", user), std::move(handler)));
+    impl_->call("create_group", make_params("title", std::move(title), "members", std::move(members)), "conversation", std::move(handler));
 }
 
-void client::set_conversation_view_handler(conversation_view_handler handler)
+void client::get_members(std::int64_t conversation, result_handler<std::vector<conversation_member>> handler)
 {
-    std::lock_guard lock(impl_->handler_mutex);
-    impl_->view = std::move(handler);
-}
-void client::clear_history(std::int64_t conversation, std::int64_t through, mark_read_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(impl_->clear_history(conversation, through, std::move(handler)));
-}
-void client::hide_conversation(std::int64_t conversation, group_action_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("hide_conversation", make_params("conversation", conversation), std::move(handler)));
-}
-void client::set_conversation_handler(conversation_changed_handler handler)
-{
-    std::lock_guard lock(impl_->handler_mutex);
-    impl_->conversation_changed = std::move(handler);
+    impl_->call("get_members", make_params("conversation", conversation), "members", std::move(handler));
 }
 
-void client::rename_group(std::int64_t conversation, std::string title, group_action_handler handler)
+void client::set_group_admin(std::int64_t conversation, std::int64_t user, bool admin, result_handler<bool> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("rename_group", make_params("conversation", conversation, "title", std::move(title)), std::move(handler)));
+    impl_->call("set_group_admin", make_params("conversation", conversation, "user", user, "admin", admin), "changed", std::move(handler));
 }
 
-void client::invite_group_members(std::int64_t conversation, std::vector<std::int64_t> members, group_action_handler handler)
+void client::transfer_group_owner(std::int64_t conversation, std::int64_t user, result_handler<bool> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("invite_group_members", make_params("conversation", conversation, "members", std::move(members)), std::move(handler)));
+    impl_->call("transfer_group_owner", make_params("conversation", conversation, "user", user), "changed", std::move(handler));
 }
 
-void client::set_group_description(std::int64_t conversation, std::string text, group_action_handler handler)
+void client::set_group_mute(std::int64_t conversation, bool muted, result_handler<bool> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("set_group_description", make_params("conversation", conversation, "text", std::move(text)), std::move(handler)));
+    impl_->call("set_group_mute", make_params("conversation", conversation, "muted", muted), "changed", std::move(handler));
 }
 
-void client::set_group_announcement(std::int64_t conversation, std::string text, group_action_handler handler)
+void client::set_group_member_mute(std::int64_t conversation, std::int64_t user, std::int64_t seconds, result_handler<bool> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("set_group_announcement", make_params("conversation", conversation, "text", std::move(text)), std::move(handler)));
+    impl_->call("set_group_member_mute", make_params("conversation", conversation, "user", user, "seconds", seconds), "changed", std::move(handler));
 }
 
-void client::get_group_invite(std::int64_t conversation, group_invite_handler handler)
+void client::dissolve_group(std::int64_t conversation, result_handler<bool> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(impl_->group_invite("get_group_invite", conversation, std::move(handler)));
+    impl_->call("dissolve_group", make_params("conversation", conversation), "changed", std::move(handler));
 }
 
-void client::create_group_invite(std::int64_t conversation, group_invite_handler handler)
+void client::remove_group_member(std::int64_t conversation, std::int64_t user, result_handler<bool> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(impl_->group_invite("create_group_invite", conversation, std::move(handler)));
+    impl_->call("remove_group_member", make_params("conversation", conversation, "user", user), "changed", std::move(handler));
 }
 
-void client::revoke_group_invite(std::int64_t conversation, group_invite_handler handler)
+void client::rename_group(std::int64_t conversation, std::string title, result_handler<bool> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(impl_->group_invite("revoke_group_invite", conversation, std::move(handler)));
+    impl_->call("rename_group", make_params("conversation", conversation, "title", std::move(title)), "changed", std::move(handler));
 }
 
-void client::join_group(std::string token, group_join_handler handler)
+void client::set_group_description(std::int64_t conversation, std::string text, result_handler<bool> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(impl_->join_group(std::move(token), std::move(handler)));
+    impl_->call("set_group_description", make_params("conversation", conversation, "text", std::move(text)), "changed", std::move(handler));
 }
 
-void client::set_group_join_approval(std::int64_t conversation, bool required, group_action_handler handler)
+void client::set_group_announcement(std::int64_t conversation, std::string text, result_handler<bool> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("set_group_join_approval", make_params("conversation", conversation, "required", required), std::move(handler)));
+    impl_->call("set_group_announcement", make_params("conversation", conversation, "text", std::move(text)), "changed", std::move(handler));
 }
 
-void client::get_group_join_requests(std::int64_t conversation, std::optional<std::int64_t> before, group_join_requests_handler handler)
+void client::get_group_invite(std::int64_t conversation, result_handler<std::optional<std::string>> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(impl_->get_group_join_requests(conversation, before, std::move(handler)));
+    impl_->call("get_group_invite", make_params("conversation", conversation), "token", std::move(handler));
 }
 
-void client::respond_group_join_request(std::int64_t conversation, std::int64_t user, bool accept, group_action_handler handler)
+void client::create_group_invite(std::int64_t conversation, result_handler<std::optional<std::string>> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(impl_->group_action(
-        "respond_group_join_request", make_params("conversation", conversation, "user", user, "accept", accept), std::move(handler)));
+    impl_->call("create_group_invite", make_params("conversation", conversation), "token", std::move(handler));
 }
 
-void client::leave_group(std::int64_t conversation, group_action_handler handler)
+void client::revoke_group_invite(std::int64_t conversation, result_handler<std::optional<std::string>> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("leave_group", make_params("conversation", conversation), std::move(handler)));
+    impl_->call("revoke_group_invite", make_params("conversation", conversation), "token", std::move(handler));
 }
 
-void client::pin_group_message(std::int64_t conversation, std::int64_t message, group_action_handler handler)
+void client::join_group(std::string token, result_handler<group_join_result> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("pin_group_message", make_params("conversation", conversation, "message", message), std::move(handler)));
+    impl_->call("join_group", make_params("token", std::move(token)), std::move(handler));
 }
 
-void client::unpin_group_message(std::int64_t conversation, group_action_handler handler)
+void client::set_group_join_approval(std::int64_t conversation, bool required, result_handler<bool> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("unpin_group_message", make_params("conversation", conversation), std::move(handler)));
+    impl_->call("set_group_join_approval", make_params("conversation", conversation, "required", required), "changed", std::move(handler));
 }
 
-void client::set_contacts_changed_handler(connection_handler handler)
+void client::get_group_join_requests(std::int64_t conversation, std::optional<std::int64_t> before, result_handler<group_join_requests_result> handler)
 {
-    std::lock_guard lock(impl_->handler_mutex);
-    impl_->contacts_changed = std::move(handler);
-}
-void client::set_friend_remark(std::int64_t user, std::string remark, group_action_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("set_friend_remark", make_params("user", user, "remark", std::move(remark)), std::move(handler)));
-}
-void client::move_friend(std::int64_t user, std::string group, group_action_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("move_friend", make_params("user", user, "group", std::move(group)), std::move(handler)));
-}
-void client::create_friend_group(std::string name, group_action_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("create_friend_group", make_params("name", std::move(name)), std::move(handler)));
-}
-void client::rename_friend_group(std::string group, std::string name, group_action_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("rename_friend_group", make_params("group", std::move(group), "name", std::move(name)), std::move(handler)));
-}
-void client::delete_friend_group(std::string group, group_action_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("delete_friend_group", make_params("group", std::move(group)), std::move(handler)));
-}
-void client::get_contacts(contacts_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->request_page<contact_book>("get_contacts", {}, std::move(handler)));
-}
-
-void client::get_presence(presences_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(impl_->get_presence(std::move(handler)));
-}
-
-void client::get_messages(
-    std::int64_t conversation, std::optional<std::int64_t> before, messages_handler handler, std::optional<std::int64_t> after, bool capture_unread)
-{
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->get_messages(conversation, before, std::move(handler), after, {}, {}, {}, capture_unread));
-}
-
-void client::get_categorized_history(
-    std::int64_t conversation, message_category category, std::string query, std::optional<std::int64_t> before, messages_handler handler)
-{
-    get_categorized_history(conversation, category, std::move(query), before, {}, std::move(handler));
-}
-
-void client::get_categorized_history(std::int64_t conversation,
-                                     message_category category,
-                                     std::string query,
-                                     std::optional<std::int64_t> before,
-                                     std::optional<std::int64_t> limit,
-                                     messages_handler handler)
-{
-    std::optional<std::string> keyword;
-    if (!query.empty())
+    auto params = make_params("conversation", conversation);
+    if (before)
     {
-        keyword.emplace(std::move(query));
+        params.add("before", *before);
     }
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->get_messages(conversation, before, std::move(handler), {}, std::move(keyword), {}, category, false, limit));
+    impl_->call("get_group_join_requests", std::move(params), std::move(handler));
 }
 
-void client::get_messages_around(std::int64_t conversation, std::int64_t around, messages_handler handler)
+void client::respond_group_join_request(std::int64_t conversation, std::int64_t user, bool accept, result_handler<bool> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(impl_->get_messages(conversation, {}, std::move(handler), {}, {}, around));
+    impl_->call("respond_group_join_request", make_params("conversation", conversation, "user", user, "accept", accept), "changed", std::move(handler));
 }
 
-void client::search_all_messages(message_search_filter const& filter, std::optional<std::int64_t> before, message_search_handler handler)
+void client::invite_group_members(std::int64_t conversation, std::vector<std::int64_t> members, result_handler<bool> handler)
+{
+    impl_->call("invite_group_members", make_params("conversation", conversation, "members", std::move(members)), "changed", std::move(handler));
+}
+
+void client::leave_group(std::int64_t conversation, result_handler<bool> handler)
+{
+    impl_->call("leave_group", make_params("conversation", conversation), "changed", std::move(handler));
+}
+
+void client::pin_group_message(std::int64_t conversation, std::int64_t message, result_handler<bool> handler)
+{
+    impl_->call("pin_group_message", make_params("conversation", conversation, "message", message), "changed", std::move(handler));
+}
+
+void client::unpin_group_message(std::int64_t conversation, result_handler<bool> handler)
+{
+    impl_->call("unpin_group_message", make_params("conversation", conversation), "changed", std::move(handler));
+}
+
+void client::get_contacts(result_handler<contact_book> handler) { impl_->call("get_contacts", {}, std::move(handler)); }
+
+void client::get_presence(result_handler<std::vector<presence>> handler) { impl_->call("get_presence", {}, "users", std::move(handler)); }
+
+void client::search_users(std::string query, result_handler<std::vector<user>> handler)
+{
+    impl_->call("search_users", make_params("query", std::move(query)), "users", std::move(handler));
+}
+
+void client::get_user_profile(std::int64_t user, result_handler<user_profile> handler)
+{
+    impl_->call("get_user_profile", make_params("user", user), std::move(handler));
+}
+
+void client::set_user_profile(std::string nickname, std::string signature, result_handler<bool> handler)
+{
+    impl_->call("set_user_profile", make_params("nickname", std::move(nickname), "signature", std::move(signature)), "changed", std::move(handler));
+}
+
+void client::set_friend_remark(std::int64_t user, std::string remark, result_handler<bool> handler)
+{
+    impl_->call("set_friend_remark", make_params("user", user, "remark", std::move(remark)), "changed", std::move(handler));
+}
+
+void client::move_friend(std::int64_t user, std::string group, result_handler<bool> handler)
+{
+    impl_->call("move_friend", make_params("user", user, "group", std::move(group)), "changed", std::move(handler));
+}
+
+void client::create_friend_group(std::string name, result_handler<bool> handler)
+{
+    impl_->call("create_friend_group", make_params("name", std::move(name)), "changed", std::move(handler));
+}
+
+void client::rename_friend_group(std::string group, std::string name, result_handler<bool> handler)
+{
+    impl_->call("rename_friend_group", make_params("group", std::move(group), "name", std::move(name)), "changed", std::move(handler));
+}
+
+void client::delete_friend_group(std::string group, result_handler<bool> handler)
+{
+    impl_->call("delete_friend_group", make_params("group", std::move(group)), "changed", std::move(handler));
+}
+
+void client::get_friend_requests(result_handler<friend_requests_result> handler) { impl_->call("get_friend_requests", {}, std::move(handler)); }
+
+void client::send_friend_request(std::int64_t user, result_handler<friendship_result> handler)
+{
+    impl_->call("send_friend_request", make_params("user", user), std::move(handler));
+}
+
+void client::respond_friend_request(std::int64_t user, bool accept, result_handler<friendship_result> handler)
+{
+    impl_->call("respond_friend_request", make_params("user", user, "accept", accept), std::move(handler));
+}
+
+void client::cancel_friend_request(std::int64_t user, result_handler<friendship_result> handler)
+{
+    impl_->call("cancel_friend_request", make_params("user", user), std::move(handler));
+}
+
+void client::remove_contact(std::int64_t user, result_handler<bool> handler)
+{
+    impl_->call("remove_contact", make_params("user", user), "removed", std::move(handler));
+}
+
+void client::get_messages(history_query query, result_handler<messages_result> handler)
+{
+    impl_->spawn(impl_->get_messages(std::move(query), std::move(handler)));
+}
+
+void client::search_all_messages(message_search_filter const& filter, std::optional<std::int64_t> before, result_handler<message_search_page> handler)
 {
     request_params params;
     if (!filter.query.empty())
@@ -2486,27 +2215,26 @@ void client::search_all_messages(message_search_filter const& filter, std::optio
     {
         params.add("mentions_me", true);
     }
-    if (before)
-    {
-        params.add("before", *before);
-    }
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->request_page<message_search_page>("search_all_messages", std::move(params), std::move(handler)));
+    add("before", before);
+    impl_->call("search_all_messages", std::move(params), std::move(handler));
 }
 
-void client::set_message_bookmark(std::int64_t message, bool bookmarked, bookmark_state_handler handler)
+void client::get_message_search_scopes(result_handler<std::vector<message_search_scope>> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(impl_->request_page<bookmark_state>(
-        "set_message_bookmark", make_params("message", message, "bookmarked", bookmarked), std::move(handler)));
+    impl_->call("message_search_scopes", {}, std::move(handler));
 }
 
-void client::get_message_bookmark(std::int64_t message, bookmark_state_handler handler)
+void client::set_message_bookmark(std::int64_t message, bool bookmarked, result_handler<bookmark_state> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->request_page<bookmark_state>("get_message_bookmark", make_params("message", message), std::move(handler)));
+    impl_->call("set_message_bookmark", make_params("message", message, "bookmarked", bookmarked), std::move(handler));
 }
 
-void client::list_message_bookmarks(std::string query, std::optional<std::int64_t> before, bookmark_page_handler handler)
+void client::get_message_bookmark(std::int64_t message, result_handler<bookmark_state> handler)
+{
+    impl_->call("get_message_bookmark", make_params("message", message), std::move(handler));
+}
+
+void client::list_message_bookmarks(std::string query, std::optional<std::int64_t> before, result_handler<bookmark_page> handler)
 {
     request_params params;
     if (!query.empty())
@@ -2517,249 +2245,154 @@ void client::list_message_bookmarks(std::string query, std::optional<std::int64_
     {
         params.add("before", *before);
     }
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->request_page<bookmark_page>("list_message_bookmarks", std::move(params), std::move(handler)));
+    impl_->call("list_message_bookmarks", std::move(params), std::move(handler));
 }
 
-void client::get_message_search_scopes(message_search_scopes_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->request_page<std::vector<message_search_scope>>("message_search_scopes", {}, std::move(handler)));
-}
-
-void client::search_messages(std::int64_t conversation, std::string query, std::optional<std::int64_t> before, messages_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(impl_->get_messages(conversation, before, std::move(handler), {}, std::move(query)));
-}
-
-std::int64_t client::new_client_id()
-{
-    static std::mutex mutex;
-    static std::mt19937_64 engine{std::random_device{}()};
-    std::lock_guard lock(mutex);
-    return static_cast<std::int64_t>((engine() >> 1U) | 1ULL);
-}
-
-void client::send_message(std::int64_t conversation,
-                          std::string text,
-                          outbox_operation_handler queued,
-                          std::optional<std::int64_t> reply_to,
-                          std::optional<std::int64_t> client_id,
-                          std::int64_t draft_revision,
-                          text_options options)
+void client::send_message(outgoing_text text, result_handler<void> handler)
 {
     pending_text item{
-        .client_id = client_id ? *client_id : new_client_id(),
-        .conversation = conversation,
-        .reply_to = reply_to.value_or(0),
+        .client_id = text.client_id ? text.client_id : new_client_id(),
+        .conversation = text.conversation,
+        .reply_to = text.reply_to,
         .created = 0,
-        .text = std::move(text),
-        .options = options,
+        .text = std::move(text.text),
+        .options = text.options,
     };
-    boost::capy::run_async(impl_->io.get_executor())(impl_->queue_text(std::move(item), draft_revision, std::move(queued)));
+    impl_->spawn(impl_->queue_text(std::move(item), text.draft_revision, std::move(handler)));
 }
 
-void client::save_draft(std::int64_t user, compose_draft draft, outbox_operation_handler handler)
+void client::get_pending_texts(result_handler<std::vector<pending_text>> handler) { impl_->spawn(impl_->list_texts(std::move(handler))); }
+
+void client::retry_text(std::int64_t client_id, result_handler<void> handler) { impl_->spawn(impl_->change_text(client_id, false, std::move(handler))); }
+
+void client::discard_text(std::int64_t client_id, result_handler<void> handler) { impl_->spawn(impl_->change_text(client_id, true, std::move(handler))); }
+
+void client::save_draft(std::int64_t user, compose_draft draft, result_handler<void> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(impl_->save_draft(user, std::move(draft), std::move(handler)));
+    impl_->spawn(impl_->save_draft(user, std::move(draft), std::move(handler)));
 }
 
-void client::load_drafts(std::int64_t user, drafts_handler handler)
+void client::load_drafts(std::int64_t user, result_handler<std::vector<compose_draft>> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(impl_->load_drafts(user, std::move(handler)));
+    impl_->spawn(impl_->load_drafts(user, std::move(handler)));
 }
 
-void client::set_outbox_handler(outbox_handler handler)
+void client::edit_message(std::int64_t conversation, std::int64_t message_id, std::string text, result_handler<message> handler)
 {
-    std::scoped_lock const lock(impl_->handler_mutex);
-    impl_->outbox = std::move(handler);
+    impl_->call_message("edit_message", make_params("conversation", conversation, "message", message_id, "text", std::move(text)), std::move(handler));
 }
 
-void client::pending_texts(pending_texts_handler handler)
+void client::delete_message(std::int64_t conversation, std::int64_t message_id, result_handler<message> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(impl_->list_texts(std::move(handler)));
+    impl_->call_message("delete_message", make_params("conversation", conversation, "message", message_id), std::move(handler));
 }
 
-void client::retry_text(std::int64_t client_id, outbox_operation_handler handler)
+void client::forward_message(std::int64_t conversation, std::int64_t source, std::int64_t client_id, result_handler<message> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(impl_->change_text(client_id, false, std::move(handler)));
+    impl_->call_message("send_message", make_params("conversation", conversation, "forward", source, "client_id", client_id), std::move(handler));
 }
 
-void client::discard_text(std::int64_t client_id, outbox_operation_handler handler)
+void client::forward_bundle(std::int64_t conversation, std::vector<std::int64_t> messages, std::int64_t client_id, result_handler<message> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(impl_->change_text(client_id, true, std::move(handler)));
+    impl_->call_message("send_message", make_params("conversation", conversation, "bundle", messages, "client_id", client_id), std::move(handler));
 }
 
-void client::send_attachment(std::int64_t conversation,
-                             std::string path,
-                             message_result_handler handler,
-                             std::optional<std::int64_t> reply,
-                             std::optional<std::int64_t> id,
-                             progress_handler progress)
+void client::get_forwarded_messages(std::int64_t conversation, std::int64_t message, std::int64_t after, result_handler<forwarded_page> handler)
 {
-    auto name = std::filesystem::path(path).filename().string();
-    pending_attachment t{id.value_or(new_client_id()), conversation, 0, reply.value_or(0), 0, std::move(path), std::move(name)};
-    boost::capy::run_async(impl_->io.get_executor())(impl_->send_file(std::move(t), std::move(handler), std::move(progress)));
-}
-void client::interrupt_attachment(std::int64_t id, bool cancel, group_action_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(impl_->interrupt_attachment(id, cancel, std::move(handler)));
-}
-void client::pending_attachments(pending_attachments_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(impl_->restore_attachments(std::move(handler)));
-}
-void client::get_attachment(std::int64_t conversation,
-                            std::int64_t message,
-                            std::string path,
-                            attachment_handler handler,
-                            std::int64_t limit,
-                            download_options options,
-                            std::int64_t item)
-{
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->get_attachment(conversation, message, item, std::move(path), limit, std::move(handler), std::move(options)));
+    impl_->call("get_forwarded_messages", make_params("conversation", conversation, "message", message, "after", after), std::move(handler));
 }
 
-void client::get_forwarded_messages(std::int64_t conversation,
-                                    std::int64_t message,
-                                    std::int64_t after,
-                                    std::function<void(std::expected<forwarded_page, error>)> handler)
+void client::set_message_reaction(std::int64_t conversation, std::int64_t message, std::string emoji, result_handler<reaction_update> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->request_page<forwarded_page>("get_forwarded_messages",
-                                            make_params("conversation", conversation, "message", message, "after", after),
-                                            std::move(handler)));
+    impl_->call("set_message_reaction", make_params("conversation", conversation, "message", message, "emoji", std::move(emoji)), std::move(handler));
 }
-void client::create_poll(std::int64_t room,
+
+void client::create_poll(std::int64_t conversation,
                          std::string question,
                          std::vector<std::string> options,
                          poll_settings settings,
-                         std::int64_t id,
-                         message_result_handler handler)
+                         std::int64_t client_id,
+                         result_handler<message> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(impl_->request_message(
+    impl_->call_message(
         "send_message",
-        make_params("conversation", room, "text", question, "poll_options", options, "poll_settings", settings, "client_id", id),
-        std::move(handler)));
-}
-void client::get_poll(std::int64_t room, std::int64_t message, poll_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->request_page<poll_state>("get_poll", make_params("conversation", room, "message", message), std::move(handler)));
-}
-void client::vote_poll(std::int64_t room, std::int64_t message, std::int64_t choices, poll_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(impl_->request_page<poll_state>(
-        "vote_poll", make_params("conversation", room, "message", message, "choices", choices), std::move(handler)));
-}
-void client::close_poll(std::int64_t room, std::int64_t message, poll_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->request_page<poll_state>("close_poll", make_params("conversation", room, "message", message), std::move(handler)));
-}
-void client::get_poll_voters(
-    std::int64_t room, std::int64_t message, std::int64_t choice, std::int64_t after, std::function<void(std::expected<poll_voters, error>)> handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->request_page<poll_voters>("get_poll_voters",
-                                         make_params("conversation", room, "message", message, "choice", choice, "after", after),
-                                         std::move(handler)));
-}
-void client::forward_bundle(std::int64_t conversation, std::vector<std::int64_t> messages, std::int64_t client_id, message_result_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(impl_->request_message(
-        "send_message", make_params("conversation", conversation, "bundle", messages, "client_id", client_id), std::move(handler)));
-}
-void client::forward_message(std::int64_t conversation, std::int64_t source, std::int64_t client_id, message_result_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(impl_->request_message(
-        "send_message", make_params("conversation", conversation, "forward", source, "client_id", client_id), std::move(handler)));
-}
-void client::delete_message(std::int64_t conversation, std::int64_t message, message_result_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(impl_->request_message(
-        "delete_message", make_params("conversation", conversation, "message", message), std::move(handler)));
+        make_params("conversation", conversation, "text", question, "poll_options", options, "poll_settings", settings, "client_id", client_id),
+        std::move(handler));
 }
 
-void client::set_message_reaction(std::int64_t conversation, std::int64_t message, std::string emoji, reaction_result_handler handler)
+void client::get_poll(std::int64_t conversation, std::int64_t message, result_handler<poll_state> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->set_message_reaction(conversation, message, std::move(emoji), std::move(handler)));
+    impl_->call("get_poll", make_params("conversation", conversation, "message", message), std::move(handler));
 }
 
-void client::edit_message(std::int64_t conversation, std::int64_t message, std::string text, message_result_handler handler)
+void client::vote_poll(std::int64_t conversation, std::int64_t message, std::int64_t choices, result_handler<poll_state> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->request_message("edit_message",
-                               make_params("conversation", conversation, "message", message, "text", std::move(text)),
-                               std::move(handler)));
+    impl_->call("vote_poll", make_params("conversation", conversation, "message", message, "choices", choices), std::move(handler));
 }
 
-void client::search_users(std::string query, users_handler handler)
+void client::close_poll(std::int64_t conversation, std::int64_t message, result_handler<poll_state> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(impl_->search_users(std::move(query), std::move(handler)));
+    impl_->call("close_poll", make_params("conversation", conversation, "message", message), std::move(handler));
 }
 
-void client::get_user_profile(std::int64_t user, profile_handler handler)
+void client::get_poll_voters(std::int64_t conversation, std::int64_t message, std::int64_t choice, std::int64_t after, result_handler<poll_voters> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->request_page<user_profile>("get_user_profile", make_params("user", user), std::move(handler)));
-}
-void client::set_user_profile(std::string nickname, std::string signature, group_action_handler handler)
-{
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->group_action("set_user_profile", make_params("nickname", std::move(nickname), "signature", std::move(signature)), std::move(handler)));
-}
-void client::set_profile_changed_handler(profile_changed_handler handler)
-{
-    std::lock_guard lock(impl_->handler_mutex);
-    impl_->profile = std::move(handler);
-}
-void client::set_friendship_handler(connection_handler handler)
-{
-    std::lock_guard lock(impl_->handler_mutex);
-    impl_->friendship = std::move(handler);
+    impl_->call(
+        "get_poll_voters", make_params("conversation", conversation, "message", message, "choice", choice, "after", after), std::move(handler));
 }
 
-void client::get_friend_requests(friend_requests_handler handler)
+void client::send_attachment(outgoing_file file, result_handler<message> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(impl_->get_friend_requests(std::move(handler)));
+    auto name = std::filesystem::path(file.path).filename().string();
+    pending_attachment task{file.client_id ? file.client_id : new_client_id(), file.conversation, 0, file.reply_to, 0, std::move(file.path), std::move(name)};
+    impl_->spawn(impl_->send_file(std::move(task), std::move(handler), std::move(file.progress)));
 }
 
-void client::send_friend_request(std::int64_t user, friendship_handler handler)
+void client::get_pending_attachments(result_handler<std::vector<pending_attachment>> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->change_friendship("send_friend_request", make_params("user", user), std::move(handler)));
+    impl_->spawn(impl_->restore_attachments(std::move(handler)));
 }
 
-void client::respond_friend_request(std::int64_t user, bool accept, friendship_handler handler)
+void client::interrupt_attachment(std::int64_t client_id, bool cancel, result_handler<bool> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->change_friendship("respond_friend_request", make_params("user", user, "accept", accept), std::move(handler)));
+    impl_->spawn(impl_->interrupt_attachment(client_id, cancel, std::move(handler)));
 }
 
-void client::cancel_friend_request(std::int64_t user, friendship_handler handler)
+void client::get_attachment(std::int64_t conversation,
+                            std::int64_t message,
+                            std::int64_t item,
+                            std::string path,
+                            download_options options,
+                            result_handler<std::string> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->change_friendship("cancel_friend_request", make_params("user", user), std::move(handler)));
+    impl_->spawn(impl_->get_attachment(conversation, message, item, std::move(path), std::move(options), std::move(handler)));
 }
 
-void client::remove_contact(std::int64_t user, remove_contact_handler handler)
+void client::set_avatar(std::string data, result_handler<avatar_state> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(
-        impl_->request_bool("remove_contact", make_params("user", user), "removed", std::move(handler)));
+    impl_->spawn(impl_->set_avatar(std::move(data), std::move(handler), 0));
 }
 
-void client::mark_read(std::int64_t user, std::int64_t message, mark_read_handler handler)
+void client::clear_avatar(result_handler<avatar_state> handler) { impl_->spawn(impl_->clear_avatar(std::move(handler), 0)); }
+
+void client::set_group_avatar(std::int64_t conversation, std::string data, result_handler<avatar_state> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(impl_->mark_read(user, message, std::move(handler)));
+    impl_->spawn(impl_->set_avatar(std::move(data), std::move(handler), conversation));
 }
 
-void client::set_typing(std::int64_t conversation, bool typing, typing_result_handler handler)
+void client::clear_group_avatar(std::int64_t conversation, result_handler<avatar_state> handler)
 {
-    boost::capy::run_async(impl_->io.get_executor())(impl_->request_bool(
-        "set_typing", make_params("conversation", conversation, "typing", typing), "realtime", std::move(handler)));
+    impl_->spawn(impl_->clear_avatar(std::move(handler), conversation));
+}
+
+void client::get_avatar(std::int64_t user, std::int64_t revision, result_handler<avatar> handler)
+{
+    impl_->spawn(impl_->get_avatar(user, revision, std::move(handler)));
+}
+
+void client::get_group_avatar(std::int64_t conversation, std::int64_t revision, result_handler<avatar> handler)
+{
+    impl_->spawn(impl_->get_avatar(0, revision, std::move(handler), conversation));
 }
 
 }

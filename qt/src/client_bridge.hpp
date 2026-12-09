@@ -258,14 +258,15 @@ class client_bridge final : public QObject
    private:
     download_tasks* downloads_;
     static QString display_error(chat::error const& value);
-    chat::client::message_result_handler message_update_result(qint64 conversation);
-    chat::client::poll_handler poll_result(quint64 request, qint64 room, qint64 message, bool write);
-    std::function<void(std::expected<bool, chat::error>)> settings_result();
+    chat::client_events events();
+    chat::result_handler<chat::message> message_update_result(qint64 conversation);
+    chat::result_handler<chat::poll_state> poll_result(quint64 request, qint64 room, qint64 message, bool write);
+    chat::result_handler<bool> settings_result();
     void publish_pending_text(chat::pending_text const& item);
-    std::function<void(std::expected<chat::friendship_result, chat::error>)> friend_request_result(qint64 user);
-    std::function<void(std::expected<bool, chat::error>)> group_action_result(qint64 conversation, bool leaving = false);
-    std::function<void(std::expected<chat::message, chat::error>)> send_result(qint64 conversation, qint64 client_id, QString path);
-    chat::client::group_action_handler login_management_result(QString success);
+    chat::result_handler<chat::friendship_result> friend_request_result(qint64 user);
+    chat::result_handler<bool> group_action_result(qint64 conversation, bool leaving = false);
+    chat::result_handler<chat::message> send_result(qint64 conversation, qint64 client_id, QString path);
+    chat::result_handler<bool> login_management_result(QString success);
     quint64 login_sessions_request_ = 0;
 
     template <class TFunction>

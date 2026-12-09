@@ -60,19 +60,22 @@ int main(int argc, char** argv)
     auto const mid = std::atoll(argv[4]);
     std::promise<void> connected;
     std::promise<chat::message> event;
-    chat::client sdk(argv[2]);
-    sdk.set_connected_handler([&] { connected.set_value(); });
-    sdk.set_message_handler(
-        [&](chat::message value)
+    chat::client sdk(
         {
-            if (value.from == 2 && value.text == kSample)
+            .connected = [&] { connected.set_value(); },
+            .message_received =
+                [&](chat::message value)
             {
-                event.set_value(std::move(value));
-            }
-        });
+                if (value.from == 2 && value.text == kSample)
+                {
+                    event.set_value(std::move(value));
+                }
+            },
+        },
+        argv[2]);
     sdk.connect(argv[1]);
     wait(connected.get_future());
-    auto auth = request<chat::authentication_result>([&](auto cb) { sdk.authenticate("a", "pass", std::move(cb)); });
+    auto auth = request<chat::authentication_result>([&](auto cb) { sdk.authenticate("a", "pass", {}, {}, std::move(cb)); });
     assert(auth && auth->authenticated && auth->user == 1);
 
     auto const edit = "{\"jsonrpc\":\"2.0\",\"method\":\"edit_message\",\"params\":{\"conversation\":" + conversation + ",\"message\":" + message +
@@ -98,7 +101,7 @@ int main(int argc, char** argv)
         auto const cid = std::numeric_limits<std::int64_t>::max() - static_cast<std::int64_t>(bytes);
         auto const send = "{\"jsonrpc\":\"2.0\",\"method\":\"send_message\",\"params\":{\"conversation\":" + conversation +
                           ",\"text\":\"\",\"client_id\":" + std::to_string(cid) + "},\"id\":9223372036854775807}";
-        auto result = request<void>([&](auto cb) { sdk.send_message(conv, message_text(bytes, send), std::move(cb), {}, cid); });
+        auto result = request<void>([&](auto cb) { sdk.send_message({.conversation = conv, .text = message_text(bytes, send), .client_id = cid}, std::move(cb)); });
         if (bytes == 65537)
         {
             assert(!result && result.error().kind == chat::error_kind::kProtocol);

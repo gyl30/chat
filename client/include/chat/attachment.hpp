@@ -51,8 +51,9 @@ class download_control
 
 struct download_options
 {
-    std::shared_ptr<download_control> control;
-    std::function<void(std::int64_t, std::int64_t)> progress;
+    std::shared_ptr<download_control> control{};
+    std::function<void(std::int64_t, std::int64_t)> progress{};
+    std::int64_t limit = kMaxAttachmentSize;
     bool replace_existing = true;
 };
 

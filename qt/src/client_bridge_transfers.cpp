@@ -12,16 +12,19 @@ void client_bridge::send_attachment(qint64 conversation, QString path, qint64 re
 {
     auto progress = [this, client_id, g = connection_generation_.load()](auto bytes, auto total)
     { post_result(g, [this, client_id, bytes, total] { emit attachment_progress(client_id, bytes, total); }); };
-    client_->send_attachment(conversation,
-                             path.toStdString(),
-                             send_result(conversation, client_id, path),
-                             reply_to > 0 ? std::optional<std::int64_t>{reply_to} : std::nullopt,
-                             client_id,
-                             std::move(progress));
+    client_->send_attachment(
+        {
+            .conversation = conversation,
+            .path = path.toStdString(),
+            .reply_to = reply_to,
+            .client_id = client_id,
+            .progress = std::move(progress),
+        },
+        send_result(conversation, client_id, path));
 }
 void client_bridge::restore_attachments()
 {
-    client_->pending_attachments(
+    client_->get_pending_attachments(
         [this, g = connection_generation_.load()](auto result)
         {
             post_result(g,
@@ -119,8 +122,8 @@ void client_bridge::start_download(qint64 id,
         QMetaObject::invokeMethod(
             this, [this, id, attempt, error = std::move(error)] { emit download_finished(id, attempt, error); }, Qt::QueuedConnection);
     };
-    chat::download_options options{std::move(control), std::move(progress), replace};
-    client_->get_attachment(conversation, message, path.toStdString(), std::move(done), chat::kMaxAttachmentSize, std::move(options), item);
+    chat::download_options options{.control = std::move(control), .progress = std::move(progress), .replace_existing = replace};
+    client_->get_attachment(conversation, message, item, path.toStdString(), std::move(options), std::move(done));
 }
 
 
@@ -146,7 +149,9 @@ quint64 client_bridge::get_message_image(qint64 conversation, qint64 message, qi
     client_->get_attachment(
         conversation,
         message,
+        item,
         path.toStdString(),
+        {.limit = chat::kMaxImagePreviewSize},
         [this, request, tmp, path, conversation, message, item, g = connection_generation_.load()](auto result)
         {
             QFile file(path);
@@ -175,9 +180,6 @@ quint64 client_bridge::get_message_image(qint64 conversation, qint64 message, qi
                                 emit message_image_received(conversation, message, bytes, error);
                             }
                         });
-        },
-        chat::kMaxImagePreviewSize,
-        {},
-        item);
+        });
     return request;
 }
