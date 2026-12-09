@@ -287,7 +287,7 @@ class client
     void clear_avatar(avatar_state_handler handler, std::int64_t group = 0);
 
    private:
-    class impl;
+    struct impl;
 
     std::unique_ptr<impl> impl_;
 };
