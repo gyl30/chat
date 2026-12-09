@@ -1,5 +1,7 @@
 #include "clipboard_image.hpp"
 
+#include <QUrl>
+
 #include <QDebug>
 #include <QDir>
 #include <QFile>
@@ -42,4 +44,17 @@ void remove_clipboard_image(QString const& path, qint64 client_id)
     {
         qWarning("无法清理已结束任务的剪贴板图片");
     }
+}
+
+QString local_file_path(QUrl url)
+{
+    if (!url.isLocalFile())
+    {
+        return {};
+    }
+    if (url.host() == QStringLiteral("localhost"))
+    {
+        url.setHost({});
+    }
+    return url.host().isEmpty() ? url.toLocalFile() : QString{};
 }

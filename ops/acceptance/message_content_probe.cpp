@@ -1,4 +1,5 @@
 #include "chat_widget.hpp"
+#include "message_composer.hpp"
 #include "conversation_model.hpp"
 #include "client_bridge.hpp"
 #include "download_tasks.hpp"
@@ -506,7 +507,7 @@ static void check_editor_reflow(chat_widget& chat)
     QApplication::processEvents();
     assert(edit->textCursor().block().layout()->preeditAreaText() == QStringLiteral("pinyin") && edit->hasFocus());
     int sends = 0;
-    auto connection = QObject::connect(&chat, &chat_widget::send_message_requested, [&] { ++sends; });
+    auto connection = QObject::connect(&chat.composer(), &message_composer::send_message_requested, [&] { ++sends; });
     QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
     auto before = edit->toPlainText();
     QApplication::sendEvent(edit, &enter);
@@ -567,9 +568,9 @@ int main(int argc, char** argv)
     }
     assert(local == 1 && global == 1);
     chat.findChild<QLineEdit*>("conversationSearchEdit")->clear();
-    chat.set_control_enter_send(true);
+    chat.composer().set_control_enter_send(true);
     assert(editor->toolTip().contains("Ctrl+Enter") && editor->toolTip() == editor->accessibleDescription());
-    chat.set_control_enter_send(false);
+    chat.composer().set_control_enter_send(false);
     auto* view = chat.findChild<QListView*>("messageList");
     auto* delegate = qobject_cast<message_delegate*>(view->itemDelegate());
     auto index = view->model()->index(0, 0);

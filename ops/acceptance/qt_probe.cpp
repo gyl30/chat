@@ -44,6 +44,7 @@
 #include "main_window.hpp"
 #include "chat_widget.hpp"
 #include "contacts_panel.hpp"
+#include "message_composer.hpp"
 #include "friend_list_model.hpp"
 #include "client_bridge.hpp"
 #include "download_tasks.hpp"
@@ -266,9 +267,9 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
     {
         if (cmd["hold"].toBool())
         {
-            chat->draft_timer_->setInterval(60000);
+            chat->composer_->draft_timer_->setInterval(60000);
         }
-        out["pending"] = chat->draft_timer_->isActive();
+        out["pending"] = chat->composer_->draft_timer_->isActive();
     }
     else if (op == "select")
     {
@@ -743,7 +744,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                 out["list"] = describe(list);
                 out["selected"] = list->currentItem() ? list->currentItem()->data(Qt::UserRole).toLongLong() : 0;
                 out["scroll"] = dialog->findChild<QScrollArea*>("groupOverviewScroll")->verticalScrollBar()->value();
-                out["publish"] = chat->attachment_button_->isEnabled();
+                out["publish"] = chat->composer_->attachment_button_->isEnabled();
             }
             if (cmd.contains("member"))
             {
@@ -876,7 +877,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
     {
         if (cmd["open"].toBool())
         {
-            QTimer::singleShot(0, chat->attachment_button_, &QToolButton::click);
+            QTimer::singleShot(0, chat->composer_->attachment_button_, &QToolButton::click);
         }
         auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
         out["open"] = dialog != nullptr;
@@ -1306,7 +1307,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         out["cursor"] = edit->textCursor().position();
         out["draft"] = edit->toPlainText();
         out["markdown"] = button("markdownButton")->isChecked();
-        out["reply"] = chat->reply_to_;
+        out["reply"] = chat->composer_->reply_to_;
         out["first"] = chat->messages_->first_message_id();
         out["pending"] = model->index(model->rowCount() - 1, 0).data(message_model::kSendStateRole).toInt();
         if (cmd.contains("inspect"))
@@ -2179,7 +2180,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         }
         if (cmd["release"].toBool())
         {
-            barrier.release([chat](qint64 id, QString error) { chat->finish_text_save(id, std::move(error)); });
+            barrier.release([chat](qint64 id, QString error) { chat->composer_->finish_text_save(id, std::move(error)); });
         }
         out["pending"] = barrier.completion.has_value();
         if (barrier.completion)
@@ -2266,14 +2267,14 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
     }
     else if (op == "mention_tag")
     {
-        auto* tag = chat->mention_all_button_;
+        auto* tag = chat->composer_->mention_all_button_;
         if (cmd["remove"].toBool() && tag->isChecked())
         {
             tag->click();
         }
         if (cmd["add"].toBool())
         {
-            auto* menu = chat->mention_button_->menu();
+            auto* menu = chat->composer_->mention_button_->menu();
             emit menu->aboutToShow();
             for (auto* action : menu->actions())
             {
@@ -2747,13 +2748,15 @@ int main(int argc, char** argv)
                          }
                      });
     auto* downloads = &bridge->downloads();
-    QObject::disconnect(bridge, &client_bridge::text_saved, chat, &chat_widget::finish_text_save);
-    QObject::connect(
-        bridge,
-        &client_bridge::text_saved,
-        chat,
-        [&](qint64 id, QString const& error)
-        { controls.text_save.receive([chat](qint64 task, QString result) { chat->finish_text_save(task, std::move(result)); }, id, error); });
+    QObject::disconnect(bridge, &client_bridge::text_saved, chat->composer_, &message_composer::finish_text_save);
+    QObject::connect(bridge,
+                     &client_bridge::text_saved,
+                     chat,
+                     [&](qint64 id, QString const& error)
+                     {
+                         controls.text_save.receive(
+                             [chat](qint64 task, QString result) { chat->composer_->finish_text_save(task, std::move(result)); }, id, error);
+                     });
     QObject::disconnect(bridge, &client_bridge::download_finished, downloads, &download_tasks::finish);
     QObject::connect(
         bridge,

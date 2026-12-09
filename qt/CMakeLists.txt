@@ -26,7 +26,8 @@ add_executable(client
     src/sidebar_search.hpp
     src/reading_navigation.cpp
     src/chat_background.cpp
-    src/chat_composer.cpp
+    src/message_composer.cpp
+    src/message_composer.hpp
     src/chat_widget.cpp
     src/chat_widget.hpp
     src/contacts_panel.cpp

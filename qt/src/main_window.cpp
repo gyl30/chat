@@ -52,6 +52,7 @@
 #include "download_tasks.hpp"
 #include "chat_widget.hpp"
 #include "contacts_panel.hpp"
+#include "message_composer.hpp"
 #include "attachment_dialog.hpp"
 #include "bundle_dialog.hpp"
 #include "create_poll_dialog.hpp"
@@ -386,11 +387,11 @@ void main_window::setup_chat_page()
         desktop_notifications_ = preferences.value(QStringLiteral("notifications/desktop_enabled"), true).toBool();
         message_preview_ = preferences.value(QStringLiteral("notifications/show_preview"), true).toBool();
         close_to_tray_ = preferences.value(QStringLiteral("window/close_behavior")).toString() == QStringLiteral("tray");
-        chat_page_->set_control_enter_send(preferences.value(QStringLiteral("chat/send_key")).toString() == QStringLiteral("ctrl_enter"));
+        chat_page_->composer().set_control_enter_send(preferences.value(QStringLiteral("chat/send_key")).toString() == QStringLiteral("ctrl_enter"));
     }
     else
     {
-        chat_page_->set_control_enter_send(false);
+        chat_page_->composer().set_control_enter_send(false);
     }
 }
 
@@ -1567,18 +1568,19 @@ void main_window::connect_messages()
     connect(chat_page_, &chat_widget::history_requested, client_.get(), &client_bridge::get_messages);
     chat_page_->set_downloads(client_->downloads());
 
-    connect(chat_page_, &chat_widget::send_message_requested, client_.get(), &client_bridge::send_message);
-    connect(chat_page_, &chat_widget::draft_save_requested, client_.get(), &client_bridge::save_draft);
-    connect(chat_page_, &chat_widget::draft_reply_requested, client_.get(), &client_bridge::validate_draft_reply);
-    connect(client_.get(), &client_bridge::draft_reply_validated, chat_page_, &chat_widget::validate_draft_reply);
+    auto& composer = chat_page_->composer();
+    connect(&composer, &message_composer::send_message_requested, client_.get(), &client_bridge::send_message);
+    connect(&composer, &message_composer::draft_save_requested, client_.get(), &client_bridge::save_draft);
+    connect(&composer, &message_composer::draft_reply_requested, client_.get(), &client_bridge::validate_draft_reply);
+    connect(client_.get(), &client_bridge::draft_reply_validated, &composer, &message_composer::validate_draft_reply);
     connect(client_.get(), &client_bridge::draft_conversations_unavailable, chat_page_, &chat_widget::invalidate_draft_replies);
-    connect(client_.get(), &client_bridge::drafts_restored, chat_page_, &chat_widget::restore_drafts);
-    connect(client_.get(), &client_bridge::text_saved, chat_page_, &chat_widget::finish_text_save);
+    connect(client_.get(), &client_bridge::drafts_restored, &composer, &message_composer::restore_drafts);
+    connect(client_.get(), &client_bridge::text_saved, &composer, &message_composer::finish_text_save);
     connect(client_.get(), &client_bridge::pending_text_changed, chat_page_, &chat_widget::update_pending_text);
     connect(chat_page_, &chat_widget::pending_text_action_requested, client_.get(), &client_bridge::change_pending_text);
     connect(client_.get(), &client_bridge::pending_text_discarded, chat_page_, &chat_widget::discard_pending_text);
     connect(client_.get(), &client_bridge::pending_texts_restored, chat_page_, &chat_widget::reconcile_pending_texts);
-    connect(chat_page_, &chat_widget::typing_requested, client_.get(), &client_bridge::set_typing);
+    connect(&composer, &message_composer::typing_requested, client_.get(), &client_bridge::set_typing);
     connect(client_.get(), &client_bridge::typing_changed, chat_page_, &chat_widget::set_typing, Qt::AutoConnection);
     connect(client_.get(), &client_bridge::poll_write_finished, chat_page_, &chat_widget::finish_poll_write);
     connect(chat_page_,
@@ -1595,7 +1597,7 @@ void main_window::connect_messages()
                     client_->vote_poll(room, message, choice);
                 }
             });
-    connect(chat_page_, &chat_widget::create_poll_requested, this, [this](qint64 room) { compose_poll(*client_, *chat_page_, room); });
+    connect(&composer, &message_composer::poll_requested, this, [this](qint64 room) { compose_poll(*client_, *chat_page_, room); });
     connect(chat_page_, &chat_widget::live_poll_added, client_.get(), &client_bridge::refresh_live_poll);
     connect(client_.get(), &client_bridge::poll_changed, this, [this](chat::poll_update update) { chat_page_->update_poll(update); });
     connect(chat_page_, &chat_widget::bundle_requested, client_.get(), &client_bridge::forward_bundle);
@@ -1859,7 +1861,7 @@ void main_window::closeEvent(QCloseEvent* event)
 
 bool main_window::confirm_quit()
 {
-    return !chat_page_->saving_text() ||
+    return !chat_page_->composer().saving_text() ||
            confirm_action(this, QStringLiteral("退出 Chat"), QStringLiteral("正在保存一条消息，仍要退出？"), QStringLiteral("退出"));
 }
 
@@ -1874,7 +1876,7 @@ void main_window::show_devices()
 
 void main_window::confirm_logout()
 {
-    auto const warning = chat_page_->saving_text() ? QStringLiteral("正在保存一条消息。") : QString{};
+    auto const warning = chat_page_->composer().saving_text() ? QStringLiteral("正在保存一条消息。") : QString{};
     if (confirm_action(settings_, QStringLiteral("退出登录"), warning + QStringLiteral("退出当前账号？应用会返回登录页。"), QStringLiteral("退出登录")))
     {
         settings_->close();
@@ -1924,7 +1926,7 @@ void main_window::show_settings()
                 this,
                 [this](bool enabled)
                 {
-                    chat_page_->set_control_enter_send(enabled);
+                    chat_page_->composer().set_control_enter_send(enabled);
                     save_setting(QStringLiteral("chat/send_key"), enabled ? QStringLiteral("ctrl_enter") : QStringLiteral("enter"));
                 });
         connect(settings_,
@@ -1948,8 +1950,11 @@ void main_window::show_settings()
     }
     settings_->set_account(session_username_, avatar_icon(session_username_, 48, chat_page_->avatars().image(chat_page_->self_user())));
     settings_->set_online(chat_page_->connection_available());
-    settings_->set_options(
-        desktop_notifications_, message_preview_, chat_page_->control_enter_send(), close_to_tray_, QSystemTrayIcon::isSystemTrayAvailable());
+    settings_->set_options(desktop_notifications_,
+                           message_preview_,
+                           chat_page_->composer().control_enter_send(),
+                           close_to_tray_,
+                           QSystemTrayIcon::isSystemTrayAvailable());
     if (settings_->isVisible())
     {
         settings_->raise();
@@ -2048,7 +2053,7 @@ main_window::~main_window()
 #if defined(Q_OS_LINUX)
     qApp->removeNativeEventFilter(this);
 #endif
-    chat_page_->flush_draft();
+    chat_page_->composer().flush_draft();
     client_->downloads().clear_tasks();
     clear_desktop_notifications();
     client_.reset();
@@ -2380,7 +2385,7 @@ void main_window::logout()
     {
         return;
     }
-    chat_page_->flush_draft();
+    chat_page_->composer().flush_draft();
     stop_reconnect();
     logout_pending_ = true;
     chat_page_->set_connection_available(false);
@@ -2560,7 +2565,7 @@ void main_window::stop_reconnect()
 
 void main_window::return_to_login(QString message)
 {
-    chat_page_->flush_draft();
+    chat_page_->composer().flush_draft();
     unconfirmed_clears_.clear();
     clear_desktop_notifications();
     auto const dialogs = findChildren<QDialog*>();

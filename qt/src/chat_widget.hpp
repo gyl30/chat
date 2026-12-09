@@ -5,7 +5,6 @@
 #include <QPoint>
 #include <QPointer>
 #include <QDeadlineTimer>
-#include <QElapsedTimer>
 #include <QList>
 #include <QModelIndex>
 #include <QSet>
@@ -32,12 +31,11 @@ class QAction;
 class QDialog;
 class QLabel;
 class QLineEdit;
-class QPlainTextEdit;
 class QListView;
 class QPushButton;
 class QMenu;
-class attachment_menu;
 class contacts_panel;
+class message_composer;
 class QStackedWidget;
 class QToolButton;
 class QTimer;
@@ -64,6 +62,7 @@ class chat_widget final : public QWidget
     avatar_cache& avatars() { return avatars_; }
     message_images& images() { return images_; }
     contacts_panel& contacts() { return *contacts_; }
+    message_composer& composer() { return *composer_; }
     void finish_avatar_update(QString error);
     void set_user(QString const& username, qint64 user = 0, QString const& server = {});
     void open_conversation(conversation_data conversation);
@@ -102,10 +101,6 @@ class chat_widget final : public QWidget
     void update_message(message_data message);
     bool set_reactions(qint64 conversation, qint64 message, qint64 revision, QList<reaction_data> reactions);
     void finish_send(qint64 conversation, qint64 client_id, message_data message, QString error, send_status status);
-    void finish_text_save(qint64 client_id, QString error);
-    void flush_draft();
-    void restore_drafts(qint64 user, std::vector<chat::compose_draft> const& drafts);
-    void validate_draft_reply(qint64 conversation, qint64 anchor, qint64 revision, message_data const& message, bool unavailable);
     void update_pending_text(qint64 conversation,
                              qint64 client_id,
                              QString text,
@@ -120,7 +115,6 @@ class chat_widget final : public QWidget
     void restore_attachment(qint64 conversation, qint64 id, QString path, qint64 size, qint64 reply, qint64 confirmed);
     void attachment_progress(qint64 id, qint64 bytes, qint64 total);
     void attachment_cancelled(qint64 id);
-    bool saving_text() const { return saving_text_.has_value(); }
     void set_message_error(qint64 user, QString message);
     void set_history_error(qint64 conversation, QString message);
 
@@ -138,8 +132,6 @@ class chat_widget final : public QWidget
     void set_conversation_pinned(qint64 conversation, bool pinned);
     std::optional<presence_data> member_presence(qint64 user) const;
     void show_user_details(qint64 user, QString const& username, QWidget* profile_parent = nullptr);
-    void set_control_enter_send(bool enabled);
-    bool control_enter_send() const { return control_enter_send_; }
 
    signals:
     void avatar_set_requested(QByteArray data);
@@ -147,9 +139,6 @@ class chat_widget final : public QWidget
     void avatar_update_finished(QString error);
     void conversation_selected(qint64 user, bool group);
     void history_requested(qint64 conversation, history_page page, qint64 cursor = 0);
-    void send_message_requested(qint64 conversation, QString text, qint64 reply_to, qint64 client_id, qint64 revision, chat::text_options options);
-    void draft_save_requested(qint64 user, qint64 conversation, qint64 revision, qint64 reply, QString text, chat::text_options options);
-    void draft_reply_requested(qint64 conversation, qint64 anchor, qint64 revision);
     void pending_text_action_requested(qint64 client_id, bool discard);
     void delete_message_requested(qint64 conversation, qint64 message);
     void edit_message_requested(qint64 conversation, qint64 message, QString text);
@@ -160,7 +149,6 @@ class chat_widget final : public QWidget
     void profile_received(qint64 user, QString username, QString nickname, QString signature);
     void profile_edit_requested(QString nickname, QString signature);
     void connection_availability_changed();
-    void poll_creation_availability(qint64 room, bool allowed);
     void contact_remove_requested(qint64 user);
     void settings_requested();
     void reconnect_requested();
@@ -178,7 +166,6 @@ class chat_widget final : public QWidget
     void group_message_pin_requested(qint64 conversation, std::optional<qint64> message);
     void poll_write_requested(qint64 room, qint64 message, qint64 choice);
     void live_poll_added(qint64 room, qint64 message);
-    void create_poll_requested(qint64 room);
     void content_requested(qint64 conversation, qint64 message, QString kind);
     void bundle_requested(qint64 target, QList<qint64> messages);
     void forward_to_contact_requested(qint64 peer, QList<qint64> messages, bool bundle);
@@ -186,7 +173,6 @@ class chat_widget final : public QWidget
     void attachment_send_requested(qint64 conversation, QString path, qint64 reply_to, qint64 client_id);
     void attachment_interrupt_requested(qint64 id, bool cancel, QString path);
     void attachment_open_requested(qint64 conversation, qint64 message, QString filename, bool preview);
-    void typing_requested(qint64 conversation, bool typing);
     void read_requested(qint64 conversation, qint64 message);
     void history_discarded(qint64 conversation, qint64 through);
     void history_view_requested(qint64 conversation, bool hide);
@@ -226,7 +212,6 @@ class chat_widget final : public QWidget
     void setup_profile_avatar(QDialog& dialog, QVBoxLayout* info_layout, QToolButton* change, qint64 user);
     void setup_chat_header(QVBoxLayout* chat_layout);
     void setup_message_list(QVBoxLayout* chat_layout);
-    void setup_composer(QVBoxLayout* chat_layout);
     void set_message_selection(bool enabled);
     void update_message_selection();
     QModelIndexList selected_messages() const;
@@ -236,6 +221,8 @@ class chat_widget final : public QWidget
     void show_message_menu(QPoint position);
     void connect_chat_controls();
     void connect_contacts();
+    void connect_composer();
+    void take_screenshot();
 
     download_tasks* downloads_ = nullptr;
     struct outgoing
@@ -268,14 +255,9 @@ class chat_widget final : public QWidget
     void update_main_menu();
     void show_loading_status();
     void set_messages_loading(bool loading);
-    void show_emoji_picker();
     void select_conversation(QModelIndex const& index);
     void open_chat(qint64 user, QString username);
-    bool can_queue_text() const;
     bool can_send() const;
-    void update_compose_state();
-    void setup_attachment_menu();
-    void close_attachment_menu();
     void create_group();
     void request_older_messages();
     void update_reading_navigation();
@@ -286,17 +268,8 @@ class chat_widget final : public QWidget
     bool reading_enabled() const;
     qint64 effective_read_position() const;
     void scroll_to_unread(QModelIndex const& index);
-    void send_current_message();
-    void draft_edited();
-    void save_active_draft();
-    void apply_draft();
-    void load_draft_reply();
-    void reset_reply(qint64 reply = 0);
-    void show_reply(quoted_message_data reply);
-    void discard_draft_reply(qint64 conversation, qint64 through, bool exact = false);
     bool handle_file_drop(QEvent* event);
     void send_image(QImage const& image);
-    bool paste_image();
     void choose_attachment(qint64 target);
     void send_files(qint64 target, QStringList const& paths, qint64 clipboard_id = 0);
     void queue_outgoing(outgoing item);
@@ -307,12 +280,10 @@ class chat_widget final : public QWidget
     void leave_conversation(qint64 conversation);
     void edit_message(qint64 conversation, QPersistentModelIndex const& target);
     void show_outgoing_menu(QModelIndex const& index, QPoint position);
-    quoted_message_data quote(qint64 message) const;
     void show_read_details(qint64 conversation, qint64 message);
     void update_chat_header(QString const& username);
     void update_pinned_message();
     void set_message_status(QString message);
-    void stop_typing();
     void update_chat_status();
     void load_visible_images();
 
@@ -326,20 +297,11 @@ class chat_widget final : public QWidget
     QPushButton* pinned_message_button_ = nullptr;
     QToolButton* unpin_message_button_ = nullptr;
     QLabel* file_drop_hint_ = nullptr;
-    QToolButton* attachment_button_ = nullptr;
     QListView* conversations_view_ = nullptr;
     empty_state* conversations_empty_;
     QLabel* conversations_status_ = nullptr;
-    QToolButton* cancel_reply_button_ = nullptr;
     QLabel* main_menu_badge_ = nullptr;
     QLineEdit* conversation_search_ = nullptr;
-    QToolButton* screenshot_button_ = nullptr;
-    QToolButton* mention_button_ = nullptr;
-    QToolButton* mention_all_button_ = nullptr;
-    attachment_menu* attachment_menu_ = nullptr;
-    QToolButton* markdown_button_ = nullptr;
-    QToolButton* emoji_button_ = nullptr;
-    QToolButton* history_button_ = nullptr;
     feedback_label* notice_ = nullptr;
     QTimer* notice_timer_ = nullptr;
     QTimer* loading_status_timer_ = nullptr;
@@ -347,8 +309,6 @@ class chat_widget final : public QWidget
     QLabel* chat_name_ = nullptr;
     QLabel* chat_status_ = nullptr;
     QTimer* mute_expiry_timer_ = nullptr;
-    QTimer* typing_idle_timer_ = nullptr;
-    QElapsedTimer last_typing_sent_;
     struct peer_typing
     {
         QString username;
@@ -365,37 +325,12 @@ class chat_widget final : public QWidget
     QToolButton* selection_copy_ = nullptr;
     QToolButton* selection_forward_ = nullptr;
     message_list_view* messages_view_ = nullptr;
-    QWidget* input_bar_ = nullptr;
-    QLabel* speech_notice_ = nullptr;
-    QTimer* speech_expiry_ = nullptr;
-    QPlainTextEdit* message_edit_ = nullptr;
     QHash<qint64, qint64> history_floors_;
     bool visible_message(message_data& message) const;
-    struct draft
-    {
-        QString text;
-        qint64 reply = 0;
-        qint64 revision = 0;
-        chat::text_options options{};
-    };
-    QHash<qint64, draft> drafts_;
-    QTimer* draft_timer_ = nullptr;
     QList<outgoing> outgoing_;
-    struct text_save
-    {
-        qint64 client_id;
-        qint64 draft_conversation;
-        qint64 revision;
-    };
-    std::optional<text_save> saving_text_;
-    QWidget* reply_bar_ = nullptr;
-    QLabel* reply_preview_ = nullptr;
-    qint64 reply_to_ = 0;
-    quoted_message_data reply_snapshot_;
-    qint64 draft_reply_request_ = 0;
-    QToolButton* send_button_ = nullptr;
     conversation_model* conversations_ = nullptr;
     contacts_panel* contacts_ = nullptr;
+    message_composer* composer_ = nullptr;
     message_model* messages_ = nullptr;
     QHash<qint64, presence_data> presence_;
     qint64 self_user_ = 0;
@@ -434,7 +369,6 @@ class chat_widget final : public QWidget
     bool changing_layout_ = false;
     bool messages_loading_ = false;
     bool history_exhausted_ = false;
-    bool control_enter_send_ = false;
     bool connection_available_ = true;
 };
 

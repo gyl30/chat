@@ -1,5 +1,6 @@
 #include "create_poll_dialog.hpp"
 #include "chat_widget.hpp"
+#include "message_composer.hpp"
 #include "client_bridge.hpp"
 #include "theme.hpp"
 #include <QButtonGroup>
@@ -455,8 +456,8 @@ void compose_poll(client_bridge& client, chat_widget& chat, qint64 room)
                              validate();
                          }
                      });
-    QObject::connect(&chat,
-                     &chat_widget::poll_creation_availability,
+    QObject::connect(&chat.composer(),
+                     &message_composer::poll_availability_changed,
                      &dialog,
                      [&](qint64 current, bool allowed)
                      {
