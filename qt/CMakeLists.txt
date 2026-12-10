@@ -74,7 +74,11 @@ add_executable(client
     src/icons.hpp
     src/desktop_notifier.cpp
     src/desktop_notifier.hpp
+    src/login_page.cpp
+    src/login_page.hpp
     src/main_window.cpp
+    src/registration_dialog.cpp
+    src/registration_dialog.hpp
     src/reconnect_controller.cpp
     src/reconnect_controller.hpp
     src/main_window.hpp

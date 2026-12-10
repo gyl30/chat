@@ -1,5 +1,7 @@
 #include "main_window.hpp"
 #include "reconnect_controller.hpp"
+#include "login_page.hpp"
+#include "registration_dialog.hpp"
 #include "desktop_notifier.hpp"
 #include "emoji_text.hpp"
 #include "theme_manager.hpp"
@@ -124,7 +126,6 @@ main_window::main_window(QString server_url, QWidget* parent) : QMainWindow(pare
 {
     setup_window_frame();
     setup_login_page(std::move(server_url));
-    setup_registration_dialog();
     setup_chat_page();
     setup_system_tray();
     connect_conversation_preferences_and_avatar();
@@ -172,189 +173,19 @@ void main_window::setup_window_frame()
 
 void main_window::setup_login_page(QString server_url)
 {
-    login_page_ = new QWidget(pages_);
-    login_page_->setObjectName(QStringLiteral("loginPage"));
-    auto* login_outer = new QVBoxLayout(login_page_);
-    login_outer->setContentsMargins(0, 0, 0, 0);
+    login_page_ = new login_page(std::move(server_url), pages_);
+    title_bar_->add_tool_button(login_page_->server_settings());
+    connect(login_page_, &login_page::login_requested, this, [this] { start_login(); });
+    connect(login_page_, &login_page::registration_requested, this, [this] { registration_dialog_->start(); });
 
-    auto* login_card = new QFrame(login_page_);
-    login_card->setObjectName(QStringLiteral("loginCard"));
-    login_card->setFixedWidth(chat_theme::kAuthCardWidth);
-    auto* login_layout = new QVBoxLayout(login_card);
-    login_layout->setContentsMargins(chat_theme::kAuthPadding, 8, chat_theme::kAuthPadding, 20);
-    login_layout->setSpacing(chat_theme::kAuthSpacing);
-
-    auto* server_settings = new QToolButton(title_bar_);
-    server_settings->setObjectName(QStringLiteral("serverSettingsButton"));
-    server_settings->setIcon(svg_icon(u"settings", themed("text_secondary")));
-    server_settings->setToolTip(QStringLiteral("服务器设置"));
-    server_settings->setAccessibleName(QStringLiteral("服务器设置"));
-    server_settings->setToolButtonStyle(Qt::ToolButtonIconOnly);
-    server_settings->setCheckable(true);
-    title_bar_->add_tool_button(server_settings);
-    server_settings_ = server_settings;
-    login_layout->addStretch(2);
-
-    login_avatar_ = new QLabel(login_card);
-    login_avatar_->setObjectName(QStringLiteral("loginAvatar"));
-    login_avatar_->setFixedSize(chat_theme::kLoginAvatarSize, chat_theme::kLoginAvatarSize);
-    login_avatar_->setAlignment(Qt::AlignCenter);
-    login_layout->addWidget(login_avatar_, 0, Qt::AlignHCenter);
-    login_layout->addSpacing(12);
-
-    if (server_url.isEmpty())
-    {
-        if (!QCoreApplication::organizationName().isEmpty())
-        {
-            server_url = QSettings().value(QStringLiteral("login/last_server_url")).toString().trimmed();
-        }
-        if (server_url.isEmpty())
-        {
-            server_url = QStringLiteral("ws://127.0.0.1:18080/ws");
-        }
-    }
-    server_edit_ = new QLineEdit(std::move(server_url), login_card);
-    server_edit_->setObjectName(QStringLiteral("serverUrlEdit"));
-    server_edit_->setAccessibleName(QStringLiteral("服务器地址"));
-    server_edit_->setPlaceholderText(QStringLiteral("ws://服务器地址:端口/ws"));
-    username_edit_ = new QLineEdit(login_card);
-    username_edit_->setObjectName(QStringLiteral("loginUsernameEdit"));
-    username_edit_->setAccessibleName(QStringLiteral("用户名"));
-    username_edit_->setPlaceholderText(QStringLiteral("用户名"));
-    username_edit_->setAlignment(Qt::AlignCenter);
-    password_edit_ = new QLineEdit(login_card);
-    password_edit_->setObjectName(QStringLiteral("loginPasswordEdit"));
-    password_edit_->setAccessibleName(QStringLiteral("密码"));
-    password_edit_->setPlaceholderText(QStringLiteral("密码（留空可恢复已保存的登录）"));
-    password_edit_->setEchoMode(QLineEdit::Password);
-    password_edit_->setAlignment(Qt::AlignCenter);
-    recent_accounts_action_ =
-        username_edit_->addAction(svg_icon(u"chevron-down", themed("text_secondary"), QSize(18, 18)), QLineEdit::TrailingPosition);
-    recent_accounts_action_->setToolTip(QStringLiteral("选择已登录过的账号"));
-    connect(recent_accounts_action_,
-            &QAction::triggered,
+    registration_dialog_ = new registration_dialog(
+        [this] { return login_page_->server().isEmpty() ? QStringLiteral("请先在登录页的服务器设置中填写连接地址") : QString{}; }, this);
+    connect(registration_dialog_,
+            &registration_dialog::submitted,
             this,
-            [this]
-            {
-                QMenu menu(username_edit_);
-                menu.setObjectName(QStringLiteral("recentAccountsMenu"));
-                for (auto const& account : recent_accounts())
-                {
-                    menu.addAction(avatar_icon(account, 24),
-                                   account,
-                                   this,
-                                   [this, account]
-                                   {
-                                       username_edit_->setText(account);
-                                       password_edit_->clear();
-                                       password_edit_->setFocus();
-                                   });
-                }
-                menu.setMinimumWidth(username_edit_->width());
-                menu.exec(username_edit_->mapToGlobal(QPoint(0, username_edit_->height())));
-            });
-    login_layout->addWidget(username_edit_);
-    login_layout->addWidget(password_edit_);
-
-    status_label_ = new feedback_label(login_card);
-    status_label_->setObjectName(QStringLiteral("subtleText"));
-    status_label_->setAlignment(Qt::AlignCenter);
-    status_label_->setWordWrap(true);
-    login_layout->addWidget(status_label_);
-
-    login_button_ = new QPushButton(QStringLiteral("登录"), login_card);
-    login_button_->setObjectName(QStringLiteral("loginButton"));
-    login_button_->setProperty("primary", true);
-    login_button_->setDefault(true);
-    login_layout->addWidget(login_button_);
-    register_button_ = new QPushButton(QStringLiteral("注册账号"), login_card);
-    register_button_->setObjectName(QStringLiteral("registerButton"));
-    login_layout->addWidget(register_button_, 0, Qt::AlignHCenter);
-
-    login_layout->addWidget(server_edit_);
-    login_layout->addStretch(3);
-    server_edit_->hide();
-    connect(server_settings,
-            &QToolButton::toggled,
-            this,
-            [this](bool expanded)
-            {
-                server_edit_->setVisible(expanded);
-                if (expanded)
-                {
-                    server_edit_->setFocus();
-                }
-                else
-                {
-                    username_edit_->setFocus();
-                }
-            });
-    connect(username_edit_, &QLineEdit::textChanged, this, [this] { update_login_identity(); });
-    setTabOrder(username_edit_, password_edit_);
-    setTabOrder(password_edit_, login_button_);
-    setTabOrder(login_button_, register_button_);
-    setTabOrder(register_button_, server_settings);
-    setTabOrder(server_settings, server_edit_);
-
-    login_outer->addWidget(login_card, 1, Qt::AlignHCenter);
-
-    if (auto const accounts = recent_accounts(); !accounts.isEmpty())
-    {
-        username_edit_->setText(accounts.front());
-    }
-    update_login_identity();
-}
-
-void main_window::setup_registration_dialog()
-{
-    registration_dialog_ = new QDialog(this);
-    registration_dialog_->setObjectName(QStringLiteral("registrationDialog"));
-    registration_dialog_->setWindowTitle(QStringLiteral("注册"));
-    registration_dialog_->setModal(true);
-    registration_dialog_->setFixedWidth(chat_theme::kAuthCardWidth);
-    auto* registration_layout = new QVBoxLayout(registration_dialog_);
-    frame_dialog(*registration_dialog_, false);
-    registration_layout->setContentsMargins(chat_theme::kAuthPadding, chat_theme::kAuthPadding, chat_theme::kAuthPadding, chat_theme::kAuthPadding);
-    registration_layout->setSpacing(chat_theme::kAuthSpacing);
-
-    auto* registration_form = new QFormLayout;
-    registration_form->setRowWrapPolicy(QFormLayout::WrapAllRows);
-    registration_form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-    registration_form->setVerticalSpacing(8);
-    registration_username_edit_ = new QLineEdit(registration_dialog_);
-    registration_password_edit_ = new QLineEdit(registration_dialog_);
-    registration_password_confirm_edit_ = new QLineEdit(registration_dialog_);
-    registration_username_edit_->setObjectName(QStringLiteral("registrationUsernameEdit"));
-    registration_username_edit_->setAccessibleName(QStringLiteral("用户名"));
-    registration_password_edit_->setAccessibleName(QStringLiteral("密码"));
-    registration_password_confirm_edit_->setAccessibleName(QStringLiteral("确认密码"));
-    registration_password_edit_->setEchoMode(QLineEdit::Password);
-    registration_password_confirm_edit_->setEchoMode(QLineEdit::Password);
-    registration_username_edit_->setPlaceholderText(QStringLiteral("用户名"));
-    registration_password_edit_->setPlaceholderText(QStringLiteral("密码"));
-    registration_password_confirm_edit_->setPlaceholderText(QStringLiteral("再次输入密码"));
-    registration_form->addRow(QStringLiteral("用户名"), registration_username_edit_);
-    registration_form->addRow(QStringLiteral("密码"), registration_password_edit_);
-    registration_form->addRow(QStringLiteral("确认密码"), registration_password_confirm_edit_);
-    registration_layout->addLayout(registration_form);
-
-    registration_status_label_ = new feedback_label(registration_dialog_);
-    registration_status_label_->setObjectName(QStringLiteral("subtleText"));
-    registration_status_label_->setWordWrap(true);
-    registration_layout->addWidget(registration_status_label_);
-
-    registration_submit_button_ = new QPushButton(QStringLiteral("创建账号"), registration_dialog_);
-    registration_submit_button_->setObjectName(QStringLiteral("registrationSubmitButton"));
-    registration_submit_button_->setProperty("primary", true);
-    registration_submit_button_->setDefault(true);
-    registration_layout->addWidget(registration_submit_button_);
-    registration_cancel_button_ = new QPushButton(QStringLiteral("返回登录"), registration_dialog_);
-    registration_cancel_button_->setObjectName(QStringLiteral("registrationCancelButton"));
-    registration_layout->addWidget(registration_cancel_button_);
-    setTabOrder(registration_username_edit_, registration_password_edit_);
-    setTabOrder(registration_password_edit_, registration_password_confirm_edit_);
-    setTabOrder(registration_password_confirm_edit_, registration_submit_button_);
-    setTabOrder(registration_submit_button_, registration_cancel_button_);
+            [this](QString const& username, QString const& password) { start_registration(username, password); });
+    connect(
+        registration_dialog_, &registration_dialog::invalid_input, this, [this](QString message) { show_registration_error(std::move(message)); });
 }
 
 void main_window::setup_chat_page()
@@ -579,13 +410,6 @@ void main_window::setup_pages()
                 }
                 update_window_chrome();
             });
-
-    connect(login_button_, &QPushButton::clicked, this, [this] { start_login(); });
-    connect(register_button_, &QPushButton::clicked, this, [this] { show_registration_dialog(); });
-    connect(password_edit_, &QLineEdit::returnPressed, this, [this] { start_login(); });
-    connect(registration_submit_button_, &QPushButton::clicked, this, [this] { start_registration(); });
-    connect(registration_password_confirm_edit_, &QLineEdit::returnPressed, this, [this] { start_registration(); });
-    connect(registration_cancel_button_, &QPushButton::clicked, registration_dialog_, &QDialog::reject);
 }
 
 void main_window::connect_authentication()
@@ -599,7 +423,7 @@ void main_window::connect_authentication()
         [this]
         {
             connected_ = true;
-            server_edit_->setEnabled(false);
+            login_page_->set_server_enabled(false);
             if (pending_action_ == pending_action::kLogin)
             {
                 authenticate();
@@ -640,9 +464,9 @@ void main_window::connect_authentication()
             {
                 pending_action_ = pending_action::kNone;
                 set_login_busy(false);
-                set_registration_busy(false);
-                server_edit_->setEnabled(true);
-                registration_status_label_->setText(QStringLiteral("连接已断开"));
+                registration_dialog_->set_busy(false);
+                login_page_->set_server_enabled(true);
+                registration_dialog_->set_status(QStringLiteral("连接已断开"));
                 return;
             }
             if (!session_username_.isEmpty() && pages_->currentWidget() == chat_page_)
@@ -660,14 +484,14 @@ void main_window::connect_authentication()
 
             pending_action_ = pending_action::kNone;
             set_login_busy(false);
-            server_edit_->setEnabled(true);
+            login_page_->set_server_enabled(true);
             if (pages_->currentWidget() == chat_page_)
             {
                 client_->downloads().clear_tasks();
                 chat_page_->set_user({});
                 pages_->setCurrentWidget(login_page_);
-                password_edit_->clear();
-                status_label_->setText(QStringLiteral("连接已断开"));
+                login_page_->clear_password();
+                login_page_->set_status(QStringLiteral("连接已断开"));
             }
         },
         Qt::AutoConnection);
@@ -768,11 +592,11 @@ void main_window::connect_authentication()
                 return;
             }
 
-            session_server_ = server_edit_->text().trimmed();
+            session_server_ = login_page_->server();
             session_username_ = pending_username_;
-            remember_login(session_username_, session_server_);
+            login_page_->remember(session_username_, session_server_);
             pending_password_.clear();
-            status_label_->clear();
+            login_page_->set_status({});
             show_authenticated_page(user);
             chat_page_->avatars().observe(user, avatar);
         },
@@ -790,14 +614,9 @@ void main_window::connect_authentication()
                 return;
             }
 
-            set_registration_busy(false);
-            registration_status_label_->clear();
-            registration_dialog_->accept();
-            registration_username_edit_->clear();
-            registration_password_edit_->clear();
-            registration_password_confirm_edit_->clear();
-            username_edit_->setText(pending_username_);
-            password_edit_->clear();
+            registration_dialog_->finish();
+            login_page_->set_username(pending_username_);
+            login_page_->clear_password();
             pending_action_ = pending_action::kLogin;
             authenticate();
         },
@@ -1707,15 +1526,13 @@ void main_window::finish_window_setup()
             [this]
             {
                 setStyleSheet(chat_style_sheet());
-                server_settings_->setIcon(svg_icon(u"settings", themed("text_secondary")));
-                recent_accounts_action_->setIcon(svg_icon(u"chevron-down", themed("text_secondary"), QSize(18, 18)));
                 tray_->setIcon(svg_icon(u"chat", themed("accent"), QSize(32, 32)));
                 if (settings_)
                 {
                     settings_->set_account(session_username_,
                                            avatar_icon(session_username_, 48, chat_page_->avatars().image(chat_page_->self_user())));
                 }
-                update_login_identity();
+                login_page_->refresh_theme();
                 title_bar_->refresh_theme();
                 chat_page_->refresh_theme();
             });
@@ -1736,11 +1553,9 @@ void main_window::finish_window_setup()
         },
         Qt::QueuedConnection);
 #endif
-    username_edit_->ensurePolished();
-    username_edit_->setFont(emoji_input_font(username_edit_->font()));
-    registration_username_edit_->ensurePolished();
-    registration_username_edit_->setFont(emoji_input_font(registration_username_edit_->font()));
-    (username_edit_->text().isEmpty() ? username_edit_ : password_edit_)->setFocus();
+    login_page_->apply_input_font();
+    registration_dialog_->apply_input_font();
+    login_page_->focus_input();
 }
 
 void main_window::closeEvent(QCloseEvent* event)
@@ -1875,7 +1690,7 @@ void main_window::update_window_chrome()
     auto const chatting = pages_->currentWidget() == chat_page_;
     title_bar_->set_title_visible(chatting);
     title_bar_->set_maximizable(chatting);
-    server_settings_->setVisible(!chatting);
+    login_page_->server_settings()->setVisible(!chatting);
     auto const resizable = !isMaximized() && !isFullScreen();
     for (auto* grip : resize_grips_)
     {
@@ -1963,43 +1778,6 @@ main_window::~main_window()
     client_.reset();
 }
 
-QStringList main_window::recent_accounts() const
-{
-    if (QCoreApplication::organizationName().isEmpty())
-    {
-        return {};
-    }
-    return QSettings().value(QStringLiteral("login/recent_accounts")).toStringList();
-}
-
-void main_window::remember_login(QString const& username, QString const& server)
-{
-    if (QCoreApplication::organizationName().isEmpty() || username.isEmpty())
-    {
-        return;
-    }
-    auto accounts = recent_accounts();
-    accounts.removeAll(username);
-    accounts.prepend(username);
-    constexpr int kMaxRecentAccounts = 5;
-    QSettings settings;
-    settings.setValue(QStringLiteral("login/recent_accounts"), accounts.mid(0, kMaxRecentAccounts));
-    settings.setValue(QStringLiteral("login/last_server_url"), server);
-    update_login_identity();
-}
-
-void main_window::update_login_identity()
-{
-    auto const username = username_edit_->text();
-    auto const size = chat_theme::kLoginAvatarSize;
-    login_avatar_->setPixmap(username.isEmpty() ? svg_icon(u"chat", themed("on_accent"), QSize(size / 2, size / 2)).pixmap(size / 2, size / 2)
-                                                : avatar_icon(username, size).pixmap(size, size));
-    login_avatar_->setProperty("empty", username.isEmpty());
-    login_avatar_->style()->unpolish(login_avatar_);
-    login_avatar_->style()->polish(login_avatar_);
-    recent_accounts_action_->setVisible(!recent_accounts().isEmpty());
-}
-
 void main_window::changeEvent(QEvent* event)
 {
     QMainWindow::changeEvent(event);
@@ -2083,9 +1861,8 @@ void main_window::notify_message(message_data const& message)
 
 void main_window::start_login()
 {
-    auto const server = server_edit_->text().trimmed();
-    auto const username = username_edit_->text();
-    auto const password = password_edit_->text();
+    auto const server = login_page_->server();
+    auto const username = login_page_->username();
 
     if (server.isEmpty())
     {
@@ -2099,7 +1876,7 @@ void main_window::start_login()
     }
 
     pending_username_ = username;
-    pending_password_ = password;
+    pending_password_ = login_page_->password();
     pending_action_ = pending_action::kLogin;
     set_login_busy(true);
 
@@ -2109,55 +1886,18 @@ void main_window::start_login()
         return;
     }
 
-    status_label_->setText(QStringLiteral("正在连接…"));
+    login_page_->set_status(QStringLiteral("正在连接…"));
     client_->connect_to_server(server);
 }
 
-void main_window::show_registration_dialog()
+void main_window::start_registration(QString const& username, QString const& password)
 {
-    registration_username_edit_->clear();
-    registration_password_edit_->clear();
-    registration_password_confirm_edit_->clear();
-    registration_status_label_->clear();
-    set_registration_busy(false);
-    registration_dialog_->open();
-    registration_username_edit_->setFocus();
-}
-
-void main_window::start_registration()
-{
-    auto const server = server_edit_->text().trimmed();
-    auto const username = registration_username_edit_->text();
-    auto const password = registration_password_edit_->text();
-    auto const password_confirm = registration_password_confirm_edit_->text();
-
-    if (server.isEmpty())
-    {
-        show_registration_error(QStringLiteral("请先在登录页的服务器设置中填写连接地址"));
-        return;
-    }
-    if (username.isEmpty() || password.isEmpty() || password_confirm.isEmpty())
-    {
-        show_registration_error(QStringLiteral("用户名和密码不能为空"));
-        return;
-    }
-    if (!chat::valid_username(username.toUtf8().toStdString()))
-    {
-        show_registration_error(QStringLiteral("用户名须为 1–64 UTF-8 字节，首尾不能有空白，且不能含 @ 或控制字符"));
-        return;
-    }
-    if (password != password_confirm)
-    {
-        show_registration_error(QStringLiteral("两次输入的密码不一致"));
-        return;
-    }
-
     pending_username_ = username;
     pending_password_ = password;
     pending_action_ = pending_action::kRegistration;
-    registration_status_label_->clear();
+    registration_dialog_->set_status({});
     set_login_busy(true);
-    set_registration_busy(true);
+    registration_dialog_->set_busy(true);
 
     if (connected_)
     {
@@ -2165,21 +1905,21 @@ void main_window::start_registration()
         return;
     }
 
-    registration_status_label_->setText(QStringLiteral("正在连接…"));
-    client_->connect_to_server(server);
+    registration_dialog_->set_status(QStringLiteral("正在连接…"));
+    client_->connect_to_server(login_page_->server());
 }
 
 void main_window::authenticate()
 {
-    status_label_->setText(QStringLiteral("正在登录…"));
+    login_page_->set_status(QStringLiteral("正在登录…"));
     client_->authenticate(pending_username_, pending_password_);
     pending_password_.clear();
-    password_edit_->clear();
+    login_page_->clear_password();
 }
 
 void main_window::register_user()
 {
-    registration_status_label_->setText(QStringLiteral("正在注册…"));
+    registration_dialog_->set_status(QStringLiteral("正在注册…"));
     client_->register_user(pending_username_, pending_password_);
 }
 
@@ -2196,24 +1936,7 @@ void main_window::logout()
     client_->logout_session();
 }
 
-void main_window::set_login_busy(bool busy)
-{
-    username_edit_->setEnabled(!busy);
-    password_edit_->setEnabled(!busy);
-    login_button_->setEnabled(!busy);
-    login_button_->setText(busy ? QStringLiteral("请稍候…") : QStringLiteral("登录"));
-    register_button_->setEnabled(!busy);
-    server_edit_->setEnabled(!busy && !connected_);
-}
-
-void main_window::set_registration_busy(bool busy)
-{
-    registration_username_edit_->setEnabled(!busy);
-    registration_password_edit_->setEnabled(!busy);
-    registration_password_confirm_edit_->setEnabled(!busy);
-    registration_submit_button_->setEnabled(!busy);
-    registration_cancel_button_->setEnabled(!busy);
-}
+void main_window::set_login_busy(bool busy) { login_page_->set_busy(busy, connected_); }
 
 void main_window::show_login_error(QString message)
 {
@@ -2221,7 +1944,7 @@ void main_window::show_login_error(QString message)
     pending_password_.clear();
     client_->close();
     set_login_busy(false);
-    status_label_->show_error(std::move(message));
+    login_page_->show_error(std::move(message));
 }
 
 void main_window::show_registration_error(QString message)
@@ -2229,15 +1952,15 @@ void main_window::show_registration_error(QString message)
     pending_action_ = pending_action::kNone;
     pending_password_.clear();
     client_->close();
-    set_registration_busy(false);
+    registration_dialog_->set_busy(false);
     set_login_busy(false);
-    registration_status_label_->show_error(std::move(message));
+    registration_dialog_->show_error(std::move(message));
 }
 
 void main_window::show_authenticated_page(qint64 user)
 {
     unconfirmed_clears_.clear();
-    chat_page_->set_user(pending_username_, user, server_edit_->text().trimmed());
+    chat_page_->set_user(pending_username_, user, login_page_->server());
     client_->restore_drafts(user);
     client_->restore_texts();
     client_->restore_attachments();
@@ -2309,11 +2032,11 @@ void main_window::return_to_login(QString message)
     client_->downloads().clear_tasks();
     chat_page_->set_user({});
     pages_->setCurrentWidget(login_page_);
-    username_edit_->setText(username);
-    password_edit_->clear();
-    status_label_->setText(std::move(message));
+    login_page_->set_username(username);
+    login_page_->clear_password();
+    login_page_->set_status(std::move(message));
     set_login_busy(false);
-    server_edit_->setEnabled(true);
+    login_page_->set_server_enabled(true);
 
     client_->close();
 }

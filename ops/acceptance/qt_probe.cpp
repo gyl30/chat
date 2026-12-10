@@ -42,6 +42,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include "main_window.hpp"
+#include "login_page.hpp"
 #include "reconnect_controller.hpp"
 #include "chat_widget.hpp"
 #include "contacts_panel.hpp"
@@ -259,14 +260,14 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
     else if (op == "login_state")
     {
         out["user"] = chat->self_user();
-        out["status"] = window.status_label_->text();
+        out["status"] = window.login_page_->status_->text();
         out["reconnecting"] = window.reconnect_->active();
         out["reconnectTimers"] = window.reconnect_->scheduled();
         auto* connection = window.findChild<QAbstractButton*>("connectionStatusButton");
         out["connectionText"] = connection->isVisible() ? connection->text() : QString{};
-        out["password_empty"] = window.password_edit_->text().isEmpty();
+        out["password_empty"] = window.login_page_->password_edit_->text().isEmpty();
         out["connected"] = window.connected_;
-        out["server_editable"] = window.server_edit_->isEnabled();
+        out["server_editable"] = window.login_page_->server_edit_->isEnabled();
     }
     else if (op == "draft_debounce")
     {

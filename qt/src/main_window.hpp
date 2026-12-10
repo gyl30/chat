@@ -14,6 +14,8 @@
 
 class QAction;
 class desktop_notifier;
+class login_page;
+class registration_dialog;
 class reconnect_controller;
 class QDialog;
 class QCloseEvent;
@@ -54,7 +56,6 @@ class main_window final : public QMainWindow
    private:
     void setup_window_frame();
     void setup_login_page(QString server_url);
-    void setup_registration_dialog();
     void setup_chat_page();
     void setup_system_tray();
     void connect_conversation_preferences_and_avatar();
@@ -78,8 +79,7 @@ class main_window final : public QMainWindow
     };
 
     void start_login();
-    void show_registration_dialog();
-    void start_registration();
+    void start_registration(QString const& username, QString const& password);
     void authenticate();
     void register_user();
     void logout();
@@ -87,7 +87,6 @@ class main_window final : public QMainWindow
     void show_devices();
     void confirm_logout();
     void set_login_busy(bool busy);
-    void set_registration_busy(bool busy);
     void show_login_error(QString message);
     void show_registration_error(QString message);
     void show_authenticated_page(qint64 user);
@@ -97,9 +96,6 @@ class main_window final : public QMainWindow
     bool reading_conversation(qint64 conversation) const;
     void notify_message(message_data const& message);
     void restore_window(QString const& activation_token = {});
-    QStringList recent_accounts() const;
-    void remember_login(QString const& username, QString const& server);
-    void update_login_identity();
     void update_window_chrome();
     void place_resize_grips();
 
@@ -107,24 +103,9 @@ class main_window final : public QMainWindow
     title_bar* title_bar_ = nullptr;
     QList<QWidget*> resize_grips_;
     QStackedWidget* pages_ = nullptr;
-    QWidget* login_page_ = nullptr;
+    login_page* login_page_ = nullptr;
     chat_widget* chat_page_ = nullptr;
-    QLineEdit* server_edit_ = nullptr;
-    QLineEdit* username_edit_ = nullptr;
-    QLineEdit* password_edit_ = nullptr;
-    QLabel* login_avatar_ = nullptr;
-    QAction* recent_accounts_action_ = nullptr;
-    QToolButton* server_settings_ = nullptr;
-    QPushButton* login_button_ = nullptr;
-    QPushButton* register_button_ = nullptr;
-    feedback_label* status_label_ = nullptr;
-    QDialog* registration_dialog_ = nullptr;
-    QLineEdit* registration_username_edit_ = nullptr;
-    QLineEdit* registration_password_edit_ = nullptr;
-    QLineEdit* registration_password_confirm_edit_ = nullptr;
-    QPushButton* registration_submit_button_ = nullptr;
-    QPushButton* registration_cancel_button_ = nullptr;
-    feedback_label* registration_status_label_ = nullptr;
+    registration_dialog* registration_dialog_ = nullptr;
     QSystemTrayIcon* tray_ = nullptr;
     settings_dialog* settings_ = nullptr;
     bool desktop_notifications_ = true;
