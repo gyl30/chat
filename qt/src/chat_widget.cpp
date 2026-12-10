@@ -8,6 +8,8 @@
 #include "edit_message_dialog.hpp"
 #include "read_details_dialog.hpp"
 #include "message_selection_bar.hpp"
+#include "chat_header.hpp"
+#include "pinned_message_bar.hpp"
 #include "outgoing_queue.hpp"
 #include "friend_list_model.hpp"
 #include "download_tasks.hpp"
@@ -68,8 +70,6 @@
 #include <QStackedWidget>
 #include <QTabWidget>
 #include <QStyle>
-#include <QStylePainter>
-#include <QStyleOptionButton>
 #include <QTimer>
 #include <QTextDocument>
 #include <QToolButton>
@@ -106,39 +106,6 @@ QIcon navigation_menu_icon(QStringView name)
     constexpr int kInset = (kCanvas - chat_theme::kMenuIconSize) / 2;
     return svg_icon(name, themed("text"), QSize(kCanvas, kCanvas), kInset);
 }
-
-class pinned_message_button final : public QPushButton
-{
-   public:
-    using QPushButton::QPushButton;
-
-   protected:
-    void paintEvent(QPaintEvent*) override
-    {
-        QStyleOptionButton option;
-        initStyleOption(&option);
-        QStylePainter painter(this);
-        painter.drawControl(QStyle::CE_PushButtonBevel, option);
-        auto contents = style()->subElementRect(QStyle::SE_PushButtonContents, &option, this);
-        if (option.state & (QStyle::State_Sunken | QStyle::State_On))
-        {
-            contents.translate(style()->pixelMetric(QStyle::PM_ButtonShiftHorizontal, &option, this),
-                               style()->pixelMetric(QStyle::PM_ButtonShiftVertical, &option, this));
-        }
-        auto displayed = text();
-        displayed.replace(QStringLiteral("&&"), QStringLiteral("&"));
-        paint_emoji_line(
-            painter, contents, displayed, font(), option.palette.color(isEnabled() ? QPalette::Active : QPalette::Disabled, QPalette::ButtonText));
-        if (option.state & QStyle::State_HasFocus)
-        {
-            QStyleOptionFocusRect focus;
-            focus.QStyleOption::operator=(option);
-            focus.rect = style()->subElementRect(QStyle::SE_PushButtonFocusRect, &option, this);
-            focus.backgroundColor = option.palette.color(QPalette::Button);
-            painter.drawPrimitive(QStyle::PE_FrameFocusRect, focus);
-        }
-    }
-};
 
 QFrame* make_separator(QWidget* parent)
 {
@@ -614,51 +581,14 @@ QWidget* chat_widget::create_chat_panel()
 void chat_widget::setup_chat_header(QVBoxLayout* chat_layout)
 {
     auto* chat_panel = chat_layout->parentWidget();
-    auto* header = new QFrame(chat_panel);
-    header->setObjectName(QStringLiteral("chatHeader"));
-    auto* header_layout = new QHBoxLayout(header);
-    header_layout->setContentsMargins(chat_theme::kMessageSideMargin, 7, 16, 7);
-    header_layout->setSpacing(8);
-
-    chat_title_ = new QPushButton(header);
-    chat_title_->setObjectName(QStringLiteral("chatHeaderButton"));
-    chat_title_->setFlat(true);
-    chat_title_->setFocusPolicy(Qt::TabFocus);
-    chat_title_->setEnabled(false);
-    chat_title_->setFixedSize(42, 42);
-    chat_title_->setCursor(Qt::PointingHandCursor);
-    chat_title_->setIconSize(QSize(38, 38));
-    header_layout->addWidget(chat_title_);
-    auto* title_layout = new QVBoxLayout;
-    title_layout->setSpacing(0);
-    chat_name_ = new emoji_label(header);
-    chat_name_->setObjectName(QStringLiteral("chatHeaderName"));
-    chat_name_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    title_layout->addWidget(chat_name_);
-    chat_status_ = new emoji_label(header);
-    chat_status_->setObjectName(QStringLiteral("chatHeaderStatus"));
-    chat_status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    title_layout->addWidget(chat_status_);
-    header_layout->addLayout(title_layout, 1);
-    header_layout->setAlignment(title_layout, Qt::AlignVCenter);
-    auto* search = new QToolButton(header);
-    search->setDefaultAction(message_search_action_);
-    search->setObjectName(QStringLiteral("searchChatButton"));
-    search->setProperty("navigationTool", true);
-    search->setToolTip(QStringLiteral("当前会话搜索 (Ctrl+F)"));
-    auto search_icon = [this] { message_search_action_->setIcon(svg_icon(u"search", themed("text"), chat_theme::kToolbarIcon)); };
-    search_icon();
-    connect(&theme_manager::instance(), &theme_manager::changed, search, search_icon);
-    search->setFixedSize(40, 40);
-    search->setIconSize(chat_theme::kToolbarIcon);
-    header_layout->addWidget(search);
+    header_ = new chat_header(message_search_action_, chat_panel);
     connect(message_search_action_,
             &QAction::triggered,
             this,
             [this] { emit message_search_requested(active_conversation_, self_user_, active_group_, active_username_, {}); });
     chat_headers_ = new QStackedWidget(chat_panel);
-    chat_headers_->addWidget(header);
-    chat_headers_->setFixedHeight(header_layout->sizeHint().height());
+    chat_headers_->addWidget(header_);
+    chat_headers_->setFixedHeight(header_->sizeHint().height());
     chat_layout->addWidget(chat_headers_);
 
     connection_status_ = new QToolButton(chat_panel);
@@ -668,23 +598,10 @@ void chat_widget::setup_chat_header(QVBoxLayout* chat_layout)
     connection_status_->hide();
     chat_layout->addWidget(connection_status_, 0, Qt::AlignHCenter);
 
-    auto* pinned_row = new QWidget(chat_panel);
-    auto* pinned_layout = new QHBoxLayout(pinned_row);
-    pinned_layout->setContentsMargins(16, 0, 12, 0);
-    pinned_message_button_ = new pinned_message_button(pinned_row);
-    pinned_message_button_->setObjectName(QStringLiteral("pinnedMessageButton"));
-    pinned_message_button_->setFlat(true);
-    pinned_message_button_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    pinned_message_button_->setCursor(Qt::PointingHandCursor);
-    unpin_message_button_ = new QToolButton(pinned_row);
-    unpin_message_button_->setObjectName(QStringLiteral("unpinMessageButton"));
-    unpin_message_button_->setText(QStringLiteral("取消置顶消息"));
-    pinned_layout->addWidget(pinned_message_button_, 1);
-    pinned_layout->addWidget(unpin_message_button_);
-    pinned_row->hide();
-    chat_layout->addWidget(pinned_row);
-    connect(pinned_message_button_,
-            &QPushButton::clicked,
+    pinned_bar_ = new pinned_message_bar(chat_panel);
+    chat_layout->addWidget(pinned_bar_);
+    connect(pinned_bar_,
+            &pinned_message_bar::jump_requested,
             this,
             [this]
             {
@@ -694,8 +611,8 @@ void chat_widget::setup_chat_header(QVBoxLayout* chat_layout)
                     reading_->jump_to(item->pinned_message.id);
                 }
             });
-    connect(unpin_message_button_,
-            &QToolButton::clicked,
+    connect(pinned_bar_,
+            &pinned_message_bar::unpin_requested,
             this,
             [this]
             {
@@ -712,8 +629,8 @@ void chat_widget::setup_chat_header(QVBoxLayout* chat_layout)
     message_status_->setContentsMargins(0, 6, 0, 6);
     message_status_->hide();
     chat_layout->addWidget(message_status_);
-    connect(chat_title_,
-            &QPushButton::clicked,
+    connect(header_,
+            &chat_header::title_clicked,
             this,
             [this]
             {
@@ -1781,8 +1698,7 @@ void chat_widget::update_chat_status()
     {
         text = presence_text(peer->online, peer->last_seen);
     }
-    chat_status_->setText(text);
-    chat_status_->setVisible(!text.isEmpty());
+    header_->set_status(text);
 }
 
 void chat_widget::set_presences(QList<presence_data> users)
@@ -2308,18 +2224,16 @@ void chat_widget::leave_conversation(qint64 conversation)
 void chat_widget::update_pinned_message()
 {
     auto const item = conversation(active_conversation_);
-    auto const visible = active_group_ && item && item->pinned_message.id > 0;
-    pinned_message_button_->parentWidget()->setVisible(visible);
-    pinned_message_button_->setVisible(visible);
-    unpin_message_button_->setVisible(visible && messages_->can_manage_group());
-    pinned_message_button_->setEnabled(connection_available_);
-    unpin_message_button_->setEnabled(connection_available_);
-    if (visible)
+    if (active_group_ && item && item->pinned_message.id > 0)
     {
-        auto const summary =
-            QStringLiteral("置顶消息 · %1：%2").arg(item->pinned_message.username, grapheme_prefix(item->pinned_message.text.simplified(), 80));
-        pinned_message_button_->setText(QString(summary).replace(QLatin1Char('&'), QStringLiteral("&&")));
-        pinned_message_button_->setToolTip(summary);
+        pinned_bar_->show_pinned(
+            QStringLiteral("置顶消息 · %1：%2").arg(item->pinned_message.username, grapheme_prefix(item->pinned_message.text.simplified(), 80)),
+            messages_->can_manage_group(),
+            connection_available_);
+    }
+    else
+    {
+        pinned_bar_->hide_pinned(connection_available_);
     }
 }
 
@@ -2707,13 +2621,8 @@ void chat_widget::update_chat_header(QString const& username)
     }
     auto const item = conversation(active_conversation_);
     const auto name = item ? item->display_name() : username;
-    chat_name_->setText(name);
-    chat_name_->setToolTip(name);
-    chat_title_->setAccessibleName(name);
-    chat_title_->setToolTip(chat_title_->accessibleName());
-    const auto image = avatars_.image(active_group_ ? -active_conversation_ : active_peer_);
-    chat_title_->setIcon(avatar_icon(active_group_ ? name : username, 38, image, active_group_ ? active_conversation_ : 0));
-    chat_title_->setEnabled(true);
+    auto const image = avatars_.image(active_group_ ? -active_conversation_ : active_peer_);
+    header_->show_conversation(name, avatar_icon(active_group_ ? name : username, 38, image, active_group_ ? active_conversation_ : 0));
     update_chat_status();
 }
 

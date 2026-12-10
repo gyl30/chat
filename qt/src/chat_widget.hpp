@@ -37,7 +37,9 @@ class QMenu;
 class contacts_panel;
 class conversation_list;
 class message_composer;
+class chat_header;
 class message_selection_bar;
+class pinned_message_bar;
 class outgoing_queue;
 struct outgoing_item;
 class reading_navigator;
@@ -241,17 +243,14 @@ class chat_widget final : public QWidget
     QAction* self_profile_action_ = nullptr;
     QAction* contacts_action_ = nullptr;
     QAction* message_search_action_ = nullptr;
-    QPushButton* pinned_message_button_ = nullptr;
-    QToolButton* unpin_message_button_ = nullptr;
     QLabel* file_drop_hint_ = nullptr;
     QLabel* main_menu_badge_ = nullptr;
     QLineEdit* conversation_search_ = nullptr;
     feedback_label* notice_ = nullptr;
     QTimer* notice_timer_ = nullptr;
     QTimer* loading_status_timer_ = nullptr;
-    QPushButton* chat_title_ = nullptr;
-    QLabel* chat_name_ = nullptr;
-    QLabel* chat_status_ = nullptr;
+    chat_header* header_ = nullptr;
+    pinned_message_bar* pinned_bar_ = nullptr;
     struct peer_typing
     {
         QString username;

@@ -37,7 +37,11 @@ add_executable(client
     src/reading_navigator.cpp
     src/reading_navigator.hpp
     src/chat_background.cpp
+    src/chat_header.cpp
+    src/chat_header.hpp
     src/message_composer.cpp
+    src/pinned_message_bar.cpp
+    src/pinned_message_bar.hpp
     src/message_selection_bar.cpp
     src/message_selection_bar.hpp
     src/message_composer.hpp
