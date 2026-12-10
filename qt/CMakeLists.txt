@@ -41,6 +41,7 @@ add_executable(client
     src/chat_header.hpp
     src/message_composer.cpp
     src/pinned_message_bar.cpp
+    src/pinned_message_button.hpp
     src/pinned_message_bar.hpp
     src/message_selection_bar.cpp
     src/message_selection_bar.hpp

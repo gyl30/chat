@@ -126,6 +126,10 @@ chat_widget::chat_widget(QWidget* parent) : QWidget(parent), avatars_(this)
 
     auto* conversation_panel = create_sidebar();
     timeline_ = create_chat_panel();
+    for (auto* button : {main_menu_button_, add_button_})
+    {
+        reading_->resume_after_menu(*button->menu());
+    }
     layout->addWidget(conversation_panel);
     layout->addWidget(make_separator(this));
     layout->addWidget(timeline_, 1);
@@ -279,7 +283,6 @@ QWidget* chat_widget::create_sidebar()
     main_menu->setObjectName(QStringLiteral("mainNavigationMenu"));
     style_menu_icons(*main_menu, chat_theme::kMenuAvatarSize);
     main_menu->setAccessibleName(QStringLiteral("主菜单"));
-    reading_->resume_after_menu(*main_menu);
     contacts_action_ = main_menu->addAction(QStringLiteral("好友"));
     contacts_action_->setObjectName(QStringLiteral("showContactsAction"));
     contacts_action_->setIcon(navigation_menu_icon(u"contacts"));
@@ -298,6 +301,7 @@ QWidget* chat_widget::create_sidebar()
     message_search_action_->setEnabled(false);
     addAction(message_search_action_);
     auto* add_button = new QToolButton(conversation_header);
+    add_button_ = add_button;
     add_button->setObjectName(QStringLiteral("sidebarAddButton"));
     add_button->setProperty("navigationTool", true);
     add_button->setAccessibleName(QStringLiteral("创建或添加"));
@@ -307,7 +311,6 @@ QWidget* chat_widget::create_sidebar()
     add_button->setPopupMode(QToolButton::InstantPopup);
     auto* add_menu = new QMenu(add_button);
     style_menu_icons(*add_menu, chat_theme::kMenuIconSize);
-    reading_->resume_after_menu(*add_menu);
     add_button->setMenu(add_menu);
     auto* create_group = add_menu->addAction(QStringLiteral("创建群聊"));
     create_group->setObjectName(QStringLiteral("createGroupAction"));

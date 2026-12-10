@@ -240,6 +240,7 @@ class chat_widget final : public QWidget
     message_images images_;
     bool avatar_updating_ = false;
     QToolButton* main_menu_button_ = nullptr;
+    QToolButton* add_button_ = nullptr;
     QAction* self_profile_action_ = nullptr;
     QAction* contacts_action_ = nullptr;
     QAction* message_search_action_ = nullptr;

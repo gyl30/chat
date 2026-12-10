@@ -2,6 +2,8 @@
 #include "profile_media.hpp"
 #include "empty_state.hpp"
 #include "group_dialog.hpp"
+#include "pinned_message_button.hpp"
+#include "emoji_segments.hpp"
 #include "create_group_dialog.hpp"
 #include "chat_widget.hpp"
 #include "presence.hpp"
@@ -288,8 +290,9 @@ void group_dialog::setup_overview(client_bridge& client)
                 layout->addWidget(text);
                 dialog.exec();
             });
-    overview_pin_ = new QPushButton(details_);
+    overview_pin_ = new pinned_message_button(details_);
     overview_pin_->setObjectName(QStringLiteral("groupOverviewPinned"));
+    overview_pin_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     overview_pin_->setText(QStringLiteral("查看置顶消息"));
     overview_pin_->hide();
     connect(overview_pin_,
@@ -1251,7 +1254,7 @@ void group_dialog::set_conversations(QList<conversation_data> conversations, QSt
     pin_id_ = found->pinned_message.id;
     const bool has_pin = pin_id_ > cleared_through_;
     const auto preview = found->pinned_message.deleted ? QStringLiteral("消息已撤回") : found->pinned_message.text.simplified();
-    overview_pin_->setText(QStringLiteral("置顶消息 · %1").arg(preview.left(48) + (preview.size() > 48 ? QStringLiteral("…") : QString{})));
+    overview_pin_->setText(QStringLiteral("置顶消息 · %1").arg(grapheme_prefix(preview, 200)).replace(QLatin1Char('&'), QStringLiteral("&&")));
     overview_pin_->setToolTip(preview);
     overview_pin_->setVisible(has_pin);
     approval_->setChecked(found->join_approval);
