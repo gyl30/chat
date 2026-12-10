@@ -38,6 +38,8 @@ add_executable(client
     src/reading_navigator.hpp
     src/chat_background.cpp
     src/message_composer.cpp
+    src/message_selection_bar.cpp
+    src/message_selection_bar.hpp
     src/message_composer.hpp
     src/chat_widget.cpp
     src/chat_widget.hpp

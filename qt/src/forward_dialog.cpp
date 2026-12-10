@@ -1,4 +1,5 @@
 #include "chat_widget.hpp"
+#include "message_selection_bar.hpp"
 #include "empty_state.hpp"
 #include "conversation_model.hpp"
 #include "message_model.hpp"
@@ -249,5 +250,5 @@ void chat_widget::choose_forward_target(QList<QPersistentModelIndex> const& rows
             emit forward_requested(id, std::move(messages));
         }
     }
-    set_message_selection(false);
+    selection_->set_selecting(false);
 }

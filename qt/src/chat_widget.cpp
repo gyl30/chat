@@ -7,6 +7,7 @@
 #include "profile_dialog.hpp"
 #include "edit_message_dialog.hpp"
 #include "read_details_dialog.hpp"
+#include "message_selection_bar.hpp"
 #include "outgoing_queue.hpp"
 #include "friend_list_model.hpp"
 #include "download_tasks.hpp"
@@ -800,38 +801,14 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
     messages_view_->verticalScrollBar()->setSingleStep(24);
     chat_layout->addWidget(messages_view_, 1);
 
-    selection_bar_ = new QWidget(chat_headers_);
-    selection_bar_->setObjectName(QStringLiteral("messageSelectionBar"));
-    auto* selection = new QHBoxLayout(selection_bar_);
-    selection->setContentsMargins(chat_theme::kMessageSideMargin, 8, 16, 8);
-    auto action_button = [&](QString name, QString text, QString icon, bool danger = false)
-    {
-        auto* button = new QToolButton(selection_bar_);
-        button->setObjectName(name);
-        button->setText(text);
-        button->setToolTip(text);
-        button->setAccessibleName(text);
-        button->setProperty("navigationTool", true);
-        button->setFixedSize(38, 38);
-        button->setIconSize(chat_theme::kActionIcon);
-        auto refresh = [button, icon, danger] { button->setIcon(svg_icon(icon, themed(danger ? "danger" : "text"))); };
-        refresh();
-        connect(&theme_manager::instance(), &theme_manager::changed, button, refresh);
-        button->installEventFilter(this);
-        selection->addWidget(button);
-        return button;
-    };
-    auto* cancel = action_button(QStringLiteral("cancelSelection"), QStringLiteral("取消选择"), QStringLiteral("back"));
-    selection_count_ = new QLabel(selection_bar_);
-    selection_count_->setObjectName(QStringLiteral("selectedMessageCount"));
-    selection->addWidget(selection_count_, 1);
-    selection_copy_ = action_button(QStringLiteral("copySelection"), QStringLiteral("复制所选消息"), QStringLiteral("copy"));
-    selection_forward_ = action_button(QStringLiteral("forwardSelection"), QStringLiteral("转发所选消息"), QStringLiteral("send"));
-    selection_retract_ = action_button(QStringLiteral("retractSelection"), QStringLiteral("撤回所选消息"), QStringLiteral("close"), true);
-    connect(selection_retract_, &QToolButton::clicked, this, &chat_widget::retract_selected_messages);
-    list->selection_finished_ = [this] { update_message_selection(); };
-    connect(messages_view_->selectionModel(), &QItemSelectionModel::selectionChanged, this, &chat_widget::update_message_selection);
-    connect(messages_, &QAbstractItemModel::modelReset, this, &chat_widget::update_message_selection);
+    selection_ = new message_selection_bar(*list, *messages_, *reading_, chat_headers_);
+    chat_headers_->addWidget(selection_);
+    connect(selection_,
+            &message_selection_bar::selecting_changed,
+            chat_headers_,
+            [this](bool enabled) { chat_headers_->setCurrentIndex(enabled ? 1 : 0); });
+    connect(selection_, &message_selection_bar::forward_requested, this, &chat_widget::choose_forward_target);
+    connect(selection_, &message_selection_bar::retract_requested, this, &chat_widget::retract_messages);
     connect(messages_,
             &QAbstractItemModel::dataChanged,
             this,
@@ -844,29 +821,7 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
                     messages_delegate->clear_text_selection();
                     messages_view_->viewport()->update();
                 }
-                if (messages_view_->selectionMode() == QAbstractItemView::ExtendedSelection && roles.isEmpty())
-                {
-                    update_message_selection();
-                }
             });
-    selection_copy_->setToolTip(QStringLiteral("复制选中消息（Ctrl+C）"));
-    cancel->setToolTip(QStringLiteral("退出多选（Esc）"));
-    connect(selection_copy_, &QToolButton::clicked, this, &chat_widget::copy_selected_messages);
-    connect(selection_forward_,
-            &QToolButton::clicked,
-            this,
-            [this]
-            {
-                QList<QPersistentModelIndex> rows;
-                for (auto const& ix : selected_messages())
-                {
-                    rows.emplaceBack(ix);
-                }
-                choose_forward_target(rows);
-            });
-    connect(cancel, &QToolButton::clicked, this, [this] { set_message_selection(false); });
-    update_message_selection();
-    chat_headers_->addWidget(selection_bar_);
     connect(messages_view_, &QListView::customContextMenuRequested, this, &chat_widget::show_message_menu);
     connect(messages_delegate, &message_delegate::reply_clicked, reading_, &reading_navigator::jump_to);
     connect(messages_delegate,
@@ -955,52 +910,8 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
             });
 }
 
-QModelIndexList chat_widget::selected_messages() const
+void chat_widget::retract_messages(QList<QPersistentModelIndex> const& rows)
 {
-    auto rows = messages_view_->selectionModel()->selectedIndexes();
-    std::ranges::sort(rows, {}, &QModelIndex::row);
-    return rows;
-}
-void chat_widget::set_message_selection(bool enabled)
-{
-    reading_->preserve(
-        [&]
-        {
-            static_cast<message_delegate*>(messages_view_->itemDelegate())->clear_text_selection();
-            messages_view_->setSelectionMode(enabled ? QAbstractItemView::ExtendedSelection : QAbstractItemView::NoSelection);
-            if (!enabled)
-            {
-                messages_view_->clearSelection();
-            }
-            chat_headers_->setCurrentIndex(enabled ? 1 : 0);
-        });
-    messages_view_->viewport()->update();
-}
-void chat_widget::update_message_selection()
-{
-    auto selected = selected_messages();
-    selection_count_->setText(QStringLiteral("已选 %1 条").arg(selected.size()));
-    selection_copy_->setEnabled(!selected.isEmpty());
-    selection_forward_->setEnabled(
-        !selected.isEmpty() && connection_available_ &&
-        std::ranges::all_of(selected, [](auto const& ix) { return ix.data(message_model::kContentRole).toString() == QStringLiteral("message"); }));
-    bool own = !selected.isEmpty() && std::ranges::all_of(selected, [](auto const& ix) { return ix.data(message_model::kOutgoingRole).toBool(); });
-    selection_retract_->setVisible(own);
-    selection_retract_->setEnabled(connection_available_ && own);
-    if (selected.isEmpty() && messages_view_->selectionMode() == QAbstractItemView::ExtendedSelection &&
-        !static_cast<message_list_view*>(messages_view_)->selecting_range())
-    {
-        set_message_selection(false);
-    }
-}
-
-void chat_widget::retract_selected_messages()
-{
-    QList<QPersistentModelIndex> rows;
-    for (auto const& ix : selected_messages())
-    {
-        rows.append(ix);
-    }
     auto room = active_conversation_;
     auto visit = conversation_visit_;
     if (rows.isEmpty() || !connection_available_ ||
@@ -1022,38 +933,18 @@ void chat_widget::retract_selected_messages()
     {
         emit delete_message_requested(room, row.data(message_model::kIdRole).toLongLong());
     }
-    set_message_selection(false);
+    selection_->set_selecting(false);
 }
 
-void chat_widget::copy_selected_messages()
-{
-    QStringList lines;
-    for (auto const& ix : selected_messages())
-    {
-        lines.append(ix.data(message_model::kTextRole).toString());
-    }
-    if (!lines.isEmpty())
-    {
-        QApplication::clipboard()->setText(lines.join(u'\n'));
-    }
-}
 void chat_widget::show_message_menu(QPoint position)
 {
-    if (messages_view_->selectionMode() == QAbstractItemView::ExtendedSelection)
+    if (selection_->selecting())
     {
         QMenu menu(this);
         reading_->resume_after_menu(menu);
-        for (auto* button : {selection_copy_, selection_forward_, selection_retract_})
-        {
-            if (button->isVisible())
-            {
-                auto* action = menu.addAction(button->icon(), button->text());
-                action->setEnabled(button->isEnabled());
-                connect(action, &QAction::triggered, button, &QToolButton::click);
-            }
-        }
+        selection_->add_actions(menu);
         menu.addSeparator();
-        menu.addAction(QStringLiteral("取消选择"), this, [this] { set_message_selection(false); });
+        menu.addAction(QStringLiteral("取消选择"), this, [this] { selection_->set_selecting(false); });
         connect(messages_view_->selectionModel(), &QItemSelectionModel::selectionChanged, &menu, &QMenu::close);
         menu.exec(messages_view_->viewport()->mapToGlobal(position));
         return;
@@ -1154,8 +1045,7 @@ void chat_widget::show_message_menu(QPoint position)
     option.initFrom(messages_view_);
     option.font = messages_view_->font();
     option.rect = messages_view_->visualRect(index);
-    auto const url =
-        messages_view_->selectionMode() == QAbstractItemView::ExtendedSelection ? QUrl{} : message_delegate::link_at(option, index, position);
+    auto const url = selection_->selecting() ? QUrl{} : message_delegate::link_at(option, index, position);
     auto const code = message_delegate::code_at(option, index, position);
     auto* locate_reply = index.data(message_model::kReplyTargetRole).toLongLong() > 0 ? menu.addAction(QStringLiteral("查看被回复的消息")) : nullptr;
     auto* copy_code = code.isEmpty() ? nullptr : menu.addAction(QStringLiteral("复制代码"));
@@ -1321,7 +1211,7 @@ void chat_widget::show_message_menu(QPoint position)
     }
     if (selected == multi)
     {
-        set_message_selection(true);
+        selection_->set_selecting(true);
         messages_view_->setCurrentIndex(target_index);
         messages_view_->selectionModel()->select(target_index, QItemSelectionModel::ClearAndSelect);
         messages_view_->setFocus();
@@ -1505,7 +1395,7 @@ void chat_widget::set_user(QString const& username, qint64 user, QString const& 
     conversation_list_->clear_selection();
     conversation_list_->set_status(QStringLiteral("暂无会话"));
     messages_->set_self_user(user);
-    set_message_selection(false);
+    selection_->set_selecting(false);
     messages_->reset(0);
     contacts_->reset(folder_settings_key, user);
     update_main_menu();
@@ -1661,21 +1551,6 @@ bool chat_widget::eventFilter(QObject* object, QEvent* event)
             return true;
         }
     }
-    if (event->type() == QEvent::KeyPress && messages_view_->selectionMode() == QAbstractItemView::ExtendedSelection &&
-        (object == messages_view_ || selection_bar_->isAncestorOf(qobject_cast<QWidget*>(object))))
-    {
-        auto* key = static_cast<QKeyEvent*>(event);
-        if (key->key() == Qt::Key_Escape)
-        {
-            set_message_selection(false);
-            return true;
-        }
-        if (key->matches(QKeySequence::Copy))
-        {
-            copy_selected_messages();
-            return true;
-        }
-    }
     if (object == messages_view_ && event->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->matches(QKeySequence::Copy))
     {
         auto const current = messages_view_->currentIndex();
@@ -1764,7 +1639,7 @@ void chat_widget::set_connection_available(bool available)
     conversation_list_->set_connection_available(available);
     composer_->set_connection_available(available);
     emit connection_availability_changed();
-    update_message_selection();
+    selection_->set_connection_available(available);
     images_.retry();
     if (available)
     {
@@ -2331,7 +2206,7 @@ void chat_widget::open_conversation(conversation_data conversation)
     ++conversation_visit_;
     update_chat_header(active_username_);
     message_search_action_->setEnabled(connection_available_);
-    set_message_selection(false);
+    selection_->set_selecting(false);
     messages_->reset(active_conversation_, active_group_);
     composer_->load_draft_reply();
     show_outgoing();
@@ -2421,7 +2296,7 @@ void chat_widget::leave_conversation(qint64 conversation)
     active_peer_ = 0;
     active_group_ = false;
     active_username_.clear();
-    set_message_selection(false);
+    selection_->set_selecting(false);
     messages_->reset(0);
     images_.remove(conversation);
     conversation_list_->clear_selection();

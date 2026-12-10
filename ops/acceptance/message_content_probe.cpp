@@ -1,5 +1,6 @@
 #include "chat_widget.hpp"
 #include "message_composer.hpp"
+#include "message_selection_bar.hpp"
 #include "conversation_model.hpp"
 #include "client_bridge.hpp"
 #include "download_tasks.hpp"
@@ -614,10 +615,10 @@ int main(int argc, char** argv)
         QMouseEvent release(QEvent::MouseButtonRelease, target, view->viewport()->mapToGlobal(target), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
         opened.clear();
         assert(delegate->editorEvent(&release, view->model(), option, index) && opened == QUrl(long_url));
-        chat.set_message_selection(true);
+        chat.selection_->set_selecting(true);
         opened.clear();
         assert(!delegate->editorEvent(&release, view->model(), option, index) && opened.isEmpty());
-        chat.set_message_selection(false);
+        chat.selection_->set_selecting(false);
         QTimer::singleShot(0,
                            []
                            {

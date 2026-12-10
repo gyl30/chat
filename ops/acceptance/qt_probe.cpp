@@ -45,6 +45,7 @@
 #include "chat_widget.hpp"
 #include "contacts_panel.hpp"
 #include "message_composer.hpp"
+#include "message_selection_bar.hpp"
 #include "reading_navigator.hpp"
 #include "conversation_list.hpp"
 #include "outgoing_queue.hpp"
@@ -1208,9 +1209,9 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
     }
     else if (op == "multi")
     {
-        auto* bar = chat->selection_bar_;
-        auto* copy = chat->selection_copy_;
-        auto* forward = chat->selection_forward_;
+        auto* bar = chat->selection_;
+        auto* copy = chat->selection_->copy_button();
+        auto* forward = chat->selection_->forward_button();
         if (cmd.contains("seed"))
         {
             QApplication::clipboard()->setText(cmd["seed"].toString());
@@ -1292,7 +1293,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         {
             selected.append(index.data(message_model::kIdRole).toLongLong());
         }
-        for (auto const& index : chat->selected_messages())
+        for (auto const& index : chat->selection_->selected())
         {
             valid.append(index.data(message_model::kIdRole).toLongLong());
         }
@@ -1545,7 +1546,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         out["open"] = false;
         if (cmd["open"].toBool())
         {
-            QTimer::singleShot(0, chat->selection_forward_, &QToolButton::click);
+            QTimer::singleShot(0, chat->selection_->forward_button(), &QToolButton::click);
         }
         if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
             dialog && dialog->isVisible() && dialog->windowTitle() == QStringLiteral("选择转发目标"))
