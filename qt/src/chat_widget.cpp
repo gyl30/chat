@@ -2432,7 +2432,6 @@ void chat_widget::send_files(qint64 target, QStringList const& paths, qint64 cli
         item.filename = file.fileName();
         item.path = file.absoluteFilePath();
         item.size = file.size();
-        item.thumbnail = upload_thumbnail(item.path);
         item.error = QStringLiteral("正在校验文件…");
         item.reply = reply;
         queue_outgoing(std::move(item));

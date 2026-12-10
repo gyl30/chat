@@ -8,6 +8,8 @@
 #include <QImageReader>
 #include <QSet>
 
+namespace
+{
 QPixmap upload_thumbnail(QString const& path)
 {
     QImageReader reader(path);
@@ -23,6 +25,7 @@ QPixmap upload_thumbnail(QString const& path)
         reader.setScaledSize(size.scaled(thumbnail, Qt::KeepAspectRatio));
     }
     return QPixmap::fromImage(reader.read());
+}
 }
 
 file_transfer outgoing_item::upload_transfer() const
@@ -62,6 +65,7 @@ bool outgoing_queue::sending() const
 outgoing_item& outgoing_queue::add(outgoing_item item)
 {
     item.created = QDateTime::currentMSecsSinceEpoch();
+    item.thumbnail = upload_thumbnail(item.path);
     items_.push_back(std::move(item));
     return items_.back();
 }

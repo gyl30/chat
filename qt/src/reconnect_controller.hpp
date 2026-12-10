@@ -17,7 +17,6 @@ class reconnect_controller final : public QObject
 
     bool active() const { return active_; }
     bool notice_visible() const { return notice_visible_; }
-    bool scheduled() const;
 
     void begin();
     void retry_now();
@@ -31,6 +30,7 @@ class reconnect_controller final : public QObject
     void status_changed(QString text, bool retry_enabled);
 
    private:
+    bool scheduled() const;
     void announce_countdown();
 
     std::function<bool()> connected_;

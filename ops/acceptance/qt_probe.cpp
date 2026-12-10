@@ -1211,8 +1211,8 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
     else if (op == "multi")
     {
         auto* bar = chat->selection_;
-        auto* copy = chat->selection_->copy_button();
-        auto* forward = chat->selection_->forward_button();
+        auto* copy = chat->selection_->copy_;
+        auto* forward = chat->selection_->forward_;
         if (cmd.contains("seed"))
         {
             QApplication::clipboard()->setText(cmd["seed"].toString());
@@ -1547,7 +1547,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         out["open"] = false;
         if (cmd["open"].toBool())
         {
-            QTimer::singleShot(0, chat->selection_->forward_button(), &QToolButton::click);
+            QTimer::singleShot(0, chat->selection_->forward_, &QToolButton::click);
         }
         if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
             dialog && dialog->isVisible() && dialog->windowTitle() == QStringLiteral("选择转发目标"))

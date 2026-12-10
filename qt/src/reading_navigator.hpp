@@ -49,8 +49,6 @@ class reading_navigator final : public QObject
     bool loaded() const { return loaded_; }
     bool loading() const { return loading_; }
     bool tail_loaded() const { return tail_loaded_; }
-    bool exhausted() const { return exhausted_; }
-    bool ready() const { return loaded_ && !loading_; }
     bool viewing_latest() const;
     qint64 effective_read_position() const;
 
@@ -94,6 +92,8 @@ class reading_navigator final : public QObject
     bool eventFilter(QObject* object, QEvent* event) override;
 
    private:
+    bool ready() const { return loaded_ && !loading_; }
+    bool exhausted() const { return exhausted_; }
     struct position
     {
         qint64 message = 0;

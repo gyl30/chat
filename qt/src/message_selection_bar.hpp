@@ -25,8 +25,6 @@ class message_selection_bar final : public QWidget
     void set_connection_available(bool available);
     QModelIndexList selected() const;
     void add_actions(QMenu& menu) const;
-    QToolButton* copy_button() const { return copy_; }
-    QToolButton* forward_button() const { return forward_; }
 
    signals:
     void selecting_changed(bool enabled);

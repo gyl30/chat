@@ -51,7 +51,6 @@ class message_composer final : public QWidget
     QList<QWidget*> drop_targets() const;
     void set_focus_proxy_for(QWidget& widget) const;
 
-    bool can_queue_text() const;
     bool can_send() const;
     bool saving_text() const { return saving_text_.has_value(); }
     bool control_enter_send() const { return control_enter_send_; }
@@ -94,6 +93,7 @@ class message_composer final : public QWidget
     bool eventFilter(QObject* object, QEvent* event) override;
 
    private:
+    bool can_queue_text() const;
     struct draft
     {
         QString text;

@@ -32,8 +32,6 @@ struct outgoing_item
     file_transfer upload_transfer() const;
 };
 
-QPixmap upload_thumbnail(QString const& path);
-
 class outgoing_queue final : public QObject
 {
     Q_OBJECT
