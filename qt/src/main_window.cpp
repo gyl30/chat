@@ -1,4 +1,5 @@
 #include "main_window.hpp"
+#include "desktop_notifier.hpp"
 #include "emoji_text.hpp"
 #include "theme_manager.hpp"
 #include "emoji_segments.hpp"
@@ -37,11 +38,7 @@
 #include <QWidget>
 #if defined(Q_OS_LINUX)
 #include <QDBusConnection>
-#include <QDBusConnectionInterface>
 #include <QDBusServiceWatcher>
-#include <QDBusMessage>
-#include <QDBusPendingCallWatcher>
-#include <QDBusPendingReply>
 #include <xcb/xcb.h>
 #endif
 
@@ -79,18 +76,6 @@ void close_with_children(QDialog& dialog)
     }
     dialog.done(QDialog::Rejected);
 }
-
-#if defined(Q_OS_LINUX)
-auto const notification_service = QStringLiteral("org.freedesktop.Notifications");
-auto const notification_path = QStringLiteral("/org/freedesktop/Notifications");
-
-void close_desktop_notification(QString const& owner, uint id)
-{
-    auto message = QDBusMessage::createMethodCall(owner, notification_path, notification_service, QStringLiteral("CloseNotification"));
-    message << id;
-    QDBusConnection::sessionBus().asyncCall(message);
-}
-#endif
 
 void save_setting(QString const& key, QVariant const& value)
 {
@@ -436,46 +421,9 @@ void main_window::setup_system_tray()
                     restore();
                 }
             });
-#if defined(Q_OS_LINUX)
-    auto bus = QDBusConnection::sessionBus();
-    bus.connect(notification_service,
-                notification_path,
-                notification_service,
-                QStringLiteral("ActionInvoked"),
-                this,
-                SLOT(desktop_notification_activated(uint, QString, QDBusMessage)));
-    bus.connect(notification_service,
-                notification_path,
-                notification_service,
-                QStringLiteral("NotificationClosed"),
-                this,
-                SLOT(desktop_notification_closed(uint, uint, QDBusMessage)));
-    bus.connect(notification_service,
-                notification_path,
-                notification_service,
-                QStringLiteral("ActivationToken"),
-                this,
-                SLOT(desktop_activation_token(uint, QString, QDBusMessage)));
-    auto* notification_watcher = new QDBusServiceWatcher(notification_service, bus, QDBusServiceWatcher::WatchForOwnerChange, this);
-    connect(notification_watcher,
-            &QDBusServiceWatcher::serviceOwnerChanged,
-            this,
-            [this](QString const&, QString const& old_owner, QString const&)
-            {
-                if (desktop_notification_owner_ == old_owner)
-                {
-                    desktop_notification_tokens_.clear();
-                    desktop_notification_owner_.clear();
-                }
-                for (auto* pending : findChildren<QDBusPendingCallWatcher*>(QStringLiteral("desktopNotificationPending"), Qt::FindDirectChildrenOnly))
-                {
-                    if (pending->property("notificationOwner").toString() == old_owner)
-                    {
-                        pending->setProperty("cancelled", true);
-                    }
-                }
-            });
-#endif
+    notifier_ = new desktop_notifier(
+        *tray_, [this] { return desktop_notifications_ && pages_->currentWidget() == chat_page_ && chat_page_->self_user() != 0; }, this);
+    connect(notifier_, &desktop_notifier::activated, this, [this](QString const& token) { restore_window(token); });
 }
 
 void main_window::connect_conversation_preferences_and_avatar()
@@ -1907,7 +1855,7 @@ void main_window::show_settings()
                     if (!enabled)
                     {
                         pending_notifications_.clear();
-                        clear_desktop_notifications();
+                        notifier_->clear();
                     }
                     save_setting(QStringLiteral("notifications/desktop_enabled"), enabled);
                 });
@@ -1919,7 +1867,7 @@ void main_window::show_settings()
                     message_preview_ = enabled;
                     if (!enabled)
                     {
-                        clear_desktop_notifications();
+                        notifier_->clear();
                     }
                     save_setting(QStringLiteral("notifications/show_preview"), enabled);
                 });
@@ -2057,7 +2005,7 @@ main_window::~main_window()
 #endif
     chat_page_->composer().flush_draft();
     client_->downloads().clear_tasks();
-    clear_desktop_notifications();
+    notifier_->clear();
     client_.reset();
 }
 
@@ -2143,106 +2091,6 @@ void main_window::restore_window(QString const& activation_token)
     activateWindow();
 }
 
-void main_window::show_desktop_notification(QString const& title, QString const& summary)
-{
-#if defined(Q_OS_LINUX)
-    auto bus = QDBusConnection::sessionBus();
-    auto const owner = bus.interface() ? bus.interface()->serviceOwner(notification_service).value() : QString();
-    if (!owner.isEmpty())
-    {
-        auto message = QDBusMessage::createMethodCall(owner, notification_path, notification_service, QStringLiteral("Notify"));
-        QVariantMap hints{{QStringLiteral("urgency"), QVariant::fromValue(uchar(1))}};
-        if (!QGuiApplication::desktopFileName().isEmpty())
-        {
-            hints.insert(QStringLiteral("desktop-entry"), QGuiApplication::desktopFileName());
-        }
-        message << QCoreApplication::applicationName() << uint(0) << QStringLiteral("dialog-information") << title << summary
-                << QStringList{QStringLiteral("default"), QStringLiteral("显示 Chat")} << hints << 10000;
-        auto* pending = new QDBusPendingCallWatcher(bus.asyncCall(message), this);
-        pending->setObjectName(QStringLiteral("desktopNotificationPending"));
-        pending->setProperty("notificationOwner", owner);
-        connect(pending,
-                &QDBusPendingCallWatcher::finished,
-                this,
-                [this, pending, owner]
-                {
-                    QDBusPendingReply<uint> reply = *pending;
-                    pending->deleteLater();
-                    if (reply.isError())
-                    {
-                        qWarning() << "Desktop notification delivery failed:" << reply.error().name();
-                        return;
-                    }
-                    auto const id = reply.value();
-                    auto const bus = QDBusConnection::sessionBus();
-                    auto const current_owner = bus.interface() ? bus.interface()->serviceOwner(notification_service).value() : QString();
-                    if (current_owner != owner || pending->property("cancelled").toBool() || !desktop_notifications_ ||
-                        pages_->currentWidget() != chat_page_ || chat_page_->self_user() == 0)
-                    {
-                        close_desktop_notification(owner, id);
-                        return;
-                    }
-                    if (desktop_notification_owner_ != owner)
-                    {
-                        desktop_notification_tokens_.clear();
-                    }
-                    desktop_notification_owner_ = owner;
-                    desktop_notification_tokens_.insert(id, {});
-                });
-        return;
-    }
-#endif
-    if (QSystemTrayIcon::isSystemTrayAvailable() && QSystemTrayIcon::supportsMessages())
-    {
-        tray_->showMessage(title, summary, QSystemTrayIcon::Information);
-    }
-}
-
-void main_window::clear_desktop_notifications()
-{
-#if defined(Q_OS_LINUX)
-    auto const owner = std::exchange(desktop_notification_owner_, {});
-    auto const notifications = std::exchange(desktop_notification_tokens_, {});
-    for (auto id : notifications.keys())
-    {
-        close_desktop_notification(owner, id);
-    }
-    for (auto* pending : findChildren<QDBusPendingCallWatcher*>(QStringLiteral("desktopNotificationPending"), Qt::FindDirectChildrenOnly))
-    {
-        pending->setProperty("cancelled", true);
-    }
-#endif
-}
-
-#if defined(Q_OS_LINUX)
-void main_window::desktop_activation_token(uint id, QString const& token, QDBusMessage const& message)
-{
-    auto it = desktop_notification_tokens_.find(id);
-    if (message.service() == desktop_notification_owner_ && it != desktop_notification_tokens_.end())
-    {
-        it.value() = token;
-    }
-}
-
-void main_window::desktop_notification_activated(uint id, QString const& action, QDBusMessage const& message)
-{
-    if (message.service() == desktop_notification_owner_ && desktop_notification_tokens_.contains(id) && action == QStringLiteral("default") &&
-        desktop_notifications_ && pages_->currentWidget() == chat_page_ && chat_page_->self_user() != 0)
-    {
-        restore_window(std::exchange(desktop_notification_tokens_[id], {}));
-    }
-}
-
-void main_window::desktop_notification_closed(uint id, uint reason, QDBusMessage const& message)
-{
-    (void)reason;
-    if (message.service() == desktop_notification_owner_)
-    {
-        desktop_notification_tokens_.remove(id);
-    }
-}
-#endif
-
 void main_window::notify_message(message_data const& message)
 {
     if (!desktop_notifications_ || !connected_ || reconnecting_ || pages_->currentWidget() != chat_page_ ||
@@ -2264,7 +2112,7 @@ void main_window::notify_message(message_data const& message)
     }
     if (!message_preview_)
     {
-        show_desktop_notification(QStringLiteral("Chat"), QStringLiteral("收到新消息"));
+        notifier_->show(QStringLiteral("Chat"), QStringLiteral("收到新消息"));
         return;
     }
     auto const title = conversation->group
@@ -2276,7 +2124,7 @@ void main_window::notify_message(message_data const& message)
         summary = (message.attachment->media_type.startsWith(QStringLiteral("image/")) ? QStringLiteral("图片：") : QStringLiteral("文件：")) +
                   message.attachment->filename;
     }
-    show_desktop_notification(title, grapheme_prefix(summary, 120));
+    notifier_->show(title, grapheme_prefix(summary, 120));
 }
 
 void main_window::start_login()
@@ -2569,7 +2417,7 @@ void main_window::return_to_login(QString message)
 {
     chat_page_->composer().flush_draft();
     unconfirmed_clears_.clear();
-    clear_desktop_notifications();
+    notifier_->clear();
     auto const dialogs = findChildren<QDialog*>();
     for (auto* dialog : dialogs | std::views::reverse)
     {

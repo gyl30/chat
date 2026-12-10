@@ -72,6 +72,8 @@ add_executable(client
     src/member_data.hpp
     src/icons.cpp
     src/icons.hpp
+    src/desktop_notifier.cpp
+    src/desktop_notifier.hpp
     src/main_window.cpp
     src/main_window.hpp
     src/message_data.hpp

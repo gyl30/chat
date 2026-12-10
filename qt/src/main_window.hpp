@@ -9,11 +9,11 @@
 #include <QStringList>
 #if defined(Q_OS_LINUX)
 #include <QAbstractNativeEventFilter>
-class QDBusMessage;
 #endif
 #include "message_data.hpp"
 
 class QAction;
+class desktop_notifier;
 class QDialog;
 class QCloseEvent;
 class settings_dialog;
@@ -48,13 +48,6 @@ class main_window final : public QMainWindow
     bool eventFilter(QObject* object, QEvent* event) override;
 #if defined(Q_OS_LINUX)
     bool nativeEventFilter(QByteArray const& event_type, void* message, qintptr* result) override;
-#endif
-
-   private slots:
-#if defined(Q_OS_LINUX)
-    void desktop_activation_token(uint id, QString const& token, QDBusMessage const& message);
-    void desktop_notification_activated(uint id, QString const& action, QDBusMessage const& message);
-    void desktop_notification_closed(uint id, uint reason, QDBusMessage const& message);
 #endif
 
    private:
@@ -106,8 +99,6 @@ class main_window final : public QMainWindow
     void return_to_login(QString message);
     bool reading_conversation(qint64 conversation) const;
     void notify_message(message_data const& message);
-    void show_desktop_notification(QString const& title, QString const& summary);
-    void clear_desktop_notifications();
     void restore_window(QString const& activation_token = {});
     QStringList recent_accounts() const;
     void remember_login(QString const& username, QString const& server);
@@ -149,10 +140,7 @@ class main_window final : public QMainWindow
     bool quit_confirmed_ = false;
     QHash<qint64, qint64> unconfirmed_clears_;
     QList<message_data> pending_notifications_;
-#if defined(Q_OS_LINUX)
-    QHash<uint, QString> desktop_notification_tokens_;
-    QString desktop_notification_owner_;
-#endif
+    desktop_notifier* notifier_ = nullptr;
 
     bool connected_ = false;
     bool logout_pending_ = false;
