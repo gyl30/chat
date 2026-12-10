@@ -14,6 +14,7 @@
 
 class QAction;
 class desktop_notifier;
+class reconnect_controller;
 class QDialog;
 class QCloseEvent;
 class settings_dialog;
@@ -57,7 +58,7 @@ class main_window final : public QMainWindow
     void setup_chat_page();
     void setup_system_tray();
     void connect_conversation_preferences_and_avatar();
-    void setup_reconnect_timers();
+    void setup_pages();
     void connect_authentication();
     void connect_conversations_and_contacts();
     void show_group_details(qint64 conversation, qint64 self_user, QString const& title, bool requests);
@@ -91,11 +92,7 @@ class main_window final : public QMainWindow
     void show_registration_error(QString message);
     void show_authenticated_page(qint64 user);
     void begin_reconnect();
-    void reconnect_now();
-    void schedule_reconnect();
-    void update_reconnect_status();
     void finish_reconnect();
-    void stop_reconnect();
     void return_to_login(QString message);
     bool reading_conversation(qint64 conversation) const;
     void notify_message(message_data const& message);
@@ -128,10 +125,6 @@ class main_window final : public QMainWindow
     QPushButton* registration_submit_button_ = nullptr;
     QPushButton* registration_cancel_button_ = nullptr;
     feedback_label* registration_status_label_ = nullptr;
-    QTimer* reconnect_timer_ = nullptr;
-    QTimer* reconnect_countdown_timer_ = nullptr;
-    QTimer* reconnect_notice_timer_ = nullptr;
-    QTimer* reconnect_recovered_timer_ = nullptr;
     QSystemTrayIcon* tray_ = nullptr;
     settings_dialog* settings_ = nullptr;
     bool desktop_notifications_ = true;
@@ -141,13 +134,10 @@ class main_window final : public QMainWindow
     QHash<qint64, qint64> unconfirmed_clears_;
     QList<message_data> pending_notifications_;
     desktop_notifier* notifier_ = nullptr;
+    reconnect_controller* reconnect_ = nullptr;
 
     bool connected_ = false;
     bool logout_pending_ = false;
-    bool reconnecting_ = false;
-    bool reconnect_notice_visible_ = false;
-    int reconnect_attempt_ = 0;
-    int reconnect_seconds_left_ = 0;
     pending_action pending_action_ = pending_action::kNone;
     QString pending_username_;
     QString pending_password_;

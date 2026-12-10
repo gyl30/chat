@@ -1,4 +1,5 @@
 #include "main_window.hpp"
+#include "reconnect_controller.hpp"
 #include "desktop_notifier.hpp"
 #include "emoji_text.hpp"
 #include "theme_manager.hpp"
@@ -127,7 +128,7 @@ main_window::main_window(QString server_url, QWidget* parent) : QMainWindow(pare
     setup_chat_page();
     setup_system_tray();
     connect_conversation_preferences_and_avatar();
-    setup_reconnect_timers();
+    setup_pages();
     connect_authentication();
     connect_conversations_and_contacts();
     connect_group_actions();
@@ -524,16 +525,22 @@ void main_window::connect_conversation_preferences_and_avatar()
     connect(client_.get(), &client_bridge::avatar_update_finished, chat_page_, &chat_widget::finish_avatar_update);
 }
 
-void main_window::setup_reconnect_timers()
+void main_window::setup_pages()
 {
-    reconnect_timer_ = new QTimer(this);
-    reconnect_timer_->setSingleShot(true);
-    reconnect_countdown_timer_ = new QTimer(this);
-    reconnect_countdown_timer_->setInterval(1000);
-    reconnect_notice_timer_ = new QTimer(this);
-    reconnect_notice_timer_->setSingleShot(true);
-    reconnect_recovered_timer_ = new QTimer(this);
-    reconnect_recovered_timer_->setSingleShot(true);
+    reconnect_ = new reconnect_controller([this] { return connected_; }, this);
+    connect(reconnect_,
+            &reconnect_controller::status_changed,
+            this,
+            [this](QString const& text, bool retry) { chat_page_->set_connection_status(text, retry); });
+    connect(reconnect_,
+            &reconnect_controller::attempt_requested,
+            this,
+            [this]
+            {
+                pending_action_ = pending_action::kReconnect;
+                client_->connect_to_server(session_server_);
+            });
+    connect(reconnect_, &reconnect_controller::waiting, this, [this] { pending_action_ = pending_action::kNone; });
 
     pages_->addWidget(login_page_);
     pages_->addWidget(chat_page_);
@@ -579,64 +586,11 @@ void main_window::setup_reconnect_timers()
     connect(registration_submit_button_, &QPushButton::clicked, this, [this] { start_registration(); });
     connect(registration_password_confirm_edit_, &QLineEdit::returnPressed, this, [this] { start_registration(); });
     connect(registration_cancel_button_, &QPushButton::clicked, registration_dialog_, &QDialog::reject);
-    connect(reconnect_timer_, &QTimer::timeout, this, [this] { reconnect_now(); });
-    connect(reconnect_countdown_timer_,
-            &QTimer::timeout,
-            this,
-            [this]
-            {
-                if (reconnect_seconds_left_ > 1)
-                {
-                    --reconnect_seconds_left_;
-                    update_reconnect_status();
-                }
-            });
-    connect(reconnect_notice_timer_,
-            &QTimer::timeout,
-            this,
-            [this]
-            {
-                if (!reconnecting_)
-                {
-                    return;
-                }
-                reconnect_notice_visible_ = true;
-                if (reconnect_timer_->isActive())
-                {
-                    update_reconnect_status();
-                }
-                else
-                {
-                    chat_page_->set_connection_status(QStringLiteral("正在连接…"), false);
-                }
-            });
-    connect(reconnect_recovered_timer_,
-            &QTimer::timeout,
-            this,
-            [this]
-            {
-                if (!reconnecting_ && connected_)
-                {
-                    chat_page_->set_connection_status({}, false);
-                }
-            });
 }
 
 void main_window::connect_authentication()
 {
-    connect(chat_page_,
-            &chat_widget::reconnect_requested,
-            this,
-            [this]
-            {
-                if (!reconnecting_ || connected_)
-                {
-                    return;
-                }
-                reconnect_timer_->stop();
-                reconnect_countdown_timer_->stop();
-                reconnect_now();
-            });
+    connect(chat_page_, &chat_widget::reconnect_requested, reconnect_, &reconnect_controller::retry_now);
 
     connect(
         client_.get(),
@@ -656,7 +610,7 @@ void main_window::connect_authentication()
             }
             else if (pending_action_ == pending_action::kReconnect)
             {
-                if (reconnect_notice_visible_)
+                if (reconnect_->notice_visible())
                 {
                     chat_page_->set_connection_status(QStringLiteral("正在恢复会话…"), false);
                 }
@@ -693,9 +647,9 @@ void main_window::connect_authentication()
             }
             if (!session_username_.isEmpty() && pages_->currentWidget() == chat_page_)
             {
-                if (reconnecting_)
+                if (reconnect_->active())
                 {
-                    schedule_reconnect();
+                    reconnect_->schedule();
                 }
                 else
                 {
@@ -724,11 +678,11 @@ void main_window::connect_authentication()
         this,
         [this](QString const& message)
         {
-            if (reconnecting_)
+            if (reconnect_->active())
             {
                 if (!connected_)
                 {
-                    schedule_reconnect();
+                    reconnect_->schedule();
                 }
                 return;
             }
@@ -785,7 +739,7 @@ void main_window::connect_authentication()
                         }
                         else
                         {
-                            schedule_reconnect();
+                            reconnect_->schedule();
                         }
                         return;
                     }
@@ -1284,7 +1238,7 @@ void main_window::show_chat_history(qint64 conversation, QString const& title, i
             &dialog,
             [this, conversation, &dialog](chat::message_category category, QString query, qint64 before)
             {
-                if (connected_ && !reconnecting_)
+                if (connected_ && !reconnect_->active())
                 {
                     client_->get_history(conversation, category, std::move(query), before);
                 }
@@ -1345,7 +1299,7 @@ void main_window::connect_group_actions()
             this,
             [this](QString const& query, bool submit)
             {
-                if (connected_ && !reconnecting_)
+                if (connected_ && !reconnect_->active())
                 {
                     global_search_dialog dialog(*client_, *chat_page_, this, session_username_, false, query, submit);
                     dialog.exec();
@@ -1356,7 +1310,7 @@ void main_window::connect_group_actions()
             this,
             [this](QWidget* parent)
             {
-                if (connected_ && !reconnecting_)
+                if (connected_ && !reconnect_->active())
                 {
                     bookmarks_dialog dialog(*client_, *chat_page_, parent);
                     dialog.exec();
@@ -1409,7 +1363,7 @@ void main_window::connect_group_actions()
             this,
             [this](qint64 conversation, qint64 anchor)
             {
-                if (connected_ && !reconnecting_)
+                if (connected_ && !reconnect_->active())
                 {
                     global_search_dialog dialog(*client_, *chat_page_, this);
                     dialog.locate(conversation, anchor, {});
@@ -1817,7 +1771,7 @@ bool main_window::confirm_quit()
 
 void main_window::show_devices()
 {
-    if (connected_ && !reconnecting_)
+    if (connected_ && !reconnect_->active())
     {
         login_sessions_dialog dialog(*client_, settings_);
         dialog.exec();
@@ -2061,7 +2015,7 @@ void main_window::changeEvent(QEvent* event)
 
 bool main_window::reading_conversation(qint64 conversation) const
 {
-    return connected_ && !reconnecting_ && pages_->currentWidget() == chat_page_ && chat_page_->active_conversation() == conversation &&
+    return connected_ && !reconnect_->active() && pages_->currentWidget() == chat_page_ && chat_page_->active_conversation() == conversation &&
            chat_page_->reading().viewing_latest();
 }
 
@@ -2093,7 +2047,7 @@ void main_window::restore_window(QString const& activation_token)
 
 void main_window::notify_message(message_data const& message)
 {
-    if (!desktop_notifications_ || !connected_ || reconnecting_ || pages_->currentWidget() != chat_page_ ||
+    if (!desktop_notifications_ || !connected_ || reconnect_->active() || pages_->currentWidget() != chat_page_ ||
         message.id <= chat_page_->history_floor(message.conversation) || message.deleted || message.from == chat_page_->self_user() ||
         reading_conversation(message.conversation))
     {
@@ -2236,7 +2190,7 @@ void main_window::logout()
         return;
     }
     chat_page_->composer().flush_draft();
-    stop_reconnect();
+    reconnect_->stop();
     logout_pending_ = true;
     chat_page_->set_connection_available(false);
     client_->logout_session();
@@ -2299,92 +2253,21 @@ void main_window::show_authenticated_page(qint64 user)
 
 void main_window::begin_reconnect()
 {
-    if (reconnecting_ || session_server_.isEmpty() || session_username_.isEmpty())
+    if (reconnect_->active() || session_server_.isEmpty() || session_username_.isEmpty())
     {
         return;
     }
-
-    reconnecting_ = true;
-    reconnect_notice_visible_ = false;
-    reconnect_attempt_ = 0;
-    reconnect_seconds_left_ = 0;
-    reconnect_timer_->stop();
-    reconnect_countdown_timer_->stop();
-    reconnect_recovered_timer_->stop();
-    reconnect_notice_timer_->start(1000);
+    reconnect_->begin();
     chat_page_->set_connection_available(false);
-    reconnect_now();
-}
-
-void main_window::reconnect_now()
-{
-    if (!reconnecting_ || connected_)
-    {
-        return;
-    }
-
-    reconnect_timer_->stop();
-    reconnect_countdown_timer_->stop();
-    reconnect_seconds_left_ = 0;
-    pending_action_ = pending_action::kReconnect;
-    if (reconnect_notice_visible_)
-    {
-        chat_page_->set_connection_status(QStringLiteral("正在连接…"), false);
-    }
-    client_->connect_to_server(session_server_);
-}
-
-void main_window::schedule_reconnect()
-{
-    if (!reconnecting_ || reconnect_timer_->isActive())
-    {
-        return;
-    }
-
-    constexpr std::array kDelays = {1, 2, 4, 8, 15};
-    auto const index = std::min(reconnect_attempt_, static_cast<int>(kDelays.size()) - 1);
-    reconnect_seconds_left_ = kDelays[static_cast<std::size_t>(index)];
-    ++reconnect_attempt_;
-    pending_action_ = pending_action::kNone;
-    reconnect_notice_timer_->stop();
-    reconnect_notice_visible_ = true;
-    update_reconnect_status();
-    reconnect_countdown_timer_->start();
-    reconnect_timer_->start(reconnect_seconds_left_ * 1000);
-}
-
-void main_window::update_reconnect_status()
-{
-    if (!reconnecting_ || !reconnect_notice_visible_)
-    {
-        return;
-    }
-
-    chat_page_->set_connection_status(QStringLiteral("连接中断，%1 秒后重连 · 立即重试").arg(reconnect_seconds_left_), true);
+    reconnect_->retry_now();
 }
 
 void main_window::finish_reconnect()
 {
-    reconnect_timer_->stop();
-    reconnect_countdown_timer_->stop();
-    reconnect_notice_timer_->stop();
     pending_action_ = pending_action::kNone;
-    reconnecting_ = false;
-    reconnect_attempt_ = 0;
-    reconnect_seconds_left_ = 0;
+    reconnect_->finish();
     chat_page_->set_connection_available(true);
     chat_page_->avatars().retry();
-
-    if (reconnect_notice_visible_)
-    {
-        chat_page_->set_connection_status(QStringLiteral("已重新连接"), false);
-        reconnect_recovered_timer_->start(1200);
-    }
-    else
-    {
-        chat_page_->set_connection_status({}, false);
-    }
-    reconnect_notice_visible_ = false;
 
     auto const user = chat_page_->active_conversation();
     if (user > 0)
@@ -2398,19 +2281,6 @@ void main_window::finish_reconnect()
     client_->get_conversations();
     client_->get_contacts();
     client_->get_friend_requests();
-}
-
-void main_window::stop_reconnect()
-{
-    reconnect_timer_->stop();
-    reconnect_countdown_timer_->stop();
-    reconnect_notice_timer_->stop();
-    reconnect_recovered_timer_->stop();
-    reconnecting_ = false;
-    reconnect_notice_visible_ = false;
-    reconnect_attempt_ = 0;
-    reconnect_seconds_left_ = 0;
-    chat_page_->set_connection_status({}, false);
 }
 
 void main_window::return_to_login(QString message)
@@ -2429,7 +2299,7 @@ void main_window::return_to_login(QString message)
     pending_notifications_.clear();
     tray_->hide();
     auto const username = session_username_;
-    stop_reconnect();
+    reconnect_->stop();
     pending_action_ = pending_action::kNone;
     pending_username_.clear();
     pending_password_.clear();

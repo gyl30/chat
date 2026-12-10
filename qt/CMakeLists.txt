@@ -75,6 +75,8 @@ add_executable(client
     src/desktop_notifier.cpp
     src/desktop_notifier.hpp
     src/main_window.cpp
+    src/reconnect_controller.cpp
+    src/reconnect_controller.hpp
     src/main_window.hpp
     src/message_data.hpp
     src/message_markdown.cpp

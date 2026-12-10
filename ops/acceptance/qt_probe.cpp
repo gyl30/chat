@@ -42,6 +42,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include "main_window.hpp"
+#include "reconnect_controller.hpp"
 #include "chat_widget.hpp"
 #include "contacts_panel.hpp"
 #include "message_composer.hpp"
@@ -259,8 +260,8 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
     {
         out["user"] = chat->self_user();
         out["status"] = window.status_label_->text();
-        out["reconnecting"] = window.reconnecting_;
-        out["reconnectTimers"] = window.reconnect_timer_->isActive() || window.reconnect_countdown_timer_->isActive();
+        out["reconnecting"] = window.reconnect_->active();
+        out["reconnectTimers"] = window.reconnect_->scheduled();
         auto* connection = window.findChild<QAbstractButton*>("connectionStatusButton");
         out["connectionText"] = connection->isVisible() ? connection->text() : QString{};
         out["password_empty"] = window.password_edit_->text().isEmpty();
@@ -2588,7 +2589,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         out["visit"] = qint64(chat->conversation_visit_);
         out["connection"] = qint64(window.client_->connection_generation_.load());
         out["history"] = qint64(window.client_->messages_generation_);
-        out["connected"] = chat->connection_available_ && !window.reconnecting_;
+        out["connected"] = chat->connection_available_ && !window.reconnect_->active();
         out["ready"] = chat->reading_->ready();
         out["tail"] = chat->reading_->tail_loaded();
         if (cmd["metadataOnly"].toBool())
