@@ -8,6 +8,8 @@
 
 pinned_message_bar::pinned_message_bar(QWidget* parent) : QWidget(parent)
 {
+    setObjectName(QStringLiteral("pinnedMessageBar"));
+    setAttribute(Qt::WA_StyledBackground);
     auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(16, 0, 12, 0);
     message_ = new pinned_message_button(this);

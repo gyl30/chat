@@ -107,6 +107,11 @@ QIcon navigation_menu_icon(QStringView name)
     return svg_icon(name, themed("text"), QSize(kCanvas, kCanvas), kInset);
 }
 
+QAction* menu_action(QMenu& menu, QStringView icon, QString const& text, char const* color = "text_secondary")
+{
+    return menu.addAction(svg_icon(icon, themed(color)), text);
+}
+
 QFrame* make_separator(QWidget* parent)
 {
     auto* separator = new QFrame(parent);
@@ -891,12 +896,11 @@ void chat_widget::show_message_menu(QPoint position)
     };
     style_menu_icons(menu, chat_theme::kMenuIconSize);
     auto const ordinary = index.data(message_model::kContentRole).toString() == QStringLiteral("message");
-    auto* reply = can_send() ? menu.addAction(QStringLiteral("回复")) : nullptr;
-    auto* copy = !index.data(message_model::kTextRole).toString().isEmpty()
-                     ? menu.addAction(svg_icon(u"copy", themed("text_secondary")), QStringLiteral("复制"))
-                     : nullptr;
+    auto* reply = can_send() ? menu_action(menu, u"reply", QStringLiteral("回复")) : nullptr;
+    auto* copy = !index.data(message_model::kTextRole).toString().isEmpty() ? menu_action(menu, u"copy", QStringLiteral("复制")) : nullptr;
     auto* delegate = static_cast<message_delegate*>(messages_view_->itemDelegate());
-    auto* copy_selection = delegate->selected_text(index, *messages_view_).isEmpty() ? nullptr : menu.addAction(QStringLiteral("复制选中文字"));
+    auto* copy_selection =
+        delegate->selected_text(index, *messages_view_).isEmpty() ? nullptr : menu_action(menu, u"copy", QStringLiteral("复制选中文字"));
     auto copy_to_clipboard = [&](QAction* selected)
     {
         if (selected != copy_selection && selected != copy)
@@ -923,8 +927,8 @@ void chat_widget::show_message_menu(QPoint position)
         }
         return;
     }
-    auto* forward = ordinary ? menu.addAction(QStringLiteral("转发")) : nullptr;
-    auto* picker = can_send() ? menu.addMenu(QStringLiteral("表情回应")) : nullptr;
+    auto* forward = ordinary ? menu_action(menu, u"forward", QStringLiteral("转发")) : nullptr;
+    auto* picker = can_send() ? menu.addMenu(svg_icon(u"emoji", themed("text_secondary")), QStringLiteral("表情回应")) : nullptr;
     auto const own_reaction = index.data(message_model::kOwnReactionRole).toString();
     if (!picker && !own_reaction.isEmpty())
     {
@@ -967,18 +971,19 @@ void chat_widget::show_message_menu(QPoint position)
     option.rect = messages_view_->visualRect(index);
     auto const url = selection_->selecting() ? QUrl{} : message_delegate::link_at(option, index, position);
     auto const code = message_delegate::code_at(option, index, position);
-    auto* locate_reply = index.data(message_model::kReplyTargetRole).toLongLong() > 0 ? menu.addAction(QStringLiteral("查看被回复的消息")) : nullptr;
-    auto* copy_code = code.isEmpty() ? nullptr : menu.addAction(QStringLiteral("复制代码"));
-    auto* open_link = url.isEmpty() ? nullptr : menu.addAction(QStringLiteral("打开链接"));
-    auto* copy_link = url.isEmpty() ? nullptr : menu.addAction(QStringLiteral("复制链接"));
+    auto* locate_reply =
+        index.data(message_model::kReplyTargetRole).toLongLong() > 0 ? menu_action(menu, u"reply", QStringLiteral("查看被回复的消息")) : nullptr;
+    auto* copy_code = code.isEmpty() ? nullptr : menu_action(menu, u"copy", QStringLiteral("复制代码"));
+    auto* open_link = url.isEmpty() ? nullptr : menu_action(menu, u"link", QStringLiteral("打开链接"));
+    auto* copy_link = url.isEmpty() ? nullptr : menu_action(menu, u"copy", QStringLiteral("复制链接"));
     auto const filename = index.data(message_model::kAttachmentNameRole).toString();
-    auto* download = !filename.isEmpty() ? menu.addAction(QStringLiteral("下载文件")) : nullptr;
+    auto* download = !filename.isEmpty() ? menu_action(menu, u"download", QStringLiteral("下载文件")) : nullptr;
     if (download && downloads_)
     {
         downloads_->add_actions(menu, {conversation, message_id});
     }
     auto* preview = index.data(message_model::kAttachmentTypeRole).toString().startsWith(QStringLiteral("image/"))
-                        ? menu.addAction(QStringLiteral("查看图片"))
+                        ? menu_action(menu, u"image", QStringLiteral("查看图片"))
                         : nullptr;
     auto poll = target_index.data(message_model::kPollRole);
     auto can_write_poll = [&]
@@ -993,8 +998,8 @@ void chat_widget::show_message_menu(QPoint position)
         return target_index.data(message_model::kOutgoingRole).toBool() || (room && room->speech_role != chat::member_role::kMember);
     };
     auto voted = [&] { return target_index.data(message_model::kPollRole).value<chat::poll_summary>().selection != 0; };
-    auto* retract_vote = poll.isValid() ? menu.addAction(QStringLiteral("撤回投票")) : nullptr;
-    auto* close_poll = poll.isValid() ? menu.addAction(QStringLiteral("结束投票")) : nullptr;
+    auto* retract_vote = poll.isValid() ? menu_action(menu, u"back", QStringLiteral("撤回投票")) : nullptr;
+    auto* close_poll = poll.isValid() ? menu_action(menu, u"poll", QStringLiteral("结束投票")) : nullptr;
     auto* details =
         ordinary ? nullptr
                  : menu.addAction(index.data(message_model::kContentRole).toString() == QStringLiteral("poll") ? QStringLiteral("查看结果")
@@ -1013,22 +1018,21 @@ void chat_widget::show_message_menu(QPoint position)
         connect(messages_, &QAbstractItemModel::dataChanged, &menu, refresh);
     }
     menu.addSeparator();
-    auto* bookmark = menu.addAction(QStringLiteral("正在查询收藏状态…"));
+    auto* bookmark = menu_action(menu, u"bookmark", QStringLiteral("正在查询收藏状态…"));
     bookmark->setEnabled(false);
     emit bookmark_menu_requested(message_id, bookmark);
     auto const current = this->conversation(active_conversation_);
     auto const unpin = current && current->pinned_message.id == message_id;
-    auto* group_pin = messages_->can_manage_group() ? menu.addAction(unpin ? QStringLiteral("取消置顶消息") : QStringLiteral("置顶消息")) : nullptr;
-    auto* multi = menu.addAction(QStringLiteral("选择消息"));
-    auto* readers = index.data(message_model::kReadMembersRole).isValid() ? menu.addAction(QStringLiteral("已读成员")) : nullptr;
+    auto* group_pin =
+        messages_->can_manage_group() ? menu_action(menu, u"pin", unpin ? QStringLiteral("取消置顶消息") : QStringLiteral("置顶消息")) : nullptr;
+    auto* multi = menu_action(menu, u"select", QStringLiteral("选择消息"));
+    auto* readers = index.data(message_model::kReadMembersRole).isValid() ? menu_action(menu, u"contacts", QStringLiteral("已读成员")) : nullptr;
     menu.addSeparator();
     auto* edit = ordinary && can_send() && filename.isEmpty() && index.data(message_model::kForwardedFromRole).toString().isEmpty() &&
                          index.data(message_model::kOutgoingRole).toBool()
-                     ? menu.addAction(QStringLiteral("编辑"))
+                     ? menu_action(menu, u"edit", QStringLiteral("编辑"))
                      : nullptr;
-    auto* remove = index.data(message_model::kOutgoingRole).toBool()
-                       ? menu.addAction(svg_icon(u"close", themed("danger")), QStringLiteral("撤回消息"))
-                       : nullptr;
+    auto* remove = index.data(message_model::kOutgoingRole).toBool() ? menu_action(menu, u"trash", QStringLiteral("撤回消息"), "danger") : nullptr;
     connect(this,
             &chat_widget::history_discarded,
             &menu,
@@ -2531,8 +2535,8 @@ void chat_widget::show_outgoing_menu(QModelIndex const& index, QPoint position)
     {
         add_upload_actions(menu, client_id, visit);
     }
-    auto* retry = !attachment && failed && can_send() ? menu.addAction(QStringLiteral("重新发送")) : nullptr;
-    auto* discard = !attachment && (failed || found->waiting) ? menu.addAction(QStringLiteral("删除待发消息")) : nullptr;
+    auto* retry = !attachment && failed && can_send() ? menu_action(menu, u"send", QStringLiteral("重新发送")) : nullptr;
+    auto* discard = !attachment && (failed || found->waiting) ? menu_action(menu, u"trash", QStringLiteral("删除待发消息"), "danger") : nullptr;
     connect(messages_, &QAbstractItemModel::modelReset, &menu,
             [this, &menu, visit]
             {
