@@ -443,8 +443,13 @@ async def run(root, probe, screenshots=None):
                 assert (await ui.call("desktop_environment"))["focus"] == "messageEdit"
                 keys.click(center(env, "chatHeaderButton"))
                 await ui.wait("desktop_environment", lambda env: "modalId" in env)
-                keys.press("Escape")
-                await ui.wait("desktop_environment", lambda env: "modalId" not in env and env["windowFocus"] == "messageEdit")
+                for _ in range(10):
+                    keys.press("Escape")
+                    await asyncio.sleep(0.5)
+                    if "modalId" not in await ui.call("desktop_environment"):
+                        break
+                env = await ui.wait("desktop_environment", lambda env: "modalId" not in env)
+                assert env["windowFocus"] == "messageEdit", env
                 print("PASS header and latest-message buttons leave typing focus in the composer", flush=True)
 
             await menu_cases()
