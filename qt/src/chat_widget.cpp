@@ -5,6 +5,8 @@
 #include "reading_navigator.hpp"
 #include "conversation_list.hpp"
 #include "profile_dialog.hpp"
+#include "edit_message_dialog.hpp"
+#include "read_details_dialog.hpp"
 #include "outgoing_queue.hpp"
 #include "friend_list_model.hpp"
 #include "download_tasks.hpp"
@@ -1373,130 +1375,37 @@ void chat_widget::edit_message(qint64 conversation, QPersistentModelIndex const&
 {
     auto const message_id = target.data(message_model::kIdRole).toLongLong();
     auto const visit = conversation_visit_;
-    auto const original_text = target.data(message_model::kTextRole).toString();
-    auto const original_edited_at = target.data(message_model::kEditedAtRole).toLongLong();
-
-    QDialog dialog(this);
-    dialog.setObjectName(QStringLiteral("editMessageDialog"));
-    dialog.setWindowTitle(QStringLiteral("编辑消息"));
-    auto* layout = new QVBoxLayout(&dialog);
-    layout->setContentsMargins(chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding);
-    layout->setSpacing(chat_theme::kDialogSpacing);
-
-    auto* label = new QLabel(QStringLiteral("消息内容"), &dialog);
-    layout->addWidget(label);
-    auto* editor = new QPlainTextEdit(original_text, &dialog);
-    auto const initial_input = editor->toPlainText();
-    editor->setObjectName(QStringLiteral("editMessageText"));
-    editor->setAccessibleName(label->text());
-    editor->setMinimumWidth(chat_theme::kDialogNormalWidth - 2 * chat_theme::kDialogPadding);
-    editor->setMinimumHeight(200);
-    editor->setTabChangesFocus(true);
-    new emoji_highlighter(editor);
-    layout->addWidget(editor);
-
-    auto* status = new QLabel(&dialog);
-    status->setObjectName(QStringLiteral("editMessageStatus"));
-    status->setWordWrap(true);
-    status->hide();
-    layout->addWidget(status);
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Close, &dialog);
-    auto* save = buttons->button(QDialogButtonBox::Save);
-    save->setText(QStringLiteral("保存"));
-    save->setObjectName(QStringLiteral("editMessageButton"));
-    save->setProperty("primary", true);
-    save->setDefault(true);
-    buttons->button(QDialogButtonBox::Close)->setText(QStringLiteral("关闭"));
-    for (auto* button : buttons->buttons())
-    {
-        button->setIcon({});
-    }
-    layout->addWidget(buttons);
-    frame_dialog(dialog);
-    editor->setFocus();
-
-    auto refresh_target = [&]
-    {
-        QString reason;
-        if (message_id <= history_floor(conversation))
+    edit_message_dialog dialog(
+        target,
+        [this, conversation, message_id, visit]
         {
-            reason = QStringLiteral("聊天记录已清空，无法保存此消息。");
-        }
-        else if (visit != conversation_visit_ || !this->conversation(conversation) || !target.isValid())
-        {
-            reason = QStringLiteral("此消息已不在当前可访问的会话中，无法保存。");
-        }
-        else if (target.data(message_model::kDeletedRole).toBool())
-        {
-            reason = QStringLiteral("此消息已撤回，无法保存。");
-        }
-        status->setText(reason);
-        status->setVisible(!reason.isEmpty());
-        save->setEnabled(reason.isEmpty());
-        if (!reason.isEmpty())
-        {
-            if (auto* confirmation = dialog.findChild<QMessageBox*>(QStringLiteral("confirmationDialog")))
+            if (message_id <= history_floor(conversation))
             {
-                confirmation->reject();
+                return QStringLiteral("聊天记录已清空，无法保存此消息。");
             }
-        }
-        return reason.isEmpty();
-    };
-    connect(messages_, &QAbstractItemModel::dataChanged, &dialog, refresh_target);
-    connect(messages_, &QAbstractItemModel::rowsRemoved, &dialog, refresh_target);
-    connect(messages_, &QAbstractItemModel::modelReset, &dialog, refresh_target);
-    connect(this, &chat_widget::history_discarded, &dialog, refresh_target);
-
-    auto can_save = [&]
-    {
-        if (!refresh_target())
-        {
-            return false;
-        }
-        if (!can_send())
-        {
-            status->setText(connection_available_ ? QStringLiteral("当前会话不允许编辑消息。") : QStringLiteral("连接已断开，恢复后可重新保存。"));
-            status->show();
-            return false;
-        }
-        return true;
-    };
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    connect(buttons, &QDialogButtonBox::accepted, &dialog,
-            [&]
+            if (visit != conversation_visit_ || !this->conversation(conversation))
             {
-                auto text = editor->toPlainText();
-                if (text == initial_input && refresh_target())
-                {
-                    dialog.accept();
-                    return;
-                }
-                if (!can_save())
-                {
-                    return;
-                }
-                if (text.isEmpty())
-                {
-                    status->setText(QStringLiteral("消息内容不能为空。"));
-                    status->show();
-                    return;
-                }
-                if ((target.data(message_model::kTextRole).toString() != original_text ||
-                     target.data(message_model::kEditedAtRole).toLongLong() != original_edited_at) &&
-                    !confirm_action(&dialog,
-                                    QStringLiteral("确认覆盖消息"),
-                                    QStringLiteral("此消息已在其他设备上修改。继续保存将覆盖最新内容。"),
-                                    QStringLiteral("继续保存"),
-                                    QStringLiteral("返回编辑")))
-                {
-                    return;
-                }
-                if (can_save())
-                {
-                    dialog.accept();
-                    emit edit_message_requested(conversation, message_id, std::move(text));
-                }
-            });
+                return QStringLiteral("此消息已不在当前可访问的会话中，无法保存。");
+            }
+            return QString{};
+        },
+        [this]
+        {
+            if (can_send())
+            {
+                return QString{};
+            }
+            return connection_available_ ? QStringLiteral("当前会话不允许编辑消息。") : QStringLiteral("连接已断开，恢复后可重新保存。");
+        },
+        this);
+    connect(messages_, &QAbstractItemModel::dataChanged, &dialog, &edit_message_dialog::refresh);
+    connect(messages_, &QAbstractItemModel::rowsRemoved, &dialog, &edit_message_dialog::refresh);
+    connect(messages_, &QAbstractItemModel::modelReset, &dialog, &edit_message_dialog::refresh);
+    connect(this, &chat_widget::history_discarded, &dialog, &edit_message_dialog::refresh);
+    connect(&dialog,
+            &edit_message_dialog::saved,
+            this,
+            [this, conversation, message_id](QString text) { emit edit_message_requested(conversation, message_id, std::move(text)); });
     dialog.exec();
 }
 
@@ -2561,72 +2470,11 @@ void chat_widget::set_members(qint64 conversation, QList<member_data> members, Q
 
 void chat_widget::show_read_details(qint64 conversation, qint64 message)
 {
-    QDialog dialog(this);
-    dialog.setObjectName(QStringLiteral("readDetailsDialog"));
-    dialog.setWindowTitle(QStringLiteral("已读成员"));
-    dialog.resize(chat_theme::kDialogSmallWidth, 360);
-    auto* layout = new QVBoxLayout(&dialog);
-    frame_dialog(dialog);
-    layout->setContentsMargins(chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding);
-    layout->setSpacing(chat_theme::kDialogSpacing);
-    auto* list = new QListWidget(&dialog);
-    list->setObjectName(QStringLiteral("readMembersList"));
-    list->setAccessibleName(QStringLiteral("已读成员"));
-    list->setItemDelegate(new user_delegate(list));
-    list->setUniformItemSizes(true);
-    list->setFrameShape(QFrame::NoFrame);
-    list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-    list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    list->setMouseTracking(true);
-    layout->addWidget(list);
-    auto refresh = [this, &dialog, conversation, message, list]
+    read_details_dialog dialog(*messages_, avatars_, message, [this, conversation] { return active_conversation_ == conversation; }, this);
+    if (dialog.refresh())
     {
-        const auto row = messages_->message_index(message);
-        if (active_conversation_ != conversation || !row.isValid() || row.data(message_model::kDeletedRole).toBool())
-        {
-            dialog.reject();
-            return false;
-        }
-        auto const members = messages_->read_members(message);
-        auto const selected = list->currentItem() ? list->currentItem()->data(Qt::UserRole).toLongLong() : 0;
-        auto const scroll = list->verticalScrollBar()->value();
-        list->clear();
-        for (auto const& member : members)
-        {
-            auto* item = new QListWidgetItem(member.display_name(), list);
-            item->setData(Qt::UserRole, member.id);
-            item->setData(Qt::StatusTipRole, QStringLiteral("已读"));
-            item->setData(Qt::DecorationRole, avatars_.image(member.id));
-            item->setToolTip(member.username);
-            if (member.id == selected)
-            {
-                list->setCurrentItem(item);
-            }
-        }
-        list->doItemsLayout();
-        list->verticalScrollBar()->setValue(scroll);
-        return true;
-    };
-    connect(messages_, &message_model::readers_changed, &dialog, refresh);
-    connect(messages_,
-            &QAbstractItemModel::dataChanged,
-            &dialog,
-            [this, message, refresh](QModelIndex const& first, QModelIndex const& last, QList<int> const& roles)
-            {
-                const auto target = messages_->message_index(message);
-                if (roles.isEmpty() && target.row() >= first.row() && target.row() <= last.row())
-                {
-                    refresh();
-                }
-            });
-    connect(messages_, &QAbstractItemModel::modelReset, &dialog, refresh);
-    connect(messages_, &QAbstractItemModel::rowsRemoved, &dialog, refresh);
-    connect(&avatars_, &avatar_cache::changed, &dialog, refresh);
-    if (!refresh())
-    {
-        return;
+        dialog.exec();
     }
-    dialog.exec();
 }
 
 std::optional<conversation_data> chat_widget::conversation(qint64 id) const
