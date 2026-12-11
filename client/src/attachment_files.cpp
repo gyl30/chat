@@ -1,6 +1,7 @@
 #include "attachment_files.hpp"
 #include <chat/attachment.hpp>
 #include "curl_handles.hpp"
+#include "curl_transfers.hpp"
 #include "diagnostic_log.hpp"
 #include <openssl/evp.h>
 #include <filesystem>
@@ -75,12 +76,16 @@ struct transfer_result
     }
 };
 
-transfer_result perform_transfer(CURL* curl)
+boost::capy::task<file_result<transfer_result>> perform_transfer(curl_transfers& transfers, CURL* curl)
 {
-    auto const code = curl_easy_perform(curl);
+    auto const code = co_await transfers.run(curl);
+    if (!code)
+    {
+        co_return failed("附件传输繁忙，请稍后继续");
+    }
     long status = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-    return {code, status};
+    co_return transfer_result{*code, status};
 }
 
 std::size_t discard_response(char*, std::size_t size, std::size_t count, void*) { return size * count; }
@@ -272,9 +277,8 @@ file_result<inspected_file> inspect_file(std::string const& path, std::stop_toke
     }
     return inspected_file{total, fp->second, std::move(hash), std::move(media)};
 }
-file_result<std::string> put_part(
-    std::string const& url, std::string const& path, inspected_file const& snapshot, std::int64_t offset, std::int64_t length,
-    std::stop_token stop, std::int64_t client_id, int part)
+file_result<part_payload> read_part(
+    std::string const& path, inspected_file const& snapshot, std::int64_t offset, std::int64_t length, std::stop_token stop)
 {
     auto same = [&]
     {
@@ -290,30 +294,48 @@ file_result<std::string> put_part(
         return failed("上传已暂停");
     }
     std::ifstream input(fs::path(path), std::ios::binary);
-    std::string bytes(length, '\0');
-    if (!input.seekg(offset) || !input.read(bytes.data(), length) || !same())
+    part_payload payload{std::string(length, '\0'), {}};
+    if (!input.seekg(offset) || !input.read(payload.bytes.data(), length) || !same())
     {
         return failed("读取附件失败或原文件已变更");
     }
     std::array<unsigned char, 16> hash;
     std::array<unsigned char, 25> base64;
-    if (EVP_Digest(bytes.data(), bytes.size(), hash.data(), nullptr, EVP_md5(), nullptr) != 1)
+    if (EVP_Digest(payload.bytes.data(), payload.bytes.size(), hash.data(), nullptr, EVP_md5(), nullptr) != 1)
     {
         return failed("无法校验附件分片");
     }
     EVP_EncodeBlock(base64.data(), hash.data(), hash.size());
+    payload.md5.assign(reinterpret_cast<char const*>(base64.data()));
+    return payload;
+}
+boost::capy::task<file_result<std::string>> put_part(curl_transfers& transfers,
+                                                     std::string url,
+                                                     std::string path,
+                                                     inspected_file snapshot,
+                                                     part_payload payload,
+                                                     std::stop_token stop,
+                                                     std::int64_t client_id,
+                                                     int part)
+{
+    auto same = [&]
+    {
+        auto f = file_snapshot(path);
+        return f && f->first == snapshot.size && f->second == snapshot.stamp;
+    };
+    auto const length = static_cast<std::int64_t>(payload.bytes.size());
     curl_headers headers{nullptr, curl_slist_free_all};
     auto curl = make_curl();
-    if (!curl || !add_header(headers, "Content-MD5: " + std::string(reinterpret_cast<char const*>(base64.data()))) ||
-        !add_header(headers, "Content-Type: application/octet-stream") || !add_header(headers, "Expect:"))
+    if (!curl || !add_header(headers, "Content-MD5: " + payload.md5) || !add_header(headers, "Content-Type: application/octet-stream") ||
+        !add_header(headers, "Expect:"))
     {
-        return failed("无法开始分片上传");
+        co_return failed("无法开始分片上传");
     }
     struct upload_transfer
     {
         std::string_view bytes;
         std::stop_token stop;
-    } transfer{bytes, stop};
+    } transfer{payload.bytes, stop};
     configure_transfer(curl.get(), url);
     curl_easy_setopt(curl.get(), CURLOPT_HTTPHEADER, headers.get());
     curl_easy_setopt(curl.get(), CURLOPT_UPLOAD, 1L);
@@ -344,9 +366,14 @@ file_result<std::string> put_part(
         CURLOPT_XFERINFOFUNCTION,
         +[](void* data, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
         { return static_cast<upload_transfer*>(data)->stop.stop_requested() ? 1 : 0; });
-    auto send = [&](int attempt)
+    auto send = [&](int attempt) -> boost::capy::task<file_result<transfer_result>>
     {
-        auto result = perform_transfer(curl.get());
+        auto performed = co_await perform_transfer(transfers, curl.get());
+        if (!performed)
+        {
+            co_return performed;
+        }
+        auto const result = *performed;
         if (diagnostics::enabled())
         {
             curl_off_t sent = 0;
@@ -354,26 +381,30 @@ file_result<std::string> put_part(
             diagnostics::log("layer=sdk event=attachment_http method=PUT client_id={} upload={} part={} attempt={} curl_code={} http_status={} bytes={}",
                              client_id, client_id, part, attempt, static_cast<int>(result.code), result.status, sent);
         }
-        return result;
+        co_return result;
     };
-    auto result = send(1);
-    if (result.interrupted_before_response() && !stop.stop_requested() && same())
+    auto performed = co_await send(1);
+    if (performed && performed->interrupted_before_response() && !stop.stop_requested() && same())
     {
-        transfer.bytes = bytes;
-        result = send(2);
+        transfer.bytes = payload.bytes;
+        performed = co_await send(2);
     }
     if (stop.stop_requested())
     {
-        return failed("上传已暂停");
+        co_return failed("上传已暂停");
     }
-    if (result.code != CURLE_OK || result.status != 200)
+    if (!performed)
     {
-        return failed("分片上传失败，任务已暂停");
+        co_return std::unexpected(performed.error());
+    }
+    if (performed->code != CURLE_OK || performed->status != 200)
+    {
+        co_return failed("分片上传失败，任务已暂停");
     }
     curl_header* header = nullptr;
     if (curl_easy_header(curl.get(), "ETag", 0, CURLH_HEADER, -1, &header) != CURLHE_OK)
     {
-        return failed("S3 未返回 ETag");
+        co_return failed("S3 未返回 ETag");
     }
     std::string etag = header->value;
     if (etag.size() > 1 && etag.front() == '"' && etag.back() == '"')
@@ -382,9 +413,9 @@ file_result<std::string> put_part(
     }
     if (etag.empty())
     {
-        return failed("S3 未返回 ETag");
+        co_return failed("S3 未返回 ETag");
     }
-    return etag;
+    co_return etag;
 }
 namespace
 {
@@ -411,36 +442,37 @@ void publish_new_file(fs::path const& temporary, fs::path const& target, std::er
 }
 }
 
-file_result<std::string> download_file(std::string const& url,
-                                       std::int64_t size,
-                                       std::string const& checksum,
-                                       std::string const& target,
-                                       std::stop_token stop,
-                                       download_options const& options,
-                                       download_trace trace,
-                                       download_statistics& statistics)
+boost::capy::task<file_result<std::string>> download_file(curl_transfers& transfers,
+                                                          std::string url,
+                                                          std::int64_t size,
+                                                          std::string checksum,
+                                                          std::string target,
+                                                          std::stop_token stop,
+                                                          download_options options,
+                                                          download_trace trace,
+                                                          download_statistics& statistics)
 {
     auto stopped = [&] { return stop.stop_requested() || (options.control && options.control->cancelled()); };
     if (stopped())
     {
-        return failed("下载已取消或连接已断开");
+        co_return failed("下载已取消或连接已断开");
     }
     auto curl = make_curl();
     if (!curl)
     {
-        return failed("无法开始下载");
+        co_return failed("无法开始下载");
     }
     std::array<unsigned char, 16> random;
     if (RAND_bytes(random.data(), random.size()) != 1)
     {
-        return failed("无法创建下载临时文件");
+        co_return failed("无法创建下载临时文件");
     }
     auto tmp = fs::path(target);
     tmp += (".part-" + hex(random.data(), random.size()));
     std::ofstream out(tmp, std::ios::binary | std::ios::noreplace);
     if (!out)
     {
-        return failed("无法打开下载目标");
+        co_return failed("无法打开下载目标");
     }
     digest d;
     auto& count = statistics.bytes;
@@ -490,20 +522,31 @@ file_result<std::string> download_file(std::string const& url,
             }
             return length;
         });
-    auto receive = [&](int attempt)
+    auto receive = [&](int attempt) -> boost::capy::task<file_result<transfer_result>>
     {
-        auto result = perform_transfer(curl.get());
+        auto performed = co_await perform_transfer(transfers, curl.get());
+        if (!performed)
+        {
+            co_return performed;
+        }
+        auto const result = *performed;
         diagnostics::log("layer=sdk event=attachment_http method=GET transfer={} conversation={} message_id={} item={} attempt={} curl_code={} http_status={} bytes={}",
                          trace.id, trace.conversation, trace.message, trace.item, attempt, static_cast<int>(result.code), result.status, count);
-        return result;
+        co_return result;
     };
-    auto result = receive(1);
-    if (result.interrupted_before_response() && valid && count == 0 && !stopped())
+    auto performed = co_await receive(1);
+    if (performed && performed->interrupted_before_response() && valid && count == 0 && !stopped())
     {
-        result = receive(2);
+        performed = co_await receive(2);
     }
     out.close();
     std::error_code ec;
+    if (!performed)
+    {
+        fs::remove(tmp, ec);
+        co_return std::unexpected(performed.error());
+    }
+    auto const result = *performed;
     statistics.checksum_validated = result.code == CURLE_OK && result.status >= 200 && result.status < 300 && !stopped() && valid && out &&
                                     count == size && d.finish() == checksum;
     if (statistics.checksum_validated && (!options.control || options.control->begin_finalize()))
@@ -522,12 +565,12 @@ file_result<std::string> download_file(std::string const& url,
             {
                 options.progress(size, size);
             }
-            return target;
+            co_return target;
         }
         fs::remove(tmp, ec);
-        return failed("无法写入下载目标（可能已存在文件）");
+        co_return failed("无法写入下载目标（可能已存在文件）");
     }
     fs::remove(tmp, ec);
-    return failed(stopped() ? "下载已取消或连接已断开" : "下载未完成或 SHA-256 校验失败");
+    co_return failed(stopped() ? "下载已取消或连接已断开" : "下载未完成或 SHA-256 校验失败");
 }
 }

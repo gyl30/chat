@@ -35,13 +35,21 @@ curl_transfers::curl_transfers(std::size_t capacity) : capacity_(capacity), mult
 
 curl_transfers::~curl_transfers()
 {
+    close();
+    curl_multi_cleanup(multi_);
+}
+
+void curl_transfers::close()
+{
     {
         std::lock_guard lock(mutex_);
         stopping_ = true;
     }
     curl_multi_wakeup(multi_);
-    thread_.join();
-    curl_multi_cleanup(multi_);
+    if (thread_.joinable())
+    {
+        thread_.join();
+    }
 }
 
 boost::capy::task<std::expected<CURLcode, curl_transfers::unavailable>> curl_transfers::run(CURL* easy)

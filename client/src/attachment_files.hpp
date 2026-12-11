@@ -3,6 +3,9 @@
 #include <chat/client.hpp>
 #include "sqlite_database.hpp"
 #include <stop_token>
+#include <boost/capy/task.hpp>
+
+class curl_transfers;
 
 namespace chat::detail
 {
@@ -27,16 +30,28 @@ file_result<sqlite_database> open_transfer_journal(std::string const& directory,
 file_result<std::string> installation_secret(sqlite_database& db);
 file_result<std::pair<std::int64_t, std::int64_t>> file_snapshot(std::string const& path);
 file_result<inspected_file> inspect_file(std::string const& path, std::stop_token stop);
-file_result<std::string> put_part(
-    std::string const& url, std::string const& path, inspected_file const& snapshot, std::int64_t offset, std::int64_t length,
-    std::stop_token stop, std::int64_t client_id, int part);
-file_result<std::string> download_file(std::string const& url,
-                                       std::int64_t size,
-                                       std::string const& checksum,
-                                       std::string const& target,
-                                       std::stop_token stop,
-                                       download_options const& options,
-                                       download_trace trace,
-                                       download_statistics& statistics);
+struct part_payload
+{
+    std::string bytes, md5;
+};
+file_result<part_payload> read_part(
+    std::string const& path, inspected_file const& snapshot, std::int64_t offset, std::int64_t length, std::stop_token stop);
+boost::capy::task<file_result<std::string>> put_part(curl_transfers& transfers,
+                                                     std::string url,
+                                                     std::string path,
+                                                     inspected_file snapshot,
+                                                     part_payload payload,
+                                                     std::stop_token stop,
+                                                     std::int64_t client_id,
+                                                     int part);
+boost::capy::task<file_result<std::string>> download_file(curl_transfers& transfers,
+                                                          std::string url,
+                                                          std::int64_t size,
+                                                          std::string checksum,
+                                                          std::string target,
+                                                          std::stop_token stop,
+                                                          download_options options,
+                                                          download_trace trace,
+                                                          download_statistics& statistics);
 }
 #endif

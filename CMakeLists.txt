@@ -80,6 +80,7 @@ set(common_sources
     src/websocket_handshake.cpp
     src/sqlite_database.cpp
     src/blocking_worker.cpp
+    src/curl_transfers.cpp
 )
 
 add_library(sdk STATIC
@@ -138,7 +139,6 @@ add_executable(server
     src/sqlite_mentions.cpp
     src/user_store.cpp
     src/attachment_io.cpp
-    src/curl_transfers.cpp
     src/s3_objects.cpp
     src/s3_signer.cpp
     src/s3_xml.cpp

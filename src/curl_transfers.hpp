@@ -29,6 +29,7 @@ class curl_transfers
     curl_transfers(curl_transfers const&) = delete;
     curl_transfers& operator=(curl_transfers const&) = delete;
     ~curl_transfers();
+    void close();
 
     boost::capy::task<std::expected<CURLcode, unavailable>> run(CURL* easy);
 

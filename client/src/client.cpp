@@ -29,6 +29,8 @@
 #include "websocket.hpp"
 #include "attachment_files.hpp"
 #include "blocking_worker.hpp"
+#include "curl_transfers.hpp"
+#include "transfer_slots.hpp"
 #include "diagnostic_log.hpp"
 #include "rpc_payload.hpp"
 #include <filesystem>
@@ -86,6 +88,7 @@ struct client::impl
         spawn(shutdown(&stopped));
         stopped_future.wait();
 
+        transfers.close();
         work.reset();
         network_thread.join();
     }
@@ -1212,8 +1215,15 @@ struct client::impl
         }
         job->putting = true;
         auto const client_id = job->task.client_id;
-        auto result = co_await file_worker.run(
-            [&] { return detail::put_part(url, job->task.path, job->file, offset, length, job->stop.get_token(), client_id, number); }, file_queue_error);
+        auto payload = co_await file_worker.run([&] { return detail::read_part(job->task.path, job->file, offset, length, job->stop.get_token()); },
+                                                file_queue_error);
+        detail::file_result<std::string> result = std::unexpected(payload ? error{} : payload.error());
+        if (payload)
+        {
+            auto const slot = co_await slots.acquire();
+            result = co_await detail::put_part(
+                transfers, std::move(url), job->task.path, job->file, std::move(*payload), job->stop.get_token(), client_id, number);
+        }
         job->putting = false;
         diagnostics::log("layer=sdk event=part_put client_id={} upload={} part={} part_size={} ok={}", client_id, client_id, number, length, bool(result));
         if (job->stop.stop_requested() || suppress_callbacks)
@@ -1562,8 +1572,9 @@ struct client::impl
                                       download_options options)
     {
         detail::download_statistics statistics;
-        auto result = co_await file_worker.run([&] { return detail::download_file(url, size, checksum, target, stop, options, trace, statistics); },
-                                                file_queue_error);
+        auto const slot = co_await slots.acquire();
+        auto result = co_await detail::download_file(
+            transfers, std::move(url), size, std::move(checksum), std::move(target), stop, std::move(options), trace, statistics);
         complete_download(trace, suppress_callbacks ? result_handler<std::string>{} : std::move(handler), std::move(result), statistics);
     }
     boost::capy::task<> get_attachment(
@@ -1828,6 +1839,8 @@ struct client::impl
     detail::websocket_client websocket;
     boost::capy::work_guard<boost::corosio::io_context::executor_type> work;
     std::thread network_thread;
+    curl_transfers transfers{64};
+    transfer_slots slots{2};
 
     std::int64_t next_request_id = 1;
     dom::parser response_parser;
