@@ -635,6 +635,18 @@ QMainWindow {
             font-family: "Noto Color Emoji";
             font-size: 22px;
         }
+        QToolButton#emojiCategory {
+            border: 0;
+            border-radius: 8px;
+            background: transparent;
+            font-family: "Noto Color Emoji";
+        }
+        QToolButton#emojiCategory:hover {
+            background: ${canvas_hover};
+        }
+        QToolButton#emojiCategory:checked {
+            background: ${selected};
+        }
         QToolButton#emojiChoice:hover {
             background: ${canvas_hover};
         }

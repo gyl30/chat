@@ -64,6 +64,8 @@ add_executable(client
     src/conversation_delegate.hpp
     src/conversation_model.cpp
     src/conversation_model.hpp
+    src/emoji_panel.cpp
+    src/emoji_panel.hpp
     src/emoji_segments.cpp
     src/emoji_segments.hpp
     src/emoji_text.cpp

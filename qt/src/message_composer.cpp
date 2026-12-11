@@ -39,6 +39,7 @@
 #include "clipboard_image.hpp"
 #include "contacts_panel.hpp"
 #include "conversation_model.hpp"
+#include "emoji_panel.hpp"
 #include "emoji_segments.hpp"
 #include "emoji_text.hpp"
 #include "icons.hpp"
@@ -532,48 +533,18 @@ void message_composer::show_emoji_picker()
     {
         return;
     }
-    static QStringList const emoji{
-        QStringLiteral("😀"), QStringLiteral("😄"), QStringLiteral("😁"), QStringLiteral("😆"), QStringLiteral("😅"), QStringLiteral("😂"),
-        QStringLiteral("🤣"), QStringLiteral("😊"), QStringLiteral("🙂"), QStringLiteral("😉"), QStringLiteral("😍"), QStringLiteral("🥰"),
-        QStringLiteral("😘"), QStringLiteral("😋"), QStringLiteral("😜"), QStringLiteral("🤔"), QStringLiteral("🤗"), QStringLiteral("🤭"),
-        QStringLiteral("😐"), QStringLiteral("🙄"), QStringLiteral("😏"), QStringLiteral("😴"), QStringLiteral("😮"), QStringLiteral("😳"),
-        QStringLiteral("🥺"), QStringLiteral("😢"), QStringLiteral("😭"), QStringLiteral("😤"), QStringLiteral("😡"), QStringLiteral("😱"),
-        QStringLiteral("😎"), QStringLiteral("🤓"), QStringLiteral("👍"), QStringLiteral("👎"), QStringLiteral("👌"), QStringLiteral("✌️"),
-        QStringLiteral("👏"), QStringLiteral("🙏"), QStringLiteral("💪"), QStringLiteral("🤝"), QStringLiteral("❤️"),  QStringLiteral("💔"),
-        QStringLiteral("🔥"), QStringLiteral("🎉"), QStringLiteral("✨"), QStringLiteral("🌹"), QStringLiteral("☕"), QStringLiteral("🍻")};
-    auto* picker = new QFrame(this, Qt::Popup);
-    picker->setObjectName(QStringLiteral("emojiPicker"));
-    picker->setAttribute(Qt::WA_DeleteOnClose);
-    auto* grid = new QGridLayout(picker);
-    grid->setContentsMargins(8, 8, 8, 8);
-    grid->setSpacing(2);
-    constexpr int kColumns = 8;
-    auto font = emoji_input_font(picker->font());
-    font.setPixelSize(22);
-    for (int i = 0; i < emoji.size(); ++i)
-    {
-        auto* button = new QToolButton(picker);
-        button->setObjectName(QStringLiteral("emojiChoice"));
-        button->setText(emoji[i]);
-        button->setAccessibleName(emoji[i]);
-        button->setFont(font);
-        button->setFixedSize(38, 38);
-        button->setAutoRaise(true);
-        button->setCursor(Qt::PointingHandCursor);
-        connect(button,
-                &QToolButton::clicked,
-                picker,
-                [this, picker, text = emoji[i]]
+    auto* picker = new emoji_panel(this);
+    connect(picker,
+            &emoji_panel::chosen,
+            this,
+            [this](QString const& text)
+            {
+                if (can_send())
                 {
-                    if (can_send())
-                    {
-                        editor_->insertPlainText(text);
-                        editor_->setFocus();
-                    }
-                    picker->close();
-                });
-        grid->addWidget(button, i / kColumns, i % kColumns);
-    }
+                    editor_->insertPlainText(text);
+                    editor_->setFocus();
+                }
+            });
     picker->adjustSize();
     auto const anchor = emoji_button_->mapToGlobal(QPoint(emoji_button_->width(), 0));
     picker->move(anchor.x() - picker->width(), anchor.y() - picker->height() - 6);
