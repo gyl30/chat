@@ -1,5 +1,7 @@
 #include "chat_widget.hpp"
 #include "sidebar_search.hpp"
+#include "sidebar_header.hpp"
+#include "join_group_dialog.hpp"
 #include "contacts_panel.hpp"
 #include "message_composer.hpp"
 #include "reading_navigator.hpp"
@@ -100,13 +102,6 @@
 
 namespace
 {
-QIcon navigation_menu_icon(QStringView name)
-{
-    constexpr int kCanvas = chat_theme::kMenuAvatarSize;
-    constexpr int kInset = (kCanvas - chat_theme::kMenuIconSize) / 2;
-    return svg_icon(name, themed("text"), QSize(kCanvas, kCanvas), kInset);
-}
-
 QFrame* make_separator(QWidget* parent)
 {
     auto* separator = new QFrame(parent);
@@ -126,9 +121,9 @@ chat_widget::chat_widget(QWidget* parent) : QWidget(parent), avatars_(this)
 
     auto* conversation_panel = create_sidebar();
     timeline_ = create_chat_panel();
-    for (auto* button : {main_menu_button_, add_button_})
+    for (auto* menu : header_bar_->menus())
     {
-        reading_->resume_after_menu(*button->menu());
+        reading_->resume_after_menu(*menu);
     }
     layout->addWidget(conversation_panel);
     layout->addWidget(make_separator(this));
@@ -264,88 +259,23 @@ QWidget* chat_widget::create_sidebar()
     conversation_layout->setContentsMargins(0, 0, 0, 0);
     conversation_layout->setSpacing(0);
 
-    auto* conversation_header = new QFrame(conversation_panel);
-    conversation_header->setObjectName(QStringLiteral("conversationHeader"));
-    auto* conversation_header_layout = new QHBoxLayout(conversation_header);
-    conversation_header_layout->setContentsMargins(12, 9, 13, 9);
-    conversation_header_layout->setSpacing(8);
-    main_menu_button_ = new QToolButton(conversation_header);
-    main_menu_button_->setObjectName(QStringLiteral("mainMenuButton"));
-    main_menu_button_->setProperty("navigationTool", true);
-    main_menu_button_->setAccessibleName(QStringLiteral("主菜单"));
-    main_menu_button_->setToolTip(QStringLiteral("主菜单"));
-    main_menu_button_->setIcon(svg_icon(u"menu", themed("text_secondary"), chat_theme::kToolbarIcon));
-    main_menu_button_->setIconSize(chat_theme::kToolbarIcon);
-    main_menu_button_->setFixedSize(40, 40);
-    main_menu_button_->setCursor(Qt::PointingHandCursor);
-    main_menu_button_->setPopupMode(QToolButton::InstantPopup);
-    auto* main_menu = new QMenu(main_menu_button_);
-    main_menu->setObjectName(QStringLiteral("mainNavigationMenu"));
-    style_menu_icons(*main_menu, chat_theme::kMenuAvatarSize);
-    main_menu->setAccessibleName(QStringLiteral("主菜单"));
-    contacts_action_ = main_menu->addAction(QStringLiteral("好友"));
-    contacts_action_->setObjectName(QStringLiteral("showContactsAction"));
-    contacts_action_->setIcon(navigation_menu_icon(u"contacts"));
-    main_menu->addSeparator();
+    header_bar_ = new sidebar_header(conversation_panel);
+    auto* header = header_bar_;
+    conversation_layout->addWidget(header);
     auto* search_messages = new QAction(QStringLiteral("全局消息搜索"), this);
     search_messages->setObjectName(QStringLiteral("globalSearchAction"));
     search_messages->setEnabled(connection_available_);
-    connect(search_messages, &QAction::triggered, this, [this] { emit global_search_requested(conversation_search_->text(), false); });
+    connect(search_messages, &QAction::triggered, this, [this] { emit global_search_requested(header_bar_->search().text(), false); });
     search_messages->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F));
     search_messages->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     addAction(search_messages);
+    global_search_action_ = search_messages;
     message_search_action_ = new QAction(QStringLiteral("当前会话搜索"), this);
     message_search_action_->setObjectName(QStringLiteral("messageSearchAction"));
     message_search_action_->setShortcut(QKeySequence::Find);
     message_search_action_->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     message_search_action_->setEnabled(false);
     addAction(message_search_action_);
-    auto* add_button = new QToolButton(conversation_header);
-    add_button_ = add_button;
-    add_button->setObjectName(QStringLiteral("sidebarAddButton"));
-    add_button->setProperty("navigationTool", true);
-    add_button->setAccessibleName(QStringLiteral("创建或添加"));
-    add_button->setToolTip(add_button->accessibleName());
-    add_button->setFixedSize(36, 36);
-    add_button->setIconSize(chat_theme::kToolbarIcon);
-    add_button->setPopupMode(QToolButton::InstantPopup);
-    auto* add_menu = new QMenu(add_button);
-    style_menu_icons(*add_menu, chat_theme::kMenuIconSize);
-    add_button->setMenu(add_menu);
-    auto* create_group = add_menu->addAction(QStringLiteral("创建群聊"));
-    create_group->setObjectName(QStringLiteral("createGroupAction"));
-    create_group->setIcon(svg_icon(u"groups", themed("text"), {chat_theme::kMenuIconSize, chat_theme::kMenuIconSize}));
-    auto* add_friend = add_menu->addAction(QStringLiteral("添加好友"));
-    add_friend->setObjectName(QStringLiteral("addFriendAction"));
-    add_friend->setIcon(svg_icon(u"user-plus", themed("text"), {chat_theme::kMenuIconSize, chat_theme::kMenuIconSize}));
-    auto* join_group = add_menu->addAction(QStringLiteral("加入群聊"));
-    join_group->setObjectName(QStringLiteral("joinGroupAction"));
-    join_group->setIcon(svg_icon(u"groups", themed("text"), {chat_theme::kMenuIconSize, chat_theme::kMenuIconSize}));
-    self_profile_action_ = main_menu->addAction(QStringLiteral("我的资料"));
-    self_profile_action_->setObjectName(QStringLiteral("selfProfileAction"));
-    auto* settings = main_menu->addAction(QStringLiteral("设置"));
-    settings->setObjectName(QStringLiteral("showSettingsAction"));
-    settings->setToolTip(QStringLiteral("设置"));
-    settings->setIcon(navigation_menu_icon(u"settings"));
-    connect(settings, &QAction::triggered, this, &chat_widget::settings_requested);
-    main_menu_button_->setMenu(main_menu);
-    main_menu_badge_ = new QLabel(main_menu_button_);
-    main_menu_badge_->setObjectName(QStringLiteral("mainMenuBadge"));
-    main_menu_badge_->setAlignment(Qt::AlignCenter);
-    main_menu_badge_->setAttribute(Qt::WA_TransparentForMouseEvents);
-    main_menu_badge_->hide();
-    conversation_header_layout->addWidget(main_menu_button_);
-    conversation_search_ = new QLineEdit(conversation_header);
-    conversation_search_->setObjectName(QStringLiteral("conversationSearchEdit"));
-    conversation_search_->setPlaceholderText(QStringLiteral("搜索"));
-    conversation_search_->setAccessibleName(QStringLiteral("搜索聊天"));
-    style_search_field(*conversation_search_);
-    conversation_header_layout->addWidget(conversation_search_, 1);
-    conversation_header_layout->addWidget(add_button);
-    auto recolor = [add_button] { add_button->setIcon(svg_icon(u"plus", themed("text_secondary"), chat_theme::kToolbarIcon)); };
-    recolor();
-    connect(&theme_manager::instance(), &theme_manager::changed, add_button, recolor);
-    conversation_layout->addWidget(conversation_header);
 
     conversations_ = new conversation_model(this, &avatars_);
     conversation_list_ = new conversation_list(*conversations_, conversation_panel);
@@ -381,60 +311,12 @@ QWidget* chat_widget::create_sidebar()
                 }
             });
     conversation_layout->addWidget(conversation_list_, 1);
-    connect(create_group, &QAction::triggered, this, [this] { this->create_group(); });
-    connect(add_friend, &QAction::triggered, this, [this] { contacts_->show_add_dialog(); });
-    connect(join_group,
-            &QAction::triggered,
-            this,
-            [this]
-            {
-                QInputDialog dialog(this);
-                dialog.setObjectName(QStringLiteral("joinGroupDialog"));
-                dialog.setWindowTitle(QStringLiteral("加入群聊"));
-                dialog.setLabelText(QStringLiteral("邀请码"));
-                dialog.setInputMode(QInputDialog::TextInput);
-                dialog.setOkButtonText(QStringLiteral("加入"));
-                dialog.setCancelButtonText(QStringLiteral("取消"));
-                dialog.layout()->setContentsMargins(
-                    chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding);
-                dialog.layout()->setSpacing(chat_theme::kDialogSpacing);
-                frame_dialog(dialog, false);
-                auto* buttons = dialog.findChild<QDialogButtonBox*>();
-                buttons->button(QDialogButtonBox::Ok)->setObjectName(QStringLiteral("joinGroupButton"));
-                buttons->button(QDialogButtonBox::Ok)->setProperty("primary", true);
-                for (auto* button : buttons->buttons())
-                {
-                    button->setIcon({});
-                    button->style()->unpolish(button);
-                    button->style()->polish(button);
-                }
-                auto* input = dialog.findChild<QLineEdit*>();
-                input->setMinimumWidth(chat_theme::kDialogSmallWidth - 2 * chat_theme::kDialogPadding);
-                input->setAccessibleName(QStringLiteral("邀请码"));
-                auto* ok = buttons->button(QDialogButtonBox::Ok);
-                ok->setEnabled(false);
-                connect(
-                    input,
-                    &QLineEdit::textChanged,
-                    &dialog,
-                    [&dialog, ok](QString const& text)
-                    {
-                        auto const valid = chat::normalize_invite_token(text.toStdString()).has_value();
-                        ok->setEnabled(valid);
-                        dialog.setLabelText(!text.isEmpty() && !valid ? QStringLiteral("邀请码格式不正确，请检查后重试") : QStringLiteral("邀请码"));
-                    });
-                if (dialog.exec() != QDialog::Accepted || !connection_available_)
-                {
-                    return;
-                }
-                auto const token = chat::normalize_invite_token(dialog.textValue().toStdString());
-                if (!token)
-                {
-                    set_error(QStringLiteral("邀请码无效，请检查后重新输入"));
-                    return;
-                }
-                emit group_join_requested(QString::fromStdString(*token));
-            });
+    connect(header, &sidebar_header::create_group_requested, this, [this] { this->create_group(); });
+    connect(header, &sidebar_header::add_friend_requested, this, [this] { contacts_->show_add_dialog(); });
+    connect(header, &sidebar_header::join_group_requested, this, &chat_widget::join_group);
+    connect(header, &sidebar_header::contacts_requested, this, [this] { contacts_->show(); });
+    connect(header, &sidebar_header::profile_requested, this, [this] { show_user_details(self_user_, self_username_); });
+    connect(header, &sidebar_header::settings_requested, this, &chat_widget::settings_requested);
     connect(conversation_list_, &conversation_list::conversation_chosen, this, &chat_widget::open_conversation);
     connect(conversation_list_,
             &conversation_list::avatar_clicked,
@@ -477,23 +359,23 @@ void chat_widget::bind_client(client_bridge& client)
     client_ = &client;
     auto* rooms = findChild<QWidget*>(QStringLiteral("sidebarRooms"));
     auto* layout = qobject_cast<QVBoxLayout*>(rooms->parentWidget()->layout());
-    auto* panel = new sidebar_search(client, *this, *conversation_search_, contacts_->model(), *conversations_, avatars_, rooms->parentWidget());
+    auto* panel = new sidebar_search(client, *this, header_bar_->search(), contacts_->model(), *conversations_, avatars_, rooms->parentWidget());
     layout->addWidget(panel);
     connect(panel, &sidebar_search::more_requested, this, [this](QString query) { emit global_search_requested(std::move(query), true); });
     auto update = [this, rooms, panel]
     {
-        auto const empty = conversation_search_->text().trimmed().isEmpty();
+        auto const empty = header_bar_->search().text().trimmed().isEmpty();
         rooms->setVisible(empty);
         panel->setVisible(!empty);
     };
-    connect(conversation_search_, &QLineEdit::textChanged, panel, update);
+    connect(&header_bar_->search(), &QLineEdit::textChanged, panel, update);
     update();
     connect(panel,
             &sidebar_search::contact_requested,
             this,
             [this](qint64 user, QString name)
             {
-                conversation_search_->clear();
+                header_bar_->search().clear();
                 open_chat(user, std::move(name));
             });
     connect(panel,
@@ -503,7 +385,7 @@ void chat_widget::bind_client(client_bridge& client)
             {
                 if (auto room = conversation(id))
                 {
-                    conversation_search_->clear();
+                    header_bar_->search().clear();
                     open_conversation(*room);
                 }
             });
@@ -904,7 +786,7 @@ void chat_widget::connect_chat_controls()
                 messages_->update_member_nickname(id, nickname);
                 update_author(id, user_display_name(login, nickname, contacts_->remark(id)));
             });
-    connect(conversation_search_, &QLineEdit::textChanged, conversation_list_, &conversation_list::set_query);
+    connect(&header_bar_->search(), &QLineEdit::textChanged, conversation_list_, &conversation_list::set_query);
     connect(conversations_,
             &QAbstractItemModel::modelReset,
             this,
@@ -925,7 +807,6 @@ void chat_widget::connect_chat_controls()
                 }
                 update_main_menu();
             });
-    connect(self_profile_action_, &QAction::triggered, this, [this] { show_user_details(self_user_, self_username_); });
     connect(&avatars_,
             &avatar_cache::changed,
             this,
@@ -933,14 +814,13 @@ void chat_widget::connect_chat_controls()
             {
                 if (user == self_user_)
                 {
-                    self_profile_action_->setIcon(avatar_icon(self_username_, chat_theme::kMenuAvatarSize, avatars_.image(user)));
+                    header_bar_->set_account(self_username_, avatars_.image(user), true);
                 }
                 if (user == (active_group_ ? -active_conversation_ : active_peer_))
                 {
                     update_chat_header(active_username_);
                 }
             });
-    connect(contacts_action_, &QAction::triggered, this, [this] { contacts_->show(); });
     auto* typing_expiry = new QTimer(this);
     typing_expiry->setInterval(500);
     connect(typing_expiry,
@@ -955,14 +835,13 @@ void chat_widget::connect_chat_controls()
                 update_chat_status();
             });
     typing_expiry->start();
-    main_menu_button_->installEventFilter(this);
 }
 
 void chat_widget::set_user(QString const& username, qint64 user, QString const& server)
 {
     close_poll_results();
     composer_->flush_draft();
-    conversation_search_->clear();
+    header_bar_->search().clear();
     composer_->stop_typing();
     typing_users_.clear();
     update_chat_status();
@@ -973,8 +852,7 @@ void chat_widget::set_user(QString const& username, qint64 user, QString const& 
     self_user_ = user;
     auto const folder_settings_key = QStringLiteral("collapsedFolders/%1/%2").arg(QString::fromLatin1(server.toUtf8().toHex())).arg(user);
     conversation_list_->restore_folders(folder_settings_key);
-    self_profile_action_->setIcon(avatar_icon(username, chat_theme::kMenuAvatarSize));
-    self_profile_action_->setEnabled(user > 0);
+    header_bar_->set_account(username, {}, user > 0);
     history_floors_.clear();
     outgoing_->clear();
     active_peer_ = 0;
@@ -994,7 +872,7 @@ void chat_widget::set_user(QString const& username, qint64 user, QString const& 
     messages_->reset(0);
     contacts_->reset(folder_settings_key, user);
     update_main_menu();
-    conversation_search_->setFocus();
+    header_bar_->search().setFocus();
     update_chat_header({});
     set_message_status({});
     message_search_action_->setEnabled(false);
@@ -1091,15 +969,6 @@ bool chat_widget::eventFilter(QObject* object, QEvent* event)
         handle_file_drop(event))
     {
         return true;
-    }
-    if (object == main_menu_button_ && event->type() == QEvent::KeyPress)
-    {
-        auto const* key = static_cast<QKeyEvent*>(event);
-        if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter)
-        {
-            main_menu_button_->showMenu();
-            return true;
-        }
     }
     if (object == messages_view_ && event->type() == QEvent::KeyPress && messages_view_->selectionMode() == QAbstractItemView::NoSelection)
     {
@@ -1244,15 +1113,8 @@ void chat_widget::set_connection_available(bool available)
     {
         invalidate_members(active_conversation_);
     }
-    for (auto* action : findChildren<QAction*>())
-    {
-        if (action->objectName() == QStringLiteral("globalSearchAction") || action->objectName() == QStringLiteral("mentionsMeAction") ||
-            action->objectName() == QStringLiteral("addFriendAction") || action->objectName() == QStringLiteral("createGroupAction") ||
-            action->objectName() == QStringLiteral("joinGroupAction"))
-        {
-            action->setEnabled(available);
-        }
-    }
+    header_bar_->set_online(available);
+    global_search_action_->setEnabled(available);
     reading_->set_connection_available(available);
     composer_->update_state();
     message_search_action_->setEnabled(available && active_conversation_ > 0);
@@ -1657,26 +1519,10 @@ qint64 chat_widget::latest_message_id() const { return messages_->last_message_i
 
 void chat_widget::refresh_theme()
 {
-    main_menu_button_->setIcon(svg_icon(u"menu", themed("text_secondary"), chat_theme::kToolbarIcon));
-    contacts_action_->setIcon(navigation_menu_icon(u"contacts"));
+    header_bar_->refresh_theme();
     reading_->refresh_theme();
     composer_->refresh_theme();
-    for (auto* action : findChildren<QAction*>())
-    {
-        if (action->objectName() == QStringLiteral("addFriendAction"))
-        {
-            action->setIcon(svg_icon(u"user-plus", themed("text"), {chat_theme::kMenuIconSize, chat_theme::kMenuIconSize}));
-        }
-        else if (action->objectName() == QStringLiteral("showSettingsAction"))
-        {
-            action->setIcon(navigation_menu_icon(u"settings"));
-        }
-        else if (action->objectName() == QStringLiteral("createGroupAction") || action->objectName() == QStringLiteral("joinGroupAction"))
-        {
-            action->setIcon(svg_icon(u"groups", themed("text"), {chat_theme::kMenuIconSize, chat_theme::kMenuIconSize}));
-        }
-    }
-    self_profile_action_->setIcon(avatar_icon(self_username_, chat_theme::kMenuAvatarSize, avatars_.image(self_user_)));
+    header_bar_->set_account(self_username_, avatars_.image(self_user_), self_user_ > 0);
     if (active_conversation_ > 0)
     {
         update_chat_header(active_username_);
@@ -1712,15 +1558,7 @@ void chat_widget::update_main_menu()
         }
     }
     conversation_list_->watch_mute_expiry();
-    contacts_action_->setText(requests > 0 ? QStringLiteral("好友 · %1 个待处理申请").arg(requests) : QStringLiteral("好友"));
-    auto const count = requests;
-    main_menu_badge_->setText(count > 99 ? QStringLiteral("99+") : QString::number(count));
-    main_menu_badge_->setVisible(count > 0);
-    auto const width = std::max(16, main_menu_badge_->sizeHint().width());
-    main_menu_badge_->setGeometry(main_menu_button_->width() - width, 0, width, 16);
-    auto const description = QStringLiteral("主菜单 · %1 条未读消息 · %2 个待处理申请").arg(total).arg(requests);
-    main_menu_button_->setToolTip(description);
-    main_menu_button_->setAccessibleDescription(description);
+    header_bar_->set_pending(total, requests);
 }
 
 void chat_widget::show_loading_status()
@@ -1958,6 +1796,22 @@ void chat_widget::set_notifications(qint64 conversation, chat::notification_leve
     conversations_->set_notifications(conversation, level, until);
 }
 void chat_widget::set_conversation_pinned(qint64 conversation, bool pinned) { conversations_->set_pinned(conversation, pinned); }
+
+void chat_widget::join_group()
+{
+    auto const input = ask_invite_token(this);
+    if (!input || !connection_available_)
+    {
+        return;
+    }
+    auto const token = chat::normalize_invite_token(input->toStdString());
+    if (!token)
+    {
+        set_error(QStringLiteral("邀请码无效，请检查后重新输入"));
+        return;
+    }
+    emit group_join_requested(QString::fromStdString(*token));
+}
 
 void chat_widget::create_group()
 {

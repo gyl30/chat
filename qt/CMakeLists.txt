@@ -22,6 +22,10 @@ add_executable(client
     src/bookmarks_dialog.cpp
     src/chat_history_dialog.cpp
     src/chat_history_dialog.hpp
+    src/join_group_dialog.cpp
+    src/join_group_dialog.hpp
+    src/sidebar_header.cpp
+    src/sidebar_header.hpp
     src/sidebar_search.cpp
     src/sidebar_search.hpp
     src/outgoing_queue.cpp
