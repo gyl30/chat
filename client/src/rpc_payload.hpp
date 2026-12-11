@@ -35,19 +35,56 @@ class request_params
         }
         fields_.escape_and_append_with_quotes(key);
         fields_.append_colon();
-        if constexpr (std::is_convertible_v<T const&, std::string_view>)
-        {
-            fields_.escape_and_append_with_quotes(std::string_view(value));
-        }
-        else
-        {
-            simdjson::builder::append(fields_, value);
-        }
+        append_value(value);
     }
 
     auto view() const { return fields_.view(); }
 
    private:
+    template <class T>
+    void append_value(T const& value)
+    {
+        if constexpr (std::is_convertible_v<T const&, std::string_view>)
+        {
+            fields_.escape_and_append_with_quotes(std::string_view(value));
+        }
+        else if constexpr (std::ranges::range<T>)
+        {
+            fields_.start_array();
+            bool first = true;
+            for (auto const& entry : value)
+            {
+                if (!first)
+                {
+                    fields_.append_comma();
+                }
+                first = false;
+                append_value(entry);
+            }
+            fields_.end_array();
+        }
+        else if constexpr (std::is_aggregate_v<T>)
+        {
+            fields_.start_object();
+            boost::pfr::for_each_field(value,
+                                       [&](auto const& member, auto index)
+                                       {
+                                           if (index != 0)
+                                           {
+                                               fields_.append_comma();
+                                           }
+                                           fields_.escape_and_append_with_quotes(boost::pfr::get_name<decltype(index)::value, T>());
+                                           fields_.append_colon();
+                                           append_value(member);
+                                       });
+            fields_.end_object();
+        }
+        else
+        {
+            fields_.append(value);
+        }
+    }
+
     builder fields_;
 };
 

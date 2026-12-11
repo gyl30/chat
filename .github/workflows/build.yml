@@ -50,14 +50,18 @@ jobs:
         with:
           cmake-version: '3.31.10'
       - name: Install dependencies
-        run: brew install boost qt openssl@3 ninja pkgconf
+        run: brew install llvm boost qt openssl@3 ninja pkgconf
       - name: Toolchain versions
         run: |
-          clang++ --version
-          brew list --versions boost qt openssl@3
+          "$(brew --prefix llvm)/bin/clang++" --version
+          brew list --versions llvm boost qt openssl@3
       - name: Configure
         run: |
+          llvm="$(brew --prefix llvm)"
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCHAT_BUILD_CLIENT=ON \
+            -DCMAKE_C_COMPILER="$llvm/bin/clang" -DCMAKE_CXX_COMPILER="$llvm/bin/clang++" \
+            -DCMAKE_CXX_FLAGS="-stdlib=libc++" \
+            -DCMAKE_EXE_LINKER_FLAGS="-L$llvm/lib/c++ -Wl,-rpath,$llvm/lib/c++" \
             -DCMAKE_PREFIX_PATH="$(brew --prefix qt);$(brew --prefix boost);$(brew --prefix openssl@3)" \
             -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
       - name: Build
