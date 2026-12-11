@@ -59,6 +59,14 @@ std::string environment(char const* name)
     return value != nullptr ? value : "";
 }
 
+boost::capy::task<void> check_bucket(s3_objects& objects,
+                                     bool allow_create,
+                                     std::string referenced_object,
+                                     std::optional<object_result<bool>>& result)
+{
+    result = co_await objects.ensure_bucket(allow_create, std::move(referenced_object));
+}
+
 boost::capy::task<void> recover_objects(database& db, s3_objects& objects)
 {
     auto const cutoff = epoch_milliseconds(std::chrono::system_clock::now() - std::chrono::minutes(1));
@@ -256,7 +264,12 @@ int main(int argc, char* argv[])
         spdlog::error("SQLite attachment startup check failed: {}", attachment_storage.error().message);
         return EXIT_FAILURE;
     }
-    auto const bucket = objects.ensure_bucket(!attachment_storage->required, attachment_storage->referenced_object);
+    std::optional<object_result<bool>> checked;
+    boost::capy::run_async(io_context.get_executor())(
+        check_bucket(objects, !attachment_storage->required, attachment_storage->referenced_object, checked));
+    io_context.run();
+    io_context.restart();
+    auto const& bucket = *checked;
     if (bucket)
     {
         spdlog::info("Silo bucket {} {} ({})", settings.bucket, *bucket ? "created and ready" : "ready", settings.https ? "HTTPS" : "HTTP");
