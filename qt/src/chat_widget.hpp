@@ -191,6 +191,7 @@ class chat_widget final : public QWidget
     bool eventFilter(QObject* object, QEvent* event) override;
 
    private:
+    class message_menu;
     QPointer<client_bridge> client_;
     QWidget* create_sidebar();
     void add_local_content(QMenu& menu);
