@@ -64,6 +64,7 @@
 #include "message_search_dialog.hpp"
 #include "theme.hpp"
 #include "title_bar.hpp"
+#include "window_frame.hpp"
 #include "icons.hpp"
 #include "settings_dialog.hpp"
 #include "login_sessions_dialog.hpp"
@@ -79,38 +80,6 @@ void save_setting(QString const& key, QVariant const& value)
     }
     QSettings().setValue(key, value);
 }
-
-class resize_grip final : public QWidget
-{
-   public:
-    resize_grip(QWidget* parent, Qt::Edges edges) : QWidget(parent), edges_(edges)
-    {
-        setObjectName(QStringLiteral("windowResizeGrip"));
-        auto const diagonal_down = edges == (Qt::LeftEdge | Qt::TopEdge) || edges == (Qt::RightEdge | Qt::BottomEdge);
-        auto const diagonal_up = edges == (Qt::RightEdge | Qt::TopEdge) || edges == (Qt::LeftEdge | Qt::BottomEdge);
-        setCursor(diagonal_down                            ? Qt::SizeFDiagCursor
-                  : diagonal_up                            ? Qt::SizeBDiagCursor
-                  : edges & (Qt::LeftEdge | Qt::RightEdge) ? Qt::SizeHorCursor
-                                                           : Qt::SizeVerCursor);
-    }
-    Qt::Edges edges() const { return edges_; }
-
-   protected:
-    void mousePressEvent(QMouseEvent* event) override
-    {
-        if (event->button() == Qt::LeftButton && window()->windowHandle())
-        {
-            window()->windowHandle()->startSystemResize(edges_);
-            event->accept();
-            return;
-        }
-        QWidget::mousePressEvent(event);
-    }
-
-   private:
-    Qt::Edges edges_;
-};
-
 }
 
 main_window::main_window(QString server_url, QWidget* parent) : QMainWindow(parent), client_(std::make_unique<client_bridge>())
@@ -137,29 +106,10 @@ void main_window::setup_window_frame()
 
     setWindowFlag(Qt::FramelessWindowHint);
     round_window(*this, chat_theme::kWindowRadius);
-    frame_ = new QWidget(this);
-    frame_->setObjectName(QStringLiteral("windowFrame"));
-    frame_->setAttribute(Qt::WA_StyledBackground);
-    frame_->installEventFilter(this);
-    for (auto const edges : {Qt::Edges(Qt::LeftEdge),
-                             Qt::Edges(Qt::RightEdge),
-                             Qt::Edges(Qt::TopEdge),
-                             Qt::Edges(Qt::BottomEdge),
-                             Qt::LeftEdge | Qt::TopEdge,
-                             Qt::RightEdge | Qt::TopEdge,
-                             Qt::LeftEdge | Qt::BottomEdge,
-                             Qt::RightEdge | Qt::BottomEdge})
-    {
-        resize_grips_.push_back(new resize_grip(frame_, edges));
-    }
-    auto* frame_layout = new QVBoxLayout(frame_);
-    frame_layout->setContentsMargins(0, 0, 0, 0);
-    frame_layout->setSpacing(0);
+    frame_ = new window_frame(this);
     setCentralWidget(frame_);
-    title_bar_ = new title_bar(frame_);
-    frame_layout->addWidget(title_bar_);
-    pages_ = new QStackedWidget(frame_);
-    frame_layout->addWidget(pages_, 1);
+    title_bar_ = &frame_->title();
+    pages_ = &frame_->pages();
 }
 
 void main_window::setup_login_page(QString server_url)
@@ -1348,30 +1298,8 @@ void main_window::show_settings()
 void main_window::update_window_chrome()
 {
     auto const chatting = pages_->currentWidget() == chat_page_;
-    title_bar_->set_title_visible(chatting);
-    title_bar_->set_maximizable(chatting);
     login_page_->server_settings()->setVisible(!chatting);
-    auto const resizable = !isMaximized() && !isFullScreen();
-    for (auto* grip : resize_grips_)
-    {
-        grip->setVisible(resizable);
-    }
-    place_resize_grips();
-    for (auto* widget : {frame_, static_cast<QWidget*>(title_bar_)})
-    {
-        widget->setProperty("login", !chatting);
-        widget->style()->unpolish(widget);
-        widget->style()->polish(widget);
-    }
-}
-
-bool main_window::eventFilter(QObject* object, QEvent* event)
-{
-    if (object == frame_ && event->type() == QEvent::Resize)
-    {
-        place_resize_grips();
-    }
-    return QMainWindow::eventFilter(object, event);
+    frame_->apply_state(chatting, !isMaximized() && !isFullScreen());
 }
 
 #if defined(Q_OS_LINUX)
@@ -1394,38 +1322,6 @@ bool main_window::nativeEventFilter(QByteArray const& event_type, void* message,
     return false;
 }
 #endif
-
-void main_window::place_resize_grips()
-{
-    auto const border = chat_theme::kWindowResizeBorder;
-    auto const corner = chat_theme::kWindowRadius + border;
-    auto const width = frame_->width();
-    auto const height = frame_->height();
-    for (auto* grip : resize_grips_)
-    {
-        auto const edges = static_cast<resize_grip*>(grip)->edges();
-        auto const left = edges.testFlag(Qt::LeftEdge);
-        auto const right = edges.testFlag(Qt::RightEdge);
-        auto const top = edges.testFlag(Qt::TopEdge);
-        auto const bottom = edges.testFlag(Qt::BottomEdge);
-        auto const horizontal = left || right;
-        auto const vertical = top || bottom;
-        auto const diagonal = horizontal && vertical;
-        auto const depth = diagonal ? corner : border;
-        auto const x = left ? 0 : right ? width - depth : corner;
-        auto const y = top ? 0 : bottom ? height - depth : corner;
-        auto const w = horizontal ? depth : width - 2 * corner;
-        auto const h = vertical ? depth : height - 2 * corner;
-        grip->setGeometry(x, y, w, h);
-        if (diagonal)
-        {
-            auto const edge_x = left ? 0 : corner - border;
-            auto const edge_y = top ? 0 : corner - border;
-            grip->setMask(QRegion(edge_x, 0, border, corner) | QRegion(0, edge_y, corner, border));
-        }
-        grip->raise();
-    }
-}
 
 main_window::~main_window()
 {

@@ -32,6 +32,7 @@ class QSystemTrayIcon;
 class chat_widget;
 class conversation_dialogs;
 class title_bar;
+class window_frame;
 class client_bridge;
 
 class main_window final : public QMainWindow
@@ -49,7 +50,6 @@ class main_window final : public QMainWindow
     void changeEvent(QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
     bool confirm_quit();
-    bool eventFilter(QObject* object, QEvent* event) override;
 #if defined(Q_OS_LINUX)
     bool nativeEventFilter(QByteArray const& event_type, void* message, qintptr* result) override;
 #endif
@@ -94,11 +94,9 @@ class main_window final : public QMainWindow
     void notify_message(message_data const& message);
     void restore_window(QString const& activation_token = {});
     void update_window_chrome();
-    void place_resize_grips();
 
-    QWidget* frame_ = nullptr;
+    window_frame* frame_ = nullptr;
     title_bar* title_bar_ = nullptr;
-    QList<QWidget*> resize_grips_;
     QStackedWidget* pages_ = nullptr;
     login_page* login_page_ = nullptr;
     chat_widget* chat_page_ = nullptr;
