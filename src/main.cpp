@@ -113,7 +113,7 @@ boost::http::route_task not_found_handler(boost::http::route_params& params)
     co_return boost::http::route_done;
 }
 
-boost::capy::task<int> wait_for_shutdown(boost::corosio::signal_set& signals, chat_server& server, std::stop_source const& cleanup_stop)
+boost::capy::task<int> wait_for_shutdown(boost::corosio::signal_set& signals, chat_server& server, std::stop_source cleanup_stop)
 {
     auto [ec, signal_number] = co_await signals.wait();
     cleanup_stop.request_stop();
@@ -296,7 +296,7 @@ int main(int argc, char* argv[])
     server.start();
 
     const auto executor = io_context.get_executor();
-    std::stop_source const stop;
+    std::stop_source stop;
     boost::capy::run_async(executor, stop.get_token())(recover_objects_periodically(**storage, objects));
     boost::capy::run_async(executor, [](int) {})(wait_for_shutdown(signals, server, stop));
     io_context.run();
