@@ -4,50 +4,15 @@
 
 #include <simdjson.h>
 
+#include "json_codec.hpp"
 #include "json_rpc.hpp"
-
-struct json_rpc_id_adapter
-{
-    static simdjson::error_code deserialize(simdjson::ondemand::value& value, json_rpc_id& id);
-    static void serialize(simdjson::builder::string_builder& builder, json_rpc_id const& id);
-};
 
 struct json_rpc_request_message
 {
     std::string jsonrpc;
     std::string method;
-    [[= simdjson::default_value]] json_rpc_params params;
-    [[ = simdjson::default_value, = simdjson::with<json_rpc_id_adapter> ]] json_rpc_id id;
-};
-
-struct json_rpc_result
-{
-    std::string_view json;
-};
-
-struct json_rpc_result_adapter
-{
-    static void serialize(simdjson::builder::string_builder& builder, json_rpc_result const& result);
-};
-
-struct json_rpc_error
-{
-    int code = 0;
-    std::string message;
-};
-
-struct json_rpc_success_response
-{
-    std::string jsonrpc = "2.0";
-    [[= simdjson::with<json_rpc_result_adapter>]] json_rpc_result result;
-    [[= simdjson::with<json_rpc_id_adapter>]] json_rpc_id id;
-};
-
-struct json_rpc_error_response
-{
-    std::string jsonrpc = "2.0";
-    json_rpc_error error;
-    [[= simdjson::with<json_rpc_id_adapter>]] json_rpc_id id;
+    json_rpc_params params;
+    json_rpc_id id;
 };
 
 namespace
@@ -64,7 +29,7 @@ std::string_view trim_json_whitespace(std::string_view value)
 
 }
 
-simdjson::error_code json_rpc_id_adapter::deserialize(simdjson::ondemand::value& value, json_rpc_id& id)
+simdjson::error_code read_id(simdjson::ondemand::value& value, json_rpc_id& id)
 {
     simdjson::ondemand::json_type type;
     auto error = value.type().get(type);
@@ -111,28 +76,17 @@ simdjson::error_code json_rpc_id_adapter::deserialize(simdjson::ondemand::value&
     return simdjson::SUCCESS;
 }
 
-void json_rpc_id_adapter::serialize(simdjson::builder::string_builder& builder, json_rpc_id const& id) { builder.append_raw(id.json); }
-
-void json_rpc_result_adapter::serialize(simdjson::builder::string_builder& builder, json_rpc_result const& result)
+simdjson::error_code read_params(simdjson::ondemand::value& value, json_rpc_params& params)
 {
-    builder.append_raw(result.json);
-}
-
-namespace simdjson
-{
-
-template <typename TValue>
-error_code tag_invoke(deserialize_tag, TValue& value, json_rpc_params& params)
-{
-    ondemand::json_type type;
+    simdjson::ondemand::json_type type;
     auto error = value.type().get(type);
     if (error)
     {
         return error;
     }
-    if (type != ondemand::json_type::object && type != ondemand::json_type::array)
+    if (type != simdjson::ondemand::json_type::object && type != simdjson::ondemand::json_type::array)
     {
-        return INCORRECT_TYPE;
+        return simdjson::INCORRECT_TYPE;
     }
 
     std::string_view raw;
@@ -144,9 +98,67 @@ error_code tag_invoke(deserialize_tag, TValue& value, json_rpc_params& params)
 
     params.present = true;
     params.json.assign(raw);
-    return SUCCESS;
+    return simdjson::SUCCESS;
 }
 
+simdjson::error_code read_message(simdjson::ondemand::document& document, json_rpc_request_message& message)
+{
+    simdjson::ondemand::object object;
+    if (auto error = document.get_object().get(object))
+    {
+        return error;
+    }
+    bool has_version = false;
+    bool has_method = false;
+    for (auto entry : object)
+    {
+        std::string_view key;
+        simdjson::ondemand::value value;
+        if (auto error = entry.unescaped_key().get(key))
+        {
+            return error;
+        }
+        if (auto error = entry.value().get(value))
+        {
+            return error;
+        }
+        simdjson::error_code error = simdjson::SUCCESS;
+        if (key == "jsonrpc")
+        {
+            error = json_codec::read(value, message.jsonrpc);
+            has_version = !error;
+        }
+        else if (key == "method")
+        {
+            error = json_codec::read(value, message.method);
+            has_method = !error;
+        }
+        else if (key == "params")
+        {
+            error = read_params(value, message.params);
+        }
+        else if (key == "id")
+        {
+            error = read_id(value, message.id);
+        }
+        if (error)
+        {
+            return error;
+        }
+    }
+    return has_version && has_method ? simdjson::SUCCESS : simdjson::NO_SUCH_FIELD;
+}
+
+simdjson::error_code write_response(simdjson::builder::string_builder& out, std::string& response)
+{
+    out.end_object();
+    std::string_view view;
+    if (auto error = out.view().get(view))
+    {
+        return error;
+    }
+    response.assign(view);
+    return simdjson::SUCCESS;
 }
 
 namespace
@@ -196,11 +208,22 @@ json_rpc_id null_id()
 
 simdjson::error_code serialize_error(int code, std::string_view message, json_rpc_id id, std::string& response)
 {
-    json_rpc_error_response error_response{};
-    error_response.error.code = code;
-    error_response.error.message.assign(message);
-    error_response.id = std::move(id);
-    return simdjson::builder::to_json_string(error_response).get(response);
+    simdjson::builder::string_builder out;
+    out.start_object();
+    out.append_key_value("jsonrpc", kJsonRpcVersion);
+    out.append_comma();
+    out.escape_and_append_with_quotes("error");
+    out.append_colon();
+    out.start_object();
+    out.append_key_value("code", code);
+    out.append_comma();
+    out.append_key_value("message", message);
+    out.end_object();
+    out.append_comma();
+    out.escape_and_append_with_quotes("id");
+    out.append_colon();
+    out.append_raw(id.json);
+    return write_response(out, response);
 }
 
 }
@@ -223,7 +246,7 @@ simdjson::error_code parse_json_rpc_request(std::string& input, json_rpc_request
     }
 
     json_rpc_request_message message{};
-    error = document.get(message);
+    error = read_message(document, message);
     if (error)
     {
         if (is_json_syntax_error(error))
@@ -270,10 +293,18 @@ simdjson::error_code parse_json_rpc_request(std::string& input, json_rpc_request
 
 simdjson::error_code serialize_json_rpc_success(std::string_view result_json, json_rpc_id id, std::string& response)
 {
-    json_rpc_success_response success_response{};
-    success_response.result.json = result_json;
-    success_response.id = std::move(id);
-    return simdjson::builder::to_json_string(success_response).get(response);
+    simdjson::builder::string_builder out;
+    out.start_object();
+    out.append_key_value("jsonrpc", kJsonRpcVersion);
+    out.append_comma();
+    out.escape_and_append_with_quotes("result");
+    out.append_colon();
+    out.append_raw(result_json);
+    out.append_comma();
+    out.escape_and_append_with_quotes("id");
+    out.append_colon();
+    out.append_raw(id.json);
+    return write_response(out, response);
 }
 
 simdjson::error_code serialize_json_rpc_error(int code, std::string_view message, json_rpc_id id, std::string& response)

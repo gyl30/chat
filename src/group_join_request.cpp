@@ -9,6 +9,7 @@
 #include "chat_session.hpp"
 #include "database.hpp"
 #include "group_access_store.hpp"
+#include "json_codec.hpp"
 
 boost::capy::task<simdjson::error_code> chat_session::handle_group_join_request(json_rpc_request& request, std::string& response)
 {
@@ -26,39 +27,39 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_join_request(
     simdjson::error_code parse_error;
     if (configuring)
     {
-        struct[[= simdjson::deny_unknown_fields]] group_join_approval_params
+        struct group_join_approval_params
         {
             std::int64_t conversation = 0;
             std::optional<bool> required;
         };
         group_join_approval_params params;
-        parse_error = document.get(params);
+        parse_error = json_codec::read(document, params);
         conversation = params.conversation;
         choice = params.required;
     }
     else if (responding)
     {
-        struct[[= simdjson::deny_unknown_fields]] group_join_response_params
+        struct group_join_response_params
         {
             std::int64_t conversation = 0;
             std::int64_t user = 0;
             std::optional<bool> accept;
         };
         group_join_response_params params;
-        parse_error = document.get(params);
+        parse_error = json_codec::read(document, params);
         conversation = params.conversation;
         user = params.user;
         choice = params.accept;
     }
     else
     {
-        struct[[= simdjson::deny_unknown_fields]] group_join_list_params
+        struct group_join_list_params
         {
             std::int64_t conversation = 0;
             std::optional<std::int64_t> before;
         };
         group_join_list_params params;
-        parse_error = document.get(params);
+        parse_error = json_codec::read(document, params);
         conversation = params.conversation;
         before = params.before;
     }

@@ -15,7 +15,7 @@ namespace
 {
 constexpr std::string_view kDummyPasswordHash = "$2b$12$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy";
 
-struct[[= simdjson::deny_unknown_fields]] authenticate_params
+struct authenticate_params
 {
     std::string username;
     std::string password;
@@ -24,18 +24,18 @@ struct[[= simdjson::deny_unknown_fields]] authenticate_params
     std::optional<std::string> client_type;
 };
 
-struct[[= simdjson::deny_unknown_fields]] resume_params
+struct resume_params
 {
     std::string token;
     std::optional<std::string> device_secret;
 };
 
-struct[[= simdjson::deny_unknown_fields]] revoke_params
+struct revoke_params
 {
     std::int64_t session = 0;
 };
 
-struct[[= simdjson::deny_unknown_fields]] password_params
+struct password_params
 {
     std::string current_password;
     std::string new_password;

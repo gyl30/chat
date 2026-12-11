@@ -14,6 +14,7 @@
 #include "invite_attempts.hpp"
 #include "database.hpp"
 #include "group_access_store.hpp"
+#include "json_codec.hpp"
 
 boost::capy::task<simdjson::error_code> chat_session::handle_group_invite(json_rpc_request& request, std::string& response)
 {
@@ -31,22 +32,22 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_invite(json_r
     simdjson::error_code parse_error;
     if (joining)
     {
-        struct[[= simdjson::deny_unknown_fields]] join_group_params
+        struct join_group_params
         {
             std::string token;
         };
         join_group_params params;
-        parse_error = document.get(params);
+        parse_error = json_codec::read(document, params);
         token = std::move(params.token);
     }
     else
     {
-        struct[[= simdjson::deny_unknown_fields]] group_invite_params
+        struct group_invite_params
         {
             std::int64_t conversation = 0;
         };
         group_invite_params params;
-        parse_error = document.get(params);
+        parse_error = json_codec::read(document, params);
         conversation = params.conversation;
     }
     if (parse_error || !document.at_end() || (!joining && conversation <= 0) || (joining && !chat::valid_invite_token(token)))

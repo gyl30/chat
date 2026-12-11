@@ -13,7 +13,7 @@
 namespace
 {
 
-struct[[= simdjson::deny_unknown_fields]] register_params
+struct register_params
 {
     std::string username;
     std::string password;

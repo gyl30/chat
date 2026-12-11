@@ -6,28 +6,29 @@
 #include "diagnostic_log.hpp"
 #include "s3_objects.hpp"
 #include "timestamp.hpp"
+#include "json_codec.hpp"
 #include <chat/attachment.hpp>
 #include <chat/error.hpp>
 #include <algorithm>
 
 namespace
 {
-struct[[= simdjson::deny_unknown_fields]] begin_params
+struct begin_params
 {
     std::int64_t conversation = 0, client_id = 0, size = -1;
     std::string filename, media_type, checksum;
 };
-struct[[= simdjson::deny_unknown_fields]] task_params
+struct task_params
 {
     std::int64_t upload = 0;
 };
-struct[[= simdjson::deny_unknown_fields]] confirm_params
+struct confirm_params
 {
     std::int64_t upload = 0;
     int number = 0;
     std::string etag;
 };
-struct[[= simdjson::deny_unknown_fields]] get_params
+struct get_params
 {
     std::int64_t conversation = 0, message = 0;
     std::optional<std::int64_t> item;
@@ -113,12 +114,11 @@ boost::capy::task<simdjson::error_code> chat_session::download_attachment(simdjs
     auto invalid = [&] { return serialize_json_rpc_invalid_params(std::move(request.id), response); };
     auto const user = *user_id_;
     get_params p;
-    if (doc.get(p) || !doc.at_end() || p.conversation <= 0 || p.message <= 0 || (p.item && (*p.item < 1 || *p.item > 50)))
+    if (json_codec::read(doc, p) || !doc.at_end() || p.conversation <= 0 || p.message <= 0 || (p.item && (*p.item < 1 || *p.item > 50)))
     {
         co_return invalid();
     }
-    auto lookup = [&](sqlite_database& db)
-    { return find_attachment_object(db, user, p.conversation, p.message, p.item.value_or(0)); };
+    auto lookup = [&](sqlite_database& db) { return find_attachment_object(db, user, p.conversation, p.message, p.item.value_or(0)); };
     auto a = co_await read_db(lookup);
     if (!a)
     {
@@ -127,7 +127,10 @@ boost::capy::task<simdjson::error_code> chat_session::download_attachment(simdjs
     if (!*a)
     {
         chat::diagnostics::log("layer=server event=attachment_access user={} conversation={} message_id={} item={} result=denied",
-                               user, p.conversation, p.message, p.item.value_or(0));
+                               user,
+                               p.conversation,
+                               p.message,
+                               p.item.value_or(0));
         co_return fail(-32007, "Attachment unavailable");
     }
     auto url = objects_.signed_url((**a).key);
@@ -146,7 +149,11 @@ boost::capy::task<simdjson::error_code> chat_session::download_attachment(simdjs
         co_return fail(-32007, "Attachment unavailable");
     }
     chat::diagnostics::log("layer=server event=attachment_access user={} conversation={} message_id={} item={} result=granted bytes={}",
-                           user, p.conversation, p.message, p.item.value_or(0), (**a).size);
+                           user,
+                           p.conversation,
+                           p.message,
+                           p.item.value_or(0),
+                           (**a).size);
     struct download
     {
         std::string url, checksum;
@@ -180,7 +187,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
     if (begin)
     {
         begin_params p;
-        if (doc.get(p) || !doc.at_end() || p.conversation <= 0 || p.client_id <= 0 || p.size < 0 || p.size > chat::kMaxAttachmentSize ||
+        if (json_codec::read(doc, p) || !doc.at_end() || p.conversation <= 0 || p.client_id <= 0 || p.size < 0 || p.size > chat::kMaxAttachmentSize ||
             p.filename.empty() || p.filename.size() > 255 || p.filename.find_first_of("/\\") != std::string::npos ||
             std::ranges::any_of(p.filename, [](unsigned char c) { return c < 32 || c == 127; }) ||
             (p.media_type != "application/octet-stream" && p.media_type != "image/png" && p.media_type != "image/jpeg") || p.checksum.size() != 64 ||
@@ -213,7 +220,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
         if (*access != send_access::kAllowed)
         {
             co_return *access == send_access::kMuted ? fail(chat::kGroupSpeechMuted, "Group speech is muted")
-                                                    : fail(-32006, "Conversation unavailable");
+                                                     : fail(-32006, "Conversation unavailable");
         }
         upload_description input{p.conversation, p.client_id, p.size, p.filename, p.media_type, p.checksum};
         task = co_await run_db([&](sqlite_database& db) { return begin_upload(db, user, device_, input); });
@@ -223,13 +230,14 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
         task_params p;
         if (confirm)
         {
-            if (doc.get(confirmation) || !doc.at_end() || confirmation.number <= 0 || confirmation.etag.empty() || confirmation.etag.size() > 128)
+            if (json_codec::read(doc, confirmation) || !doc.at_end() || confirmation.number <= 0 || confirmation.etag.empty() ||
+                confirmation.etag.size() > 128)
             {
                 co_return invalid();
             }
             p.upload = confirmation.upload;
         }
-        else if (doc.get(p) || !doc.at_end())
+        else if (json_codec::read(doc, p) || !doc.at_end())
         {
             co_return invalid();
         }
@@ -261,7 +269,11 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
     }
     auto& t = **task;
     chat::diagnostics::log("layer=server event=attachment_task user={} conversation={} client_id={} upload={} method={}",
-                           user, t.conversation, t.client_id, t.id, request.method);
+                           user,
+                           t.conversation,
+                           t.client_id,
+                           t.id,
+                           request.method);
     bool const cancel = request.method == "cancel_attachment", pause = request.method == "pause_attachment";
     if (cancel || pause)
     {
@@ -385,7 +397,9 @@ boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
         if (!stored)
         {
             chat::diagnostics::log("layer=server event=attachment_part_lookup_failed upload={} http_status={} reason={}",
-                                   t.id, stored.error().status, stored.error().reason);
+                                   t.id,
+                                   stored.error().status,
+                                   stored.error().reason);
             co_return fail(-32000, "Could not list multipart parts");
         }
         bool const matches = *stored && (**stored).first == part->length && !(**stored).second.empty();

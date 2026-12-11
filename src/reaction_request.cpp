@@ -12,10 +12,11 @@
 #include <chat/error.hpp>
 #include "database.hpp"
 #include "message_changes.hpp"
+#include "json_codec.hpp"
 
 namespace
 {
-struct[[= simdjson::deny_unknown_fields]] reaction_params
+struct reaction_params
 {
     std::int64_t conversation = 0;
     std::int64_t message = 0;
@@ -56,7 +57,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_message_reaction(js
             auto& change = std::get<changed_reaction>(*changed);
             reaction_result result;
             std::string payload;
-            if (simdjson::builder::to_json_string(change.update).get(payload) || serialize_json_rpc_success(payload, request.id, result.acknowledgement))
+            if (json_codec::to_string(change.update).get(payload) || serialize_json_rpc_success(payload, request.id, result.acknowledgement))
             {
                 return std::unexpected(sqlite_error{SQLITE_ERROR, "cannot serialize reaction result"});
             }

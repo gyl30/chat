@@ -14,14 +14,14 @@
 namespace
 {
 
-struct[[= simdjson::deny_unknown_fields]] conversation_cursor
+struct conversation_cursor
 {
     std::int64_t activity = 0;
     std::int64_t id = 0;
     std::optional<bool> pinned;
 };
 
-struct[[= simdjson::deny_unknown_fields]] get_conversations_params
+struct get_conversations_params
 {
     std::optional<conversation_cursor> before;
     std::optional<bool> include_hidden;

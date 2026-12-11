@@ -13,11 +13,11 @@
 
 namespace
 {
-struct[[= simdjson::deny_unknown_fields]] contact_params
+struct contact_params
 {
     std::int64_t user = 0;
 };
-struct[[= simdjson::deny_unknown_fields]] respond_params
+struct respond_params
 {
     std::int64_t user = 0;
     bool accept = false;
@@ -46,11 +46,11 @@ boost::capy::task<simdjson::error_code> chat_session::handle_contact_change(json
         result value;
         for (auto const& request : requests->incoming)
         {
-            value.incoming.push_back({user_payload(request.user), request.created_at});
+            value.incoming.push_back({make_user_payload(request.user), request.created_at});
         }
         for (auto const& request : requests->outgoing)
         {
-            value.outgoing.push_back({user_payload(request.user), request.created_at});
+            value.outgoing.push_back({make_user_payload(request.user), request.created_at});
         }
         co_return serialize_json_rpc_value(value, std::move(request.id), response);
     }
@@ -137,5 +137,5 @@ boost::capy::task<simdjson::error_code> chat_session::handle_contact_change(json
             state = "none";
             break;
     }
-    co_return serialize_json_rpc_value(payload{user_payload(change.result.user), state}, std::move(request.id), response);
+    co_return serialize_json_rpc_value(payload{make_user_payload(change.result.user), state}, std::move(request.id), response);
 }

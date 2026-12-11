@@ -1,16 +1,17 @@
 #include "chat_session.hpp"
 #include "database.hpp"
 #include "user_store.hpp"
+#include "json_codec.hpp"
 #include <chat/user.hpp>
 #include <sqlite3.h>
 
 namespace
 {
-struct[[= simdjson::deny_unknown_fields]] profile_target
+struct profile_target
 {
     std::int64_t user = 0;
 };
-struct[[= simdjson::deny_unknown_fields]] profile_edit
+struct profile_edit
 {
     std::optional<std::string> nickname, signature;
 };
@@ -26,7 +27,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_user_profile(json_r
     if (request.method == "get_user_profile")
     {
         profile_target target;
-        if (doc.get(target) || !doc.at_end() || target.user <= 0)
+        if (json_codec::read(doc, target) || !doc.at_end() || target.user <= 0)
         {
             co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
         }
@@ -67,7 +68,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_user_profile(json_r
         co_return serialize_json_rpc_value(**profile, std::move(request.id), response);
     }
     profile_edit edit;
-    if (doc.get(edit) || !doc.at_end() || !edit.nickname || !edit.signature || edit.nickname->find('\0') != std::string::npos ||
+    if (json_codec::read(doc, edit) || !doc.at_end() || !edit.nickname || !edit.signature || edit.nickname->find('\0') != std::string::npos ||
         edit.signature->find('\0') != std::string::npos)
     {
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);

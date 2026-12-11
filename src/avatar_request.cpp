@@ -13,6 +13,7 @@
 #include "database.hpp"
 #include "user_store.hpp"
 #include "conversation_store.hpp"
+#include "json_codec.hpp"
 
 boost::capy::task<simdjson::error_code> chat_session::handle_avatar(json_rpc_request& request, std::string& response)
 {
@@ -28,13 +29,13 @@ boost::capy::task<simdjson::error_code> chat_session::handle_avatar(json_rpc_req
     }
     if (request.method == "begin_avatar_upload")
     {
-        struct[[= simdjson::deny_unknown_fields]] begin_avatar_params
+        struct begin_avatar_params
         {
             std::int64_t size = 0;
             std::optional<std::int64_t> conversation;
         };
         begin_avatar_params params;
-        if (document.get(params) || !document.at_end() || params.conversation.value_or(1) <= 0 || params.size <= 0 ||
+        if (json_codec::read(document, params) || !document.at_end() || params.conversation.value_or(1) <= 0 || params.size <= 0 ||
             params.size > static_cast<std::int64_t>(chat::kMaxAvatarSize))
         {
             co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
@@ -75,12 +76,12 @@ boost::capy::task<simdjson::error_code> chat_session::handle_avatar(json_rpc_req
 
     if (clearing)
     {
-        struct[[= simdjson::deny_unknown_fields]] clear_params
+        struct clear_params
         {
             std::optional<std::int64_t> conversation;
         };
         clear_params params;
-        if (document.get(params) || !document.at_end() || params.conversation.value_or(1) <= 0)
+        if (json_codec::read(document, params) || !document.at_end() || params.conversation.value_or(1) <= 0)
         {
             co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
         }
@@ -92,12 +93,12 @@ boost::capy::task<simdjson::error_code> chat_session::handle_avatar(json_rpc_req
     }
     else
     {
-        struct[[= simdjson::deny_unknown_fields]] finish_avatar_params
+        struct finish_avatar_params
         {
             std::int64_t upload = 0;
         };
         finish_avatar_params params;
-        if (document.get(params) || !document.at_end() || params.upload <= 0)
+        if (json_codec::read(document, params) || !document.at_end() || params.upload <= 0)
         {
             co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
         }
@@ -158,14 +159,14 @@ boost::capy::task<simdjson::error_code> chat_session::get_avatar_chunk(simdjson:
                                                                        json_rpc_request& request,
                                                                        std::string& response)
 {
-    struct[[= simdjson::deny_unknown_fields]] get_avatar_params
+    struct get_avatar_params
     {
         std::optional<std::int64_t> user, conversation;
         std::int64_t revision = -1;
         std::int64_t offset = -1;
     };
     get_avatar_params params;
-    if (document.get(params) || !document.at_end() || params.user.has_value() == params.conversation.has_value() || params.user.value_or(1) <= 0 ||
+    if (json_codec::read(document, params) || !document.at_end() || params.user.has_value() == params.conversation.has_value() || params.user.value_or(1) <= 0 ||
         params.conversation.value_or(1) <= 0 || params.revision < 0 || params.offset < 0 ||
         params.offset > static_cast<std::int64_t>(chat::kMaxAvatarSize))
     {
@@ -201,7 +202,7 @@ boost::capy::task<simdjson::error_code> chat_session::get_avatar_chunk(simdjson:
                         chat::detail::encode_base64(chunk.bytes),
                         chunk.has_more};
     std::string payload;
-    if (auto error = simdjson::builder::to_json_string(value).get(payload))
+    if (auto error = json_codec::to_string(value).get(payload))
     {
         co_return error;
     }
@@ -212,14 +213,14 @@ simdjson::error_code chat_session::update_avatar_upload(simdjson::ondemand::docu
 {
     if (request.method == "upload_avatar_chunk")
     {
-        struct[[= simdjson::deny_unknown_fields]] avatar_chunk_params
+        struct avatar_chunk_params
         {
             std::int64_t upload = 0;
             std::int64_t offset = -1;
             std::string data;
         };
         avatar_chunk_params params;
-        if (document.get(params) || !document.at_end() || params.upload <= 0 || params.offset < 0 || params.data.empty() ||
+        if (json_codec::read(document, params) || !document.at_end() || params.upload <= 0 || params.offset < 0 || params.data.empty() ||
             params.data.size() > 4 * ((chat::kAvatarChunkSize + 2) / 3))
         {
             return serialize_json_rpc_invalid_params(std::move(request.id), response);
@@ -238,12 +239,12 @@ simdjson::error_code chat_session::update_avatar_upload(simdjson::ondemand::docu
         avatar_upload_->content.append(*bytes);
         return serialize_json_rpc_success("{\"offset\":" + std::to_string(avatar_upload_->content.size()) + "}", std::move(request.id), response);
     }
-    struct[[= simdjson::deny_unknown_fields]] cancel_avatar_params
+    struct cancel_avatar_params
     {
         std::int64_t upload = 0;
     };
     cancel_avatar_params params;
-    if (document.get(params) || !document.at_end() || params.upload <= 0)
+    if (json_codec::read(document, params) || !document.at_end() || params.upload <= 0)
     {
         return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }

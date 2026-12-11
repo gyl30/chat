@@ -14,7 +14,7 @@
 
 boost::capy::task<simdjson::error_code> chat_session::handle_update_message(json_rpc_request& request, std::string& response)
 {
-    struct[[= simdjson::deny_unknown_fields]] update_params
+    struct update_params
     {
         std::int64_t conversation = 0;
         std::int64_t message = 0;

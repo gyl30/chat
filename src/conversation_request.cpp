@@ -15,11 +15,12 @@
 namespace
 {
 
-struct[[= simdjson::deny_unknown_fields]] create_conversation_params
+struct create_conversation_params
 {
-    [[= simdjson::default_value]] std::int64_t user = 0;
-    [[= simdjson::default_value]] std::string title;
-    [[= simdjson::default_value]] std::vector<std::int64_t> members;
+    static constexpr std::string_view kDefaultedFields[] = {"user", "title", "members"};
+    std::int64_t user = 0;
+    std::string title;
+    std::vector<std::int64_t> members;
 };
 
 }
@@ -60,7 +61,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_create_conversation
 
 boost::capy::task<simdjson::error_code> chat_session::handle_get_members(json_rpc_request& request, std::string& response)
 {
-    struct[[= simdjson::deny_unknown_fields]] params_type
+    struct params_type
     {
         std::int64_t conversation = 0;
     };

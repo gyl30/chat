@@ -17,6 +17,7 @@
 #include "diagnostic_log.hpp"
 #include "message_history.hpp"
 #include "message_store.hpp"
+#include "json_codec.hpp"
 #include <chat/text.hpp>
 #include <set>
 #include <sqlite3.h>
@@ -26,8 +27,9 @@ namespace
 
 constexpr std::size_t kMaxMessageSize = 64 * 1024;
 
-struct[[= simdjson::deny_unknown_fields]] send_message_params
+struct send_message_params
 {
+    static constexpr std::string_view kDefaultedFields[] = {"markdown", "mention_all"};
     std::int64_t conversation = 0;
     std::optional<std::string> text;
     std::optional<std::int64_t> reply_to;
@@ -35,8 +37,8 @@ struct[[= simdjson::deny_unknown_fields]] send_message_params
     std::optional<std::vector<std::int64_t>> bundle;
     std::optional<std::vector<std::string>> poll_options;
     std::optional<chat::poll_settings> poll_settings;
-    [[= simdjson::default_value]] bool markdown = false;
-    [[= simdjson::default_value]] bool mention_all = false;
+    bool markdown = false;
+    bool mention_all = false;
     std::optional<std::int64_t> upload;
     std::optional<std::int64_t> client_id;
 };
@@ -45,7 +47,7 @@ bool read_send_params(json_rpc_params& params, send_message_params& value, bool 
 {
     if (attaching)
     {
-        struct[[= simdjson::deny_unknown_fields]] finish_params
+        struct finish_params
         {
             std::int64_t upload = 0;
             std::optional<std::int64_t> reply_to;
@@ -400,7 +402,7 @@ boost::capy::task<std::expected<std::optional<chat_session::sent_message>, sqlit
             if (*current)
             {
                 auto value = make_message_payload(**current, true);
-                if (simdjson::builder::to_json_string(value).get(result.json))
+                if (json_codec::to_string(value).get(result.json))
                 {
                     return std::unexpected(sqlite_error{SQLITE_ERROR, "cannot serialize stored message"});
                 }
@@ -408,7 +410,7 @@ boost::capy::task<std::expected<std::optional<chat_session::sent_message>, sqlit
             else if (result.member)
             {
                 hidden_receipt receipt{query->column_int64(0), result.conversation, user, client_id};
-                if (simdjson::builder::to_json_string(receipt).get(result.json))
+                if (json_codec::to_string(receipt).get(result.json))
                 {
                     return std::unexpected(sqlite_error{SQLITE_ERROR, "cannot serialize stored receipt"});
                 }

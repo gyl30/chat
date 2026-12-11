@@ -1,5 +1,6 @@
 #include "bundle_store.hpp"
 #include "chat_session.hpp"
+#include "json_codec.hpp"
 #include <chat/message.hpp>
 
 std::expected<bool, sqlite_error> store_bundle(sqlite_database& db, std::int64_t parent, std::int64_t sender, std::span<std::int64_t const> sources)
@@ -46,7 +47,7 @@ std::expected<bool, sqlite_error> store_bundle(sqlite_database& db, std::int64_t
 
 namespace
 {
-struct[[= simdjson::deny_unknown_fields]] bundle_params
+struct bundle_params
 {
     std::int64_t conversation = 0, message = 0;
     std::optional<std::int64_t> after;
@@ -107,7 +108,7 @@ std::expected<std::optional<chat::forwarded_page>, sqlite_error> read_bundle(sql
                                   std::string(q->column_text(6)),
                                   q->column_is_null(7) ? std::nullopt : std::optional(q->column_int64(7))};
         std::string encoded;
-        if (simdjson::builder::to_json_string(item).get(encoded))
+        if (json_codec::to_string(item).get(encoded))
         {
             return std::unexpected(sqlite_error{1, "cannot serialize bundle item"});
         }

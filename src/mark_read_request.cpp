@@ -13,7 +13,7 @@
 namespace
 {
 
-struct[[= simdjson::deny_unknown_fields]] mark_read_params
+struct mark_read_params
 {
     std::int64_t conversation = 0;
     std::int64_t message = 0;
@@ -59,7 +59,7 @@ boost::capy::task<> chat_session::publish_read(std::int64_t conversation, std::i
 
 namespace
 {
-struct[[= simdjson::deny_unknown_fields]] read_scope
+struct read_scope
 {
     std::optional<std::int64_t> conversation;
     std::optional<std::int64_t> folder;

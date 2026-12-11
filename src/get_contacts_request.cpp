@@ -25,7 +25,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_contacts(json_r
 
 namespace
 {
-struct[[= simdjson::deny_unknown_fields]] contact_settings_params
+struct contact_settings_params
 {
     std::optional<std::int64_t> user;
     std::optional<std::string> group;

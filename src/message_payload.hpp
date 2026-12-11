@@ -9,6 +9,8 @@
 #include <chat/message.hpp>
 #include <simdjson.h>
 
+#include "json_codec.hpp"
+
 struct message_payload
 {
     std::string nickname{};
@@ -90,7 +92,7 @@ struct message_broadcast
         id = value.id;
         value.client_id.reset();
         envelope event{"2.0", method, std::move(value)};
-        if (auto error = simdjson::builder::to_json_string(event).get(json))
+        if (auto error = json_codec::to_string(event).get(json))
         {
             return error;
         }
@@ -98,7 +100,7 @@ struct message_broadcast
         {
             quote.id = event.params.reply->id;
             event.params.reply.reset();
-            return simdjson::builder::to_json_string(event).get(quote.without_quote);
+            return json_codec::to_string(event).get(quote.without_quote);
         }
         return simdjson::SUCCESS;
     }

@@ -14,7 +14,7 @@
 namespace
 {
 
-struct[[= simdjson::deny_unknown_fields]] search_users_params
+struct search_users_params
 {
     std::string query;
 };
@@ -42,7 +42,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_search_users(json_r
     payload.users.reserve(users->size());
     for (auto const& user : *users)
     {
-        payload.users.emplace_back(user);
+        payload.users.push_back(make_user_payload(user));
     }
     co_return serialize_json_rpc_value(payload, std::move(request.id), response);
 }

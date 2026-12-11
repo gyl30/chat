@@ -7,6 +7,8 @@
 
 #include <simdjson.h>
 
+#include "json_codec.hpp"
+
 struct json_rpc_id
 {
     bool present = false;
@@ -22,7 +24,7 @@ struct json_rpc_params
     {
         simdjson::ondemand::parser parser;
         simdjson::ondemand::document document;
-        return present && !parser.iterate(json).get(document) && !document.get(value) && document.at_end();
+        return present && !parser.iterate(json).get(document) && !json_codec::read(document, value) && document.at_end();
     }
 };
 
@@ -47,7 +49,7 @@ template <class T>
 simdjson::error_code serialize_json_rpc_value(T const& value, json_rpc_id id, std::string& response)
 {
     std::string json;
-    if (auto error = simdjson::builder::to_json_string(value).get(json))
+    if (auto error = json_codec::to_string(value).get(json))
     {
         return error;
     }

@@ -11,11 +11,12 @@
 #include "message_payload.hpp"
 #include "database.hpp"
 #include "message_history.hpp"
+#include "json_codec.hpp"
 
 namespace
 {
 
-struct[[= simdjson::deny_unknown_fields]] get_messages_params
+struct get_messages_params
 {
     std::int64_t conversation = 0;
     std::optional<std::int64_t> before;
@@ -27,7 +28,7 @@ struct[[= simdjson::deny_unknown_fields]] get_messages_params
     std::optional<std::int64_t> limit;
 };
 
-struct[[= simdjson::deny_unknown_fields]] search_all_params
+struct search_all_params
 {
     std::optional<std::string> query;
     std::optional<std::int64_t> before;
@@ -39,13 +40,13 @@ struct[[= simdjson::deny_unknown_fields]] search_all_params
     std::optional<bool> mentions_me;
 };
 
-struct[[= simdjson::deny_unknown_fields]] bookmark_params
+struct bookmark_params
 {
     std::int64_t message = 0;
     std::optional<bool> bookmarked;
 };
 
-struct[[= simdjson::deny_unknown_fields]] bookmark_list_params
+struct bookmark_list_params
 {
     std::optional<std::string> query;
     std::optional<std::int64_t> before;
@@ -216,7 +217,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_message_bookmarks(j
             std::int64_t message;
         };
         std::string payload;
-        if (!simdjson::builder::to_json_string(notification{params.message}).get(payload))
+        if (!json_codec::to_string(notification{params.message}).get(payload))
         {
             auto json = R"({"jsonrpc":"2.0","method":"message_bookmark_changed","params":)" + payload + "}";
             for (auto* session : users_.sessions(*user_id_))

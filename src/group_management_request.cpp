@@ -12,6 +12,7 @@
 #include "database.hpp"
 #include "conversation_store.hpp"
 #include "timestamp.hpp"
+#include "json_codec.hpp"
 
 namespace
 {
@@ -37,13 +38,13 @@ std::optional<group_change> parse_group_change(json_rpc_request& request, std::i
     group_change change;
     if (request.method == "set_group_mute")
     {
-        struct[[= simdjson::deny_unknown_fields]] group_mute_params
+        struct group_mute_params
         {
             std::int64_t conversation = 0;
             std::optional<bool> muted;
         };
         group_mute_params params;
-        if (document.get(params) || !params.muted)
+        if (json_codec::read(document, params) || !params.muted)
         {
             return std::nullopt;
         }
@@ -52,13 +53,13 @@ std::optional<group_change> parse_group_change(json_rpc_request& request, std::i
     }
     else if (request.method == "set_group_member_mute")
     {
-        struct[[= simdjson::deny_unknown_fields]] member_mute_params
+        struct member_mute_params
         {
             std::int64_t conversation = 0, user = 0;
             std::optional<std::int64_t> seconds;
         };
         member_mute_params params;
-        if (document.get(params) || params.user <= 0 || !params.seconds || *params.seconds < -1 || *params.seconds > 365 * 24 * 60 * 60)
+        if (json_codec::read(document, params) || params.user <= 0 || !params.seconds || *params.seconds < -1 || *params.seconds > 365 * 24 * 60 * 60)
         {
             return std::nullopt;
         }
@@ -68,14 +69,14 @@ std::optional<group_change> parse_group_change(json_rpc_request& request, std::i
     }
     else if (request.method == "set_group_admin")
     {
-        struct[[= simdjson::deny_unknown_fields]] set_admin_params
+        struct set_admin_params
         {
             std::int64_t conversation = 0;
             std::int64_t user = 0;
             bool admin = false;
         };
         set_admin_params params;
-        if (document.get(params) || params.user <= 0)
+        if (json_codec::read(document, params) || params.user <= 0)
         {
             return std::nullopt;
         }
@@ -85,13 +86,13 @@ std::optional<group_change> parse_group_change(json_rpc_request& request, std::i
     }
     else if (request.method == "transfer_group_owner" || request.method == "remove_group_member")
     {
-        struct[[= simdjson::deny_unknown_fields]] member_action_params
+        struct member_action_params
         {
             std::int64_t conversation = 0;
             std::int64_t user = 0;
         };
         member_action_params params;
-        if (document.get(params) || params.user <= 0)
+        if (json_codec::read(document, params) || params.user <= 0)
         {
             return std::nullopt;
         }
@@ -100,13 +101,13 @@ std::optional<group_change> parse_group_change(json_rpc_request& request, std::i
     }
     else if (request.method == "pin_group_message")
     {
-        struct[[= simdjson::deny_unknown_fields]] pin_message_params
+        struct pin_message_params
         {
             std::int64_t conversation = 0;
             std::int64_t message = 0;
         };
         pin_message_params params;
-        if (document.get(params) || params.message <= 0)
+        if (json_codec::read(document, params) || params.message <= 0)
         {
             return std::nullopt;
         }
@@ -115,13 +116,13 @@ std::optional<group_change> parse_group_change(json_rpc_request& request, std::i
     }
     else if (request.method == "rename_group")
     {
-        struct[[= simdjson::deny_unknown_fields]] rename_group_params
+        struct rename_group_params
         {
             std::int64_t conversation = 0;
             std::string title;
         };
         rename_group_params params;
-        if (document.get(params) || !chat::valid_group_title(params.title))
+        if (json_codec::read(document, params) || !chat::valid_group_title(params.title))
         {
             return std::nullopt;
         }
@@ -130,13 +131,13 @@ std::optional<group_change> parse_group_change(json_rpc_request& request, std::i
     }
     else if (request.method == "set_group_announcement" || request.method == "set_group_description")
     {
-        struct[[= simdjson::deny_unknown_fields]] announcement_params
+        struct announcement_params
         {
             std::int64_t conversation = 0;
             std::optional<std::string> text;
         };
         announcement_params params;
-        if (document.get(params) || !params.text || params.text->size() > 4096 || params.text->find('\0') != std::string::npos)
+        if (json_codec::read(document, params) || !params.text || params.text->size() > 4096 || params.text->find('\0') != std::string::npos)
         {
             return std::nullopt;
         }
@@ -153,13 +154,13 @@ std::optional<group_change> parse_group_change(json_rpc_request& request, std::i
     }
     else if (request.method == "invite_group_members")
     {
-        struct[[= simdjson::deny_unknown_fields]] invite_members_params
+        struct invite_members_params
         {
             std::int64_t conversation = 0;
             std::vector<std::int64_t> members;
         };
         invite_members_params params;
-        if (document.get(params))
+        if (json_codec::read(document, params))
         {
             return std::nullopt;
         }
@@ -175,12 +176,12 @@ std::optional<group_change> parse_group_change(json_rpc_request& request, std::i
     }
     else
     {
-        struct[[= simdjson::deny_unknown_fields]] conversation_action_params
+        struct conversation_action_params
         {
             std::int64_t conversation = 0;
         };
         conversation_action_params params;
-        if (document.get(params))
+        if (json_codec::read(document, params))
         {
             return std::nullopt;
         }

@@ -5,10 +5,11 @@
 #include <simdjson.h>
 
 #include "chat_session.hpp"
+#include "json_codec.hpp"
 
 boost::capy::task<simdjson::error_code> chat_session::handle_set_typing(json_rpc_request& request, std::string& response)
 {
-    struct[[= simdjson::deny_unknown_fields]] typing_params
+    struct typing_params
     {
         std::int64_t conversation = 0;
         bool typing = false;
@@ -26,7 +27,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_set_typing(json_rpc
     };
     notification value{"2.0", "typing", {params.conversation, *user_id_, username_, params.typing}};
     std::string json;
-    auto error = simdjson::builder::to_json_string(value).get(json);
+    auto error = json_codec::to_string(value).get(json);
     if (error)
     {
         co_return error;

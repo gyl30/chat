@@ -7,7 +7,7 @@
 
 namespace
 {
-struct[[= simdjson::deny_unknown_fields]] folder_params
+struct folder_params
 {
     std::optional<std::int64_t> folder;
     std::optional<std::int64_t> conversation;

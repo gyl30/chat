@@ -9,27 +9,28 @@
 #include "chat_session.hpp"
 #include "database.hpp"
 #include "timestamp.hpp"
+#include "json_codec.hpp"
 
 namespace
 {
-struct[[= simdjson::deny_unknown_fields]] view_params
+struct view_params
 {
     std::int64_t conversation = 0;
     std::optional<std::int64_t> through;
 };
 
-struct[[= simdjson::deny_unknown_fields]] notification_params
+struct notification_params
 {
     std::int64_t conversation = 0;
     std::int64_t level = -1;
     std::optional<std::int64_t> until;
 };
-struct[[= simdjson::deny_unknown_fields]] mark_params
+struct mark_params
 {
     std::int64_t conversation = 0;
     std::optional<bool> marked;
 };
-struct[[= simdjson::deny_unknown_fields]] pin_params
+struct pin_params
 {
     std::int64_t conversation = 0;
     std::optional<bool> pinned;
@@ -47,7 +48,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_conversation_prefer
     if (request.method == "clear_history" || request.method == "hide_conversation")
     {
         view_params params;
-        if (document.get(params) || !document.at_end() || params.conversation <= 0)
+        if (json_codec::read(document, params) || !document.at_end() || params.conversation <= 0)
         {
             co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
         }
@@ -106,7 +107,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_conversation_prefer
     if (pin)
     {
         pin_params p;
-        if (document.get(p) || !p.pinned)
+        if (json_codec::read(document, p) || !p.pinned)
         {
             co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
         }
@@ -117,7 +118,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_conversation_prefer
     else if (notify)
     {
         notification_params p;
-        if (document.get(p) || p.level < 0 || p.level > 2 || (p.until.value_or(0) != 0 && (p.level != 2 || *p.until <= epoch_milliseconds())))
+        if (json_codec::read(document, p) || p.level < 0 || p.level > 2 || (p.until.value_or(0) != 0 && (p.level != 2 || *p.until <= epoch_milliseconds())))
         {
             co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
         }
@@ -129,7 +130,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_conversation_prefer
     else
     {
         mark_params p;
-        if (document.get(p) || !p.marked)
+        if (json_codec::read(document, p) || !p.marked)
         {
             co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
         }
@@ -172,7 +173,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_conversation_prefer
 void chat_session::publish_personal_view(chat::conversation_view_event const& view)
 {
     std::string payload;
-    if (simdjson::builder::to_json_string(view).get(payload))
+    if (json_codec::to_string(view).get(payload))
     {
         return;
     }

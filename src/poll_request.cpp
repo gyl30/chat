@@ -1,5 +1,6 @@
 #include "poll_store.hpp"
 #include "chat_session.hpp"
+#include "json_codec.hpp"
 #include <variant>
 
 namespace
@@ -88,7 +89,7 @@ void project_ballot(chat::poll_summary& summary, std::int64_t selection)
         }
     }
 }
-struct[[= simdjson::deny_unknown_fields]] poll_params
+struct poll_params
 {
     std::int64_t conversation = 0, message = 0;
     std::optional<std::int64_t> choice, after, choices;
@@ -334,7 +335,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_poll(json_rpc_reque
             event notification{"2.0", "poll_updated", {p.conversation, p.message, poll.state.summary}};
             project_ballot(notification.params.summary, choice);
             std::string json;
-            if (auto err = simdjson::builder::to_json_string(notification).get(json))
+            if (auto err = json_codec::to_string(notification).get(json))
             {
                 co_return err;
             }
