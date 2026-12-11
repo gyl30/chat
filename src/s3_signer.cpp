@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <format>
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
 #include <span>
@@ -107,17 +109,12 @@ std::string origin(s3_settings const& settings) { return origin(authority(settin
 
 std::string presign(s3_settings const& settings, std::string const& uri, std::string_view method, parameters params, int seconds, std::time_t now)
 {
-    std::tm utc{};
-    std::array<char, 17> timestamp{};
-    if (!gmtime_r(&now, &utc) || !std::strftime(timestamp.data(), timestamp.size(), "%Y%m%dT%H%M%SZ", &utc))
-    {
-        return {};
-    }
-    auto const date = std::string(timestamp.data(), 8);
+    auto const timestamp = std::format("{:%Y%m%dT%H%M%SZ}", std::chrono::sys_seconds{std::chrono::seconds{now}});
+    auto const date = timestamp.substr(0, 8);
     auto const scope = date + '/' + settings.region + "/s3/aws4_request";
     params.emplace_back("X-Amz-Algorithm", "AWS4-HMAC-SHA256");
     params.emplace_back("X-Amz-Credential", settings.access_key + '/' + scope);
-    params.emplace_back("X-Amz-Date", timestamp.data());
+    params.emplace_back("X-Amz-Date", timestamp);
     params.emplace_back("X-Amz-Expires", std::to_string(seconds));
     params.emplace_back("X-Amz-SignedHeaders", "host");
 
@@ -129,7 +126,7 @@ std::string presign(s3_settings const& settings, std::string const& uri, std::st
     {
         return {};
     }
-    auto const to_sign = std::string("AWS4-HMAC-SHA256\n") + timestamp.data() + '\n' + scope + '\n' + lower_hex(request_hash);
+    auto const to_sign = std::string("AWS4-HMAC-SHA256\n") + timestamp + '\n' + scope + '\n' + lower_hex(request_hash);
     auto const root = "AWS4" + settings.secret_key;
     if (!hmac({reinterpret_cast<unsigned char const*>(root.data()), root.size()}, date, date_key) || !hmac(date_key, settings.region, region_key) ||
         !hmac(region_key, "s3", service_key) || !hmac(service_key, "aws4_request", signing_key) || !hmac(signing_key, to_sign, signature))

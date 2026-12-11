@@ -38,7 +38,7 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCHAT_BUILD_CLIENT=ON
       - name: Build
-        run: cmake --build build --target server sdk client
+        run: cmake --build build --target server sdk client -- -k 0
 
   macos:
     runs-on: macos-latest
@@ -50,18 +50,34 @@ jobs:
         with:
           cmake-version: '3.31.10'
       - name: Install dependencies
-        run: brew install gcc boost qt openssl@3 ninja pkgconf
+        run: brew install gcc qt openssl@3 ninja pkgconf
+      - name: Cache Boost
+        id: boost-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/boost-install
+          key: boost-1.92.0-gcc16-macos
+      - name: Build Boost
+        if: steps.boost-cache.outputs.cache-hit != 'true'
+        run: |
+          export CXX="$(ls "$(brew --prefix)"/bin/g++-* | sort -V | tail -1)"
+          curl -fsSL https://archives.boost.io/release/1.92.0/source/boost_1_92_0.tar.gz | tar xz
+          cd boost_1_92_0
+          ./bootstrap.sh --with-toolset=gcc
+          echo "using gcc : : $CXX ;" > user-config.jam
+          ./b2 --user-config=user-config.jam --prefix="$HOME/boost-install" --with-url toolset=gcc link=static variant=release cxxstd=latest install
       - name: Toolchain versions
         run: |
           ls "$(brew --prefix)"/bin | grep -E '^g\+\+-' || true
-          brew list --versions gcc boost qt openssl@3
+          brew list --versions gcc qt openssl@3
       - name: Configure
         run: |
           export CXX="$(ls "$(brew --prefix)"/bin/g++-* | sort -V | tail -1)"
           export CC="$(ls "$(brew --prefix)"/bin/gcc-* | grep -E 'gcc-[0-9]+$' | sort -V | tail -1)"
           "$CXX" --version
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCHAT_BUILD_CLIENT=ON \
-            -DCMAKE_PREFIX_PATH="$(brew --prefix qt);$(brew --prefix boost);$(brew --prefix openssl@3)" \
+            -DBoost_DIR="$HOME/boost-install/lib/cmake/Boost-1.92.0" \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix qt);$(brew --prefix openssl@3)" \
             -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
       - name: Build
-        run: cmake --build build --target server sdk client
+        run: cmake --build build --target server sdk client -- -k 0
