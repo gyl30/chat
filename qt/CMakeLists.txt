@@ -52,6 +52,8 @@ add_executable(client
     src/add_contact_dialog.hpp
     src/contacts_panel.cpp
     src/contacts_panel.hpp
+    src/conversation_dialogs.cpp
+    src/conversation_dialogs.hpp
     src/forward_dialog.cpp
     src/create_group_dialog.cpp
     src/create_group_dialog.hpp
