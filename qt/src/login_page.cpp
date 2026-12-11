@@ -18,6 +18,12 @@
 #include "theme.hpp"
 #include "theme_manager.hpp"
 
+void login_page::dock_server_settings()
+{
+    server_settings_->setFixedSize(34, 34);
+    card_layout_->insertWidget(card_layout_->indexOf(server_edit_), server_settings_, 0, Qt::AlignHCenter);
+}
+
 login_page::login_page(QString server_url, QWidget* parent) : QWidget(parent)
 {
     setObjectName(QStringLiteral("loginPage"));
@@ -28,6 +34,7 @@ login_page::login_page(QString server_url, QWidget* parent) : QWidget(parent)
     card->setObjectName(QStringLiteral("loginCard"));
     card->setFixedWidth(chat_theme::kAuthCardWidth);
     auto* layout = new QVBoxLayout(card);
+    card_layout_ = layout;
     layout->setContentsMargins(chat_theme::kAuthPadding, 8, chat_theme::kAuthPadding, 20);
     layout->setSpacing(chat_theme::kAuthSpacing);
 

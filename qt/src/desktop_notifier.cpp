@@ -5,7 +5,7 @@
 #include <QCoreApplication>
 #include <QGuiApplication>
 #include <QSystemTrayIcon>
-#if defined(Q_OS_LINUX)
+#if defined(CHAT_HAVE_DBUS)
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
@@ -15,7 +15,7 @@
 #include <QDebug>
 #endif
 
-#if defined(Q_OS_LINUX)
+#if defined(CHAT_HAVE_DBUS)
 namespace
 {
 auto const notification_service = QStringLiteral("org.freedesktop.Notifications");
@@ -39,7 +39,7 @@ void close_notification(QString const& owner, uint id)
 desktop_notifier::desktop_notifier(QSystemTrayIcon& fallback, std::function<bool()> deliverable, QObject* parent)
     : QObject(parent), fallback_(fallback), deliverable_(std::move(deliverable))
 {
-#if defined(Q_OS_LINUX)
+#if defined(CHAT_HAVE_DBUS)
     auto bus = QDBusConnection::sessionBus();
     bus.connect(notification_service,
                 notification_path,
@@ -83,7 +83,7 @@ desktop_notifier::desktop_notifier(QSystemTrayIcon& fallback, std::function<bool
 
 void desktop_notifier::show(QString const& title, QString const& summary)
 {
-#if defined(Q_OS_LINUX)
+#if defined(CHAT_HAVE_DBUS)
     auto bus = QDBusConnection::sessionBus();
     auto const owner = current_owner(bus);
     if (!owner.isEmpty())
@@ -135,7 +135,7 @@ void desktop_notifier::show(QString const& title, QString const& summary)
 
 void desktop_notifier::clear()
 {
-#if defined(Q_OS_LINUX)
+#if defined(CHAT_HAVE_DBUS)
     auto const owner = std::exchange(owner_, {});
     auto const notifications = std::exchange(tokens_, {});
     for (auto id : notifications.keys())
@@ -149,7 +149,7 @@ void desktop_notifier::clear()
 #endif
 }
 
-#if defined(Q_OS_LINUX)
+#if defined(CHAT_HAVE_DBUS)
 void desktop_notifier::activation_token(uint id, QString const& token, QDBusMessage const& message)
 {
     auto it = tokens_.find(id);

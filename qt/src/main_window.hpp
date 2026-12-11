@@ -7,7 +7,7 @@
 #include <QMainWindow>
 #include <QString>
 #include <QStringList>
-#if defined(Q_OS_LINUX)
+#if defined(CHAT_HAVE_XCB)
 #include <QAbstractNativeEventFilter>
 #endif
 #include "message_data.hpp"
@@ -37,7 +37,7 @@ class window_frame;
 class client_bridge;
 
 class main_window final : public QMainWindow
-#if defined(Q_OS_LINUX)
+#if defined(CHAT_HAVE_XCB)
     ,
                           private QAbstractNativeEventFilter
 #endif
@@ -51,7 +51,7 @@ class main_window final : public QMainWindow
     void changeEvent(QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
     bool confirm_quit();
-#if defined(Q_OS_LINUX)
+#if defined(CHAT_HAVE_XCB)
     bool nativeEventFilter(QByteArray const& event_type, void* message, qintptr* result) override;
 #endif
 

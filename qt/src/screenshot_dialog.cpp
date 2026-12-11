@@ -14,7 +14,7 @@
 #include <QUuid>
 #include <QVBoxLayout>
 
-#if defined(Q_OS_LINUX)
+#if defined(CHAT_HAVE_DBUS)
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusObjectPath>
@@ -101,7 +101,7 @@ screenshot_dialog::screenshot_dialog(QWidget* parent) : QDialog(parent)
     layout->addWidget(buttons);
 }
 
-#if defined(Q_OS_LINUX)
+#if defined(CHAT_HAVE_DBUS)
 namespace
 {
 const QString portal = QStringLiteral("org.freedesktop.portal.Desktop");
@@ -111,7 +111,7 @@ const QString request_interface = QStringLiteral("org.freedesktop.portal.Request
 
 screenshot_dialog::~screenshot_dialog()
 {
-#if defined(Q_OS_LINUX)
+#if defined(CHAT_HAVE_DBUS)
     if (!request_path_.isEmpty())
     {
         QDBusConnection::sessionBus().asyncCall(QDBusMessage::createMethodCall(portal, request_path_, request_interface, "Close"));
@@ -121,7 +121,7 @@ screenshot_dialog::~screenshot_dialog()
 
 void screenshot_dialog::request_screenshot()
 {
-#if defined(Q_OS_LINUX)
+#if defined(CHAT_HAVE_DBUS)
     if (QGuiApplication::platformName().startsWith(QStringLiteral("wayland")) ||
         qEnvironmentVariable("XDG_SESSION_TYPE") == QStringLiteral("wayland"))
     {

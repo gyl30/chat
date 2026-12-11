@@ -41,9 +41,11 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QWidget>
-#if defined(Q_OS_LINUX)
+#if defined(CHAT_HAVE_DBUS)
 #include <QDBusConnection>
 #include <QDBusServiceWatcher>
+#endif
+#if defined(CHAT_HAVE_XCB)
 #include <xcb/xcb.h>
 #endif
 
@@ -105,18 +107,28 @@ void main_window::setup_window_frame()
     setMinimumSize(chat_theme::kLoginWindowSize);
     setStyleSheet(chat_style_sheet());
 
-    setWindowFlag(Qt::FramelessWindowHint);
-    round_window(*this, chat_theme::kWindowRadius);
+    if (!native_window_frame())
+    {
+        setWindowFlag(Qt::FramelessWindowHint);
+        round_window(*this, chat_theme::kWindowRadius);
+    }
     frame_ = new window_frame(this);
     setCentralWidget(frame_);
-    title_bar_ = &frame_->title();
+    title_bar_ = frame_->title();
     pages_ = &frame_->pages();
 }
 
 void main_window::setup_login_page(QString server_url)
 {
     login_page_ = new login_page(std::move(server_url), pages_);
-    title_bar_->add_tool_button(login_page_->server_settings());
+    if (title_bar_)
+    {
+        title_bar_->add_tool_button(login_page_->server_settings());
+    }
+    else
+    {
+        login_page_->dock_server_settings();
+    }
     connect(login_page_, &login_page::login_requested, this, [this] { start_login(); });
     connect(login_page_, &login_page::registration_requested, this, [this] { registration_dialog_->start(); });
 
@@ -1138,11 +1150,16 @@ void main_window::finish_window_setup()
                                            avatar_icon(session_username_, 48, chat_page_->avatars().image(chat_page_->self_user())));
                 }
                 login_page_->refresh_theme();
-                title_bar_->refresh_theme();
+                if (title_bar_)
+                {
+                    title_bar_->refresh_theme();
+                }
                 chat_page_->refresh_theme();
             });
-#if defined(Q_OS_LINUX)
+#if defined(CHAT_HAVE_XCB)
     qApp->installNativeEventFilter(this);
+#endif
+#if defined(CHAT_HAVE_DBUS)
     auto* tray_watcher = new QDBusServiceWatcher(
         QStringLiteral("org.kde.StatusNotifierWatcher"), QDBusConnection::sessionBus(), QDBusServiceWatcher::WatchForUnregistration, this);
     connect(
@@ -1288,7 +1305,7 @@ void main_window::update_window_chrome()
     frame_->apply_state(chatting, !isMaximized() && !isFullScreen());
 }
 
-#if defined(Q_OS_LINUX)
+#if defined(CHAT_HAVE_XCB)
 bool main_window::nativeEventFilter(QByteArray const& event_type, void* message, qintptr*)
 {
     if (event_type == "xcb_generic_event_t" && (static_cast<xcb_generic_event_t*>(message)->response_type & 0x7f) == XCB_DESTROY_NOTIFY &&
@@ -1311,7 +1328,7 @@ bool main_window::nativeEventFilter(QByteArray const& event_type, void* message,
 
 main_window::~main_window()
 {
-#if defined(Q_OS_LINUX)
+#if defined(CHAT_HAVE_XCB)
     qApp->removeNativeEventFilter(this);
 #endif
     chat_page_->composer().flush_draft();

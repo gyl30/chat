@@ -46,34 +46,49 @@ class resize_grip final : public QWidget
 
 }
 
+bool native_window_frame()
+{
+#if defined(Q_OS_MACOS)
+    return true;
+#else
+    return false;
+#endif
+}
+
 window_frame::window_frame(QWidget* parent) : QWidget(parent)
 {
     setObjectName(QStringLiteral("windowFrame"));
     setAttribute(Qt::WA_StyledBackground);
-    for (auto const edges : {Qt::Edges(Qt::LeftEdge),
-                             Qt::Edges(Qt::RightEdge),
-                             Qt::Edges(Qt::TopEdge),
-                             Qt::Edges(Qt::BottomEdge),
-                             Qt::LeftEdge | Qt::TopEdge,
-                             Qt::RightEdge | Qt::TopEdge,
-                             Qt::LeftEdge | Qt::BottomEdge,
-                             Qt::RightEdge | Qt::BottomEdge})
-    {
-        grips_.push_back(new resize_grip(this, edges));
-    }
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-    title_ = new title_bar(this);
-    layout->addWidget(title_);
+    if (!native_window_frame())
+    {
+        for (auto const edges : {Qt::Edges(Qt::LeftEdge),
+                                 Qt::Edges(Qt::RightEdge),
+                                 Qt::Edges(Qt::TopEdge),
+                                 Qt::Edges(Qt::BottomEdge),
+                                 Qt::LeftEdge | Qt::TopEdge,
+                                 Qt::RightEdge | Qt::TopEdge,
+                                 Qt::LeftEdge | Qt::BottomEdge,
+                                 Qt::RightEdge | Qt::BottomEdge})
+        {
+            grips_.push_back(new resize_grip(this, edges));
+        }
+        title_ = new title_bar(this);
+        layout->addWidget(title_);
+    }
     pages_ = new QStackedWidget(this);
     layout->addWidget(pages_, 1);
 }
 
 void window_frame::apply_state(bool chatting, bool resizable)
 {
-    title_->set_title_visible(chatting);
-    title_->set_maximizable(chatting);
+    if (title_)
+    {
+        title_->set_title_visible(chatting);
+        title_->set_maximizable(chatting);
+    }
     for (auto* grip : grips_)
     {
         grip->setVisible(resizable);
@@ -81,6 +96,10 @@ void window_frame::apply_state(bool chatting, bool resizable)
     place_resize_grips();
     for (auto* widget : {static_cast<QWidget*>(this), static_cast<QWidget*>(title_)})
     {
+        if (!widget)
+        {
+            continue;
+        }
         widget->setProperty("login", !chatting);
         widget->style()->unpolish(widget);
         widget->style()->polish(widget);

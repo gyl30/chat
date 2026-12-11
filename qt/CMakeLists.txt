@@ -1,6 +1,6 @@
 find_package(Qt6 6.5 REQUIRED COMPONENTS Svg Widgets)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    find_package(Qt6 6.5 REQUIRED COMPONENTS DBus)
+    find_package(Qt6 6.5 OPTIONAL_COMPONENTS DBus)
 endif()
 add_subdirectory("${PROJECT_SOURCE_DIR}/third/emoji-segmenter" "${PROJECT_BINARY_DIR}/third/emoji-segmenter" EXCLUDE_FROM_ALL)
 
@@ -212,8 +212,16 @@ target_link_libraries(client
 )
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    find_library(chat_xcb_library NAMES xcb REQUIRED)
-    target_link_libraries(client PRIVATE Qt6::DBus "${chat_xcb_library}")
+    if(TARGET Qt6::DBus)
+        target_link_libraries(client PRIVATE Qt6::DBus)
+        target_compile_definitions(client PRIVATE CHAT_HAVE_DBUS)
+    endif()
+    find_library(chat_xcb_library NAMES xcb)
+    find_path(chat_xcb_include NAMES xcb/xcb.h)
+    if(chat_xcb_library AND chat_xcb_include)
+        target_link_libraries(client PRIVATE "${chat_xcb_library}")
+        target_compile_definitions(client PRIVATE CHAT_HAVE_XCB)
+    endif()
     configure_file(io.github.gyl30.Chat.desktop.in io.github.gyl30.Chat.desktop @ONLY)
 endif()
 

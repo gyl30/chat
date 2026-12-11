@@ -9,6 +9,7 @@ class QLabel;
 class QLineEdit;
 class QPushButton;
 class QToolButton;
+class QVBoxLayout;
 class feedback_label;
 
 class login_page final : public QWidget
@@ -19,6 +20,7 @@ class login_page final : public QWidget
     login_page(QString server_url, QWidget* parent);
 
     QToolButton* server_settings() const { return server_settings_; }
+    void dock_server_settings();
     QString server() const;
     QString username() const;
     QString password() const;
@@ -48,6 +50,7 @@ class login_page final : public QWidget
     QLineEdit* password_edit_ = nullptr;
     QAction* recent_accounts_action_ = nullptr;
     QToolButton* server_settings_ = nullptr;
+    QVBoxLayout* card_layout_ = nullptr;
     QPushButton* login_button_ = nullptr;
     QPushButton* register_button_ = nullptr;
     feedback_label* status_ = nullptr;

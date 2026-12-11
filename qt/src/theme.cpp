@@ -20,7 +20,7 @@
 #include <QPushButton>
 #include <QStyle>
 #include <utility>
-#if defined(Q_OS_LINUX) && QT_CONFIG(xcb)
+#if defined(CHAT_HAVE_XCB) && QT_CONFIG(xcb)
 #include <QScopedPointer>
 #include <xcb/xcb.h>
 #endif
@@ -118,7 +118,7 @@ namespace
 {
 bool has_x11_compositor()
 {
-#if defined(Q_OS_LINUX) && QT_CONFIG(xcb)
+#if defined(CHAT_HAVE_XCB) && QT_CONFIG(xcb)
     auto* x11 = qApp->nativeInterface<QNativeInterface::QX11Application>();
     auto* connection = x11->connection();
     auto const display = qgetenv("DISPLAY");

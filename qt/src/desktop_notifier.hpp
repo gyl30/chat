@@ -24,7 +24,7 @@ class desktop_notifier final : public QObject
     void activated(QString token);
 
    private slots:
-#if defined(Q_OS_LINUX)
+#if defined(CHAT_HAVE_DBUS)
     void activation_token(uint id, QString const& token, QDBusMessage const& message);
     void action_invoked(uint id, QString const& action, QDBusMessage const& message);
     void closed(uint id, uint reason, QDBusMessage const& message);
@@ -33,7 +33,7 @@ class desktop_notifier final : public QObject
    private:
     QSystemTrayIcon& fallback_;
     std::function<bool()> deliverable_;
-#if defined(Q_OS_LINUX)
+#if defined(CHAT_HAVE_DBUS)
     QHash<uint, QString> tokens_;
     QString owner_;
 #endif
