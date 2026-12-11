@@ -71,13 +71,13 @@ class blocking_worker
     }
 
    private:
-    std::optional<unavailable> enqueue(std::move_only_function<void()> job);
+    std::optional<unavailable> enqueue(std::function<void()> job);
     void execute(std::stop_token stop);
 
     std::size_t capacity_;
     std::mutex mutex_;
     std::condition_variable_any available_;
-    std::deque<std::move_only_function<void()>> queue_;
+    std::deque<std::function<void()>> queue_;
     bool stopping_ = false;
     std::vector<std::jthread> threads_;
 };

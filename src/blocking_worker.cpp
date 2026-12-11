@@ -27,7 +27,7 @@ blocking_worker::~blocking_worker()
     }
 }
 
-std::optional<blocking_worker::unavailable> blocking_worker::enqueue(std::move_only_function<void()> job)
+std::optional<blocking_worker::unavailable> blocking_worker::enqueue(std::function<void()> job)
 {
     {
         std::lock_guard lock(mutex_);
@@ -55,7 +55,7 @@ void blocking_worker::execute(std::stop_token stop)
 #endif
     for (;;)
     {
-        std::move_only_function<void()> job;
+        std::function<void()> job;
         {
             std::unique_lock lock(mutex_);
             available_.wait(lock, stop, [this] { return stopping_ || !queue_.empty(); });
