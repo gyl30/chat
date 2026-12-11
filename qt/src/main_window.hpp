@@ -14,6 +14,7 @@
 
 class QAction;
 class desktop_notifier;
+class message_notifications;
 class login_page;
 class registration_dialog;
 class reconnect_controller;
@@ -91,7 +92,6 @@ class main_window final : public QMainWindow
     void finish_reconnect();
     void return_to_login(QString message);
     bool reading_conversation(qint64 conversation) const;
-    void notify_message(message_data const& message);
     void restore_window(QString const& activation_token = {});
     void update_window_chrome();
 
@@ -104,13 +104,11 @@ class main_window final : public QMainWindow
     registration_dialog* registration_dialog_ = nullptr;
     QSystemTrayIcon* tray_ = nullptr;
     settings_dialog* settings_ = nullptr;
-    bool desktop_notifications_ = true;
-    bool message_preview_ = true;
     bool close_to_tray_ = false;
     bool quit_confirmed_ = false;
     QHash<qint64, qint64> unconfirmed_clears_;
-    QList<message_data> pending_notifications_;
     desktop_notifier* notifier_ = nullptr;
+    std::unique_ptr<message_notifications> notifications_;
     reconnect_controller* reconnect_ = nullptr;
 
     bool connected_ = false;

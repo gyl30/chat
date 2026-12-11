@@ -105,6 +105,8 @@ add_executable(client
     src/message_list_view.hpp
     src/message_model.cpp
     src/message_model.hpp
+    src/message_notifications.cpp
+    src/message_notifications.hpp
     src/message_images.cpp
     src/message_images.hpp
     src/message_search_dialog.cpp

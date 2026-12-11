@@ -1,6 +1,7 @@
 #include "main_window.hpp"
 #include "reconnect_controller.hpp"
 #include "conversation_dialogs.hpp"
+#include "message_notifications.hpp"
 #include "login_page.hpp"
 #include "registration_dialog.hpp"
 #include "desktop_notifier.hpp"
@@ -146,8 +147,6 @@ void main_window::setup_chat_page()
     if (!QCoreApplication::organizationName().isEmpty() && !QCoreApplication::applicationName().isEmpty())
     {
         QSettings preferences;
-        desktop_notifications_ = preferences.value(QStringLiteral("notifications/desktop_enabled"), true).toBool();
-        message_preview_ = preferences.value(QStringLiteral("notifications/show_preview"), true).toBool();
         close_to_tray_ = preferences.value(QStringLiteral("window/close_behavior")).toString() == QStringLiteral("tray");
         chat_page_->composer().set_control_enter_send(preferences.value(QStringLiteral("chat/send_key")).toString() == QStringLiteral("ctrl_enter"));
     }
@@ -197,8 +196,19 @@ void main_window::setup_system_tray()
                 }
             });
     notifier_ = new desktop_notifier(
-        *tray_, [this] { return desktop_notifications_ && pages_->currentWidget() == chat_page_ && chat_page_->self_user() != 0; }, this);
+        *tray_, [this] { return notifications_->enabled() && pages_->currentWidget() == chat_page_ && chat_page_->self_user() != 0; }, this);
     connect(notifier_, &desktop_notifier::activated, this, [this](QString const& token) { restore_window(token); });
+    notifications_ = std::make_unique<message_notifications>(
+        *chat_page_,
+        *notifier_,
+        [this] { return connected_ && !reconnect_->active() && pages_->currentWidget() == chat_page_; },
+        [this](qint64 conversation) { return reading_conversation(conversation); });
+    if (!QCoreApplication::organizationName().isEmpty() && !QCoreApplication::applicationName().isEmpty())
+    {
+        QSettings preferences;
+        notifications_->set_enabled(preferences.value(QStringLiteral("notifications/desktop_enabled"), true).toBool());
+        notifications_->set_preview(preferences.value(QStringLiteral("notifications/show_preview"), true).toBool());
+    }
 }
 
 void main_window::connect_conversation_preferences_and_avatar()
@@ -262,7 +272,7 @@ void main_window::connect_conversation_preferences_and_avatar()
                 {
                     unconfirmed_clears_.remove(id);
                 }
-                pending_notifications_.removeIf([id, through](auto const& message) { return message.conversation == id && message.id <= through; });
+                notifications_->discard_through(id, through);
                 chat_page_->discard_history(id, through);
             }
             client_->get_conversations();
@@ -396,7 +406,7 @@ void main_window::connect_authentication()
         this,
         [this]
         {
-            pending_notifications_.clear();
+            notifications_->clear_pending();
             auto const action = pending_action_;
             connected_ = false;
             if (logout_pending_)
@@ -576,20 +586,12 @@ void main_window::connect_conversations_and_contacts()
         {
             if (!error_message.isEmpty())
             {
-                pending_notifications_.clear();
+                notifications_->clear_pending();
                 chat_page_->set_conversations_error(error_message);
                 return;
             }
             chat_page_->set_conversations(std::move(conversations));
-            auto pending = std::move(pending_notifications_);
-            pending_notifications_.clear();
-            for (auto const& message : pending)
-            {
-                if (chat_page_->conversation(message.conversation))
-                {
-                    notify_message(message);
-                }
-            }
+            notifications_->retry_pending();
         },
         Qt::AutoConnection);
 
@@ -867,7 +869,7 @@ void main_window::connect_group_actions()
             if (removed)
             {
                 chat_page_->avatars().forget_group(conversation);
-                pending_notifications_.removeIf([conversation](auto const& message) { return message.conversation == conversation; });
+                notifications_->discard_conversation(conversation);
                 chat_page_->close_conversation(conversation);
             }
             client_->get_conversations();
@@ -1014,7 +1016,7 @@ void main_window::connect_messages()
         {
             auto const user = message.conversation;
             auto const outgoing = message.from == chat_page_->self_user();
-            notify_message(message);
+            notifications_->notify(message);
             chat_page_->add_message(user, std::move(message));
             if (outgoing || !reading_conversation(user))
             {
@@ -1082,14 +1084,7 @@ void main_window::connect_messages()
                 chat_page_->set_message_error(conversation, std::move(error));
                 return;
             }
-            pending_notifications_.removeIf([&message](auto const& value) { return message.deleted && value.id == message.id; });
-            for (auto& value : pending_notifications_)
-            {
-                if (value.id == message.id)
-                {
-                    value = message;
-                }
-            }
+            notifications_->update(message);
             chat_page_->update_message(std::move(message));
             client_->get_conversations();
         },
@@ -1230,12 +1225,7 @@ void main_window::show_settings()
                 this,
                 [this](bool enabled)
                 {
-                    desktop_notifications_ = enabled;
-                    if (!enabled)
-                    {
-                        pending_notifications_.clear();
-                        notifier_->clear();
-                    }
+                    notifications_->set_enabled(enabled);
                     save_setting(QStringLiteral("notifications/desktop_enabled"), enabled);
                 });
         connect(settings_,
@@ -1243,11 +1233,7 @@ void main_window::show_settings()
                 this,
                 [this](bool enabled)
                 {
-                    message_preview_ = enabled;
-                    if (!enabled)
-                    {
-                        notifier_->clear();
-                    }
+                    notifications_->set_preview(enabled);
                     save_setting(QStringLiteral("notifications/show_preview"), enabled);
                 });
         connect(settings_,
@@ -1279,8 +1265,8 @@ void main_window::show_settings()
     }
     settings_->set_account(session_username_, avatar_icon(session_username_, 48, chat_page_->avatars().image(chat_page_->self_user())));
     settings_->set_online(chat_page_->connection_available());
-    settings_->set_options(desktop_notifications_,
-                           message_preview_,
+    settings_->set_options(notifications_->enabled(),
+                           notifications_->preview(),
                            chat_page_->composer().control_enter_send(),
                            close_to_tray_,
                            QSystemTrayIcon::isSystemTrayAvailable());
@@ -1330,7 +1316,7 @@ main_window::~main_window()
 #endif
     chat_page_->composer().flush_draft();
     client_->downloads().clear_tasks();
-    notifier_->clear();
+    notifications_->clear();
     client_.reset();
 }
 
@@ -1377,42 +1363,6 @@ void main_window::restore_window(QString const& activation_token)
         return;
     }
     activateWindow();
-}
-
-void main_window::notify_message(message_data const& message)
-{
-    if (!desktop_notifications_ || !connected_ || reconnect_->active() || pages_->currentWidget() != chat_page_ ||
-        message.id <= chat_page_->history_floor(message.conversation) || message.deleted || message.from == chat_page_->self_user() ||
-        reading_conversation(message.conversation))
-    {
-        return;
-    }
-    auto const conversation = chat_page_->conversation(message.conversation);
-    if (!conversation)
-    {
-        pending_notifications_.push_back(message);
-        return;
-    }
-    if (conversation->muted() || (conversation->group && conversation->notifications == chat::notification_level::kMentions && !message.mention_all &&
-                                  std::ranges::none_of(message.mentions, [this](auto const& m) { return m.user == chat_page_->self_user(); })))
-    {
-        return;
-    }
-    if (!message_preview_)
-    {
-        notifier_->show(QStringLiteral("Chat"), QStringLiteral("收到新消息"));
-        return;
-    }
-    auto const title = conversation->group
-                           ? QStringLiteral("%1 · %2").arg(grapheme_prefix(conversation->username, 80), grapheme_prefix(message.username, 80))
-                           : grapheme_prefix(message.username, 80);
-    auto summary = message.text.simplified();
-    if (message.attachment)
-    {
-        summary = (message.attachment->media_type.startsWith(QStringLiteral("image/")) ? QStringLiteral("图片：") : QStringLiteral("文件：")) +
-                  message.attachment->filename;
-    }
-    notifier_->show(title, grapheme_prefix(summary, 120));
 }
 
 void main_window::start_login()
@@ -1566,7 +1516,7 @@ void main_window::return_to_login(QString message)
 {
     chat_page_->composer().flush_draft();
     unconfirmed_clears_.clear();
-    notifier_->clear();
+    notifications_->clear();
     auto const dialogs = findChildren<QDialog*>();
     for (auto* dialog : dialogs | std::views::reverse)
     {
@@ -1575,7 +1525,6 @@ void main_window::return_to_login(QString message)
             dialog->done(QDialog::Rejected);
         }
     }
-    pending_notifications_.clear();
     tray_->hide();
     auto const username = session_username_;
     reconnect_->stop();
