@@ -26,6 +26,7 @@ class QPushButton;
 class QStackedWidget;
 class QToolButton;
 class QWidget;
+class add_contact_dialog;
 class avatar_cache;
 class conversation_model;
 class empty_state;
@@ -115,11 +116,9 @@ class contacts_panel final : public QObject
     void filter(QString const& query);
     void update_status();
     void update_actions();
-    void set_add_status(QString message = {});
-    void search_users();
     void select_friend(QModelIndex const& index);
-    void select_add_user(QModelIndex const& index);
     std::optional<conversation_data> find_room(qint64 id) const;
+    QString relation_note(qint64 user) const;
 
     QWidget& host_;
     avatar_cache& avatars_;
@@ -156,13 +155,7 @@ class contacts_panel final : public QObject
     QPushButton* reject_button_ = nullptr;
     QPushButton* cancel_button_ = nullptr;
 
-    QDialog* add_dialog_ = nullptr;
-    QLineEdit* add_search_ = nullptr;
-    QPushButton* add_search_button_ = nullptr;
-    QLabel* add_status_ = nullptr;
-    user_model* add_users_ = nullptr;
-    QListView* add_users_view_ = nullptr;
-    quint64 add_request_ = 0;
+    add_contact_dialog* add_dialog_ = nullptr;
 };
 
 #endif

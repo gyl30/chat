@@ -1,4 +1,5 @@
 #include "contacts_panel.hpp"
+#include "add_contact_dialog.hpp"
 
 #include <algorithm>
 
@@ -68,7 +69,7 @@ void contacts_panel::reset(QString const& account, qint64 self_user)
     self_user_ = self_user;
     clear_feedback();
     close();
-    ++add_request_;
+    add_dialog_->reset();
     model_->set_users({});
     friends_->set_account(QStringLiteral("friendGroups/") + account);
     pending_.clear();
@@ -76,9 +77,6 @@ void contacts_panel::reset(QString const& account, qint64 self_user)
     friends_->set_query(QString{});
     search_->clear();
     status_->setText(QStringLiteral("暂无好友"));
-    add_users_->set_users({});
-    add_search_->clear();
-    set_add_status();
 }
 
 void contacts_panel::set_loading()
@@ -92,20 +90,8 @@ void contacts_panel::set_connection_available(bool available)
 {
     connection_available_ = available;
     update_actions();
-    add_search_->setEnabled(available);
     add_button_->setEnabled(available);
-    add_search_button_->setEnabled(available && !add_search_->text().trimmed().isEmpty());
-    if (!available)
-    {
-        ++add_request_;
-        add_users_->set_users({});
-        add_users_view_->hide();
-        set_add_status(QStringLiteral("当前离线"));
-    }
-    else if (add_users_->rowCount() == 0)
-    {
-        set_add_status();
-    }
+    add_dialog_->set_connection_available(available);
     emit changed();
 }
 
@@ -165,11 +151,6 @@ bool contacts_panel::eventFilter(QObject* object, QEvent* event)
     if (object == requests_button_ || object == accept_button_ || object == reject_button_ || object == cancel_button_)
     {
         static_cast<QAbstractButton*>(object)->click();
-        return true;
-    }
-    if (object == add_users_view_)
-    {
-        select_add_user(add_users_view_->currentIndex());
         return true;
     }
     if (object == incoming_list_ || object == outgoing_list_)
@@ -623,105 +604,28 @@ void contacts_panel::setup_home()
 
 void contacts_panel::setup_add_dialog()
 {
-    add_dialog_ = new QDialog(&host_);
-    add_dialog_->setObjectName(QStringLiteral("addContactDialog"));
-    add_dialog_->setWindowTitle(QStringLiteral("添加好友"));
-    add_dialog_->setAccessibleName(QStringLiteral("添加好友"));
-    add_dialog_->setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
-    add_dialog_->setWindowModality(Qt::WindowModal);
-    add_dialog_->setMinimumWidth(420);
-    auto* add_contacts_layout = new QVBoxLayout(add_dialog_);
-    add_contacts_layout->setContentsMargins(16, 4, 16, 16);
-    add_contacts_layout->setSpacing(12);
-    frame_dialog(*add_dialog_, false);
-    add_search_ = new QLineEdit(add_dialog_);
-    add_search_->setObjectName(QStringLiteral("userSearchEdit"));
-    add_search_->setPlaceholderText(QStringLiteral("用户名或昵称"));
-    add_search_->setAccessibleName(QStringLiteral("搜索用户"));
-    style_search_field(*add_search_);
-    auto* add_search_layout = new QHBoxLayout;
-    add_search_layout->addWidget(add_search_, 1);
-    add_search_button_ = new QPushButton(QStringLiteral("搜索"), add_dialog_);
-    add_search_button_->setObjectName(QStringLiteral("addContactSearchButton"));
-    add_search_button_->setProperty("primary", true);
-    add_search_button_->setAutoDefault(false);
-    add_search_button_->setEnabled(false);
-    add_search_layout->addWidget(add_search_button_);
-    add_contacts_layout->addLayout(add_search_layout);
-    add_status_ = new QLabel(add_dialog_);
-    add_status_->setTextFormat(Qt::PlainText);
-    add_status_->setWordWrap(true);
-    add_status_->setObjectName(QStringLiteral("addUsersStatus"));
-    add_status_->hide();
-    add_contacts_layout->addWidget(add_status_);
+    add_dialog_ = new add_contact_dialog(&host_, avatars_, [this](qint64 user) { return relation_note(user); });
+    connect(add_dialog_, &add_contact_dialog::search_requested, this, &contacts_panel::user_search_requested);
+    connect(add_dialog_, &add_contact_dialog::user_details_requested, this, &contacts_panel::user_details_requested);
+}
 
-    add_users_ = new user_model(this, &avatars_);
-    add_users_view_ = new QListView(add_dialog_);
-    add_users_view_->setObjectName(QStringLiteral("userList"));
-    add_users_view_->setAccessibleName(QStringLiteral("用户搜索结果"));
-    add_users_view_->setModel(add_users_);
-    auto* add_users_delegate = new user_delegate(add_users_view_,
-                                                 [this](QModelIndex const& index)
-                                                 {
-                                                     auto const user = index.data(user_model::kIdRole).toLongLong();
-                                                     if (user == self_user_)
-                                                     {
-                                                         return QStringLiteral("这是你");
-                                                     }
-                                                     switch (state(user))
-                                                     {
-                                                         case chat::friendship_state::kAccepted:
-                                                             return QStringLiteral("已是好友");
-                                                         case chat::friendship_state::kIncomingPending:
-                                                             return QStringLiteral("对方向你发送了好友申请");
-                                                         case chat::friendship_state::kOutgoingPending:
-                                                             return QStringLiteral("已发出申请，等待对方确认");
-                                                         default:
-                                                             return QString{};
-                                                     }
-                                                 });
-    add_users_view_->setItemDelegate(add_users_delegate);
-    add_users_view_->setSelectionMode(QAbstractItemView::SingleSelection);
-    add_users_view_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-    add_users_view_->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    add_users_view_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    add_users_view_->setMouseTracking(true);
-    add_users_view_->verticalScrollBar()->setSingleStep(24);
-    add_users_view_->hide();
-    add_contacts_layout->addWidget(add_users_view_);
-    connect(add_search_button_, &QPushButton::clicked, this, &contacts_panel::search_users);
-    connect(add_search_, &QLineEdit::returnPressed, add_search_button_, &QPushButton::click);
-    connect(add_search_,
-            &QLineEdit::textChanged,
-            this,
-            [this]
-            {
-                ++add_request_;
-                add_users_->set_users({});
-                add_users_view_->hide();
-                add_search_button_->setEnabled(connection_available_ && !add_search_->text().trimmed().isEmpty());
-                set_add_status(connection_available_ ? QString{} : QStringLiteral("当前离线"));
-            });
-    connect(add_dialog_, &QDialog::finished, this, [this] { ++add_request_; });
-    connect(add_users_delegate,
-            &user_delegate::avatar_clicked,
-            this,
-            [this](QModelIndex const& index)
-            {
-                if (auto const* item = add_users_->user_at(index))
-                {
-                    emit user_details_requested(item->id, item->username);
-                }
-            });
-    connect(add_users_delegate,
-            &user_delegate::body_clicked,
-            this,
-            [this](QModelIndex const& index)
-            {
-                add_users_view_->setCurrentIndex(index);
-                select_add_user(index);
-            });
-    add_users_view_->installEventFilter(this);
+QString contacts_panel::relation_note(qint64 user) const
+{
+    if (user == self_user_)
+    {
+        return QStringLiteral("这是你");
+    }
+    switch (state(user))
+    {
+        case chat::friendship_state::kAccepted:
+            return QStringLiteral("已是好友");
+        case chat::friendship_state::kIncomingPending:
+            return QStringLiteral("对方向你发送了好友申请");
+        case chat::friendship_state::kOutgoingPending:
+            return QStringLiteral("已发出申请，等待对方确认");
+        default:
+            return QString{};
+    }
 }
 
 void contacts_panel::setup_requests()
@@ -875,31 +779,9 @@ void contacts_panel::show_status(QString message)
     update_status();
 }
 
-void contacts_panel::set_search_results(QList<user_data> users, quint64 request)
-{
-    if (!add_dialog_->isVisible() || request != add_request_)
-    {
-        return;
-    }
-    add_users_->set_users(std::move(users));
-    auto const count = add_users_->rowCount();
-    add_users_view_->setFixedHeight(std::min(count, 6) * chat_theme::kUserRowHeight);
-    add_users_view_->setVisible(count > 0);
-    add_search_button_->setEnabled(true);
-    set_add_status(count ? QString{} : QStringLiteral("未找到用户"));
-}
+void contacts_panel::set_search_results(QList<user_data> users, quint64 request) { add_dialog_->show_results(std::move(users), request); }
 
-void contacts_panel::set_search_error(QString message, quint64 request)
-{
-    if (!add_dialog_->isVisible() || request != add_request_)
-    {
-        return;
-    }
-    add_users_->set_users({});
-    add_users_view_->hide();
-    add_search_button_->setEnabled(true);
-    set_add_status(std::move(message));
-}
+void contacts_panel::set_search_error(QString message, quint64 request) { add_dialog_->show_error(std::move(message), request); }
 
 void contacts_panel::finish_action(qint64 user, QString error)
 {
@@ -1038,23 +920,7 @@ void contacts_panel::show()
     search_->setFocus();
 }
 
-void contacts_panel::show_add_dialog()
-{
-    if (add_dialog_->isVisible())
-    {
-        add_dialog_->raise();
-        add_dialog_->activateWindow();
-        return;
-    }
-    add_dialog_->setParent(dialog_->isVisible() ? dialog_ : &host_, Qt::Dialog | Qt::FramelessWindowHint);
-    add_dialog_->setWindowModality(Qt::WindowModal);
-    add_search_->clear();
-    add_users_->set_users({});
-    add_users_view_->hide();
-    set_add_status(connection_available_ ? QString{} : QStringLiteral("当前离线"));
-    add_dialog_->open();
-    add_search_->setFocus();
-}
+void contacts_panel::show_add_dialog() { add_dialog_->open_under(dialog_->isVisible() ? static_cast<QWidget*>(dialog_) : &host_); }
 
 void contacts_panel::filter(QString const& query)
 {
@@ -1075,26 +941,6 @@ void contacts_panel::update_status()
                         : text == QStringLiteral("未找到好友") ? u"search"
                                                                : QStringView{});
     status_->setVisible(!text.isEmpty() && !empty);
-}
-
-void contacts_panel::set_add_status(QString message)
-{
-    add_status_->setText(std::move(message));
-    add_status_->setVisible(!add_status_->text().isEmpty());
-    add_dialog_->adjustSize();
-}
-
-void contacts_panel::search_users()
-{
-    if (!add_search_button_->isEnabled())
-    {
-        return;
-    }
-    add_search_button_->setEnabled(false);
-    add_users_->set_users({});
-    add_users_view_->hide();
-    set_add_status(QStringLiteral("正在搜索…"));
-    emit user_search_requested(add_search_->text().trimmed(), ++add_request_);
 }
 
 void contacts_panel::select_friend(QModelIndex const& index)
@@ -1121,7 +967,7 @@ void contacts_panel::select_friend(QModelIndex const& index)
 
 void contacts_panel::update_actions()
 {
-    add_users_view_->viewport()->update();
+    add_dialog_->refresh_notes();
     auto enabled = [this](QListWidget* list)
     {
         auto const* item = list->currentItem();
@@ -1161,22 +1007,6 @@ void contacts_panel::request_action(qint64 user, QString const& username, friend
     }
     update_actions();
     emit changed();
-}
-
-void contacts_panel::select_add_user(QModelIndex const& index)
-{
-    if (!add_dialog_->isVisible() || !connection_available_)
-    {
-        return;
-    }
-
-    auto const* item = add_users_->user_at(index);
-    if (!item)
-    {
-        return;
-    }
-
-    emit user_details_requested(item->id, item->username);
 }
 
 bool contacts_panel::is_contact(qint64 user) const

@@ -48,6 +48,8 @@ add_executable(client
     src/message_composer.hpp
     src/chat_widget.cpp
     src/chat_widget.hpp
+    src/add_contact_dialog.cpp
+    src/add_contact_dialog.hpp
     src/contacts_panel.cpp
     src/contacts_panel.hpp
     src/forward_dialog.cpp
