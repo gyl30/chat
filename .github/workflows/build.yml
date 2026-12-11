@@ -13,14 +13,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+      - uses: jwlawson/actions-setup-cmake@v2
+        with:
+          cmake-version: '3.31.10'
       - uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW64
           update: true
+          path-type: inherit
           install: >-
             git
             mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-cmake
             mingw-w64-x86_64-ninja
             mingw-w64-x86_64-pkgconf
             mingw-w64-x86_64-openssl
@@ -43,8 +46,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+      - uses: jwlawson/actions-setup-cmake@v2
+        with:
+          cmake-version: '3.31.10'
       - name: Install dependencies
-        run: brew install gcc boost qt openssl@3 cmake ninja pkgconf
+        run: brew install gcc boost qt openssl@3 ninja pkgconf
       - name: Toolchain versions
         run: |
           ls "$(brew --prefix)"/bin | grep -E '^g\+\+-' || true
