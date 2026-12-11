@@ -70,6 +70,8 @@ add_executable(client
     src/emoji_segments.hpp
     src/emoji_text.cpp
     src/emoji_text.hpp
+    src/group_requests_page.cpp
+    src/group_requests_page.hpp
     src/group_dialog.cpp
     src/group_dialog.hpp
     src/member_data.hpp

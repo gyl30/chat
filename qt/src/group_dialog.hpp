@@ -20,6 +20,7 @@ class QCheckBox;
 class QStackedWidget;
 class QToolButton;
 class empty_state;
+class group_requests_page;
 class QTimer;
 class QScrollArea;
 
@@ -133,19 +134,14 @@ class group_dialog final : public QDialog
     QStackedWidget* pages_;
     QPointer<QWidget> overview_focus_;
     QScrollArea* overview_scroll_;
-    QWidget* requests_page_;
     QToolButton* back_;
     QToolButton* notification_;
     QToolButton* management_button_;
     QPushButton* requests_button_;
+    group_requests_page* requests_;
     QLabel* description_heading_;
     QLabel* announcement_heading_;
     QScrollArea* management_scroll_;
-    QListWidget* requests_;
-    QPushButton* accept_request_button_;
-    QPushButton* reject_request_button_;
-    QPushButton* more_requests_button_;
-    qint64 next_request_ = 0;
     QLabel* status_;
     QLabel* overview_title_;
     QLabel* overview_avatar_;
@@ -163,7 +159,6 @@ class group_dialog final : public QDialog
     QLabel* overview_invite_;
     QPushButton* overview_copy_invite_ = nullptr;
     bool copy_after_create_ = false;
-    QLabel* requests_status_;
 };
 
 #endif

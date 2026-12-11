@@ -2,6 +2,7 @@
 #include "profile_media.hpp"
 #include "empty_state.hpp"
 #include "group_dialog.hpp"
+#include "group_requests_page.hpp"
 #include "pinned_message_button.hpp"
 #include "emoji_segments.hpp"
 #include "create_group_dialog.hpp"
@@ -328,7 +329,7 @@ void group_dialog::setup_overview(client_bridge& client)
     requests_button_ = profile_entry(body, QStringLiteral("入群申请"), u"user-plus");
     requests_button_->setObjectName(QStringLiteral("groupRequestsEntry"));
     overview_layout->addWidget(requests_button_);
-    connect(requests_button_, &QPushButton::clicked, this, [this] { show_page(requests_page_); });
+    connect(requests_button_, &QPushButton::clicked, this, [this] { show_page(requests_); });
     setup_members(overview_layout);
     overview_layout->addStretch();
     pages_->insertWidget(0, overview_scroll);
@@ -519,28 +520,24 @@ void group_dialog::setup_members(QVBoxLayout* members_layout)
     list_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     list_->setFixedHeight(0);
     members_empty_ = new empty_state(*list_->viewport(), QStringLiteral("groupMembersEmpty"));
-    for (auto* list : {list_, requests_})
-    {
-        auto* delegate = new user_delegate(list, {}, list == list_ ? user_delegate::layout::kMember : user_delegate::layout::kCompact);
-        list->setItemDelegate(delegate);
-        list->setUniformItemSizes(true);
-        list->setFrameShape(QFrame::NoFrame);
-        list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-        list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        list->setMouseTracking(true);
-        list->installEventFilter(this);
-        list->viewport()->installEventFilter(this);
-        connect(delegate,
-                &user_delegate::avatar_clicked,
-                this,
-                [this, list](QModelIndex const& index)
-                {
-                    auto* item = list->item(index.row());
-                    emit user_requested(item->data(Qt::UserRole).toLongLong(), item->text());
-                });
-    }
+    auto* delegate = new user_delegate(list_, {}, user_delegate::layout::kMember);
+    list_->setItemDelegate(delegate);
+    list_->setUniformItemSizes(true);
+    list_->setFrameShape(QFrame::NoFrame);
+    list_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    list_->setMouseTracking(true);
+    list_->installEventFilter(this);
+    list_->viewport()->installEventFilter(this);
+    connect(delegate,
+            &user_delegate::avatar_clicked,
+            this,
+            [this](QModelIndex const& index)
+            {
+                auto* item = list_->item(index.row());
+                emit user_requested(item->data(Qt::UserRole).toLongLong(), item->text());
+            });
     list_->setAccessibleName(QStringLiteral("群成员"));
-    requests_->setAccessibleName(QStringLiteral("待处理入群申请"));
     if (avatars_)
     {
         connect(avatars_,
@@ -548,15 +545,12 @@ void group_dialog::setup_members(QVBoxLayout* members_layout)
                 this,
                 [this](qint64 user)
                 {
-                    for (auto* list : {list_, requests_})
+                    for (int row = 0; row < list_->count(); ++row)
                     {
-                        for (int row = 0; row < list->count(); ++row)
+                        auto* item = list_->item(row);
+                        if (item->data(Qt::UserRole).toLongLong() == user)
                         {
-                            auto* item = list->item(row);
-                            if (item->data(Qt::UserRole).toLongLong() == user)
-                            {
-                                item->setData(Qt::DecorationRole, avatars_->image(user));
-                            }
+                            item->setData(Qt::DecorationRole, avatars_->image(user));
                         }
                     }
                 });
@@ -638,38 +632,28 @@ void group_dialog::setup_members(QVBoxLayout* members_layout)
 
 void group_dialog::setup_join_requests()
 {
-    auto* requests_page = new QWidget(pages_);
-    auto* requests_layout = new QVBoxLayout(requests_page);
-    requests_layout->setContentsMargins(0, 0, 0, 0);
-    requests_status_ = new QLabel(QStringLiteral("正在加载申请…"), requests_page);
-    requests_status_->setObjectName(QStringLiteral("groupJoinRequestsStatus"));
-    requests_status_->setWordWrap(true);
-    requests_status_->setContentsMargins(chat_theme::kDialogPadding, 16, chat_theme::kDialogPadding, 8);
-    requests_layout->addWidget(requests_status_);
-    requests_ = new QListWidget(requests_page);
-    requests_->setObjectName(QStringLiteral("groupJoinRequestsList"));
-    requests_layout->addWidget(requests_, 1);
-    auto* decisions = new QHBoxLayout;
-    decisions->setContentsMargins(16, 0, 16, 0);
-    decisions->setSpacing(chat_theme::kDialogSpacing);
-    decisions->addStretch();
-    accept_request_button_ = new QPushButton(QStringLiteral("通过申请"), requests_page);
-    accept_request_button_->setObjectName(QStringLiteral("groupAcceptRequestButton"));
-    accept_request_button_->setProperty("primary", true);
-    reject_request_button_ = new QPushButton(QStringLiteral("拒绝申请"), requests_page);
-    reject_request_button_->setObjectName(QStringLiteral("groupRejectRequestButton"));
-    for (auto* button : {accept_request_button_, reject_request_button_})
-    {
-        button->setAutoDefault(false);
-        decisions->addWidget(button);
-    }
-    requests_layout->addLayout(decisions);
-    more_requests_button_ = new QPushButton(QStringLiteral("加载更多申请"), requests_page);
-    more_requests_button_->setObjectName(QStringLiteral("groupMoreRequestsButton"));
-    more_requests_button_->setAutoDefault(false);
-    requests_layout->addWidget(more_requests_button_);
-    requests_page_ = requests_page;
-    pages_->addWidget(requests_page);
+    requests_ = new group_requests_page(avatars_, pages_);
+    pages_->addWidget(requests_);
+    connect(requests_, &group_requests_page::user_requested, this, &group_dialog::user_requested);
+    connect(requests_, &group_requests_page::selection_changed, this, &group_dialog::update_actions);
+    connect(requests_,
+            &group_requests_page::response_requested,
+            this,
+            [this](qint64 user, bool accept)
+            {
+                pending_ = true;
+                update_actions();
+                emit request_response_requested(user, accept);
+            });
+    connect(requests_,
+            &group_requests_page::more_requested,
+            this,
+            [this](qint64 before)
+            {
+                pending_ = true;
+                update_actions();
+                emit requests_requested(before);
+            });
 }
 
 void group_dialog::connect_member_actions()
@@ -899,7 +883,6 @@ void group_dialog::connect_member_actions()
 
 void group_dialog::connect_approval_actions()
 {
-    connect(requests_, &QListWidget::currentRowChanged, this, [this] { update_actions(); });
     connect(approval_,
             &QCheckBox::clicked,
             this,
@@ -909,35 +892,6 @@ void group_dialog::connect_approval_actions()
                 pending_ = true;
                 update_actions();
                 emit approval_requested(required);
-            });
-    connect(accept_request_button_,
-            &QPushButton::clicked,
-            this,
-            [this]
-            {
-                auto const user = requests_->currentItem()->data(Qt::UserRole).toLongLong();
-                pending_ = true;
-                update_actions();
-                emit request_response_requested(user, true);
-            });
-    connect(reject_request_button_,
-            &QPushButton::clicked,
-            this,
-            [this]
-            {
-                auto const user = requests_->currentItem()->data(Qt::UserRole).toLongLong();
-                pending_ = true;
-                update_actions();
-                emit request_response_requested(user, false);
-            });
-    connect(more_requests_button_,
-            &QPushButton::clicked,
-            this,
-            [this]
-            {
-                pending_ = true;
-                update_actions();
-                emit requests_requested(next_request_);
             });
 }
 
@@ -1046,30 +1000,24 @@ bool group_dialog::eventFilter(QObject* object, QEvent* event)
         }
         return QDialog::eventFilter(object, event);
     }
-    if (event->type() == QEvent::Resize)
+    if (event->type() == QEvent::Resize && object == list_->viewport())
     {
-        for (auto* list : {list_, requests_})
-        {
-            if (object == list->viewport())
-            {
-                QTimer::singleShot(0,
-                                   list,
-                                   [list]
-                                   {
-                                       if (list->hasFocus() && list->currentItem())
-                                       {
-                                           list->scrollToItem(list->currentItem());
-                                       }
-                                   });
-            }
-        }
+        QTimer::singleShot(0,
+                           list_,
+                           [this]
+                           {
+                               if (list_->hasFocus() && list_->currentItem())
+                               {
+                                   list_->scrollToItem(list_->currentItem());
+                               }
+                           });
     }
-    if (event->type() == QEvent::KeyPress && (object == list_ || object == requests_))
+    if (event->type() == QEvent::KeyPress && object == list_)
     {
         auto* key = static_cast<QKeyEvent*>(event);
         if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter)
         {
-            auto* item = static_cast<QListWidget*>(object)->currentItem();
+            auto* item = list_->currentItem();
             if (item)
             {
                 emit user_requested(item->data(Qt::UserRole).toLongLong(), item->text());
@@ -1124,7 +1072,7 @@ void group_dialog::set_members(qint64 conversation, QList<member_data> members, 
     {
         if (open_requests_)
         {
-            show_page(requests_page_);
+            show_page(requests_);
         }
         emit invite_link_requested(std::nullopt);
         refresh_requests();
@@ -1333,44 +1281,11 @@ void group_dialog::set_requests(qint64 conversation, QList<user_data> users, qin
     if (!error.isEmpty())
     {
         status_->setText(error);
-        requests_status_->setText(requests_->count() == 0 ? QStringLiteral("无法加载申请") : QString{});
+        requests_->show_load_error();
         update_actions();
         return;
     }
-    auto const selected = requests_->currentItem() ? requests_->currentItem()->data(Qt::UserRole).toLongLong() : 0;
-    auto const selected_visible =
-        requests_->currentItem() && requests_->viewport()->rect().intersects(requests_->visualItemRect(requests_->currentItem()));
-    auto const scroll_position = requests_->verticalScrollBar()->value();
-    if (!older)
-    {
-        requests_->clear();
-    }
-    for (auto const& user : users)
-    {
-        if (avatars_)
-        {
-            avatars_->observe(user.id, user.avatar);
-        }
-        auto* item = new QListWidgetItem(user.display_name(), requests_);
-        item->setData(Qt::UserRole, user.id);
-        auto const status = QStringLiteral("待审批");
-        item->setData(Qt::StatusTipRole, status);
-        item->setData(Qt::AccessibleTextRole, user.username + QStringLiteral(" · ") + status);
-        item->setData(Qt::DecorationRole, avatars_ ? avatars_->image(user.id) : QPixmap{});
-        item->setToolTip(user.username);
-        if (user.id == selected)
-        {
-            requests_->setCurrentItem(item);
-        }
-    }
-    requests_->doItemsLayout();
-    requests_->verticalScrollBar()->setValue(scroll_position);
-    if (selected_visible && requests_->currentItem())
-    {
-        requests_->scrollToItem(requests_->currentItem());
-    }
-    next_request_ = next;
-    requests_status_->setText(requests_->count() == 0 ? QStringLiteral("暂无待处理申请") : QString{});
+    requests_->show_requests(users, next, older);
     requests_button_->setText(requests_->count()
                                   ? QStringLiteral("入群申请 (%1%2)").arg(requests_->count()).arg(next ? QStringLiteral("+") : QString{})
                                   : QStringLiteral("入群申请"));
@@ -1379,8 +1294,7 @@ void group_dialog::set_requests(qint64 conversation, QList<user_data> users, qin
 
 void group_dialog::refresh_requests()
 {
-    next_request_ = 0;
-    requests_status_->setText(QStringLiteral("正在加载申请…"));
+    requests_->begin_refresh();
     update_actions();
     emit requests_requested(0);
 }
@@ -1477,24 +1391,13 @@ void group_dialog::update_actions()
     overview_copy_invite_->setEnabled(enabled && manager);
     if (!can_manage)
     {
-        next_request_ = 0;
-        if (requests_->count() > 0)
-        {
-            QSignalBlocker blocked(requests_);
-            requests_->clear();
-        }
-        if (pages_->currentWidget() == management_scroll_ || pages_->currentWidget() == requests_page_)
+        requests_->clear();
+        if (pages_->currentWidget() == management_scroll_ || pages_->currentWidget() == requests_)
         {
             show_page(overview_scroll_);
         }
     }
-    accept_request_button_->setEnabled(enabled && manager && requests_->currentItem());
-    reject_request_button_->setEnabled(enabled && manager && requests_->currentItem());
-    more_requests_button_->setEnabled(enabled && manager && next_request_ > 0);
-    accept_request_button_->setVisible(can_manage && requests_->count() > 0);
-    reject_request_button_->setVisible(can_manage && requests_->count() > 0);
-    more_requests_button_->setVisible(can_manage && next_request_ > 0);
-    requests_status_->setVisible(can_manage && !requests_status_->text().isEmpty());
+    requests_->apply_permissions(can_manage, enabled && manager);
     create_invite_button_->setVisible(!has_invite);
     copy_invite_button_->setVisible(has_invite);
     revoke_invite_button_->setVisible(has_invite);
