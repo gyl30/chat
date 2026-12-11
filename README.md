@@ -5,7 +5,7 @@ C++ 聊天服务器、共享客户端 SDK 和 Qt Widgets 桌面客户端。
 
 ## 构建
 
-需要 Git、CMake 3.30+、Ninja 1.11+、支持 C++26 `-freflection` 的 GCC 16 和 **Boost 1.92.0**。
+需要 Git、CMake 3.30+、Ninja 1.11+、支持 C++26 的 GCC 16 和 **Boost 1.92.0**。
 以 Debian/Ubuntu 系为例，配置上述工具链和 Boost 后，系统开发包为：
 
 ```sh

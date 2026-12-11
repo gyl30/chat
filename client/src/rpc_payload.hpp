@@ -3,7 +3,6 @@
 
 #include <cstdint>
 #include <expected>
-#include <meta>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -11,6 +10,7 @@
 #include <type_traits>
 #include <utility>
 
+#include <boost/pfr.hpp>
 #include <simdjson.h>
 
 #include <chat/avatar.hpp>
@@ -51,22 +51,58 @@ class request_params
     builder fields_;
 };
 
-consteval std::string_view enumerator_name(std::meta::info item)
+template <auto TValue>
+constexpr std::string_view enumerator_label()
 {
-    std::string name;
-    for (char c : std::meta::identifier_of(item).substr(1))
+    std::string_view const text = __PRETTY_FUNCTION__;
+    auto const begin = text.find("TValue = ");
+    if (begin == std::string_view::npos)
     {
-        if (c >= 'A' && c <= 'Z')
-        {
-            if (!name.empty())
-            {
-                name.push_back('_');
-            }
-            c = static_cast<char>(c - 'A' + 'a');
-        }
-        name.push_back(c);
+        return {};
     }
-    return std::define_static_string(name);
+    auto const value = text.substr(begin + 9, text.find_first_of("];", begin) - begin - 9);
+    auto const name = value.substr(value.rfind(':') + 1);
+    return !name.empty() && name.front() == 'k' ? name.substr(1) : std::string_view{};
+}
+
+template <class T, int TIndex>
+constexpr std::string_view enumerator_label_at()
+{
+    return enumerator_label<static_cast<T>(TIndex)>();
+}
+
+template <class T>
+bool read_enumerator(std::string_view name, T& result)
+{
+    bool found = false;
+    [&]<int... TIndex>(std::integer_sequence<int, TIndex...>)
+    {
+        auto const match = [&](auto index)
+        {
+            constexpr auto kLabel = enumerator_label_at<T, decltype(index)::value>();
+            if (found || kLabel.empty())
+            {
+                return;
+            }
+            std::string snake;
+            for (char c : kLabel)
+            {
+                if (c >= 'A' && c <= 'Z')
+                {
+                    snake += snake.empty() ? "" : "_";
+                    c = static_cast<char>(c - 'A' + 'a');
+                }
+                snake += c;
+            }
+            if (snake == name)
+            {
+                result = static_cast<T>(decltype(index)::value);
+                found = true;
+            }
+        };
+        (match(std::integral_constant<int, TIndex>{}), ...);
+    }(std::make_integer_sequence<int, 16>{});
+    return found;
 }
 
 inline void add_params(request_params&) {}
@@ -154,22 +190,21 @@ inline bool read_flat_avatar(dom::object object, avatar_state& value)
 template <class T>
 bool read_fields(dom::object object, T& result)
 {
-    template for (constexpr auto member : std::define_static_array(std::meta::nonstatic_data_members_of(^^T, std::meta::access_context::current())))
-    {
-        auto field = find_field(object, std::meta::identifier_of(member));
-        if constexpr (std::meta::type_of(member) == ^^avatar_state)
-        {
-            if (!field && !read_flat_avatar(object, result.[:member:]))
-            {
-                return false;
-            }
-        }
-        if (!read_member(field, result.[:member:]))
-        {
-            return false;
-        }
-    }
-    return true;
+    bool ok = true;
+    boost::pfr::for_each_field(result,
+                               [&](auto& member, auto index)
+                               {
+                                   auto field = find_field(object, boost::pfr::get_name<decltype(index)::value, T>());
+                                   if constexpr (std::is_same_v<std::remove_cvref_t<decltype(member)>, avatar_state>)
+                                   {
+                                       if (!field && !read_flat_avatar(object, member))
+                                       {
+                                           ok = false;
+                                       }
+                                   }
+                                   ok = ok && read_member(field, member);
+                               });
+    return ok;
 }
 
 template <class T>
@@ -179,15 +214,7 @@ bool read_payload(dom::element value, T& result)
     {
         if (std::string_view name; !value.get(name))
         {
-            template for (constexpr auto item : std::define_static_array(std::meta::enumerators_of(^^T)))
-            {
-                if (name == enumerator_name(item))
-                {
-                    result = [:item:];
-                    return true;
-                }
-            }
-            return false;
+            return read_enumerator(name, result);
         }
         std::int64_t number = 0;
         if (value.get(number))
