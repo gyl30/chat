@@ -136,6 +136,9 @@ qt_add_resources(client chat_icons
     BASE "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons"
     FILES
         resources/icons/bell.svg
+        resources/icons/hide.svg
+        resources/icons/unread.svg
+        resources/icons/list.svg
         resources/icons/reply.svg
         resources/icons/forward.svg
         resources/icons/select.svg

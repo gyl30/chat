@@ -15,8 +15,11 @@ class feedback_label final : public QLabel
    public:
     explicit feedback_label(QWidget* parent = nullptr);
     void show_error(QString message);
+    void show_status(QString message);
 
    private:
+    void mark_error(bool error);
+
     QObject notification_;
 };
 

@@ -292,6 +292,10 @@ QMainWindow {
             color: ${accent};
             font-size: 13px;
         }
+        QLabel#subtleText[error="true"], QLabel#sidebarNotice[error="true"],
+        QFrame#loginCard QLabel#subtleText[error="true"], QDialog#registrationDialog QLabel#subtleText[error="true"] {
+            color: ${danger};
+        }
         QLabel#friendRequestsStatus, QLabel#friendRequestHeading {
             color: ${text_secondary};
             font-size: 13px;
@@ -369,9 +373,14 @@ QMainWindow {
             font-size: 12px;
             font-weight: 500;
         }
+        QToolButton#connectionStatusButton:enabled {
+            background: ${danger_soft};
+            color: ${danger};
+        }
         QToolButton#connectionStatusButton:hover:enabled {
-            background: ${subtle};
-            color: ${accent};
+            background: ${danger_soft};
+            color: ${danger_hover};
+            border: 1px solid ${danger};
         }
         QToolButton#connectionStatusButton:disabled {
             color: ${text_secondary};

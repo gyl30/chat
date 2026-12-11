@@ -31,6 +31,8 @@
 
 namespace
 {
+QIcon menu_icon(QStringView name, char const* color = "text_secondary") { return svg_icon(name, themed(color)); }
+
 class conversation_list_view final : public QListView
 {
    public:
@@ -402,7 +404,9 @@ void conversation_list::show_room_menu(QPoint point, conversation_data const& ro
 
     QMenu menu(this);
     emit menu_created(menu);
-    auto* pin = menu.addAction(QString{},
+    style_menu_icons(menu, chat_theme::kMenuIconSize);
+    auto* pin = menu.addAction(menu_icon(u"pin"),
+                               QString{},
                                [this, conversation, listed]
                                {
                                    if (auto const* item = listed(conversation); connection_available_ && item)
@@ -412,7 +416,7 @@ void conversation_list::show_room_menu(QPoint point, conversation_data const& ro
                                });
     if (!model_.folders().isEmpty())
     {
-        auto* move = menu.addMenu(QStringLiteral("移动到分组"));
+        auto* move = menu.addMenu(menu_icon(u"groups"), QStringLiteral("移动到分组"));
         auto add = [this, move, conversation, current = room.folder](qint64 id, QString const& name)
         { move->addAction(name, this, [this, conversation, id] { emit move_conversation_to_folder(conversation, id); })->setEnabled(id != current); };
         for (auto const& [id, name] : model_.folders())
@@ -422,8 +426,8 @@ void conversation_list::show_room_menu(QPoint point, conversation_data const& ro
         add(0, QStringLiteral("未分组"));
     }
     menu.addSeparator();
-    add_list_actions(*menu.addMenu(QStringLiteral("会话列表")));
-    auto* levels = menu.addMenu(QStringLiteral("通知"));
+    add_list_actions(*menu.addMenu(menu_icon(u"list"), QStringLiteral("会话列表")));
+    auto* levels = menu.addMenu(menu_icon(u"bell"), QStringLiteral("通知"));
     auto add_level = [this, levels, conversation](QString title, chat::notification_level level, qint64 duration = 0)
     {
         return levels->addAction(
@@ -449,8 +453,10 @@ void conversation_list::show_room_menu(QPoint point, conversation_data const& ro
         mentions->setCheckable(true);
     }
     menu.addSeparator();
-    auto* mark_read = menu.addAction(QStringLiteral("标为已读"), this, [this, conversation] { emit mark_read_scope(conversation, -1); });
-    auto* mark_unread = menu.addAction(QString{},
+    auto* mark_read =
+        menu.addAction(menu_icon(u"check"), QStringLiteral("标为已读"), this, [this, conversation] { emit mark_read_scope(conversation, -1); });
+    auto* mark_unread = menu.addAction(menu_icon(u"unread"),
+                                       QString{},
                                        [this, conversation, listed]
                                        {
                                            if (auto const* item = listed(conversation); connection_available_ && item)
@@ -496,10 +502,8 @@ void conversation_list::show_room_menu(QPoint point, conversation_data const& ro
     connect(&model_, &QAbstractItemModel::modelReset, &menu, refresh);
     connect(&model_, &QAbstractItemModel::dataChanged, &menu, refresh);
     menu.addSeparator();
-    menu.addAction(QStringLiteral("隐藏会话"), [this, conversation] { emit history_view_requested(conversation, true); });
-    style_menu_icons(menu, chat_theme::kMenuIconSize);
-    menu.addAction(svg_icon(u"close", themed("danger")),
-                   QStringLiteral("清空聊天记录"),
-                   [this, conversation] { emit history_view_requested(conversation, false); });
+    menu.addAction(menu_icon(u"hide"), QStringLiteral("隐藏会话"), [this, conversation] { emit history_view_requested(conversation, true); });
+    menu.addAction(
+        menu_icon(u"trash", "danger"), QStringLiteral("清空聊天记录"), [this, conversation] { emit history_view_requested(conversation, false); });
     menu.exec(view_->viewport()->mapToGlobal(point));
 }

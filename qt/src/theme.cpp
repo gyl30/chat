@@ -61,8 +61,22 @@ feedback_label::feedback_label(QWidget* parent) : QLabel(parent), notification_(
     QAccessible::registerAccessibleInterface(new accessible_feedback_notification(&notification_));
 }
 
+void feedback_label::mark_error(bool error)
+{
+    setProperty("error", error);
+    style()->unpolish(this);
+    style()->polish(this);
+}
+
+void feedback_label::show_status(QString message)
+{
+    mark_error(false);
+    setText(std::move(message));
+}
+
 void feedback_label::show_error(QString message)
 {
+    mark_error(!message.isEmpty());
     setText(std::move(message));
     if (isVisible() && !text().isEmpty())
     {

@@ -147,7 +147,7 @@ void login_page::set_busy(bool busy, bool server_locked)
     server_edit_->setEnabled(!busy && !server_locked);
 }
 
-void login_page::set_status(QString const& text) { status_->setText(text); }
+void login_page::set_status(QString const& text) { status_->show_status(text); }
 
 void login_page::show_error(QString message) { status_->show_error(std::move(message)); }
 

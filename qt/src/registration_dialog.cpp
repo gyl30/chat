@@ -97,7 +97,7 @@ void registration_dialog::set_busy(bool busy)
     cancel_button_->setEnabled(!busy);
 }
 
-void registration_dialog::set_status(QString const& text) { status_->setText(text); }
+void registration_dialog::set_status(QString const& text) { status_->show_status(text); }
 
 void registration_dialog::show_error(QString message) { status_->show_error(std::move(message)); }
 
