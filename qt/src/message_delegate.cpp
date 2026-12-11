@@ -184,6 +184,7 @@ struct message_layout
     int reactions_height = 0;
     QPixmap image;
     QString image_status;
+    QString chip;
     QString filename;
     QString file_details;
     file_transfer transfer;
@@ -235,6 +236,14 @@ struct message_layout
         return bubble_rect(row).topLeft() +
                QPoint(chat_theme::kMessagePaddingHorizontal,
                       chat_theme::kMessagePaddingVertical + sender_height + forward_height + reply_height + image_height);
+    }
+
+    QRect chip_rect(QRect const& row, QFontMetrics const& metrics) const
+    {
+        auto const frame = QRect(text_origin(row).x(), text_origin(row).y() - image_height, image_width, image_height - 8);
+        QRect rect(QPoint(), QSize(metrics.horizontalAdvance(chip) + 16, metrics.height() + 6));
+        rect.moveBottomLeft(frame.bottomLeft() + QPoint(8, -8));
+        return rect;
     }
 
     int character_at(QPoint local, bool extend) const
@@ -311,8 +320,20 @@ message_layout calculate_layout(QStyleOptionViewItem const& option, QModelIndex 
         result.transfer = index.data(message_model::kTransferRole).value<file_transfer>();
         result.file_details =
             result.transfer.status.isEmpty() ? file_size(index.data(message_model::kAttachmentSizeRole).toLongLong()) : result.transfer.status;
-        result.file_width = std::min(330, inner_max);
         result.text.clear();
+        auto const type = index.data(message_model::kAttachmentTypeRole).toString();
+        if (index.data(message_model::kImageStatusRole).isValid() && type.startsWith(QStringLiteral("image/")))
+        {
+            auto const action = result.transfer.action;
+            auto const glyph = action == file_action::kCancel                                       ? QStringLiteral("✕ ")
+                               : action == file_action::kDownload || action == file_action::kResume ? QStringLiteral("↓ ")
+                                                                                                    : QString{};
+            result.chip = glyph + result.file_details;
+        }
+        else
+        {
+            result.file_width = std::min(330, inner_max);
+        }
     }
     auto const reply = index.data(message_model::kReplyTextRole).toString();
     if (!reply.isEmpty())
@@ -867,6 +888,16 @@ void message_delegate::paint(QPainter* painter, QStyleOptionViewItem const& opti
             painter->setPen(themed("text_secondary"));
             painter->drawText(frame.adjusted(12, 8, -12, -8), Qt::AlignCenter | Qt::TextWordWrap, layout.image_status);
         }
+        if (!layout.chip.isEmpty())
+        {
+            painter->setFont(date_font(option));
+            auto const rect = layout.chip_rect(option.rect, painter->fontMetrics());
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(QColor(0, 0, 0, 140));
+            painter->drawRoundedRect(rect, rect.height() / 2.0, rect.height() / 2.0);
+            painter->setPen(Qt::white);
+            painter->drawText(rect, Qt::AlignCenter, layout.chip);
+        }
         content_top += layout.image_height;
     }
     painter->setPen(themed("text"));
@@ -1152,6 +1183,11 @@ bool message_delegate::editorEvent(QEvent* event, QAbstractItemModel* model, QSt
         return true;
     }
     auto const origin = layout.text_origin(option.rect);
+    if (!layout.chip.isEmpty() && layout.chip_rect(option.rect, QFontMetrics(date_font(option))).contains(mouse->pos()))
+    {
+        emit attachment_clicked(index, false);
+        return true;
+    }
     if (layout.image_height > 0 &&
         QRect(origin - QPoint(0, layout.image_height), QSize(layout.image_width, layout.image_height - 8)).contains(mouse->pos()))
     {
