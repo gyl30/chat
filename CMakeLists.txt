@@ -95,6 +95,8 @@ target_include_directories(sdk PUBLIC client/include PRIVATE src)
 target_compile_options(sdk PRIVATE -Wall -Wextra -Wpedantic)
 
 target_link_libraries(sdk
+    PUBLIC
+        Boost::headers
     PRIVATE
         Boost::corosio_openssl
         simdjson::simdjson
