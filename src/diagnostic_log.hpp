@@ -8,8 +8,8 @@
 #include <memory>
 #include <string_view>
 #include <utility>
-#include <unistd.h>
 
+#include <spdlog/details/os.h>
 #include <spdlog/sinks/stdout_sinks.h>
 
 namespace chat::diagnostics
@@ -43,7 +43,7 @@ inline void write(std::string_view event)
     static auto const start_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch());
     static std::atomic_uint64_t sequence{};
     auto const elapsed = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started);
-    logger().info("pid={} start_ns={} seq={} elapsed_us={} {}", getpid(), start_ns.count(), ++sequence, elapsed.count(), event);
+    logger().info("pid={} start_ns={} seq={} elapsed_us={} {}", spdlog::details::os::pid(), start_ns.count(), ++sequence, elapsed.count(), event);
 }
 
 template <typename... TArgs>

@@ -139,6 +139,7 @@ add_executable(server
     src/sqlite_mentions.cpp
     src/user_store.cpp
     src/attachment_io.cpp
+    src/exclusive_file_lock.cpp
     src/s3_objects.cpp
     src/s3_signer.cpp
     src/s3_xml.cpp

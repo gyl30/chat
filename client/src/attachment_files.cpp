@@ -6,7 +6,6 @@
 #include <openssl/evp.h>
 #include <filesystem>
 #include <fstream>
-#include <cstdlib>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -117,18 +116,7 @@ file_result<sqlite_database> open_transfer_journal(std::string const& directory,
     fs::path base(directory);
     if (base.empty())
     {
-        if (auto* x = std::getenv("XDG_DATA_HOME"); x && *x)
-        {
-            base = fs::path(x) / "chat";
-        }
-        else if (auto* x = std::getenv("HOME"); x && *x)
-        {
-            base = fs::path(x) / ".local/share/chat";
-        }
-        else
-        {
-            return failed("缺少应用数据目录");
-        }
+        return failed("缺少应用数据目录");
     }
     digest d;
     if (!d.init() || !d.add(endpoint))

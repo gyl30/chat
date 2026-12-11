@@ -11,10 +11,6 @@
 #include <chrono>
 #include <stop_token>
 
-#include <fcntl.h>
-#include <sys/file.h>
-#include <unistd.h>
-
 #include <sqlite3.h>
 #include <spdlog/spdlog.h>
 #include <boost/capy/task.hpp>
@@ -32,6 +28,7 @@
 #include "tls_config.hpp"
 #include "database.hpp"
 #include "attachment_io.hpp"
+#include "exclusive_file_lock.hpp"
 #include "s3_objects.hpp"
 #include "timestamp.hpp"
 
@@ -40,18 +37,6 @@ namespace
 
 constexpr std::string_view kHealthBody = R"({"status":"ok"})";
 constexpr std::string_view kNotFoundBody = "not found";
-
-struct database_lock
-{
-    int descriptor;
-    ~database_lock()
-    {
-        if (descriptor >= 0)
-        {
-            close(descriptor);
-        }
-    }
-};
 
 std::string environment(char const* name)
 {
@@ -233,10 +218,10 @@ int main(int argc, char* argv[])
     {
         settings.region = "us-east-1";
     }
-    database_lock const lock{.descriptor = open(argv[3], O_CREAT | O_RDWR | O_CLOEXEC, 0600)};
-    if (lock.descriptor < 0 || flock(lock.descriptor, LOCK_EX | LOCK_NB) != 0)
+    auto const lock = exclusive_file_lock::acquire(argv[3]);
+    if (!lock)
     {
-        spdlog::error("cannot open or exclusively lock SQLite file {}", argv[3]);
+        spdlog::error("cannot open or exclusively lock SQLite file {}: {}", argv[3], lock.error().message());
         return EXIT_FAILURE;
     }
     auto storage = database::open(argv[3]);
