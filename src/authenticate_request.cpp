@@ -89,7 +89,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_authenticate(json_r
         }
         installation = params.device_secret ? login_digest(*params.device_secret) : std::string{};
         auto digest = login_digest(params.token);
-        login = co_await database_.run([&](sqlite_database& db) { return find_login(db, digest, installation, epoch_milliseconds()); });
+        login = co_await database_.read([&](sqlite_database& db) { return find_login(db, digest, installation, epoch_milliseconds()); });
     }
     else
     {
@@ -101,7 +101,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_authenticate(json_r
             co_return invalid();
         }
 
-        auto account = co_await database_.run([&](sqlite_database& db) { return find_account(db, params.username); });
+        auto account = co_await database_.read([&](sqlite_database& db) { return find_account(db, params.username); });
         if (!account)
         {
             co_return fail(-32000, "Server error");
@@ -187,7 +187,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_login_management(js
     auto fail = [&](int code, std::string_view message) { return serialize_json_rpc_error(code, message, std::move(request.id), response); };
     if (request.method == "list_login_sessions")
     {
-        auto sessions = co_await run_db([this](sqlite_database& db) { return list_logins(db, *user_id_, login_id_, epoch_milliseconds()); });
+        auto sessions = co_await read_db([this](sqlite_database& db) { return list_logins(db, *user_id_, login_id_, epoch_milliseconds()); });
         if (!sessions)
         {
             co_return fail(-32000, "Server error");
@@ -205,7 +205,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_login_management(js
         {
             co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
         }
-        auto account = co_await run_db([this](sqlite_database& db) { return find_account(db, username_); });
+        auto account = co_await read_db([this](sqlite_database& db) { return find_account(db, username_); });
         if (!account || !*account)
         {
             co_return fail(-32000, "Server error");

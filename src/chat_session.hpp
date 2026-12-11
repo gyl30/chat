@@ -69,20 +69,31 @@ class chat_session
     template <class TFunction>
     auto run_db(TFunction job)
     {
-        return database_.run(
-            [id = login_id_, job = std::move(job)](sqlite_database& db) mutable -> std::invoke_result_t<TFunction&, sqlite_database&>
+        return database_.run(guarded(std::move(job)));
+    }
+
+    template <class TFunction>
+    auto read_db(TFunction job)
+    {
+        return database_.read(guarded(std::move(job)));
+    }
+
+    template <class TFunction>
+    auto guarded(TFunction job) const
+    {
+        return [id = login_id_, job = std::move(job)](sqlite_database& db) mutable -> std::invoke_result_t<TFunction&, sqlite_database&>
+        {
+            auto active = login_active(db, id, epoch_milliseconds());
+            if (!active)
             {
-                auto active = login_active(db, id, epoch_milliseconds());
-                if (!active)
-                {
-                    return std::unexpected(active.error());
-                }
-                if (!*active)
-                {
-                    return std::unexpected(sqlite_error{SQLITE_AUTH, "Login session no longer valid"});
-                }
-                return job(db);
-            });
+                return std::unexpected(active.error());
+            }
+            if (!*active)
+            {
+                return std::unexpected(sqlite_error{SQLITE_AUTH, "Login session no longer valid"});
+            }
+            return job(db);
+        };
     }
     static std::error_code password_queue_error(blocking_worker::unavailable reason);
     static simdjson::error_code password_failure(std::error_code error, json_rpc_request& request, std::string& response);

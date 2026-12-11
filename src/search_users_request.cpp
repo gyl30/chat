@@ -29,7 +29,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_search_users(json_r
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
 
-    auto users = co_await run_db([&, user = *user_id_](sqlite_database& db) { return search_accounts(db, user, params.query); });
+    auto users = co_await read_db([&, user = *user_id_](sqlite_database& db) { return search_accounts(db, user, params.query); });
     if (!users)
     {
         co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);

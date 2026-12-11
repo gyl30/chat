@@ -30,7 +30,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_user_profile(json_r
         {
             co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
         }
-        auto profile = co_await run_db(
+        auto profile = co_await read_db(
             [&, viewer = *user_id_](sqlite_database& db) -> std::expected<std::optional<chat::user_profile>, sqlite_error>
             {
                 auto stmt = db.prepare(R"SQL(SELECT id,username,nickname,CASE WHEN id=?2 OR
@@ -98,7 +98,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_user_profile(json_r
     {
         session->enqueue_message(event);
     }
-    auto audience = co_await run_db([user = *user_id_](sqlite_database& db) { return read_avatar_recipients(db, user); });
+    auto audience = co_await read_db([user = *user_id_](sqlite_database& db) { return read_avatar_recipients(db, user); });
     if (audience)
     {
         for (auto peer : *audience)

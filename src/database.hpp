@@ -1,11 +1,14 @@
 #ifndef CHAT_SRC_DATABASE_HPP
 #define CHAT_SRC_DATABASE_HPP
 
+#include <array>
 #include <expected>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "blocking_worker.hpp"
 #include "sqlite_database.hpp"
@@ -32,35 +35,61 @@ class database
     template <class TFunction>
     auto run(TFunction job) -> boost::capy::task<std::invoke_result_t<TFunction&, sqlite_database&>>
     {
-        return run_on(worker_, database_, sqlite_database::open_mode::kIncrementalVacuum, std::move(job));
-    }
-
-    template <class TFunction>
-    auto search(TFunction job) -> boost::capy::task<std::invoke_result_t<TFunction&, sqlite_database&>>
-    {
-        return run_on(search_worker_, reader_, sqlite_database::open_mode::kReadOnly, std::move(job));
-    }
-
-   private:
-    template <class TFunction>
-    auto run_on(blocking_worker& worker, sqlite_database& db, sqlite_database::open_mode mode, TFunction job)
-    {
-        return worker.run(
-            [this, &db, mode, job = std::move(job)] mutable -> std::invoke_result_t<TFunction&, sqlite_database&>
+        return writer_.run(
+            [this, job = std::move(job)] mutable -> std::invoke_result_t<TFunction&, sqlite_database&>
             {
-                if (!db.is_open())
+                if (!database_.is_open())
                 {
-                    auto reopened = open_connection(path_, mode);
+                    auto reopened = open_connection(path_, sqlite_database::open_mode::kIncrementalVacuum);
                     if (!reopened)
                     {
                         return std::unexpected(std::move(reopened.error()));
                     }
-                    db = std::move(*reopened);
+                    database_ = std::move(*reopened);
                 }
-                return job(db);
+                return job(database_);
             },
             queue_error);
     }
+
+    template <class TFunction>
+    auto read(TFunction job) -> boost::capy::task<std::invoke_result_t<TFunction&, sqlite_database&>>
+    {
+        return readers_.run(
+            [this, job = std::move(job)] mutable -> std::invoke_result_t<TFunction&, sqlite_database&>
+            {
+                reader_lease lease(*this);
+                auto& connection = lease.connection();
+                if (!connection.is_open())
+                {
+                    auto reopened = open_connection(path_, sqlite_database::open_mode::kReadOnly);
+                    if (!reopened)
+                    {
+                        return std::unexpected(std::move(reopened.error()));
+                    }
+                    connection = std::move(*reopened);
+                }
+                return job(connection);
+            },
+            queue_error);
+    }
+
+   private:
+    static constexpr std::size_t kReaders = 4;
+
+    class reader_lease
+    {
+       public:
+        explicit reader_lease(database& owner);
+        reader_lease(reader_lease const&) = delete;
+        reader_lease& operator=(reader_lease const&) = delete;
+        ~reader_lease();
+        sqlite_database& connection() const { return owner_.reader_connections_[index_]; }
+
+       private:
+        database& owner_;
+        std::size_t index_;
+    };
 
     database(std::string path, sqlite_database connection);
     static std::expected<sqlite_database, sqlite_error> open_connection(std::string const& path, sqlite_database::open_mode mode);
@@ -68,9 +97,11 @@ class database
 
     std::string path_;
     sqlite_database database_;
-    sqlite_database reader_;
-    blocking_worker worker_{1024};
-    blocking_worker search_worker_{16};
+    std::array<sqlite_database, kReaders> reader_connections_;
+    std::mutex idle_mutex_;
+    std::vector<std::size_t> idle_readers_;
+    blocking_worker writer_{1024};
+    blocking_worker readers_{1024, kReaders};
 };
 
 #endif

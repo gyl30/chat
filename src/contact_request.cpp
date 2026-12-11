@@ -29,7 +29,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_contact_change(json
 {
     if (request.method == "get_friend_requests")
     {
-        auto requests = co_await run_db([user = *user_id_](sqlite_database& db) { return read_friend_requests(db, user); });
+        auto requests = co_await read_db([user = *user_id_](sqlite_database& db) { return read_friend_requests(db, user); });
         if (!requests)
         {
             co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);

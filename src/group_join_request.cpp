@@ -76,7 +76,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_join_request(
     };
     if (!configuring && !responding)
     {
-        auto requests = co_await run_db([=](sqlite_database& db) { return read_group_join_requests(db, conversation, actor, before); });
+        auto requests = co_await read_db([=](sqlite_database& db) { return read_group_join_requests(db, conversation, actor, before); });
         if (!requests)
         {
             co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);

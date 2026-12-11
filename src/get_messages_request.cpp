@@ -59,7 +59,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_messages(json_r
 {
     if (request.method == "message_search_scopes")
     {
-        auto scopes = co_await database_.search([user = *user_id_](sqlite_database& db) { return read_message_search_scopes(db, user); });
+        auto scopes = co_await database_.read([user = *user_id_](sqlite_database& db) { return read_message_search_scopes(db, user); });
         if (!scopes)
         {
             co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
@@ -82,7 +82,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_messages(json_r
         chat::message_search_filter filter{
             params.query.value_or(""), params.conversation, *category, params.sender, params.start, params.end, params.mentions_me.value_or(false)};
         auto result =
-            co_await database_.search([&, user = *user_id_](sqlite_database& db) { return search_all_messages(db, user, filter, params.before); });
+            co_await database_.read([&, user = *user_id_](sqlite_database& db) { return search_all_messages(db, user, filter, params.before); });
         if (!result)
         {
             co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
@@ -117,7 +117,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_messages(json_r
                                     params.capture_unread.value_or(false),
                                     static_cast<std::size_t>(limit));
     };
-    auto history = category || searching || params.around ? co_await database_.search(read) : co_await run_db(read);
+    auto history = category || searching || params.around ? co_await database_.read(read) : co_await read_db(read);
     if (!history || !*history)
     {
         co_return history ? serialize_json_rpc_error(-32006, "Conversation unavailable", std::move(request.id), response)
@@ -157,7 +157,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_message_bookmarks(j
         {
             co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
         }
-        auto page = co_await database_.search(
+        auto page = co_await database_.read(
             [&, user = *user_id_, login = login_id_](sqlite_database& db) -> std::expected<chat::bookmark_page, sqlite_error>
             {
                 auto snapshot = sqlite_transaction::begin_read(db);
@@ -191,7 +191,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_message_bookmarks(j
     }
     if (!setting)
     {
-        auto exists = co_await run_db([&, user = *user_id_](sqlite_database& db) { return has_message_bookmark(db, user, params.message); });
+        auto exists = co_await read_db([&, user = *user_id_](sqlite_database& db) { return has_message_bookmark(db, user, params.message); });
         if (!exists)
         {
             co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);

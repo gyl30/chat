@@ -117,7 +117,7 @@ boost::capy::task<chat_session::notification_result> chat_session::publish_conve
     std::int64_t conversation, std::string notification, bool require_sender_permission, std::int64_t message, quoted_notification const* quote)
 {
     using audience = std::vector<std::pair<std::int64_t, bool>>;
-    auto recipients = co_await database_.run(
+    auto recipients = co_await database_.read(
         [=, user = *user_id_, login = login_id_](sqlite_database& db) -> std::expected<std::optional<audience>, sqlite_error>
         {
             auto snapshot = sqlite_transaction::begin_read(db);

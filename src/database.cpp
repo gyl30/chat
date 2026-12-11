@@ -57,7 +57,26 @@ std::expected<database::attachment_storage, sqlite_error> database::inspect_atta
 
 sqlite_error database::pause_interrupted_uploads() { return database_.exec("UPDATE attachment_uploads SET state='paused' WHERE state='active'"); }
 
-database::database(std::string path, sqlite_database connection) : path_(std::move(path)), database_(std::move(connection)) {}
+database::database(std::string path, sqlite_database connection) : path_(std::move(path)), database_(std::move(connection))
+{
+    for (std::size_t index = kReaders; index > 0; --index)
+    {
+        idle_readers_.push_back(index - 1);
+    }
+}
+
+database::reader_lease::reader_lease(database& owner) : owner_(owner)
+{
+    std::lock_guard lock(owner_.idle_mutex_);
+    index_ = owner_.idle_readers_.back();
+    owner_.idle_readers_.pop_back();
+}
+
+database::reader_lease::~reader_lease()
+{
+    std::lock_guard lock(owner_.idle_mutex_);
+    owner_.idle_readers_.push_back(index_);
+}
 
 sqlite_error database::queue_error(blocking_worker::unavailable reason)
 {

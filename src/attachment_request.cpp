@@ -119,7 +119,7 @@ boost::capy::task<simdjson::error_code> chat_session::download_attachment(simdjs
     }
     auto lookup = [&](sqlite_database& db)
     { return find_attachment_object(db, user, p.conversation, p.message, p.item.value_or(0)); };
-    auto a = co_await run_db(lookup);
+    auto a = co_await read_db(lookup);
     if (!a)
     {
         co_return fail(-32000, "Server error");
@@ -136,7 +136,7 @@ boost::capy::task<simdjson::error_code> chat_session::download_attachment(simdjs
         chat::diagnostics::log("layer=server event=attachment_sign_failed result=download reason={}", url.error().reason);
         co_return fail(-32000, "Server error");
     }
-    auto still_available = co_await run_db(lookup);
+    auto still_available = co_await read_db(lookup);
     if (!still_available)
     {
         co_return fail(-32000, "Server error");
@@ -205,7 +205,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
             }
             co_return serialize_json_rpc_success("{\"message\":" + (**sent).json + "}", std::move(request.id), response);
         }
-        auto access = co_await run_db([&](sqlite_database& db) { return can_send_to_conversation(db, p.conversation, user); });
+        auto access = co_await read_db([&](sqlite_database& db) { return can_send_to_conversation(db, p.conversation, user); });
         if (!access)
         {
             co_return fail(-32000, "Server error");
@@ -237,7 +237,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
         {
             co_return invalid();
         }
-        task = co_await run_db([&](sqlite_database& db) { return read_upload(db, user, device_, p.upload); });
+        task = co_await read_db([&](sqlite_database& db) { return read_upload(db, user, device_, p.upload); });
         if (task && !*task && (request.method == "resume_attachment" || request.method == "query_attachment"))
         {
             auto sent = co_await find_sent_message(p.upload);
@@ -288,7 +288,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
         }
         co_return serialize_json_rpc_success(cancel ? "{\"cancelled\":true}" : "{\"paused\":true}", std::move(request.id), response);
     }
-    auto allowed = co_await run_db([&](sqlite_database& db) { return can_send_to_conversation(db, t.conversation, user); });
+    auto allowed = co_await read_db([&](sqlite_database& db) { return can_send_to_conversation(db, t.conversation, user); });
     if (!allowed)
     {
         co_return fail(-32000, "Server error");
@@ -416,7 +416,7 @@ boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
         g.length = part->length;
         g.url = std::move(*url);
     }
-    auto available = co_await run_db([&](sqlite_database& db) { return active_upload(db, t, user); });
+    auto available = co_await read_db([&](sqlite_database& db) { return active_upload(db, t, user); });
     if (!available || *available != send_access::kAllowed)
     {
         co_return refused(available);

@@ -41,7 +41,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_avatar(json_rpc_req
         }
         if (params.conversation)
         {
-            auto role = co_await run_db([&, user = *user_id_](sqlite_database& db) { return read_group_role(db, *params.conversation, user); });
+            auto role = co_await read_db([&, user = *user_id_](sqlite_database& db) { return read_group_role(db, *params.conversation, user); });
             if (!role)
             {
                 co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
@@ -139,7 +139,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_avatar(json_rpc_req
         {
             session->enqueue_message(notification);
         }
-        auto recipients = co_await run_db([user = *user_id_](sqlite_database& db) { return read_avatar_recipients(db, user); });
+        auto recipients = co_await read_db([user = *user_id_](sqlite_database& db) { return read_avatar_recipients(db, user); });
         if (recipients)
         {
             for (auto const peer : *recipients)
@@ -171,7 +171,7 @@ boost::capy::task<simdjson::error_code> chat_session::get_avatar_chunk(simdjson:
     {
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
-    auto image = co_await run_db(
+    auto image = co_await read_db(
         [&, viewer = *user_id_](sqlite_database& db)
         { return read_avatar_chunk(db, params.user.value_or(0), params.conversation.value_or(0), viewer, params.revision, params.offset); });
     if (!image)
