@@ -65,7 +65,7 @@ jobs:
           cd boost_1_92_0
           ./bootstrap.sh --with-toolset=gcc
           echo "using gcc : : $CXX ;" > user-config.jam
-          ./b2 --user-config=user-config.jam --prefix="$HOME/boost-install" --with-url toolset=gcc link=static variant=release cxxstd=latest install
+          ./b2 --user-config=user-config.jam --prefix="$HOME/boost-install" --with-system --with-url toolset=gcc link=static variant=release cxxstd=latest install
       - name: Toolchain versions
         run: |
           ls "$(brew --prefix)"/bin | grep -E '^g\+\+-' || true
