@@ -88,13 +88,21 @@ jobs:
           echo "LLVM_VERSION=$(brew list --versions llvm | awk '{print $2}')" >> "$GITHUB_ENV"
       - name: Restore x86_64 dependencies
         if: matrix.arch == 'x86_64'
-        uses: actions/cache@v5
+        id: deps-cache
+        uses: actions/cache/restore@v5
         with:
           path: ${{ env.DEPS }}
           key: macos-x86_64-deps-${{ env.LLVM_VERSION }}-${{ hashFiles('.github/scripts/macos-x86-deps.sh') }}
+          restore-keys: macos-x86_64-deps-${{ env.LLVM_VERSION }}-
       - name: Build x86_64 dependencies
-        if: matrix.arch == 'x86_64'
+        if: matrix.arch == 'x86_64' && steps.deps-cache.outputs.cache-hit != 'true'
         run: .github/scripts/macos-x86-deps.sh "$DEPS"
+      - name: Save x86_64 dependencies
+        if: matrix.arch == 'x86_64' && steps.deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ env.DEPS }}
+          key: macos-x86_64-deps-${{ env.LLVM_VERSION }}-${{ hashFiles('.github/scripts/macos-x86-deps.sh') }}
       - name: Select toolchain
         run: |
           llvm="$(brew --prefix llvm)"
@@ -117,8 +125,8 @@ jobs:
               echo "RUNTIME_DIR=$deps/lib"
               echo "UNWIND_DIR=$deps/lib"
               echo "CXX_HEADERS=$deps/include/c++/v1"
-              echo "QT_DIR=$(echo "$deps"/qt/*/macos)"
-              echo "PACKAGE_PREFIXES=$(echo "$deps"/qt/*/macos);$deps"
+              echo "QT_DIR=$deps/qt/6.12.1/macos"
+              echo "PACKAGE_PREFIXES=$deps/qt/6.12.1/macos;$deps"
               echo "BOOST_LIBS=$deps/lib"
               echo "OPENSSL_DIR=$deps"
               echo "RUN_PREFIX=arch -x86_64"

@@ -6,7 +6,8 @@ llvm="$(brew --prefix llvm)"
 llvm_version="$(brew list --versions llvm | awk '{print $2}')"
 cores="$(sysctl -n hw.ncpu)"
 work="$(mktemp -d)"
-target="12.0"
+qt_version="6.12.1"
+target="13.0"
 mkdir -p "$deps"
 
 if [ ! -e "$deps/lib/libc++.1.dylib" ]; then
@@ -42,8 +43,8 @@ if [ ! -d "$deps/lib/cmake/Boost-1.92.0" ]; then
   cmake --install "$work/boost"
 fi
 
-if [ ! -d "$deps/qt" ]; then
+if [ ! -d "$deps/qt/$qt_version" ]; then
   python3 -m venv "$work/venv"
   "$work/venv/bin/pip" install --quiet aqtinstall
-  "$work/venv/bin/aqt" install-qt mac desktop 6.8.3 clang_64 -O "$deps/qt"
+  "$work/venv/bin/aqt" install-qt mac desktop "$qt_version" clang_64 -O "$deps/qt"
 fi
