@@ -4,6 +4,7 @@ set -euxo pipefail
 deps="$1"
 llvm="$(brew --prefix llvm)"
 llvm_version="$(brew list --versions llvm | awk '{print $2}')"
+llvm_version="${llvm_version%%_*}"
 cores="$(sysctl -n hw.ncpu)"
 work="$(mktemp -d)"
 qt_version="6.12.1"
