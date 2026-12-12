@@ -28,7 +28,7 @@ class message_search_results_model final : public QSortFilterProxyModel
     void clear_hits()
     {
         hits_.clear();
-        invalidateFilter();
+        refilter();
     }
     void include_hits(QList<qint64> const& ids)
     {
@@ -36,7 +36,7 @@ class message_search_results_model final : public QSortFilterProxyModel
         {
             hits_.insert(id);
         }
-        invalidateFilter();
+        refilter();
     }
 
    protected:
@@ -47,6 +47,16 @@ class message_search_results_model final : public QSortFilterProxyModel
     }
 
    private:
+    void refilter()
+    {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+        beginFilterChange();
+        endFilterChange();
+#else
+        invalidateFilter();
+#endif
+    }
+
     QSet<qint64> hits_;
 };
 

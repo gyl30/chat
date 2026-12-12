@@ -52,17 +52,25 @@ jobs:
           "$(ls /ucrt64/bin/windeployqt* | head -1)" --release --no-translations dist/client.exe
           for pass in 1 2; do
             find dist -name '*.exe' -o -name '*.dll' | while read -r file; do
-              ldd "$file" | awk '/\/ucrt64\// {print $3}' | xargs -r cp -n -t dist
+              ldd "$file" | awk '/\/ucrt64\// {print $3}' | sort -u | xargs -r cp -n -t dist
             done
           done
           dist/server.exe --sqlite-version
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: chat-windows-x64
           path: dist
 
   macos:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -89,21 +97,23 @@ jobs:
         run: cmake --build build --target server sdk client -- -k 0
       - name: Package
         run: |
+          brew_prefix="$(brew --prefix)"
           llvm="$(brew --prefix llvm)"
+          quiet() { "$@" 2> >(grep -v 'invalidate the code signature' >&2); }
           brew install dylibbundler
           mkdir -p dist
           cp build/server dist/server
-          dylibbundler -od -b -x dist/server -d dist/lib -p @executable_path/lib -s "$llvm/lib/c++" -s "$llvm/lib/unwind" -s "$(brew --prefix boost)/lib" -s "$(brew --prefix openssl@3)/lib"
+          quiet dylibbundler -od -b -x dist/server -d dist/lib -p @executable_path/lib -s "$llvm/lib/c++" -s "$llvm/lib/unwind" -s "$(brew --prefix boost)/lib" -s "$(brew --prefix openssl@3)/lib"
           cp -R build/qt/client.app dist/client.app
-          "$(brew --prefix qt)/bin/macdeployqt" dist/client.app -libpath="$llvm/lib/c++" -libpath="$llvm/lib/unwind" -libpath="$(brew --prefix boost)/lib" -libpath="$(brew --prefix openssl@3)/lib"
+          quiet "$(brew --prefix qt)/bin/macdeployqt" dist/client.app -libpath="$llvm/lib/c++" -libpath="$llvm/lib/unwind" -libpath="$(brew --prefix boost)/lib" -libpath="$(brew --prefix openssl@3)/lib"
           find dist/client.app -name '*qpdf*' -o -name '*virtualkeyboard*' | xargs rm -rf
           for file in dist/client.app/Contents/Frameworks/*.dylib; do
-            install_name_tool -id "@executable_path/../Frameworks/$(basename "$file")" "$file"
+            quiet install_name_tool -id "@executable_path/../Frameworks/$(basename "$file")" "$file"
           done
           for file in $(find dist/client.app -type f \( -perm +111 -o -name '*.dylib' \)); do
-            otool -L "$file" | awk '/\/opt\/homebrew/ {print $1}' | while read -r dependency; do
+            otool -L "$file" | awk -v prefix="$brew_prefix/" 'index($1, prefix) == 1 {print $1}' | while read -r dependency; do
               if [ -e "dist/client.app/Contents/Frameworks/$(basename "$dependency")" ]; then
-                install_name_tool -change "$dependency" "@executable_path/../Frameworks/$(basename "$dependency")" "$file"
+                quiet install_name_tool -change "$dependency" "@executable_path/../Frameworks/$(basename "$dependency")" "$file"
               fi
             done
           done
@@ -111,7 +121,7 @@ jobs:
             seen=""
             for rpath in $(otool -l "$file" | awk '/LC_RPATH/ {found=1} found && /path / {print $2; found=0}'); do
               case " $seen " in
-                *" $rpath "*) install_name_tool -delete_rpath "$rpath" "$file" ;;
+                *" $rpath "*) quiet install_name_tool -delete_rpath "$rpath" "$file" ;;
                 *) seen="$seen $rpath" ;;
               esac
             done
@@ -120,14 +130,14 @@ jobs:
           codesign --force --deep --sign - dist/client.app
           status=0
           for file in dist/server $(find dist/client.app -type f \( -perm +111 -o -name '*.dylib' \)); do
-            if otool -L "$file" 2>/dev/null | grep -E '/opt/homebrew|/usr/local/(opt|Cellar)'; then
+            if otool -L "$file" 2>/dev/null | grep -F "$brew_prefix/"; then
               echo "^^ $file"
               status=1
             fi
           done
           dist/server --sqlite-version
           exit $status
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
-          name: chat-macos-arm64
+          name: chat-macos-${{ matrix.arch }}
           path: dist

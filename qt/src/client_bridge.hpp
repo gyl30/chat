@@ -286,7 +286,7 @@ class client_bridge final : public QObject
     auto deliver(TFunction function)
     {
         return [this, generation = connection_generation_.load(), function = std::move(function)](auto result)
-        { post_result(generation, [function, result = std::move(result)]() mutable { function(std::move(result)); }); };
+        { this->post_result(generation, [function, result = std::move(result)]() mutable { function(std::move(result)); }); };
     }
     template <class TFunction>
     auto deliver_latest(std::uint64_t& latest, TFunction function)
