@@ -93,14 +93,19 @@ jobs:
           brew install dylibbundler
           mkdir -p dist
           cp build/server dist/server
-          dylibbundler -od -b -x dist/server -d dist/lib -p @executable_path/lib -s "$llvm/lib/c++" -s "$(brew --prefix boost)/lib" -s "$(brew --prefix openssl@3)/lib"
+          dylibbundler -od -b -x dist/server -d dist/lib -p @executable_path/lib -s "$llvm/lib/c++" -s "$llvm/lib/unwind" -s "$(brew --prefix boost)/lib" -s "$(brew --prefix openssl@3)/lib"
           cp -R build/qt/client.app dist/client.app
-          "$(brew --prefix qt)/bin/macdeployqt" dist/client.app -libpath="$llvm/lib/c++" -libpath="$(brew --prefix boost)/lib" -libpath="$(brew --prefix openssl@3)/lib"
-          if otool -L dist/server $(find dist/client.app -type f \( -perm +111 -o -name '*.dylib' \)) 2>/dev/null | grep -E '/opt/homebrew|/usr/local/(opt|Cellar)'; then
-            echo "dist still references Homebrew paths"
-            exit 1
-          fi
+          "$(brew --prefix qt)/bin/macdeployqt" dist/client.app -libpath="$llvm/lib/c++" -libpath="$llvm/lib/unwind" -libpath="$(brew --prefix boost)/lib" -libpath="$(brew --prefix openssl@3)/lib"
+          find dist/client.app -name '*qpdf*' -o -name '*virtualkeyboard*' | xargs rm -rf
+          status=0
+          for file in dist/server $(find dist/client.app -type f \( -perm +111 -o -name '*.dylib' \)); do
+            if otool -L "$file" 2>/dev/null | grep -E '/opt/homebrew|/usr/local/(opt|Cellar)'; then
+              echo "^^ $file"
+              status=1
+            fi
+          done
           dist/server --sqlite-version
+          exit $status
       - uses: actions/upload-artifact@v5
         with:
           name: chat-macos-arm64
