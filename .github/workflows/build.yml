@@ -97,6 +97,24 @@ jobs:
           cp -R build/qt/client.app dist/client.app
           "$(brew --prefix qt)/bin/macdeployqt" dist/client.app -libpath="$llvm/lib/c++" -libpath="$llvm/lib/unwind" -libpath="$(brew --prefix boost)/lib" -libpath="$(brew --prefix openssl@3)/lib"
           find dist/client.app -name '*qpdf*' -o -name '*virtualkeyboard*' | xargs rm -rf
+          for file in $(find dist/client.app -type f \( -perm +111 -o -name '*.dylib' \)); do
+            otool -L "$file" | awk '/\/opt\/homebrew/ {print $1}' | while read -r dependency; do
+              if [ -e "dist/client.app/Contents/Frameworks/$(basename "$dependency")" ]; then
+                install_name_tool -change "$dependency" "@executable_path/../Frameworks/$(basename "$dependency")" "$file"
+              fi
+            done
+          done
+          for file in dist/server dist/lib/*.dylib; do
+            seen=""
+            for rpath in $(otool -l "$file" | awk '/LC_RPATH/ {found=1} found && /path / {print $2; found=0}'); do
+              case " $seen " in
+                *" $rpath "*) install_name_tool -delete_rpath "$rpath" "$file" ;;
+                *) seen="$seen $rpath" ;;
+              esac
+            done
+            codesign --force --sign - "$file"
+          done
+          codesign --force --deep --sign - dist/client.app
           status=0
           for file in dist/server $(find dist/client.app -type f \( -perm +111 -o -name '*.dylib' \)); do
             if otool -L "$file" 2>/dev/null | grep -E '/opt/homebrew|/usr/local/(opt|Cellar)'; then
