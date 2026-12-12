@@ -18,6 +18,8 @@
 #include <QScrollArea>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <algorithm>
+#include <functional>
 
 namespace
 {
@@ -84,97 +86,107 @@ class option_handle final : public QLabel
 class poll_form final : public QDialog
 {
    public:
-    using QDialog::QDialog;
-    std::function<bool()> discard_;
+    poll_form(client_bridge& client, chat_widget& chat, qint64 room) : QDialog(&chat), client_(client), chat_(chat), room_(room), answers_(this)
+    {
+        setObjectName("pollForm");
+        setWindowTitle(QStringLiteral("发起群投票"));
+        build_form();
+        trim_options();
+        connect_inputs();
+        connect_session();
+        question_->setFocus();
+        resize(440, 570);
+    }
+
     void reject() override
     {
-        if (!discard_ || discard_())
+        if (may_close())
         {
             QDialog::reject();
         }
     }
-};
-}
 
-void compose_poll(client_bridge& client, chat_widget& chat, qint64 room)
-{
-    poll_form dialog(&chat);
-    dialog.setObjectName("pollForm");
-    dialog.setWindowTitle(QStringLiteral("发起群投票"));
-    auto* outer = new QVBoxLayout(&dialog);
-    frame_dialog(dialog);
-    auto* scroll = new QScrollArea;
-    scroll->setWidgetResizable(true);
-    auto* panel = new QWidget;
-    auto* layout = new QVBoxLayout(panel);
-    layout->setAlignment(Qt::AlignTop);
-    scroll->setWidget(panel);
-    outer->addWidget(scroll, 1);
-    auto title = [&](QString text)
+   private:
+    static constexpr int kMaxOptions = 10;
+
+    void add_title(QString text)
     {
         auto* label = new QLabel(text);
         auto font = label->font();
         font.setBold(true);
         label->setFont(font);
-        layout->addWidget(label);
-    };
-    auto editor = [&](QString name, QString placeholder)
+        form_->addWidget(label);
+    }
+
+    QPlainTextEdit* add_editor(QString name, QString placeholder)
     {
         auto* edit = new QPlainTextEdit;
         edit->setObjectName(name);
         edit->setPlaceholderText(placeholder);
         edit->setTabChangesFocus(true);
         edit->setFixedHeight(edit->fontMetrics().height() * 2 + 16);
-        layout->addWidget(edit);
+        form_->addWidget(edit);
         return edit;
-    };
-    title(QStringLiteral("投票问题"));
-    auto* question = editor("pollQuestion", QStringLiteral("提出问题"));
-    title(QStringLiteral("选项"));
-    auto* options = new QWidget;
-    layout->addWidget(options);
-    auto* rows = new QVBoxLayout(options);
-    rows->setContentsMargins(0, 0, 0, 0);
-    auto* remaining = new QLabel;
-    layout->addWidget(remaining);
-    title(QStringLiteral("设置"));
-    auto toggle = [&](QString text, QString name)
+    }
+
+    QCheckBox* add_toggle(QString text, QString name)
     {
         auto* box = new QCheckBox(text);
         box->setObjectName(name);
-        layout->addWidget(box);
+        form_->addWidget(box);
         return box;
-    };
-    auto* anonymous = toggle(QStringLiteral("匿名投票"), "pollAnonymous");
-    anonymous->setChecked(true);
-    auto* multiple = toggle(QStringLiteral("允许多选"), "pollMultiple");
-    auto* quiz = toggle(QStringLiteral("问答模式"), "pollQuiz");
-    auto* explanation = editor("pollExplanation", QStringLiteral("答案解析（选填，最多 200 个字符）"));
-    auto* feedback = new QLabel;
-    feedback->setWordWrap(true);
-    feedback->setObjectName("pollFeedback");
-    outer->addWidget(feedback);
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    auto* ok = buttons->button(QDialogButtonBox::Ok);
-    ok->setText(QStringLiteral("创建"));
-    ok->setObjectName("pollSubmit");
-    ok->setProperty("primary", true);
-    ok->setAutoDefault(false);
-    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
-    outer->addWidget(buttons);
-    QButtonGroup answers(&dialog);
-    qint64 request_id = 0;
-    bool sending = false;
-    bool available = true;
-    bool membership_verified = true;
-    auto read = [&](QStringList& labels, chat::poll_settings& settings)
+    }
+
+    void build_form()
     {
-        settings.anonymous = anonymous->isChecked();
-        settings.multiple = multiple->isChecked();
+        auto* outer = new QVBoxLayout(this);
+        frame_dialog(*this);
+        auto* scroll = new QScrollArea;
+        scroll->setWidgetResizable(true);
+        panel_ = new QWidget;
+        form_ = new QVBoxLayout(panel_);
+        form_->setAlignment(Qt::AlignTop);
+        scroll->setWidget(panel_);
+        outer->addWidget(scroll, 1);
+        add_title(QStringLiteral("投票问题"));
+        question_ = add_editor("pollQuestion", QStringLiteral("提出问题"));
+        add_title(QStringLiteral("选项"));
+        options_ = new QWidget;
+        form_->addWidget(options_);
+        rows_ = new QVBoxLayout(options_);
+        rows_->setContentsMargins(0, 0, 0, 0);
+        remaining_ = new QLabel;
+        form_->addWidget(remaining_);
+        add_title(QStringLiteral("设置"));
+        anonymous_ = add_toggle(QStringLiteral("匿名投票"), "pollAnonymous");
+        anonymous_->setChecked(true);
+        multiple_ = add_toggle(QStringLiteral("允许多选"), "pollMultiple");
+        quiz_ = add_toggle(QStringLiteral("问答模式"), "pollQuiz");
+        explanation_ = add_editor("pollExplanation", QStringLiteral("答案解析（选填，最多 200 个字符）"));
+        feedback_ = new QLabel;
+        feedback_->setWordWrap(true);
+        feedback_->setObjectName("pollFeedback");
+        outer->addWidget(feedback_);
+        buttons_ = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        ok_ = buttons_->button(QDialogButtonBox::Ok);
+        ok_->setText(QStringLiteral("创建"));
+        ok_->setObjectName("pollSubmit");
+        ok_->setProperty("primary", true);
+        ok_->setAutoDefault(false);
+        buttons_->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+        outer->addWidget(buttons_);
+    }
+
+    QLineEdit* option_field(int index) const { return rows_->itemAt(index)->widget()->findChild<QLineEdit*>(); }
+
+    QString read_input(QStringList& labels, chat::poll_settings& settings) const
+    {
+        settings.anonymous = anonymous_->isChecked();
+        settings.multiple = multiple_->isChecked();
         bool duplicate = false, too_long = false;
-        for (int i = 0; i < rows->count(); ++i)
+        for (int i = 0; i < rows_->count(); ++i)
         {
-            auto* row = rows->itemAt(i)->widget();
+            auto* row = rows_->itemAt(i)->widget();
             auto label = row->findChild<QLineEdit*>()->text().trimmed();
             if (label.isEmpty())
             {
@@ -183,16 +195,16 @@ void compose_poll(client_bridge& client, chat_widget& chat, qint64 room)
             duplicate |= labels.contains(label);
             too_long |= label.toUcs4().size() > 80;
             labels.append(label);
-            if (quiz->isChecked() && row->findChild<QRadioButton*>()->isChecked())
+            if (quiz_->isChecked() && row->findChild<QRadioButton*>()->isChecked())
             {
                 settings.correct = labels.size();
             }
         }
-        if (quiz->isChecked())
+        if (quiz_->isChecked())
         {
-            settings.explanation = explanation->toPlainText().trimmed().toStdString();
+            settings.explanation = explanation_->toPlainText().trimmed().toStdString();
         }
-        auto q = question->toPlainText().trimmed();
+        auto q = question_->toPlainText().trimmed();
         if (q.isEmpty())
         {
             return QStringLiteral("请输入投票问题");
@@ -213,99 +225,102 @@ void compose_poll(client_bridge& client, chat_widget& chat, qint64 room)
         {
             return QStringLiteral("至少填写两个选项");
         }
-        if (quiz->isChecked() && !settings.correct)
+        if (quiz_->isChecked() && !settings.correct)
         {
             return QStringLiteral("请选择正确答案");
         }
-        if (quiz->isChecked() && explanation->toPlainText().trimmed().toUcs4().size() > 200)
+        if (quiz_->isChecked() && explanation_->toPlainText().trimmed().toUcs4().size() > 200)
         {
             return QStringLiteral("解析最多可写 200 个字符");
         }
         return QString{};
-    };
-    auto tab_order = [&]
+    }
+
+    void refresh_tab_order()
     {
-        QWidget* previous = question;
-        for (int i = 0; i < rows->count(); ++i)
+        QWidget* previous = question_;
+        for (int i = 0; i < rows_->count(); ++i)
         {
-            auto* field = rows->itemAt(i)->widget()->findChild<QLineEdit*>();
+            auto* field = option_field(i);
             QWidget::setTabOrder(previous, field);
             previous = field;
         }
-        QWidget::setTabOrder(previous, anonymous);
-    };
-    auto validate = [&]
+        QWidget::setTabOrder(previous, anonymous_);
+    }
+
+    void refresh()
     {
         QStringList labels;
         chat::poll_settings settings;
-        auto error = read(labels, settings);
-        feedback->setText(error);
-        ok->setEnabled(membership_verified && available && !sending && error.isEmpty());
-        ok->setText(request_id && !sending ? QStringLiteral("重试创建") : QStringLiteral("创建"));
-        panel->setEnabled(!request_id);
-        buttons->button(QDialogButtonBox::Cancel)->setEnabled(!sending);
-        if (sending)
+        auto error = read_input(labels, settings);
+        feedback_->setText(error);
+        ok_->setEnabled(membership_verified_ && available_ && !sending_ && error.isEmpty());
+        ok_->setText(request_id_ && !sending_ ? QStringLiteral("重试创建") : QStringLiteral("创建"));
+        panel_->setEnabled(!request_id_);
+        buttons_->button(QDialogButtonBox::Cancel)->setEnabled(!sending_);
+        if (sending_)
         {
-            feedback->setText(QStringLiteral("正在创建投票…"));
+            feedback_->setText(QStringLiteral("正在创建投票…"));
         }
-        else if (request_id)
+        else if (request_id_)
         {
-            feedback->setText(ok->isEnabled() ? QStringLiteral("创建结果尚未确认，可重试原请求")
-                                              : QStringLiteral("创建结果尚未确认，恢复发送权限后可重试"));
+            feedback_->setText(ok_->isEnabled() ? QStringLiteral("创建结果尚未确认，可重试原请求")
+                                                : QStringLiteral("创建结果尚未确认，恢复发送权限后可重试"));
         }
-        else if (!membership_verified || !available)
+        else if (!membership_verified_ || !available_)
         {
-            feedback->setText(QStringLiteral("当前无法发起投票，已保留输入"));
+            feedback_->setText(QStringLiteral("当前无法发起投票，已保留输入"));
         }
         else if (error.isEmpty())
         {
-            feedback->setText(QStringLiteral("问题还可输入 %1 字").arg(256 - question->toPlainText().trimmed().toUcs4().size()));
+            feedback_->setText(QStringLiteral("问题还可输入 %1 字").arg(256 - question_->toPlainText().trimmed().toUcs4().size()));
         }
-        remaining->setText(QStringLiteral("还可添加 %1 个选项").arg(10 - labels.size()));
-        remaining->setVisible(labels.size() < 10);
-        explanation->setVisible(quiz->isChecked());
-        for (int i = 0; i < rows->count(); ++i)
+        remaining_->setText(QStringLiteral("还可添加 %1 个选项").arg(kMaxOptions - labels.size()));
+        remaining_->setVisible(labels.size() < kMaxOptions);
+        explanation_->setVisible(quiz_->isChecked());
+        for (int i = 0; i < rows_->count(); ++i)
         {
-            auto* row = rows->itemAt(i)->widget();
-            row->findChild<QRadioButton*>()->setVisible(quiz->isChecked() && !row->findChild<QLineEdit*>()->text().trimmed().isEmpty());
-            row->findChild<QToolButton*>()->setEnabled(rows->count() > 1);
+            auto* row = rows_->itemAt(i)->widget();
+            row->findChild<QRadioButton*>()->setVisible(quiz_->isChecked() && !row->findChild<QLineEdit*>()->text().trimmed().isEmpty());
+            row->findChild<QToolButton*>()->setEnabled(rows_->count() > 1);
         }
-    };
-    std::function<void()> append;
-    auto ensure_tail = [&]
+    }
+
+    void trim_options()
     {
-        while (rows->count() > 1)
+        while (rows_->count() > 1)
         {
-            auto* last = rows->itemAt(rows->count() - 1)->widget();
-            auto* before = rows->itemAt(rows->count() - 2)->widget()->findChild<QLineEdit*>();
+            auto* last = rows_->itemAt(rows_->count() - 1)->widget();
+            auto* before = option_field(rows_->count() - 2);
             if (!last->findChild<QLineEdit*>()->text().trimmed().isEmpty() || !before->text().trimmed().isEmpty())
             {
                 break;
             }
-            if (last->isAncestorOf(dialog.focusWidget()))
+            if (last->isAncestorOf(focusWidget()))
             {
                 before->setFocus();
             }
-            rows->removeWidget(last);
+            rows_->removeWidget(last);
             last->hide();
             last->setParent(nullptr);
             last->deleteLater();
         }
-        if (rows->count() < 10 && (!rows->count() || !rows->itemAt(rows->count() - 1)->widget()->findChild<QLineEdit*>()->text().trimmed().isEmpty()))
+        if (rows_->count() < kMaxOptions && (!rows_->count() || !option_field(rows_->count() - 1)->text().trimmed().isEmpty()))
         {
-            append();
+            add_option();
         }
-        tab_order();
-        validate();
-    };
-    append = [&]
+        refresh_tab_order();
+        refresh();
+    }
+
+    void add_option()
     {
-        auto* row = new QWidget(options);
+        auto* row = new QWidget(options_);
         auto* line = new QHBoxLayout(row);
         line->setContentsMargins(0, 0, 0, 0);
         auto* correct = new QRadioButton;
         correct->setToolTip(QStringLiteral("设为正确答案"));
-        answers.addButton(correct);
+        answers_.addButton(correct);
         line->addWidget(correct);
         auto* edit = new option_edit;
         edit->setObjectName("pollOption");
@@ -316,175 +331,205 @@ void compose_poll(client_bridge& client, chat_widget& chat, qint64 room)
         remove->setText(QStringLiteral("×"));
         remove->setToolTip(QStringLiteral("移除选项"));
         line->addWidget(remove);
-        line->addWidget(new option_handle(row, rows, tab_order));
-        rows->addWidget(row);
-        QObject::connect(edit, &QLineEdit::textChanged, &dialog, ensure_tail);
-        QObject::connect(correct, &QRadioButton::toggled, &dialog, validate);
-        QObject::connect(remove,
-                         &QToolButton::clicked,
-                         &dialog,
-                         [&, row]
-                         {
-                             int i = rows->indexOf(row);
-                             rows->removeWidget(row);
-                             row->hide();
-                             row->deleteLater();
-                             ensure_tail();
-                             rows->itemAt(std::min(i, rows->count() - 1))->widget()->findChild<QLineEdit*>()->setFocus();
-                         });
-        QObject::connect(edit,
-                         &QLineEdit::returnPressed,
-                         &dialog,
-                         [&, row]
-                         {
-                             auto next = rows->indexOf(row) + 1;
-                             if (next < rows->count())
-                             {
-                                 rows->itemAt(next)->widget()->findChild<QLineEdit*>()->setFocus();
-                             }
-                             else
-                             {
-                                 ok->setFocus();
-                             }
-                         });
-    };
-    ensure_tail();
-    QObject::connect(quiz,
-                     &QCheckBox::toggled,
-                     &dialog,
-                     [&](bool on)
-                     {
-                         if (on)
-                         {
-                             multiple->setChecked(false);
-                         }
-                         validate();
-                     });
-    QObject::connect(multiple,
-                     &QCheckBox::toggled,
-                     &dialog,
-                     [&](bool on)
-                     {
-                         if (on)
-                         {
-                             quiz->setChecked(false);
-                         }
-                         validate();
-                     });
-    QObject::connect(question, &QPlainTextEdit::textChanged, &dialog, validate);
-    QObject::connect(explanation, &QPlainTextEdit::textChanged, &dialog, validate);
-    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    dialog.discard_ = [&]
+        line->addWidget(new option_handle(row, rows_, [this] { refresh_tab_order(); }));
+        rows_->addWidget(row);
+        connect(edit, &QLineEdit::textChanged, this, [this] { trim_options(); });
+        connect(correct, &QRadioButton::toggled, this, [this] { refresh(); });
+        connect(remove,
+                &QToolButton::clicked,
+                this,
+                [this, row]
+                {
+                    int i = rows_->indexOf(row);
+                    rows_->removeWidget(row);
+                    row->hide();
+                    row->deleteLater();
+                    trim_options();
+                    option_field(std::min(i, rows_->count() - 1))->setFocus();
+                });
+        connect(edit,
+                &QLineEdit::returnPressed,
+                this,
+                [this, row]
+                {
+                    auto next = rows_->indexOf(row) + 1;
+                    if (next < rows_->count())
+                    {
+                        option_field(next)->setFocus();
+                    }
+                    else
+                    {
+                        ok_->setFocus();
+                    }
+                });
+    }
+
+    bool may_close()
     {
-        if (request_id)
+        if (request_id_)
         {
-            return !sending &&
-                   confirm_action(
-                       &dialog, QStringLiteral("关闭投票表单"), QStringLiteral("这次创建尚未确认，投票可能已经发送。"), QStringLiteral("关闭"));
+            return !sending_ &&
+                   confirm_action(this, QStringLiteral("关闭投票表单"), QStringLiteral("这次创建尚未确认，投票可能已经发送。"), QStringLiteral("关闭"));
         }
         QStringList labels;
         chat::poll_settings settings;
-        read(labels, settings);
-        return ((question->toPlainText().isEmpty() && labels.isEmpty() && explanation->toPlainText().isEmpty()) ||
-                confirm_action(&dialog, QStringLiteral("放弃投票草稿"), QStringLiteral("关闭后将丢弃已填写的问题和选项。"), QStringLiteral("放弃")));
-    };
-    QObject::connect(buttons,
-                     &QDialogButtonBox::accepted,
-                     &dialog,
-                     [&]
-                     {
-                         QStringList labels;
-                         chat::poll_settings settings;
-                         if (!membership_verified || !available || sending || !read(labels, settings).isEmpty() || chat.active_conversation() != room)
-                         {
-                             return;
-                         }
-                         if (!request_id)
-                         {
-                             request_id = chat::client::new_client_id();
-                         }
-                         sending = true;
-                         validate();
-                         client.create_poll(room, request_id, question->toPlainText().trimmed(), labels, std::move(settings));
-                     });
-    QObject::connect(&client,
-                     &client_bridge::poll_created,
-                     &dialog,
-                     [&](qint64 request, QString error, bool refused)
-                     {
-                         if (request != request_id)
-                         {
-                             return;
-                         }
-                         if (error.isEmpty())
-                         {
-                             if (chat.active_conversation() == room)
-                             {
-                                 chat.reading().return_to_latest();
-                             }
-                             dialog.accept();
-                             return;
-                         }
-                         sending = false;
-                         if (refused)
-                         {
-                             request_id = 0;
-                         }
-                         validate();
-                         feedback->setText(refused ? error : QStringLiteral("%1。创建结果尚未确认，可重试原请求。").arg(error));
-                     });
-    QObject::connect(&client,
-                     &client_bridge::disconnected,
-                     &dialog,
-                     [&]
-                     {
-                         membership_verified = available = sending = false;
-                         validate();
-                     });
-    QObject::connect(&client,
-                     &client_bridge::members_received,
-                     &dialog,
-                     [&](qint64 current, const QList<member_data>& members, const QString& error)
-                     {
-                         if (current == room && !membership_verified && error.isEmpty())
-                         {
-                             membership_verified = std::ranges::find(members, chat.self_user(), &member_data::id) != members.end();
-                             if (!membership_verified)
-                             {
-                                 dialog.done(QDialog::Rejected);
-                                 return;
-                             }
-                             validate();
-                         }
-                     });
-    QObject::connect(&chat.composer(),
-                     &message_composer::poll_availability_changed,
-                     &dialog,
-                     [&](qint64 current, bool allowed)
-                     {
-                         if (current != room)
-                         {
-                             dialog.done(QDialog::Rejected);
-                             return;
-                         }
-                         if (available != allowed)
-                         {
-                             available = allowed;
-                             validate();
-                         }
-                     });
-    QObject::connect(&chat,
-                     &chat_widget::conversation_selected,
-                     &dialog,
-                     [&](qint64 selected, bool)
-                     {
-                         if (selected != room)
-                         {
-                             dialog.done(QDialog::Rejected);
-                         }
-                     });
-    question->setFocus();
-    dialog.resize(440, 570);
+        read_input(labels, settings);
+        return ((question_->toPlainText().isEmpty() && labels.isEmpty() && explanation_->toPlainText().isEmpty()) ||
+                confirm_action(this, QStringLiteral("放弃投票草稿"), QStringLiteral("关闭后将丢弃已填写的问题和选项。"), QStringLiteral("放弃")));
+    }
+
+    void submit()
+    {
+        QStringList labels;
+        chat::poll_settings settings;
+        if (!membership_verified_ || !available_ || sending_ || !read_input(labels, settings).isEmpty() || chat_.active_conversation() != room_)
+        {
+            return;
+        }
+        if (!request_id_)
+        {
+            request_id_ = chat::client::new_client_id();
+        }
+        sending_ = true;
+        refresh();
+        client_.create_poll(room_, request_id_, question_->toPlainText().trimmed(), labels, std::move(settings));
+    }
+
+    void finish_creation(qint64 request, QString error, bool refused)
+    {
+        if (request != request_id_)
+        {
+            return;
+        }
+        if (error.isEmpty())
+        {
+            if (chat_.active_conversation() == room_)
+            {
+                chat_.reading().return_to_latest();
+            }
+            accept();
+            return;
+        }
+        sending_ = false;
+        if (refused)
+        {
+            request_id_ = 0;
+        }
+        refresh();
+        feedback_->setText(refused ? error : QStringLiteral("%1。创建结果尚未确认，可重试原请求。").arg(error));
+    }
+
+    void connect_inputs()
+    {
+        connect(quiz_,
+                &QCheckBox::toggled,
+                this,
+                [this](bool on)
+                {
+                    if (on)
+                    {
+                        multiple_->setChecked(false);
+                    }
+                    refresh();
+                });
+        connect(multiple_,
+                &QCheckBox::toggled,
+                this,
+                [this](bool on)
+                {
+                    if (on)
+                    {
+                        quiz_->setChecked(false);
+                    }
+                    refresh();
+                });
+        connect(question_, &QPlainTextEdit::textChanged, this, [this] { refresh(); });
+        connect(explanation_, &QPlainTextEdit::textChanged, this, [this] { refresh(); });
+        connect(buttons_, &QDialogButtonBox::rejected, this, &QDialog::reject);
+        connect(buttons_, &QDialogButtonBox::accepted, this, [this] { submit(); });
+    }
+
+    void connect_session()
+    {
+        connect(&client_, &client_bridge::poll_created, this, [this](qint64 request, QString error, bool refused) { finish_creation(request, std::move(error), refused); });
+        connect(&client_,
+                &client_bridge::disconnected,
+                this,
+                [this]
+                {
+                    membership_verified_ = available_ = sending_ = false;
+                    refresh();
+                });
+        connect(&client_,
+                &client_bridge::members_received,
+                this,
+                [this](qint64 current, const QList<member_data>& members, const QString& error)
+                {
+                    if (current == room_ && !membership_verified_ && error.isEmpty())
+                    {
+                        membership_verified_ = std::ranges::find(members, chat_.self_user(), &member_data::id) != members.end();
+                        if (!membership_verified_)
+                        {
+                            done(QDialog::Rejected);
+                            return;
+                        }
+                        refresh();
+                    }
+                });
+        connect(&chat_.composer(),
+                &message_composer::poll_availability_changed,
+                this,
+                [this](qint64 current, bool allowed)
+                {
+                    if (current != room_)
+                    {
+                        done(QDialog::Rejected);
+                        return;
+                    }
+                    if (available_ != allowed)
+                    {
+                        available_ = allowed;
+                        refresh();
+                    }
+                });
+        connect(&chat_,
+                &chat_widget::conversation_selected,
+                this,
+                [this](qint64 selected, bool)
+                {
+                    if (selected != room_)
+                    {
+                        done(QDialog::Rejected);
+                    }
+                });
+    }
+
+    client_bridge& client_;
+    chat_widget& chat_;
+    qint64 room_;
+    QButtonGroup answers_;
+    QWidget* panel_ = nullptr;
+    QVBoxLayout* form_ = nullptr;
+    QVBoxLayout* rows_ = nullptr;
+    QWidget* options_ = nullptr;
+    QPlainTextEdit* question_ = nullptr;
+    QPlainTextEdit* explanation_ = nullptr;
+    QCheckBox* anonymous_ = nullptr;
+    QCheckBox* multiple_ = nullptr;
+    QCheckBox* quiz_ = nullptr;
+    QLabel* remaining_ = nullptr;
+    QLabel* feedback_ = nullptr;
+    QDialogButtonBox* buttons_ = nullptr;
+    QPushButton* ok_ = nullptr;
+    qint64 request_id_ = 0;
+    bool sending_ = false;
+    bool available_ = true;
+    bool membership_verified_ = true;
+};
+}
+
+void compose_poll(client_bridge& client, chat_widget& chat, qint64 room)
+{
+    poll_form dialog(client, chat, room);
     dialog.exec();
-    dialog.discard_ = {};
 }
