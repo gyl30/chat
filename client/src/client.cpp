@@ -35,6 +35,7 @@
 #include "rpc_payload.hpp"
 #include "rpc_channel.hpp"
 #include "avatar_transfer.hpp"
+#include "text_outbox.hpp"
 #include <filesystem>
 
 namespace chat
@@ -53,6 +54,7 @@ using detail::encode_request;
 using detail::find_field;
 using detail::make_params;
 using detail::integer_field;
+using detail::local_storage_error;
 using detail::make_error;
 using detail::read_fields;
 using detail::read_member;
@@ -63,7 +65,7 @@ using detail::response_handler;
 
 }
 
-struct client::impl
+struct client::impl final : detail::outbox_host
 {
     enum class connection_state
     {
@@ -93,16 +95,6 @@ struct client::impl
         transfers.close();
         work.reset();
         network_thread.join();
-    }
-
-    static message read_receipt(dom::element response)
-    {
-        message value;
-        read_payload(response, value);
-        bool hidden = false;
-        read_member(find_field(response, "hidden"), hidden);
-        value.acknowledgement_only = hidden;
-        return value;
     }
 
     template <class T>
@@ -157,7 +149,7 @@ struct client::impl
              { request_message(std::move(method), std::move(params), std::move(handler)); });
     }
 
-    void report_error(error const& value) { notify(events.error_reported, value); }
+    void report_error(error const& value) override { notify(events.error_reported, value); }
 
     void fail_pending(error value)
     {
@@ -175,7 +167,7 @@ struct client::impl
         }
     }
 
-    void send_request(std::string method, request_params params, response_handler handler)
+    void send_request(std::string method, request_params params, response_handler handler) override
     {
         if (suppress_callbacks.load())
         {
@@ -312,26 +304,9 @@ struct client::impl
                 bool removed = false;
             };
             auto const event = read_params<conversation_event>(fields);
-            if (event.removed && outbox_account && journal.is_open())
+            if (event.removed)
             {
-                if (auto e = journal.exec("UPDATE text_outbox SET rejection=?,reply=NULL WHERE user=? AND conversation=?",
-                                           kConversationUnavailable,
-                                           outbox_account,
-                                           event.conversation);
-                    e)
-                {
-                    report_error(outbox_error("无法更新不可用会话的待发送消息"));
-                }
-                if (auto items = read_pending_texts())
-                {
-                    for (auto& item : *items)
-                    {
-                        if (item.conversation == event.conversation)
-                        {
-                            notify(events.outbox_changed, std::move(item));
-                        }
-                    }
-                }
+                outbox.conversation_unavailable(event.conversation);
             }
             notify(events.conversation_changed, event.conversation, event.removed);
             return;
@@ -401,7 +376,7 @@ struct client::impl
 
         if (endpoint != url)
         {
-            outbox_account = 0;
+            outbox.set_local_user(0);
             login_username.clear();
             login_token.clear();
         }
@@ -497,7 +472,7 @@ struct client::impl
         connection = connection_state::kDisconnected;
         stop_file_transfers();
         fail_pending(make_error(error_kind::kTransport, "Connection closed"));
-        deferred_text_conversations.clear();
+        outbox.clear_deferred();
 
         if (connection_error && !closing)
         {
@@ -511,7 +486,7 @@ struct client::impl
     {
         if (!keep_local_account)
         {
-            outbox_account = 0;
+            outbox.set_local_user(0);
         }
         if (connection != connection_state::kDisconnected)
         {
@@ -536,7 +511,7 @@ struct client::impl
         {
             if (auto error = journal.exec("DELETE FROM login_credentials WHERE username=? AND token=?", login_username, login_token); error)
             {
-                report_error(outbox_error("无法清理本地登录凭证"));
+                report_error(local_storage_error("无法清理本地登录凭证"));
             }
         }
         login_username.clear();
@@ -549,9 +524,9 @@ struct client::impl
         request_params params;
         if (!account)
         {
-            if (username != outbox_username)
+            if (username != local_username)
             {
-                outbox_account = 0;
+                outbox.set_local_user(0);
             }
             journal = {};
             auto db = detail::open_transfer_journal(transfer_directory, endpoint);
@@ -635,18 +610,18 @@ struct client::impl
                                                                     login_token);
                                          error)
                                      {
-                                         report_error(outbox_error("无法保存登录凭证，仅在本次运行中保留"));
+                                         report_error(local_storage_error("无法保存登录凭证，仅在本次运行中保留"));
                                      }
                                  }
                              }
                              account = value.user;
-                             outbox_account = value.user;
-                             outbox_username = std::move(username);
+                             outbox.set_local_user(value.user);
+                             local_username = std::move(username);
                          }
                          handler(value);
                          if (value.authenticated)
                          {
-                             send_next_text();
+                             outbox.flush();
                          }
                      });
         co_return;
@@ -764,378 +739,6 @@ struct client::impl
         co_return;
     }
 
-    static request_params text_params(pending_text const& item)
-    {
-        request_params params = make_params("conversation", item.conversation, "text", item.text, "client_id", item.client_id);
-        if (item.options.mention_all)
-        {
-            params.add("mention_all", true);
-        }
-        if (item.options.markdown)
-        {
-            params.add("markdown", true);
-        }
-        if (item.reply_to > 0)
-        {
-            params.add("reply_to", item.reply_to);
-        }
-        return params;
-    }
-
-    static error outbox_error(std::string message) { return make_error(error_kind::kLocalStorage, std::move(message)); }
-
-    std::expected<std::vector<pending_text>, error> read_pending_texts()
-    {
-        return read_text_rows(journal.prepare(
-            "SELECT client,conversation,COALESCE(reply,0),created,body,rejection,markdown,mention_all FROM text_outbox WHERE user=? ORDER BY rowid",
-            outbox_account));
-    }
-
-    std::expected<std::vector<pending_text>, error> read_ready_texts()
-    {
-        std::string blocked = "[";
-        auto append_conversations = [&blocked](auto const& pending)
-        {
-            for (auto const& entry : pending)
-            {
-                if (blocked.size() > 1)
-                {
-                    blocked += ',';
-                }
-                blocked += std::to_string(entry.first);
-            }
-        };
-        append_conversations(sending_texts);
-        append_conversations(deferred_text_conversations);
-        blocked += ']';
-        return read_text_rows(journal.prepare(R"SQL(
-            SELECT client,conversation,COALESCE(reply,0),created,body,rejection,markdown,mention_all
-            FROM text_outbox
-            WHERE rowid IN (
-                SELECT min(rowid) FROM text_outbox
-                WHERE user=?1 AND rejection=0 AND conversation NOT IN (SELECT value FROM json_each(?2))
-                GROUP BY conversation
-            )
-            ORDER BY rowid
-        )SQL",
-                                               outbox_account,
-                                               std::string_view(blocked)));
-    }
-
-    std::expected<std::vector<pending_text>, error> read_text_rows(std::expected<sqlite_statement, sqlite_error> query)
-    {
-        if (!query)
-        {
-            return std::unexpected(outbox_error("无法读取本地待发送消息"));
-        }
-        std::vector<pending_text> items;
-        for (;;)
-        {
-            auto row = query->step();
-            if (!row)
-            {
-                return std::unexpected(outbox_error("无法读取本地待发送消息"));
-            }
-            if (!*row)
-            {
-                return items;
-            }
-            auto const id = query->column_int64(0);
-            auto const conversation = query->column_int64(1);
-            auto const active = sending_texts.find(conversation);
-            bool const sending = active != sending_texts.end() && active->second == id;
-            auto const rejection = static_cast<int>(query->column_int64(5));
-            auto state = sending ? outbox_state::kSending : outbox_state::kQueued;
-            if (rejection != 0)
-            {
-                state = outbox_state::kFailed;
-            }
-            items.push_back({
-                .client_id = id,
-                .conversation = conversation,
-                .reply_to = query->column_int64(2),
-                .created = query->column_int64(3),
-                .text = std::string(query->column_text(4)),
-                .state = state,
-                .rejection = rejection,
-                .options = {query->column_int64(6) != 0, query->column_int64(7) != 0},
-            });
-        }
-    }
-
-    void send_next_text()
-    {
-        if (account == 0 || account != outbox_account || !journal.is_open() || closing || connection != connection_state::kConnected ||
-            suppress_callbacks.load())
-        {
-            return;
-        }
-        auto items = read_ready_texts();
-        if (!items)
-        {
-            report_error(items.error());
-            return;
-        }
-        for (auto& item : *items)
-        {
-            if (!deferred_text_conversations.contains(item.conversation) && sending_texts.try_emplace(item.conversation, item.client_id).second)
-            {
-                send_pending_text(std::move(item));
-            }
-        }
-    }
-
-    void send_pending_text(pending_text item)
-    {
-        item.state = outbox_state::kSending;
-        notify(events.outbox_changed, item);
-        diagnostics::log("layer=sdk event=outbox_attempt connection={} user={} conversation={} client_id={}",
-                         connection_id, account, item.conversation, item.client_id);
-        auto params = text_params(item);
-        send_request("send_message",
-                     std::move(params),
-                     [this, user = account, item = std::move(item)](auto response) mutable
-                     {
-                         sending_texts.erase(item.conversation);
-                         if (response)
-                         {
-                             auto value = read_receipt(*response);
-                             if (!journal.exec("DELETE FROM text_outbox WHERE user=? AND client=?", user, item.client_id))
-                             {
-                                 diagnostics::log("layer=sdk event=outbox_removed user={} conversation={} client_id={} message_id={}",
-                                                  user, item.conversation, item.client_id, value.id);
-                                 notify(events.message_received, std::move(value));
-                                 send_next_text();
-                                 return;
-                             }
-                             diagnostics::log("layer=sdk event=outbox_removal_failed user={} conversation={} client_id={} message_id={}",
-                                              user, item.conversation, item.client_id, value.id);
-                             report_error(outbox_error("服务器已确认消息，但无法清理本地待发送记录"));
-                         }
-                         else if (response.error().kind == error_kind::kRpc)
-                         {
-                             auto const code = response.error().code;
-                             if (!journal.exec(R"SQL(UPDATE text_outbox SET rejection=?1,
-                                           reply=CASE WHEN ?1=?5 THEN NULL ELSE reply END
-                                           WHERE user=?2 AND conversation=?3
-                                           AND (client=?4 OR (?1 IN (?5,?6) AND rejection=0)))SQL",
-                                                code,
-                                                user,
-                                                item.conversation,
-                                                item.client_id,
-                                                kConversationUnavailable,
-                                                kGroupSpeechMuted))
-                             {
-                                 diagnostics::log("layer=sdk event=outbox_rejected user={} conversation={} client_id={} code={}",
-                                                  user, item.conversation, item.client_id, code);
-                                 if (auto rows = read_pending_texts())
-                                 {
-                                     for (auto& row : *rows)
-                                     {
-                                         if (row.conversation == item.conversation && row.rejection == code)
-                                         {
-                                             notify(events.outbox_changed, std::move(row));
-                                         }
-                                     }
-                                 }
-                                 send_next_text();
-                                 return;
-                             }
-                             report_error(outbox_error("无法保存消息的拒绝状态"));
-                         }
-                         else if (response.error().kind != error_kind::kTransport)
-                         {
-                             report_error(response.error());
-                         }
-                         diagnostics::log("layer=sdk event=outbox_unknown user={} conversation={} client_id={}",
-                                          user, item.conversation, item.client_id);
-                         deferred_text_conversations.emplace(item.conversation, item.client_id);
-                         item.state = outbox_state::kQueued;
-                         notify(events.outbox_changed, std::move(item));
-                         send_next_text();
-                     });
-    }
-
-    boost::capy::task<> save_draft(std::int64_t user, compose_draft value, result_handler<void> done)
-    {
-        if (user <= 0 || user != outbox_account || value.conversation <= 0 || value.revision <= 0 || value.reply < 0)
-        {
-            done(std::unexpected(outbox_error("无法保存草稿")));
-            co_return;
-        }
-        auto const error = value.text.empty() && !value.reply && !value.options.markdown && !value.options.mention_all
-                               ? journal.exec("DELETE FROM compose_drafts WHERE user=? AND conversation=?", user, value.conversation)
-                               : journal.exec(R"SQL(
-                INSERT INTO compose_drafts(user,conversation,revision,reply,body,updated,markdown,mention_all)
-                VALUES(?,?,?,?,?,unixepoch(),?,?)
-                ON CONFLICT(user,conversation) DO UPDATE SET revision=excluded.revision,reply=excluded.reply,
-                  body=excluded.body,updated=excluded.updated,markdown=excluded.markdown,mention_all=excluded.mention_all
-              )SQL",
-                                               user,
-                                               value.conversation,
-                                               value.revision,
-                                               value.reply,
-                                               std::string_view(value.text),
-                                               int(value.options.markdown),
-                                               int(value.options.mention_all));
-        done(error ? std::unexpected(outbox_error("无法保存草稿，请检查本地存储")) : std::expected<void, chat::error>{});
-    }
-
-    boost::capy::task<> load_drafts(std::int64_t user, result_handler<std::vector<compose_draft>> done)
-    {
-        if (user <= 0 || user != outbox_account)
-        {
-            done(std::unexpected(outbox_error("无法读取草稿")));
-            co_return;
-        }
-        auto query = journal.prepare("SELECT conversation,revision,reply,body,markdown,mention_all FROM compose_drafts WHERE user=?", user);
-        if (!query)
-        {
-            done(std::unexpected(outbox_error("无法读取草稿")));
-            co_return;
-        }
-        std::vector<compose_draft> drafts;
-        for (;;)
-        {
-            auto row = query->step();
-            if (!row)
-            {
-                done(std::unexpected(outbox_error("无法读取草稿")));
-                co_return;
-            }
-            if (!*row)
-            {
-                done(std::move(drafts));
-                co_return;
-            }
-            drafts.push_back({query->column_int64(0),
-                              query->column_int64(1),
-                              query->column_int64(2),
-                              std::string(query->column_text(3)),
-                              {query->column_int64(4) != 0, query->column_int64(5) != 0}});
-        }
-    }
-
-    boost::capy::task<> queue_text(pending_text item, std::int64_t draft_revision, result_handler<void> handler)
-    {
-        if (outbox_account == 0)
-        {
-            handler(std::unexpected(make_error(error_kind::kTransport, "Not authenticated")));
-            co_return;
-        }
-        if (item.conversation <= 0 || item.client_id <= 0 || item.reply_to < 0 || item.text.empty() || item.text.contains('\0'))
-        {
-            handler(std::unexpected(make_error(error_kind::kRpc, "Invalid params", -32602)));
-            co_return;
-        }
-        auto payload = encode_request("send_message", text_params(item), std::numeric_limits<std::int64_t>::max());
-        if (!payload)
-        {
-            handler(std::unexpected(payload.error()));
-            co_return;
-        }
-        item.created = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-        auto transaction = sqlite_transaction::begin_immediate(journal);
-        if (!transaction ||
-            journal.exec(
-                "INSERT INTO text_outbox(user,client,conversation,body,reply,created,markdown,mention_all) VALUES(?,?,?,?,NULLIF(?,0),?,?,?)",
-                outbox_account,
-                item.client_id,
-                item.conversation,
-                item.text,
-                item.reply_to,
-                item.created,
-                int(item.options.markdown),
-                int(item.options.mention_all)) ||
-            (draft_revision &&
-             journal.exec(
-                 "DELETE FROM compose_drafts WHERE user=? AND conversation=? AND revision=?", outbox_account, item.conversation, draft_revision)) ||
-            transaction->commit())
-        {
-            handler(std::unexpected(outbox_error("无法保存待发送消息，请检查本地存储")));
-            co_return;
-        }
-
-        diagnostics::log("layer=sdk event=outbox_commit user={} conversation={} client_id={} bytes={}",
-                         outbox_account, item.conversation, item.client_id, item.text.size());
-        handler({});
-        notify(events.outbox_changed, std::move(item));
-        send_next_text();
-    }
-
-    boost::capy::task<> list_texts(result_handler<std::vector<pending_text>> handler)
-    {
-        if (outbox_account == 0)
-        {
-            handler(std::unexpected(outbox_error("无法读取本地待发送消息")));
-            co_return;
-        }
-        auto items = read_pending_texts();
-        if (!items || !account || std::ranges::none_of(*items, [](auto const& item) { return item.rejection == kGroupSpeechMuted; }))
-        {
-            handler(std::move(items));
-            co_return;
-        }
-        request_page<std::vector<message_search_scope>>(
-            "message_search_scopes",
-            {},
-            result_handler<std::vector<message_search_scope>>{
-                [this, user = outbox_account, items = std::move(*items), handler = std::move(handler)](auto scopes) mutable
-                {
-                    if (scopes && user == outbox_account)
-                    {
-                        for (auto const& item : items)
-                        {
-                            if (item.rejection == kGroupSpeechMuted &&
-                                std::ranges::find(*scopes, item.conversation, &message_search_scope::id) == scopes->end())
-                            {
-                                if (auto e =
-                                        journal.exec("UPDATE text_outbox SET rejection=?1,reply=NULL WHERE user=?2 AND client=?3 AND rejection=?4",
-                                                      kConversationUnavailable,
-                                                      user,
-                                                      item.client_id,
-                                                      kGroupSpeechMuted);
-                                    e)
-                                {
-                                    handler(std::unexpected(outbox_error("无法更新不可用会话的待发送消息")));
-                                    return;
-                                }
-                            }
-                        }
-                        handler(read_pending_texts());
-                    }
-                    else
-                    {
-                        handler(std::move(items));
-                    }
-                }});
-    }
-
-    boost::capy::task<> change_text(std::int64_t id, bool discard, result_handler<void> handler)
-    {
-        if (outbox_account == 0 || (!discard && account == 0) ||
-            std::ranges::any_of(sending_texts, [id](auto const& active) { return active.second == id; }))
-        {
-            handler(std::unexpected(outbox_error("当前无法操作这条待发送消息")));
-            co_return;
-        }
-        if (journal.exec(discard ? "DELETE FROM text_outbox WHERE user=? AND client=?"
-                                  : "UPDATE text_outbox SET rejection=0 WHERE user=? AND client=? AND rejection<>0",
-                          outbox_account,
-                          id) ||
-            journal.changes() == 0)
-        {
-            handler(std::unexpected(outbox_error("无法更新本地待发送消息")));
-            co_return;
-        }
-        if (discard)
-        {
-            std::erase_if(deferred_text_conversations, [id](auto const& head) { return head.second == id; });
-        }
-        handler({});
-        send_next_text();
-    }
-
     struct upload_job
     {
         pending_attachment task;
@@ -1197,7 +800,7 @@ struct client::impl
         }
         job->handler(std::move(result));
     }
-    void accept_file_message(job_ptr const& job, dom::element const& response) { end_upload(job, read_receipt(response)); }
+    void accept_file_message(job_ptr const& job, dom::element const& response) { end_upload(job, detail::read_receipt(response)); }
     boost::capy::task<> transfer_part(job_ptr job, std::string url, int number, std::int64_t offset, std::int64_t length)
     {
         if (job->stop.stop_requested())
@@ -1493,7 +1096,7 @@ struct client::impl
                          {
                              auto& task = restored->records[index];
                              auto wrapped = response && account == user ? find_field(*response, "message") : std::nullopt;
-                             if (wrapped && !wrapped->is_null() && retire_published_attachment(read_receipt(*wrapped), task.size))
+                             if (wrapped && !wrapped->is_null() && retire_published_attachment(detail::read_receipt(*wrapped), task.size))
                              {
                                  task.client_id = 0;
                              }
@@ -1645,25 +1248,33 @@ struct client::impl
                              handler(std::unexpected(std::move(result.error())));
                              return;
                          }
-                         handler(read_receipt(*result));
+                         handler(detail::read_receipt(*result));
                      });
     }
+
+    sqlite_database& database() override { return journal; }
+    std::int64_t remote_user() const override { return account; }
+    std::uint64_t connection_serial() const override { return connection_id; }
+    bool can_send() const override { return connection == connection_state::kConnected && !closing && !suppress_callbacks.load(); }
+    void search_scopes(result_handler<std::vector<message_search_scope>> handler) override
+    {
+        request_page<std::vector<message_search_scope>>("message_search_scopes", {}, std::move(handler));
+    }
+    void publish_outbox(pending_text item) override { notify(events.outbox_changed, std::move(item)); }
+    void deliver_message(message value) override { notify(events.message_received, std::move(value)); }
 
     client_events events;
     std::string transfer_directory, endpoint;
     sqlite_database journal;
-    std::string login_username, login_token;
+    std::string login_username, login_token, local_username;
     std::int64_t account = 0;
-    std::int64_t outbox_account = 0;
-    std::string outbox_username;
-    std::unordered_map<std::int64_t, std::int64_t> sending_texts;
-    std::unordered_map<std::int64_t, std::int64_t> deferred_text_conversations;
     blocking_worker file_worker{64, 2};
     std::stop_source transfer_stop;
     boost::corosio::io_context io{1};
     detail::websocket_client websocket;
     boost::capy::work_guard<boost::corosio::io_context::executor_type> work;
     std::thread network_thread;
+    detail::text_outbox outbox{*this};
     detail::avatar_transfer avatars{[this](std::string method, request_params params, response_handler handler)
                                     { send_request(std::move(method), std::move(params), std::move(handler)); }};
     curl_transfers transfers{64};
@@ -2098,23 +1709,23 @@ void client::send_message(outgoing_text text, result_handler<void> handler)
         .text = std::move(text.text),
         .options = text.options,
     };
-    impl_->spawn(impl_->queue_text(std::move(item), text.draft_revision, std::move(handler)));
+    impl_->post([this, item = std::move(item), revision = text.draft_revision, handler = std::move(handler)] mutable { impl_->outbox.queue(std::move(item), revision, std::move(handler)); });
 }
 
-void client::get_pending_texts(result_handler<std::vector<pending_text>> handler) { impl_->spawn(impl_->list_texts(std::move(handler))); }
+void client::get_pending_texts(result_handler<std::vector<pending_text>> handler) { impl_->post([this, handler = std::move(handler)] mutable { impl_->outbox.list(std::move(handler)); }); }
 
-void client::retry_text(std::int64_t client_id, result_handler<void> handler) { impl_->spawn(impl_->change_text(client_id, false, std::move(handler))); }
+void client::retry_text(std::int64_t client_id, result_handler<void> handler) { impl_->post([this, client_id, handler = std::move(handler)] mutable { impl_->outbox.change(client_id, false, std::move(handler)); }); }
 
-void client::discard_text(std::int64_t client_id, result_handler<void> handler) { impl_->spawn(impl_->change_text(client_id, true, std::move(handler))); }
+void client::discard_text(std::int64_t client_id, result_handler<void> handler) { impl_->post([this, client_id, handler = std::move(handler)] mutable { impl_->outbox.change(client_id, true, std::move(handler)); }); }
 
 void client::save_draft(std::int64_t user, compose_draft draft, result_handler<void> handler)
 {
-    impl_->spawn(impl_->save_draft(user, std::move(draft), std::move(handler)));
+    impl_->post([this, user, draft = std::move(draft), handler = std::move(handler)] mutable { impl_->outbox.save_draft(user, std::move(draft), std::move(handler)); });
 }
 
 void client::load_drafts(std::int64_t user, result_handler<std::vector<compose_draft>> handler)
 {
-    impl_->spawn(impl_->load_drafts(user, std::move(handler)));
+    impl_->post([this, user, handler = std::move(handler)] mutable { impl_->outbox.load_drafts(user, std::move(handler)); });
 }
 
 void client::edit_message(std::int64_t conversation, std::int64_t message_id, std::string text, result_handler<message> handler)
