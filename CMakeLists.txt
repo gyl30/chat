@@ -184,6 +184,7 @@ add_executable(server
     src/json_rpc.cpp
     src/online_users.cpp
     src/server.cpp
+    src/server_options.cpp
     src/tls_config.cpp
     src/websocket.cpp
 )

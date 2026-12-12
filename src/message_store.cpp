@@ -103,6 +103,85 @@ std::expected<std::optional<std::int64_t>, sqlite_error> visible_reply(sqlite_da
     }
     return *row ? message.reply_to : std::nullopt;
 }
+
+struct message_content
+{
+    std::string body;
+    std::string source_key;
+    std::optional<std::int64_t> original_sender;
+    bool markdown = false;
+};
+
+std::expected<std::optional<message_content>, sqlite_error> load_forward_source(sqlite_database& db, message_to_write const& message)
+{
+    auto source = db.prepare(R"SQL(
+        SELECT m.body,coalesce(m.original_sender,m.sender_id),ref.object_key,m.markdown FROM readable_messages m
+        JOIN conversation_members own ON own.conversation_id=m.conversation_id AND own.user_id=?2
+        LEFT JOIN message_attachments ref ON ref.message_id=m.id
+        WHERE m.id=?1 AND m.id>own.visible_after AND NOT m.deleted AND m.content='message'
+    )SQL",
+                             *message.forward_source,
+                             message.sender);
+    if (!source)
+    {
+        return std::unexpected(source.error());
+    }
+    auto row = source->step();
+    if (!row)
+    {
+        return std::unexpected(row.error());
+    }
+    if (!*row)
+    {
+        return std::nullopt;
+    }
+    return message_content{std::string(source->column_text(0)), std::string(source->column_text(2)), source->column_int64(1), source->column_int64(3) != 0};
+}
+
+std::expected<std::optional<std::string>, sqlite_error> load_attachment_name(sqlite_database& db, message_to_write const& message, std::string_view object_key)
+{
+    auto query = db.prepare(R"SQL(SELECT filename FROM files WHERE object_key=?1 AND uploader_id=?2
+              AND NOT EXISTS(SELECT 1 FROM attachment_cleanup WHERE object_key=?1 AND reserved_at=0))SQL",
+                            object_key,
+                            message.sender);
+    if (!query)
+    {
+        return std::unexpected(query.error());
+    }
+    auto row = query->step();
+    if (!row)
+    {
+        return std::unexpected(row.error());
+    }
+    if (!*row)
+    {
+        return std::nullopt;
+    }
+    return std::string(query->column_text(0));
+}
+
+sqlite_error insert_poll(sqlite_database& db, std::int64_t id, message_to_write const& message)
+{
+    if (auto error = db.exec("INSERT INTO polls(message,anonymous,multiple,correct,explanation) VALUES(?,?,?,?,?)",
+                             id,
+                             int(message.settings.anonymous),
+                             int(message.settings.multiple),
+                             message.settings.correct,
+                             message.settings.explanation);
+        error)
+    {
+        return error;
+    }
+    int position = 0;
+    for (auto const& label : message.poll_options)
+    {
+        if (auto error = db.exec("INSERT INTO poll_options(message,position,label) VALUES(?,?,?)", id, ++position, label); error)
+        {
+            return error;
+        }
+    }
+    return {};
+}
 }
 
 std::expected<message_write_outcome, sqlite_error> insert_message(sqlite_database& db, message_to_write const& message, std::string_view object_key)
@@ -117,59 +196,34 @@ std::expected<message_write_outcome, sqlite_error> insert_message(sqlite_databas
         return **preflight;
     }
 
-    std::string body;
-    std::string source_key;
-    bool markdown = message.markdown;
-    std::optional<std::int64_t> original_sender;
+    message_content content;
+    content.markdown = message.markdown;
     if (message.forward_source)
     {
-        auto source = db.prepare(R"SQL(
-            SELECT m.body,coalesce(m.original_sender,m.sender_id),ref.object_key,m.markdown FROM readable_messages m
-            JOIN conversation_members own ON own.conversation_id=m.conversation_id AND own.user_id=?2
-            LEFT JOIN message_attachments ref ON ref.message_id=m.id
-            WHERE m.id=?1 AND m.id>own.visible_after AND NOT m.deleted AND m.content='message'
-        )SQL",
-                                 *message.forward_source,
-                                 message.sender);
+        auto source = load_forward_source(db, message);
         if (!source)
         {
             return std::unexpected(source.error());
         }
-        auto row = source->step();
-        if (!row)
-        {
-            return std::unexpected(row.error());
-        }
-        if (!*row)
+        if (!*source)
         {
             return message_write_outcome{message_write_rejection::kUnavailable};
         }
-        body = source->column_text(0);
-        original_sender = source->column_int64(1);
-        source_key = source->column_text(2);
-        markdown = source->column_int64(3) != 0;
-        object_key = source_key;
+        content = std::move(**source);
+        object_key = content.source_key;
     }
     else if (!object_key.empty())
     {
-        auto q = db.prepare(R"SQL(SELECT filename FROM files WHERE object_key=?1 AND uploader_id=?2
-                  AND NOT EXISTS(SELECT 1 FROM attachment_cleanup WHERE object_key=?1 AND reserved_at=0))SQL",
-                            object_key,
-                            message.sender);
-        if (!q)
+        auto name = load_attachment_name(db, message, object_key);
+        if (!name)
         {
-            return std::unexpected(q.error());
+            return std::unexpected(name.error());
         }
-        auto row = q->step();
-        if (!row)
-        {
-            return std::unexpected(row.error());
-        }
-        if (!*row)
+        if (!*name)
         {
             return message_write_outcome{message_write_rejection::kUnavailable};
         }
-        body = q->column_text(0);
+        content.body = std::move(**name);
     }
     auto reply = visible_reply(db, message);
     if (!reply)
@@ -184,12 +238,12 @@ std::expected<message_write_outcome, sqlite_error> insert_message(sqlite_databas
                              message.sender,
                              message.conversation,
                              message.client_id,
-                             message.forward_source || !object_key.empty() ? std::string_view(body) : message.text,
+                             message.forward_source || !object_key.empty() ? std::string_view(content.body) : message.text,
                              *reply,
                              now,
                              message.forward_source,
-                             original_sender,
-                             int(markdown),
+                             content.original_sender,
+                             int(content.markdown),
                              int(message.mention_all),
                              message.content());
         error)
@@ -199,23 +253,9 @@ std::expected<message_write_outcome, sqlite_error> insert_message(sqlite_databas
     auto const id = db.last_insert_rowid();
     if (!message.poll_options.empty())
     {
-        if (auto err = db.exec("INSERT INTO polls(message,anonymous,multiple,correct,explanation) VALUES(?,?,?,?,?)",
-                               id,
-                               int(message.settings.anonymous),
-                               int(message.settings.multiple),
-                               message.settings.correct,
-                               message.settings.explanation);
-            err)
+        if (auto error = insert_poll(db, id, message); error)
         {
-            return std::unexpected(err);
-        }
-        int pos = 0;
-        for (auto const& label : message.poll_options)
-        {
-            if (auto err = db.exec("INSERT INTO poll_options(message,position,label) VALUES(?,?,?)", id, ++pos, label); err)
-            {
-                return std::unexpected(err);
-            }
+            return std::unexpected(std::move(error));
         }
     }
     if (!message.bundle.empty())
@@ -239,9 +279,9 @@ std::expected<message_write_outcome, sqlite_error> insert_message(sqlite_databas
     }
     if (!object_key.empty())
     {
-        if (auto e = db.exec("INSERT INTO message_attachments(message_id,object_key) VALUES(?,?)", id, object_key); e)
+        if (auto error = db.exec("INSERT INTO message_attachments(message_id,object_key) VALUES(?,?)", id, object_key); error)
         {
-            return std::unexpected(e);
+            return std::unexpected(std::move(error));
         }
     }
     if (auto error = db.exec("UPDATE conversations SET activity=max(activity+1,?1) WHERE id=?2", now, message.conversation); error)
