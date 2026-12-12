@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 concurrency:
   group: build-${{ github.ref }}
@@ -29,6 +30,7 @@ jobs:
           path-type: inherit
           install: >-
             git
+            zip
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-pkgconf
@@ -56,10 +58,11 @@ jobs:
             done
           done
           dist/server.exe --sqlite-version
+          (cd dist && zip -qr ../chat-windows-x64.zip .)
       - uses: actions/upload-artifact@v7
         with:
           name: chat-windows-x64
-          path: dist
+          path: chat-windows-x64.zip
 
   macos:
     strategy:
@@ -187,8 +190,9 @@ jobs:
           done
           lipo -archs dist/server
           $RUN_PREFIX dist/server --sqlite-version
+          tar -czf chat-macos-${{ matrix.arch }}.tar.gz -C dist .
           exit $status
       - uses: actions/upload-artifact@v7
         with:
           name: chat-macos-${{ matrix.arch }}
-          path: dist
+          path: chat-macos-${{ matrix.arch }}.tar.gz
