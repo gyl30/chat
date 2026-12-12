@@ -8,30 +8,14 @@
 
 #include <chat/client.hpp>
 
-#include "rpc_channel.hpp"
-#include "sqlite_database.hpp"
+#include "session_host.hpp"
 
 namespace chat::detail
 {
-class outbox_host
-{
-   public:
-    virtual ~outbox_host() = default;
-    virtual sqlite_database& database() = 0;
-    virtual std::int64_t remote_user() const = 0;
-    virtual std::uint64_t connection_serial() const = 0;
-    virtual bool can_send() const = 0;
-    virtual void send_request(std::string method, request_params params, response_handler handler) = 0;
-    virtual void search_scopes(result_handler<std::vector<message_search_scope>> handler) = 0;
-    virtual void publish_outbox(pending_text item) = 0;
-    virtual void deliver_message(message value) = 0;
-    virtual void report_error(error const& value) = 0;
-};
-
 class text_outbox
 {
    public:
-    explicit text_outbox(outbox_host& host) : host_(host) {}
+    explicit text_outbox(session_host& host) : host_(host) {}
 
     std::int64_t local_user() const { return local_user_; }
     void set_local_user(std::int64_t user) { local_user_ = user; }
@@ -52,7 +36,7 @@ class text_outbox
     std::expected<std::vector<pending_text>, error> read_ready();
     std::expected<std::vector<pending_text>, error> read_rows(std::expected<sqlite_statement, sqlite_error> query);
 
-    outbox_host& host_;
+    session_host& host_;
     std::int64_t local_user_ = 0;
     std::unordered_map<std::int64_t, std::int64_t> sending_;
     std::unordered_map<std::int64_t, std::int64_t> deferred_;

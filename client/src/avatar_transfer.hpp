@@ -8,14 +8,14 @@
 #include <chat/avatar.hpp>
 #include <chat/client.hpp>
 
-#include "rpc_channel.hpp"
+#include "session_host.hpp"
 
 namespace chat::detail
 {
 class avatar_transfer
 {
    public:
-    explicit avatar_transfer(request_sender send) : send_(std::move(send)) {}
+    explicit avatar_transfer(session_host& host) : host_(host) {}
 
     void upload(std::string data, std::int64_t group, result_handler<avatar_state> handler);
     void clear(std::int64_t group, result_handler<avatar_state> handler);
@@ -29,7 +29,7 @@ class avatar_transfer
     void fail_upload(std::shared_ptr<upload_job> const& job, error value);
     void request_next_chunk(std::shared_ptr<download_job> job);
 
-    request_sender send_;
+    session_host& host_;
 };
 }
 

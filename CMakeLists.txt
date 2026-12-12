@@ -93,6 +93,7 @@ add_library(sdk STATIC
     client/src/attachment_files.cpp
     client/src/avatar_transfer.cpp
     client/src/text_outbox.cpp
+    client/src/attachment_transfer.cpp
     client/src/client.cpp
     client/src/server_url.cpp
     client/src/websocket.cpp

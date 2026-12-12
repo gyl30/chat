@@ -39,7 +39,7 @@ void avatar_transfer::fail_upload(std::shared_ptr<upload_job> const& job, error 
 {
     if (job->upload > 0)
     {
-        send_("cancel_avatar_upload", make_params("upload", job->upload), [](auto) {});
+        host_.send_request("cancel_avatar_upload", make_params("upload", job->upload), [](auto) {});
     }
     job->handler(std::unexpected(std::move(value)));
 }
@@ -48,7 +48,7 @@ void avatar_transfer::send_next_chunk(std::shared_ptr<upload_job> job)
 {
     if (job->offset == job->data.size())
     {
-        send_("finish_avatar_upload",
+        host_.send_request("finish_avatar_upload",
               make_params("upload", job->upload),
               [this, job](auto response)
               {
@@ -62,7 +62,7 @@ void avatar_transfer::send_next_chunk(std::shared_ptr<upload_job> job)
         return;
     }
     auto count = std::min(kAvatarChunkSize, job->data.size() - job->offset);
-    send_("upload_avatar_chunk",
+    host_.send_request("upload_avatar_chunk",
           make_params("upload", job->upload, "offset", job->offset, "data", encode_base64(std::string_view(job->data).substr(job->offset, count))),
           [this, job, count](auto response)
           {
@@ -91,7 +91,7 @@ void avatar_transfer::upload(std::string data, std::int64_t group, result_handle
     {
         params.add("conversation", group);
     }
-    send_("begin_avatar_upload",
+    host_.send_request("begin_avatar_upload",
           std::move(params),
           [this, job](auto response)
           {
@@ -112,7 +112,7 @@ void avatar_transfer::clear(std::int64_t group, result_handler<avatar_state> han
     {
         params.add("conversation", group);
     }
-    send_("clear_avatar",
+    host_.send_request("clear_avatar",
           std::move(params),
           [handler = std::move(handler)](auto response) mutable
           {
@@ -127,7 +127,7 @@ void avatar_transfer::clear(std::int64_t group, result_handler<avatar_state> han
 
 void avatar_transfer::request_next_chunk(std::shared_ptr<download_job> job)
 {
-    send_("get_avatar",
+    host_.send_request("get_avatar",
           make_params(job->value.conversation ? "conversation" : "user",
                       job->value.conversation ? job->value.conversation : job->value.user,
                       "revision",

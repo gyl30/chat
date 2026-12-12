@@ -15,7 +15,6 @@
 namespace chat::detail
 {
 using response_handler = std::function<void(std::expected<simdjson::dom::element, error>)>;
-using request_sender = std::function<void(std::string, request_params, response_handler)>;
 
 inline error local_storage_error(std::string message) { return make_error(error_kind::kLocalStorage, std::move(message)); }
 
