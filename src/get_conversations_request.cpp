@@ -47,7 +47,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_conversations(j
                                    { return read_conversation_list(db, user, cursor, include_hidden); });
     if (!result)
     {
-        co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     co_return serialize_json_rpc_success(*result, std::move(request.id), response);
 }

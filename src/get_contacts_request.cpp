@@ -18,7 +18,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_contacts(json_r
     auto users = co_await read_db([&, user = *user_id_](sqlite_database& db) { return read_contacts(db, user); });
     if (!users)
     {
-        co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     co_return serialize_json_rpc_success(*users, std::move(request.id), response);
 }
@@ -118,15 +118,12 @@ boost::capy::task<simdjson::error_code> chat_session::handle_contact_settings(js
         });
     if (!result)
     {
-        co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     if (!*result)
     {
         co_return serialize_json_rpc_error(-32006, "Contact or group unavailable", std::move(request.id), response);
     }
-    for (auto* session : users_.sessions(*user_id_))
-    {
-        session->enqueue_message(R"({"jsonrpc":"2.0","method":"contacts_changed","params":{}})");
-    }
+    publish_to_user(*user_id_, R"({"jsonrpc":"2.0","method":"contacts_changed","params":{}})");
     co_return serialize_json_rpc_success(R"({"changed":true})", std::move(request.id), response);
 }

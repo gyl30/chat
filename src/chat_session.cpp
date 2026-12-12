@@ -63,6 +63,14 @@ bool chat_session::enqueue_message(std::string message, std::int64_t conversatio
     return true;
 }
 
+void chat_session::publish_to_user(std::int64_t user, std::string const& message)
+{
+    for (auto* session : users_.sessions(user))
+    {
+        session->enqueue_message(message);
+    }
+}
+
 void chat_session::invalidate_login()
 {
     revoked_ = true;
@@ -106,10 +114,7 @@ boost::capy::task<void> chat_session::publish_presence(bool online)
                         (online ? "true" : "false") + R"(,"last_seen":)" + std::to_string(presence->last_seen) + "}}";
     for (auto const watcher : presence->recipients)
     {
-        for (auto* session : users_.sessions(watcher))
-        {
-            session->enqueue_message(notification);
-        }
+        publish_to_user(watcher, notification);
     }
 }
 

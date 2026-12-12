@@ -66,7 +66,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_invite(json_r
         auto joined = co_await run_db([&](sqlite_database& db) { return join_with_invite(db, user, token); });
         if (!joined)
         {
-            co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+            co_return serialize_json_rpc_server_error(std::move(request.id), response);
         }
         if (!*joined)
         {
@@ -104,7 +104,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_invite(json_r
     auto changed = co_await run_db([=](sqlite_database& db) { return change_group_invite(db, conversation, user, action); });
     if (!changed)
     {
-        co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     if (auto const* rejected = std::get_if<group_member_rejection>(&*changed))
     {

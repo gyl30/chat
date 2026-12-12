@@ -47,8 +47,6 @@ bool valid_websocket_key(std::string_view key)
     return decoded_size == 16;
 }
 
-std::error_code websocket_protocol_error() { return std::make_error_code(std::errc::protocol_error); }
-
 }
 
 bool websocket_upgrade_accept(boost::http::request_base const& request, std::string& accept)
@@ -68,43 +66,28 @@ bool websocket_upgrade_accept(boost::http::request_base const& request, std::str
            chat::detail::make_websocket_accept(key, accept);
 }
 
-void websocket_connection::context_deleter::operator()(wslay_event_context* context) const noexcept { wslay_event_context_free(context); }
-
 websocket_connection::websocket_connection(boost::corosio::tcp_socket& socket,
                                            boost::capy::any_stream stream,
                                            chat::detail::websocket_heartbeat_config heartbeat)
-    : socket_(socket), stream_(std::move(stream)), heartbeat_(heartbeat)
+    : socket_(socket), stream_(std::move(stream)), pump_(stream_, heartbeat, kMaxBufferedRequests + chat::detail::websocket_pump::kInputBufferSize / 6 + 1)
 {
-    heartbeat_.reset(chat::detail::websocket_heartbeat::clock::now());
-    wslay_event_callbacks callbacks{};
-    callbacks.recv_callback = &receive_callback;
-    callbacks.on_msg_recv_callback = &message_callback;
-
-    wslay_event_context_ptr context = nullptr;
-    if (wslay_event_context_server_init(&context, &callbacks, this) == 0)
-    {
-        wslay_event_config_set_max_recv_msg_length(context, chat::detail::kMaxWebsocketRequestSize);
-        context_.reset(context);
-    }
+    pump_.open_server(chat::detail::kMaxWebsocketRequestSize);
 }
 
 boost::capy::io_task<websocket_message> websocket_connection::receive()
 {
     for (;;)
     {
-        if (!messages_.empty())
+        if (auto message = pump_.take_message())
         {
-            auto message = std::move(messages_.front());
-            messages_.pop_front();
-            co_return boost::capy::io_result<websocket_message>{std::error_code{}, std::move(message)};
+            co_return boost::capy::io_result<websocket_message>{std::error_code{}, std::move(*message)};
         }
-        if (deferred_read_error_)
+        if (pump_.deferred_error())
         {
-            co_return boost::capy::io_result<websocket_message>{*deferred_read_error_, {}};
+            co_return boost::capy::io_result<websocket_message>{*pump_.deferred_error(), {}};
         }
-        if (interrupt_requested_ && !heartbeat_.pending())
+        if (pump_.consume_interrupt())
         {
-            interrupt_requested_ = false;
             co_return boost::capy::io_result<websocket_message>{std::make_error_code(std::errc::interrupted), {}};
         }
         co_await wait_for_activity();
@@ -113,16 +96,15 @@ boost::capy::io_task<websocket_message> websocket_connection::receive()
 
 boost::capy::io_task<> websocket_connection::wait_for_activity()
 {
-    if (deferred_read_error_)
+    if (pump_.deferred_error())
     {
-        co_return *deferred_read_error_;
+        co_return *pump_.deferred_error();
     }
-    if (interrupt_requested_ && !heartbeat_.pending())
+    if (pump_.consume_interrupt())
     {
-        interrupt_requested_ = false;
         co_return {};
     }
-    if (messages_.size() >= kMaxBufferedRequests && !heartbeat_.pending())
+    if (pump_.buffered() >= kMaxBufferedRequests && !pump_.heartbeat_pending())
     {
         input_interrupt_.clear();
         auto [ec] = co_await input_interrupt_.wait();
@@ -132,258 +114,20 @@ boost::capy::io_task<> websocket_connection::wait_for_activity()
         }
         co_return ec;
     }
-    auto [ec] = co_await read_input();
-    if (ec)
-    {
-        deferred_read_error_ = ec;
-    }
-    co_return ec;
-}
-
-boost::capy::io_task<> websocket_connection::read_input()
-{
-    if (!context_)
-    {
-        co_return std::make_error_code(std::errc::not_connected);
-    }
-    if (deferred_read_error_)
-    {
-        co_return *deferred_read_error_;
-    }
-    if (wslay_event_want_read(context_.get()) == 0)
-    {
-        co_return boost::capy::make_error_code(boost::capy::error::eof);
-    }
-
-    if (auto ec = poll_heartbeat())
-    {
-        co_return ec;
-    }
-    if (wslay_event_want_write(context_.get()) != 0)
-    {
-        auto [ec] = co_await flush();
-        if (ec)
-        {
-            co_return ec;
-        }
-    }
-
-    std::size_t size = 0;
-    reading_ = true;
-    auto [ec] = co_await boost::corosio::timeout(read_once(size), heartbeat_.deadline());
-    reading_ = false;
-    if (size != 0)
-    {
-        input_ = std::span<std::uint8_t const>(input_buffer_.data(), size);
-        if (wslay_event_recv(context_.get()) != 0 || (!input_.empty() && wslay_event_want_read(context_.get()) != 0))
-        {
-            input_ = {};
-            co_return websocket_protocol_error();
-        }
-        input_ = {};
-    }
-
-    auto const interrupted = interrupt_requested_ && ec == boost::capy::cond::canceled;
-    if (heartbeat_.expired(websocket_heartbeat::clock::now()))
-    {
-        deferred_read_error_ = boost::capy::make_error_code(boost::capy::error::timeout);
-    }
-    else if (ec && ec != boost::capy::cond::timeout && !interrupted)
-    {
-        deferred_read_error_ = ec;
-    }
-    else if (!ec && size == 0)
-    {
-        deferred_read_error_ = std::make_error_code(std::errc::connection_reset);
-    }
-    if (deferred_read_error_)
-    {
-        co_return *deferred_read_error_;
-    }
-
-    auto [flush_ec] = co_await flush();
-    if (flush_ec)
-    {
-        co_return flush_ec;
-    }
-    if (wslay_event_get_close_received(context_.get()) != 0)
-    {
-        co_return boost::capy::make_error_code(boost::capy::error::eof);
-    }
-    co_return {};
-}
-
-boost::capy::io_task<> websocket_connection::read_once(std::size_t& transferred)
-{
-    auto [ec, size] = co_await stream_.read_some(boost::capy::mutable_buffer(input_buffer_.data(), input_buffer_.size()));
-    transferred = size;
-    co_return ec;
-}
-
-std::error_code websocket_connection::poll_heartbeat()
-{
-    auto const now = websocket_heartbeat::clock::now();
-    if (heartbeat_.expired(now))
-    {
-        return boost::capy::make_error_code(boost::capy::error::timeout);
-    }
-    if (heartbeat_.probe_due(now))
-    {
-        auto const token = heartbeat_.start_probe(now);
-        wslay_event_msg message{};
-        message.opcode = WSLAY_PING;
-        message.msg = token.data();
-        message.msg_length = token.size();
-        if (wslay_event_queue_msg(context_.get(), &message) != 0)
-        {
-            return websocket_protocol_error();
-        }
-    }
-    return {};
+    co_return co_await pump_.advance();
 }
 
 void websocket_connection::interrupt_receive() noexcept
 {
-    interrupt_requested_ = true;
+    auto const cancel_read = pump_.request_interrupt();
     input_interrupt_.set();
-    if (reading_ && !heartbeat_.pending())
+    if (cancel_read)
     {
         socket_.cancel();
     }
 }
 
-boost::capy::io_task<> websocket_connection::send_text(std::string_view payload)
-{
-    if (!context_)
-    {
-        co_return std::make_error_code(std::errc::not_connected);
-    }
-
-    if (deferred_read_error_)
-    {
-        co_return *deferred_read_error_;
-    }
-    if (auto ec = poll_heartbeat())
-    {
-        co_return ec;
-    }
-    if (heartbeat_.pending())
-    {
-        auto [flush_ec] = co_await flush();
-        if (flush_ec)
-        {
-            co_return flush_ec;
-        }
-        while (heartbeat_.pending())
-        {
-            auto [ec] = co_await read_input();
-            if (ec)
-            {
-                deferred_read_error_ = ec;
-                co_return ec;
-            }
-        }
-    }
-
-    wslay_event_msg message{};
-    message.opcode = WSLAY_TEXT_FRAME;
-    message.msg = reinterpret_cast<std::uint8_t const*>(payload.data());
-    message.msg_length = payload.size();
-    if (wslay_event_queue_msg(context_.get(), &message) != 0)
-    {
-        co_return websocket_protocol_error();
-    }
-
-    co_return co_await flush();
-}
-
-boost::capy::io_task<> websocket_connection::flush()
-{
-    if (auto ec = poll_heartbeat())
-    {
-        co_return ec;
-    }
-    auto const now = websocket_heartbeat::clock::now();
-    auto const write_deadline = heartbeat_.pending() ? std::min(heartbeat_.deadline(), now + heartbeat_.grace()) : now + heartbeat_.grace();
-    std::array<std::uint8_t, 4096> output{};
-
-    while (wslay_event_want_write(context_.get()) != 0)
-    {
-        if (websocket_heartbeat::clock::now() >= write_deadline)
-        {
-            co_return boost::capy::make_error_code(boost::capy::error::timeout);
-        }
-        auto const result = wslay_event_write(context_.get(), output.data(), output.size());
-        if (result <= 0)
-        {
-            co_return websocket_protocol_error();
-        }
-
-        auto const size = static_cast<std::size_t>(result);
-        auto [ec, written] =
-            co_await boost::corosio::timeout(boost::capy::write(stream_, boost::capy::const_buffer(output.data(), size)), write_deadline);
-        if (ec)
-        {
-            co_return ec;
-        }
-        if (written != size)
-        {
-            co_return std::make_error_code(std::errc::io_error);
-        }
-    }
-
-    co_return {};
-}
-
-ssize_t websocket_connection::receive_callback(wslay_event_context_ptr context, std::uint8_t* buffer, std::size_t size, int, void* user_data)
-{
-    auto& self = *static_cast<websocket_connection*>(user_data);
-    if (self.input_.empty())
-    {
-        wslay_event_set_error(context, WSLAY_ERR_WOULDBLOCK);
-        return -1;
-    }
-
-    auto const copied = std::min(size, self.input_.size());
-    std::memcpy(buffer, self.input_.data(), copied);
-    self.input_ = self.input_.subspan(copied);
-    return static_cast<ssize_t>(copied);
-}
-
-void websocket_connection::message_callback(wslay_event_context_ptr, wslay_event_on_msg_recv_arg const* message, void* user_data)
-{
-    auto& self = *static_cast<websocket_connection*>(user_data);
-
-    websocket_message result;
-    if (message->opcode == WSLAY_TEXT_FRAME)
-    {
-        if (self.messages_.size() >= kMaxBufferedRequests + self.input_buffer_.size() / 6 + 1)
-        {
-            self.deferred_read_error_ = std::make_error_code(std::errc::no_buffer_space);
-            return;
-        }
-        result.message_type = websocket_message::type::kText;
-        if (message->msg_length != 0)
-        {
-            result.payload.assign(reinterpret_cast<char const*>(message->msg), message->msg_length);
-        }
-    }
-    else if (message->opcode == WSLAY_PONG)
-    {
-        self.heartbeat_.pong(std::span<std::uint8_t const>(message->msg, message->msg_length), websocket_heartbeat::clock::now());
-        return;
-    }
-    else if (message->opcode == WSLAY_CONNECTION_CLOSE)
-    {
-        result.message_type = websocket_message::type::kClose;
-    }
-    else
-    {
-        return;
-    }
-
-    self.messages_.push_back(std::move(result));
-}
+boost::capy::io_task<> websocket_connection::send_text(std::string_view payload) { co_return co_await pump_.send_text(payload); }
 
 void websocket_connection::close() noexcept
 {

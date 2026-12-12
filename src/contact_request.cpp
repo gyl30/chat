@@ -32,7 +32,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_contact_change(json
         auto requests = co_await read_db([user = *user_id_](sqlite_database& db) { return read_friend_requests(db, user); });
         if (!requests)
         {
-            co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+            co_return serialize_json_rpc_server_error(std::move(request.id), response);
         }
         struct item
         {
@@ -81,7 +81,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_contact_change(json
     auto result = co_await run_db([=, user = *user_id_](sqlite_database& db) { return change_friendship(db, user, params.user, action); });
     if (!result)
     {
-        co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     if (auto const* rejection = std::get_if<friendship_rejection>(&*result))
     {
@@ -105,10 +105,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_contact_change(json
     {
         for (auto recipient : {*user_id_, params.user})
         {
-            for (auto* session : users_.sessions(recipient))
-            {
-                session->enqueue_message(R"({"jsonrpc":"2.0","method":"friendship","params":{}})");
-            }
+            publish_to_user(recipient, R"({"jsonrpc":"2.0","method":"friendship","params":{}})");
         }
     }
     if (action == friendship_action::kRemove)

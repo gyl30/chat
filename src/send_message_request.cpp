@@ -267,14 +267,14 @@ boost::capy::task<simdjson::error_code> chat_session::handle_send_message(json_r
         auto task = co_await read_db([&](sqlite_database& db) { return read_upload(db, user, device_, *params.upload); });
         if (!task)
         {
-            co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+            co_return serialize_json_rpc_server_error(std::move(request.id), response);
         }
         if (!*task)
         {
             auto sent = co_await find_sent_message(*params.upload);
             if (!sent)
             {
-                co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+                co_return serialize_json_rpc_server_error(std::move(request.id), response);
             }
             if (*sent && (**sent).member && ((**sent).attachment || (**sent).deleted))
             {
@@ -338,7 +338,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_send_message(json_r
             spdlog::warn("attachment publication failed (SQLite {})", delivered.error().code);
         }
         co_return delivered.error().code == SQLITE_TOOBIG ? serialize_json_rpc_invalid_params(std::move(request.id), response)
-                                                          : serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+                                                          : serialize_json_rpc_server_error(std::move(request.id), response);
     }
     if (auto const* rejected = std::get_if<message_write_rejection>(&*delivered))
     {

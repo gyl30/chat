@@ -170,11 +170,13 @@ constexpr int kParseError = -32700;
 constexpr int kInvalidRequest = -32600;
 constexpr int kMethodNotFound = -32601;
 constexpr int kInvalidParams = -32602;
+constexpr int kServerError = -32000;
 
 constexpr std::string_view kParseErrorMessage = "Parse error";
 constexpr std::string_view kInvalidRequestMessage = "Invalid Request";
 constexpr std::string_view kMethodNotFoundMessage = "Method not found";
 constexpr std::string_view kInvalidParamsMessage = "Invalid params";
+constexpr std::string_view kServerErrorMessage = "Server error";
 
 bool is_json_syntax_error(simdjson::error_code error)
 {
@@ -315,6 +317,11 @@ simdjson::error_code serialize_json_rpc_error(int code, std::string_view message
 simdjson::error_code serialize_json_rpc_method_not_found(json_rpc_id id, std::string& response)
 {
     return serialize_json_rpc_error(kMethodNotFound, kMethodNotFoundMessage, std::move(id), response);
+}
+
+simdjson::error_code serialize_json_rpc_server_error(json_rpc_id id, std::string& response)
+{
+    return serialize_json_rpc_error(kServerError, kServerErrorMessage, std::move(id), response);
 }
 
 simdjson::error_code serialize_json_rpc_invalid_params(json_rpc_id id, std::string& response)

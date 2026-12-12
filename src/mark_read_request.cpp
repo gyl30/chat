@@ -34,7 +34,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_mark_read(json_rpc_
     if (!position || !*position)
     {
         co_return position ? serialize_json_rpc_invalid_params(std::move(request.id), response)
-                           : serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+                           : serialize_json_rpc_server_error(std::move(request.id), response);
     }
 
     if ((*position)->advanced)
@@ -136,7 +136,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_bulk_read(json_rpc_
     auto targets = co_await run_db([&, user = *user_id_](sqlite_database& db) { return mark_listed_read(db, user, scope); });
     if (!targets)
     {
-        co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     if (!targets->empty())
     {

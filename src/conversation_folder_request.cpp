@@ -103,7 +103,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_conversation_folder
         });
     if (!changed)
     {
-        co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     if (!*changed)
     {

@@ -65,7 +65,7 @@ simdjson::error_code chat_session::password_failure(std::error_code error, json_
     {
         return serialize_json_rpc_error(chat::kPasswordServiceBusy, "Password service is busy", std::move(request.id), response);
     }
-    return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+    return serialize_json_rpc_server_error(std::move(request.id), response);
 }
 
 boost::capy::task<simdjson::error_code> chat_session::handle_authenticate(json_rpc_request& request, std::string& response)

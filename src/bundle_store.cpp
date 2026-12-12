@@ -133,7 +133,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_bundle(json_rpc_req
     auto page = co_await read_db([&, user = *user_id_](sqlite_database& db) { return read_bundle(db, user, p); });
     if (!page)
     {
-        co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     if (!*page)
     {

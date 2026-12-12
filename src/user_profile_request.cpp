@@ -59,7 +59,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_user_profile(json_r
             });
         if (!profile)
         {
-            co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+            co_return serialize_json_rpc_server_error(std::move(request.id), response);
         }
         if (!*profile)
         {
@@ -88,26 +88,20 @@ boost::capy::task<simdjson::error_code> chat_session::handle_user_profile(json_r
         });
     if (!result)
     {
-        co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     if (!*result)
     {
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
     std::string event = R"({"jsonrpc":"2.0","method":"profile_changed","params":{"user":)" + std::to_string(*user_id_) + "}}";
-    for (auto* session : users_.sessions(*user_id_))
-    {
-        session->enqueue_message(event);
-    }
+    publish_to_user(*user_id_, event);
     auto audience = co_await read_db([user = *user_id_](sqlite_database& db) { return read_avatar_recipients(db, user); });
     if (audience)
     {
         for (auto peer : *audience)
         {
-            for (auto* session : users_.sessions(peer))
-            {
-                session->enqueue_message(event);
-            }
+            publish_to_user(peer, event);
         }
     }
     co_return serialize_json_rpc_success(R"({"changed":true})", std::move(request.id), response);

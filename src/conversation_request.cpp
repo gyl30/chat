@@ -45,7 +45,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_create_conversation
                               { return group ? create_group(db, user, params.title, params.members) : open_direct(db, user, params.user); });
     if (!id)
     {
-        co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     if (!*id)
     {
@@ -73,7 +73,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_members(json_rp
     auto members = co_await read_db([=, user = *user_id_](sqlite_database& db) { return read_conversation_members(db, params.conversation, user); });
     if (!members)
     {
-        co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     if (members->empty())
     {

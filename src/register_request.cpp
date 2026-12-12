@@ -44,7 +44,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_register(json_rpc_r
     if (!created || !*created)
     {
         co_return created ? serialize_json_rpc_error(-32002, "Username already exists", std::move(request.id), response)
-                          : serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+                          : serialize_json_rpc_server_error(std::move(request.id), response);
     }
 
     co_return serialize_json_rpc_value(register_result{**created}, std::move(request.id), response);

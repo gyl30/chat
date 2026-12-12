@@ -122,7 +122,7 @@ boost::capy::task<simdjson::error_code> chat_session::download_attachment(simdjs
     auto a = co_await read_db(lookup);
     if (!a)
     {
-        co_return fail(-32000, "Server error");
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     if (!*a)
     {
@@ -137,12 +137,12 @@ boost::capy::task<simdjson::error_code> chat_session::download_attachment(simdjs
     if (!url)
     {
         chat::diagnostics::log("layer=server event=attachment_sign_failed result=download reason={}", url.error().reason);
-        co_return fail(-32000, "Server error");
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     auto still_available = co_await read_db(lookup);
     if (!still_available)
     {
-        co_return fail(-32000, "Server error");
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     if (!*still_available)
     {
@@ -198,7 +198,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
         auto sent = co_await find_sent_message(p.client_id);
         if (!sent)
         {
-            co_return fail(-32000, "Server error");
+            co_return serialize_json_rpc_server_error(std::move(request.id), response);
         }
         if (*sent)
         {
@@ -215,7 +215,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
         auto access = co_await read_db([&](sqlite_database& db) { return can_send_to_conversation(db, p.conversation, user); });
         if (!access)
         {
-            co_return fail(-32000, "Server error");
+            co_return serialize_json_rpc_server_error(std::move(request.id), response);
         }
         if (*access != send_access::kAllowed)
         {
@@ -251,7 +251,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
             auto sent = co_await find_sent_message(p.upload);
             if (!sent)
             {
-                co_return fail(-32000, "Server error");
+                co_return serialize_json_rpc_server_error(std::move(request.id), response);
             }
             if (*sent && (**sent).member && ((**sent).attachment || (**sent).deleted))
             {
@@ -261,7 +261,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
     }
     if (!task)
     {
-        co_return fail(-32000, "Server error");
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     if (!*task)
     {
@@ -288,7 +288,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
             });
         if (!saved)
         {
-            co_return fail(-32000, "Server error");
+            co_return serialize_json_rpc_server_error(std::move(request.id), response);
         }
         if (!*saved)
         {
@@ -303,7 +303,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
     auto allowed = co_await read_db([&](sqlite_database& db) { return can_send_to_conversation(db, t.conversation, user); });
     if (!allowed)
     {
-        co_return fail(-32000, "Server error");
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     if (*allowed != send_access::kAllowed)
     {
@@ -337,7 +337,7 @@ boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
     {
         if (!access)
         {
-            return fail(-32000, "Server error");
+            return serialize_json_rpc_server_error(std::move(request.id), response);
         }
         return *access == send_access::kMuted ? fail(chat::kGroupSpeechMuted, "Group speech is muted") : fail(-32008, "Upload unavailable");
     };
@@ -347,7 +347,7 @@ boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
     auto touch = co_await run_db([&](sqlite_database& db) { return write_one(db, touch_sql, epoch_milliseconds(), t.id); });
     if (!touch)
     {
-        co_return fail(-32000, "Server error");
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     if (!*touch)
     {
@@ -379,7 +379,7 @@ boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
             {
                 co_await objects_.abort(t.key, *id);
             }
-            co_return fail(-32000, "Server error");
+            co_return serialize_json_rpc_server_error(std::move(request.id), response);
         }
         t.multipart = std::move(*id);
     }
@@ -423,7 +423,7 @@ boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
         auto url = objects_.signed_url(t.key, t.multipart, part->number);
         if (!url)
         {
-            co_return fail(-32000, "Server error");
+            co_return serialize_json_rpc_server_error(std::move(request.id), response);
         }
         g.number = part->number;
         g.offset = part->offset;

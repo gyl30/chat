@@ -169,6 +169,7 @@ class chat_session
     boost::capy::task<void> publish_join_request(std::int64_t conversation, std::int64_t user, std::string state);
 
     bool enqueue_message(std::string message, std::int64_t conversation = 0, std::int64_t message_id = 0);
+    void publish_to_user(std::int64_t user, std::string const& message);
 
     websocket_connection& connection_;
     online_users& users_;

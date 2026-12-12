@@ -298,7 +298,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_poll(json_rpc_reque
     auto result = co_await run_db([&, user = *user_id_](sqlite_database& db) { return access_poll(db, user, p, request.method); });
     if (!result)
     {
-        co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     if (auto* r = std::get_if<rejection>(&*result))
     {

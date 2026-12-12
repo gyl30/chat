@@ -285,7 +285,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_management(js
         auto result = co_await run_db([&, actor = *user_id_](sqlite_database& db) { return dissolve_group(db, change->conversation, actor); });
         if (!result)
         {
-            co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+            co_return serialize_json_rpc_server_error(std::move(request.id), response);
         }
         if (auto const* rejected = std::get_if<group_member_rejection>(&*result))
         {
@@ -296,17 +296,14 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_management(js
                            R"(,"removed":true}})";
         for (auto user : former)
         {
-            for (auto* session : users_.sessions(user))
-            {
-                session->enqueue_message(event);
-            }
+            publish_to_user(user, event);
         }
         co_return serialize_json_rpc_success(former.empty() ? "{\"changed\":false}" : "{\"changed\":true}", std::move(request.id), response);
     }
     auto changed = co_await run_db([&, actor = *user_id_](sqlite_database& db) { return apply_group_change(db, actor, request.method, *change); });
     if (!changed)
     {
-        co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     if (auto const* rejected = std::get_if<group_member_rejection>(&*changed))
     {
@@ -318,10 +315,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_management(js
         std::string notification = R"({"jsonrpc":"2.0","method":"conversation","params":{"conversation":)" + std::to_string(change->conversation);
         if (request.method == "leave_group" || request.method == "remove_group_member")
         {
-            for (auto* departed : users_.sessions(request.method == "leave_group" ? *user_id_ : change->user))
-            {
-                departed->enqueue_message(notification + R"(,"removed":true}})");
-            }
+            publish_to_user(request.method == "leave_group" ? *user_id_ : change->user, notification + R"(,"removed":true}})");
         }
         co_await publish_conversation(change->conversation, notification + "}}");
     }

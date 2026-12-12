@@ -94,7 +94,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_conversation_prefer
         if (!floor || *floor < 0)
         {
             co_return floor ? serialize_json_rpc_error(-32006, "Conversation unavailable", std::move(request.id), response)
-                            : serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+                            : serialize_json_rpc_server_error(std::move(request.id), response);
         }
         publish_personal_view({params.conversation, hide ? "hide" : "clear", hide ? std::nullopt : std::optional(*floor)});
         co_return serialize_json_rpc_success(
@@ -156,7 +156,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_conversation_prefer
     if (!updated || !*updated)
     {
         co_return updated ? serialize_json_rpc_error(-32006, "Conversation unavailable", std::move(request.id), response)
-                          : serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+                          : serialize_json_rpc_server_error(std::move(request.id), response);
     }
     if (notify)
     {
@@ -178,8 +178,5 @@ void chat_session::publish_personal_view(chat::conversation_view_event const& vi
         return;
     }
     auto json = R"({"jsonrpc":"2.0","method":"conversation_view","params":)" + payload + "}";
-    for (auto* session : users_.sessions(*user_id_))
-    {
-        session->enqueue_message(json);
-    }
+    publish_to_user(*user_id_, json);
 }

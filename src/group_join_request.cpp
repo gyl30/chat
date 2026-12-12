@@ -80,7 +80,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_join_request(
         auto requests = co_await read_db([=](sqlite_database& db) { return read_group_join_requests(db, conversation, actor, before); });
         if (!requests)
         {
-            co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+            co_return serialize_json_rpc_server_error(std::move(request.id), response);
         }
         if (auto const* rejected = std::get_if<group_member_rejection>(&*requests))
         {
@@ -96,7 +96,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_join_request(
         });
     if (!updated)
     {
-        co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     if (auto const* rejected = std::get_if<group_member_rejection>(&*updated))
     {
@@ -165,9 +165,6 @@ boost::capy::task<void> chat_session::publish_join_request(std::int64_t conversa
                                R"(,"user":)" + std::to_string(user) + R"(,"state":")" + state + "\"}}";
     for (auto const recipient : *recipients)
     {
-        for (auto* session : users_.sessions(recipient))
-        {
-            session->enqueue_message(notification);
-        }
+        publish_to_user(recipient, notification);
     }
 }

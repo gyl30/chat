@@ -63,7 +63,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_messages(json_r
         auto scopes = co_await database_.read([user = *user_id_](sqlite_database& db) { return read_message_search_scopes(db, user); });
         if (!scopes)
         {
-            co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+            co_return serialize_json_rpc_server_error(std::move(request.id), response);
         }
         co_return serialize_json_rpc_value(*scopes, std::move(request.id), response);
     }
@@ -86,7 +86,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_messages(json_r
             co_await database_.read([&, user = *user_id_](sqlite_database& db) { return search_all_messages(db, user, filter, params.before); });
         if (!result)
         {
-            co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+            co_return serialize_json_rpc_server_error(std::move(request.id), response);
         }
         co_return serialize_json_rpc_value(*result, std::move(request.id), response);
     }
@@ -122,7 +122,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_messages(json_r
     if (!history || !*history)
     {
         co_return history ? serialize_json_rpc_error(-32006, "Conversation unavailable", std::move(request.id), response)
-                          : serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+                          : serialize_json_rpc_server_error(std::move(request.id), response);
     }
     struct result
     {
@@ -179,7 +179,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_message_bookmarks(j
             });
         if (!page)
         {
-            co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+            co_return serialize_json_rpc_server_error(std::move(request.id), response);
         }
         co_return serialize_json_rpc_value(*page, std::move(request.id), response);
     }
@@ -195,7 +195,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_message_bookmarks(j
         auto exists = co_await read_db([&, user = *user_id_](sqlite_database& db) { return has_message_bookmark(db, user, params.message); });
         if (!exists)
         {
-            co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+            co_return serialize_json_rpc_server_error(std::move(request.id), response);
         }
         co_return serialize_json_rpc_value(chat::bookmark_state{params.message, *exists}, std::move(request.id), response);
     }
@@ -204,7 +204,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_message_bookmarks(j
         co_await run_db([&, user = *user_id_](sqlite_database& db) { return set_message_bookmark(db, user, params.message, *params.bookmarked); });
     if (!changed)
     {
-        co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     if (!*changed)
     {
@@ -220,10 +220,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_message_bookmarks(j
         if (!json_codec::to_string(notification{params.message}).get(payload))
         {
             auto json = R"({"jsonrpc":"2.0","method":"message_bookmark_changed","params":)" + payload + "}";
-            for (auto* session : users_.sessions(*user_id_))
-            {
-                session->enqueue_message(json);
-            }
+            publish_to_user(*user_id_, json);
         }
     }
     co_return serialize_json_rpc_value(chat::bookmark_state{params.message, *params.bookmarked}, std::move(request.id), response);

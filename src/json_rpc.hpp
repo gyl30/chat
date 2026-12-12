@@ -41,6 +41,8 @@ simdjson::error_code serialize_json_rpc_success(std::string_view result_json, js
 
 simdjson::error_code serialize_json_rpc_error(int code, std::string_view message, json_rpc_id id, std::string& response);
 
+simdjson::error_code serialize_json_rpc_server_error(json_rpc_id id, std::string& response);
+
 simdjson::error_code serialize_json_rpc_method_not_found(json_rpc_id id, std::string& response);
 
 simdjson::error_code serialize_json_rpc_invalid_params(json_rpc_id id, std::string& response);

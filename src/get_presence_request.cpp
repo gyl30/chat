@@ -12,7 +12,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_presence(json_r
     auto presence = co_await read_db([user = *user_id_](sqlite_database& db) { return read_contact_presence(db, user); });
     if (!presence)
     {
-        co_return serialize_json_rpc_error(-32000, "Server error", std::move(request.id), response);
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     for (auto& entry : *presence)
     {
