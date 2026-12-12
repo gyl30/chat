@@ -91,6 +91,7 @@ set(common_sources
 add_library(sdk STATIC
     ${common_sources}
     client/src/attachment_files.cpp
+    client/src/avatar_transfer.cpp
     client/src/client.cpp
     client/src/server_url.cpp
     client/src/websocket.cpp

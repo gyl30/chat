@@ -33,6 +33,8 @@
 #include "transfer_slots.hpp"
 #include "diagnostic_log.hpp"
 #include "rpc_payload.hpp"
+#include "rpc_channel.hpp"
+#include "avatar_transfer.hpp"
 #include <filesystem>
 
 namespace chat
@@ -57,7 +59,7 @@ using detail::read_member;
 using detail::read_payload;
 using detail::request_params;
 
-using response_handler = std::function<void(std::expected<dom::element, error>)>;
+using detail::response_handler;
 
 }
 
@@ -91,17 +93,6 @@ struct client::impl
         transfers.close();
         work.reset();
         network_thread.join();
-    }
-
-    static avatar_state read_avatar(dom::element response)
-    {
-        avatar_state value;
-        dom::object fields;
-        if (!response.get(fields))
-        {
-            detail::read_flat_avatar(fields, value);
-        }
-        return value;
     }
 
     static message read_receipt(dom::element response)
@@ -1658,172 +1649,6 @@ struct client::impl
                      });
     }
 
-    struct avatar_upload_job
-    {
-        std::int64_t upload = 0;
-        std::string data;
-        std::size_t offset = 0;
-        result_handler<avatar_state> handler;
-    };
-
-    void fail_avatar_upload(std::shared_ptr<avatar_upload_job> const& job, error value)
-    {
-        if (job->upload > 0)
-        {
-            send_request("cancel_avatar_upload", make_params("upload", job->upload), [](auto) {});
-        }
-        job->handler(std::unexpected(std::move(value)));
-    }
-
-    void upload_avatar_next(std::shared_ptr<avatar_upload_job> job)
-    {
-        if (job->offset == job->data.size())
-        {
-            send_request("finish_avatar_upload",
-                         make_params("upload", job->upload),
-                         [this, job](auto response)
-                         {
-                             if (!response)
-                             {
-                                 fail_avatar_upload(job, std::move(response.error()));
-                                 return;
-                             }
-                             job->handler(read_avatar(*response));
-                         });
-            return;
-        }
-        auto count = std::min(kAvatarChunkSize, job->data.size() - job->offset);
-        send_request(
-            "upload_avatar_chunk",
-            make_params(
-                "upload", job->upload, "offset", job->offset, "data", detail::encode_base64(std::string_view(job->data).substr(job->offset, count))),
-            [this, job, count](auto response)
-            {
-                if (!response)
-                {
-                    fail_avatar_upload(job, std::move(response.error()));
-                    return;
-                }
-                job->offset += count;
-                upload_avatar_next(job);
-            });
-    }
-
-    boost::capy::task<> set_avatar(std::string data, result_handler<avatar_state> handler, std::int64_t group)
-    {
-        if (suppress_callbacks.load())
-        {
-            co_return;
-        }
-        if (data.empty() || data.size() > kMaxAvatarSize)
-        {
-            handler(std::unexpected(make_error(error_kind::kProtocol, "Avatar size must be between 1 byte and 1 MiB")));
-            co_return;
-        }
-        auto job = std::make_shared<avatar_upload_job>();
-        job->data = std::move(data);
-        job->handler = std::move(handler);
-        request_params params = make_params("size", job->data.size());
-        if (group)
-        {
-            params.add("conversation", group);
-        }
-        send_request("begin_avatar_upload",
-                     std::move(params),
-                     [this, job](auto response)
-                     {
-                         if (!response)
-                         {
-                             fail_avatar_upload(job, std::move(response.error()));
-                             return;
-                         }
-                         job->upload = integer_field(*response, "upload").value_or(0);
-                         upload_avatar_next(job);
-                     });
-        co_return;
-    }
-
-    struct avatar_download_job
-    {
-        avatar value;
-        result_handler<avatar> handler;
-    };
-
-    void download_avatar_next(std::shared_ptr<avatar_download_job> job)
-    {
-        send_request("get_avatar",
-                     make_params(job->value.conversation ? "conversation" : "user",
-                                 job->value.conversation ? job->value.conversation : job->value.user,
-                                 "revision",
-                                 job->value.state.revision,
-                                 "offset",
-                                 job->value.data.size()),
-                     [this, job](auto response)
-                     {
-                         if (!response)
-                         {
-                             job->handler(std::unexpected(std::move(response.error())));
-                             return;
-                         }
-                         struct avatar_chunk
-                         {
-                             avatar_state avatar;
-                             std::string data, media_type;
-                             bool has_more = false;
-                         };
-                         avatar_chunk chunk;
-                         read_payload(*response, chunk);
-                         if (chunk.avatar.revision != job->value.state.revision || !chunk.avatar.present)
-                         {
-                             job->handler(avatar{job->value.user, job->value.conversation, chunk.avatar, {}, {}});
-                             return;
-                         }
-                         job->value.state = chunk.avatar;
-                         job->value.media_type = std::move(chunk.media_type);
-                         job->value.data.append(detail::decode_base64(chunk.data).value_or(std::string{}));
-                         if (chunk.has_more)
-                         {
-                             download_avatar_next(job);
-                         }
-                         else
-                         {
-                             job->handler(std::move(job->value));
-                         }
-                     });
-    }
-
-    boost::capy::task<> get_avatar(std::int64_t user, std::int64_t revision, result_handler<avatar> handler, std::int64_t group = 0)
-    {
-        auto job = std::make_shared<avatar_download_job>();
-        job->value.user = user;
-        job->value.conversation = group;
-        job->value.state.revision = revision;
-        job->handler = std::move(handler);
-        download_avatar_next(job);
-        co_return;
-    }
-
-    boost::capy::task<> clear_avatar(result_handler<avatar_state> handler, std::int64_t group)
-    {
-        request_params params;
-        if (group)
-        {
-            params.add("conversation", group);
-        }
-        send_request("clear_avatar",
-                     std::move(params),
-                     [handler = std::move(handler)](auto response) mutable
-                     {
-                         if (!response)
-                         {
-                             handler(std::unexpected(std::move(response.error())));
-                             return;
-                         }
-                         handler(read_avatar(*response));
-                     });
-        co_return;
-    }
-
     client_events events;
     std::string transfer_directory, endpoint;
     sqlite_database journal;
@@ -1839,6 +1664,8 @@ struct client::impl
     detail::websocket_client websocket;
     boost::capy::work_guard<boost::corosio::io_context::executor_type> work;
     std::thread network_thread;
+    detail::avatar_transfer avatars{[this](std::string method, request_params params, response_handler handler)
+                                    { send_request(std::move(method), std::move(params), std::move(handler)); }};
     curl_transfers transfers{64};
     transfer_slots slots{2};
 
@@ -2381,31 +2208,35 @@ void client::get_attachment(std::int64_t conversation,
     impl_->spawn(impl_->get_attachment(conversation, message, item, std::move(path), std::move(options), std::move(handler)));
 }
 
-void client::set_avatar(std::string data, result_handler<avatar_state> handler)
-{
-    impl_->spawn(impl_->set_avatar(std::move(data), std::move(handler), 0));
-}
+void client::set_avatar(std::string data, result_handler<avatar_state> handler) { set_group_avatar(0, std::move(data), std::move(handler)); }
 
-void client::clear_avatar(result_handler<avatar_state> handler) { impl_->spawn(impl_->clear_avatar(std::move(handler), 0)); }
+void client::clear_avatar(result_handler<avatar_state> handler) { clear_group_avatar(0, std::move(handler)); }
 
 void client::set_group_avatar(std::int64_t conversation, std::string data, result_handler<avatar_state> handler)
 {
-    impl_->spawn(impl_->set_avatar(std::move(data), std::move(handler), conversation));
+    impl_->post(
+        [this, conversation, data = std::move(data), handler = std::move(handler)] mutable
+        {
+            if (!impl_->suppress_callbacks.load())
+            {
+                impl_->avatars.upload(std::move(data), conversation, std::move(handler));
+            }
+        });
 }
 
 void client::clear_group_avatar(std::int64_t conversation, result_handler<avatar_state> handler)
 {
-    impl_->spawn(impl_->clear_avatar(std::move(handler), conversation));
+    impl_->post([this, conversation, handler = std::move(handler)] mutable { impl_->avatars.clear(conversation, std::move(handler)); });
 }
 
 void client::get_avatar(std::int64_t user, std::int64_t revision, result_handler<avatar> handler)
 {
-    impl_->spawn(impl_->get_avatar(user, revision, std::move(handler)));
+    impl_->post([this, user, revision, handler = std::move(handler)] mutable { impl_->avatars.download(user, 0, revision, std::move(handler)); });
 }
 
 void client::get_group_avatar(std::int64_t conversation, std::int64_t revision, result_handler<avatar> handler)
 {
-    impl_->spawn(impl_->get_avatar(0, revision, std::move(handler), conversation));
+    impl_->post([this, conversation, revision, handler = std::move(handler)] mutable { impl_->avatars.download(0, conversation, revision, std::move(handler)); });
 }
 
 }
