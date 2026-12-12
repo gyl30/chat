@@ -65,6 +65,8 @@ class chat_session
     void invalidate_login();
     void publish_login_changes(std::span<std::int64_t const> revoked);
     boost::capy::task<simdjson::error_code> handle_login_management(json_rpc_request& request, std::string& response);
+    boost::capy::task<simdjson::error_code> handle_change_password(json_rpc_request& request, std::string& response);
+    boost::capy::task<simdjson::error_code> handle_list_login_sessions(json_rpc_request& request, std::string& response);
 
     template <class TFunction>
     auto run_db(TFunction job)
@@ -100,16 +102,21 @@ class chat_session
     boost::capy::task<simdjson::error_code> handle_authenticate(json_rpc_request& request, std::string& response);
 
     boost::capy::task<simdjson::error_code> handle_contact_change(json_rpc_request& request, std::string& response);
+    boost::capy::task<simdjson::error_code> handle_get_friend_requests(json_rpc_request& request, std::string& response);
     boost::capy::task<simdjson::error_code> download_attachment(simdjson::ondemand::document& doc, json_rpc_request& request, std::string& response);
     boost::capy::task<simdjson::error_code> grant_attachment_part(
         multipart_upload& t, int number, std::string_view etag, json_rpc_request& request, std::string& response);
     boost::capy::task<simdjson::error_code> handle_attachment(json_rpc_request& request, std::string& response);
+    boost::capy::task<simdjson::error_code> handle_get_attachment(json_rpc_request& request, std::string& response);
     boost::capy::task<simdjson::error_code> handle_user_profile(json_rpc_request& request, std::string& response);
     boost::capy::task<simdjson::error_code> handle_avatar(json_rpc_request& request, std::string& response);
+    boost::capy::task<simdjson::error_code> handle_begin_avatar_upload(json_rpc_request& request, std::string& response);
+    boost::capy::task<simdjson::error_code> handle_get_avatar(json_rpc_request& request, std::string& response);
 
     boost::capy::task<simdjson::error_code> handle_get_conversations(json_rpc_request& request, std::string& response);
     boost::capy::task<simdjson::error_code> handle_conversation_folder(json_rpc_request& request, std::string& response);
     boost::capy::task<simdjson::error_code> handle_conversation_preference(json_rpc_request& request, std::string& response);
+    boost::capy::task<simdjson::error_code> handle_conversation_view(json_rpc_request& request, std::string& response);
 
     boost::capy::task<simdjson::error_code> handle_contact_settings(json_rpc_request& request, std::string& response);
     boost::capy::task<simdjson::error_code> handle_get_contacts(json_rpc_request& request, std::string& response);
@@ -125,6 +132,8 @@ class chat_session
     boost::capy::task<simdjson::error_code> handle_poll(json_rpc_request& request, std::string& response);
     boost::capy::task<simdjson::error_code> handle_bundle(json_rpc_request& request, std::string& response);
     boost::capy::task<simdjson::error_code> handle_get_messages(json_rpc_request& request, std::string& response);
+    boost::capy::task<simdjson::error_code> handle_search_all_messages(json_rpc_request& request, std::string& response);
+    boost::capy::task<simdjson::error_code> handle_message_search_scopes(json_rpc_request& request, std::string& response);
 
     boost::capy::task<simdjson::error_code> handle_get_presence(json_rpc_request& request, std::string& response);
 

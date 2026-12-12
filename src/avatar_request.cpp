@@ -23,48 +23,6 @@ boost::capy::task<simdjson::error_code> chat_session::handle_avatar(json_rpc_req
     {
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
-    if (request.method == "get_avatar")
-    {
-        co_return co_await get_avatar_chunk(document, request, response);
-    }
-    if (request.method == "begin_avatar_upload")
-    {
-        struct begin_avatar_params
-        {
-            std::int64_t size = 0;
-            std::optional<std::int64_t> conversation;
-        };
-        begin_avatar_params params;
-        if (json_codec::read(document, params) || !document.at_end() || params.conversation.value_or(1) <= 0 || params.size <= 0 ||
-            params.size > static_cast<std::int64_t>(chat::kMaxAvatarSize))
-        {
-            co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
-        }
-        if (params.conversation)
-        {
-            auto role = co_await read_db([&, user = *user_id_](sqlite_database& db) { return read_group_role(db, *params.conversation, user); });
-            if (!role)
-            {
-                co_return serialize_json_rpc_server_error(std::move(request.id), response);
-            }
-            if (!*role || **role == chat::member_role::kMember)
-            {
-                co_return serialize_json_rpc_error(-32006, "Group unavailable", std::move(request.id), response);
-            }
-        }
-        if (avatar_upload_)
-        {
-            co_return serialize_json_rpc_error(-32011, "Avatar upload in progress", std::move(request.id), response);
-        }
-        std::uint64_t random = 0;
-        if (RAND_bytes(reinterpret_cast<unsigned char*>(&random), sizeof(random)) != 1)
-        {
-            co_return serialize_json_rpc_server_error(std::move(request.id), response);
-        }
-        auto const id = static_cast<std::int64_t>((random & 0x7fffffffffffffffULL) | 1);
-        avatar_upload_.emplace(id, params.size, std::string{}, params.conversation.value_or(0));
-        co_return serialize_json_rpc_success("{\"upload\":" + std::to_string(id) + "}", std::move(request.id), response);
-    }
     if (request.method == "upload_avatar_chunk" || request.method == "cancel_avatar_upload")
     {
         co_return update_avatar_upload(document, request, response);
@@ -147,6 +105,64 @@ boost::capy::task<simdjson::error_code> chat_session::handle_avatar(json_rpc_req
         }
     }
     co_return serialize_json_rpc_success(state, std::move(request.id), response);
+}
+
+boost::capy::task<simdjson::error_code> chat_session::handle_begin_avatar_upload(json_rpc_request& request, std::string& response)
+{
+    simdjson::ondemand::parser parser;
+    simdjson::ondemand::document document;
+    if (!request.params.present || parser.iterate(request.params.json).get(document))
+    {
+        co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
+    }
+    struct begin_avatar_params
+    {
+        std::int64_t size = 0;
+        std::optional<std::int64_t> conversation;
+    };
+    begin_avatar_params params;
+    if (json_codec::read(document, params) || !document.at_end() || params.conversation.value_or(1) <= 0 || params.size <= 0 ||
+        params.size > static_cast<std::int64_t>(chat::kMaxAvatarSize))
+    {
+        co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
+    }
+    if (params.conversation)
+    {
+        auto role = co_await read_db([&, user = *user_id_](sqlite_database& db) { return read_group_role(db, *params.conversation, user); });
+        if (!role)
+        {
+            co_return serialize_json_rpc_server_error(std::move(request.id), response);
+        }
+        if (!*role || **role == chat::member_role::kMember)
+        {
+            co_return serialize_json_rpc_error(-32006, "Group unavailable", std::move(request.id), response);
+        }
+    }
+    if (avatar_upload_)
+    {
+        co_return serialize_json_rpc_error(-32011, "Avatar upload in progress", std::move(request.id), response);
+    }
+    std::uint64_t random = 0;
+    if (RAND_bytes(reinterpret_cast<unsigned char*>(&random), sizeof(random)) != 1)
+    {
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
+    }
+    auto const id = static_cast<std::int64_t>((random & 0x7fffffffffffffffULL) | 1);
+    avatar_upload_.emplace(id, params.size, std::string{}, params.conversation.value_or(0));
+    co_return serialize_json_rpc_success("{\"upload\":" + std::to_string(id) + "}", std::move(request.id), response);
+
+}
+
+boost::capy::task<simdjson::error_code> chat_session::handle_get_avatar(json_rpc_request& request, std::string& response)
+{
+    simdjson::ondemand::parser parser;
+    simdjson::ondemand::document document;
+    if (!request.params.present || parser.iterate(request.params.json).get(document))
+    {
+        co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
+    }
+    co_return co_await get_avatar_chunk(document, request, response);
+
 }
 
 boost::capy::task<simdjson::error_code> chat_session::get_avatar_chunk(simdjson::ondemand::document& document,

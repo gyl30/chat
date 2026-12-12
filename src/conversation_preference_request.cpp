@@ -45,61 +45,6 @@ boost::capy::task<simdjson::error_code> chat_session::handle_conversation_prefer
     {
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
-    if (request.method == "clear_history" || request.method == "hide_conversation")
-    {
-        view_params params;
-        if (json_codec::read(document, params) || !document.at_end() || params.conversation <= 0)
-        {
-            co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
-        }
-        bool const hide = request.method == "hide_conversation";
-        if (hide == params.through.has_value() || params.through.value_or(0) < 0)
-        {
-            co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
-        }
-        auto floor = co_await run_db(
-            [=, user = *user_id_](sqlite_database& db) -> std::expected<std::int64_t, sqlite_error>
-            {
-                auto stmt = hide ? db.prepare(R"SQL(UPDATE conversation_members SET hidden_at=(SELECT activity FROM conversations WHERE id=?1)
-                    WHERE conversation_id=?1 AND user_id=?2 RETURNING cleared_message_id)SQL",
-                                              params.conversation,
-                                              user)
-                                 : db.prepare(R"SQL(UPDATE conversation_members SET cleared_message_id=max(cleared_message_id,?3),
-                        unread_mark_message_id=CASE WHEN unread_mark_message_id>?3 THEN unread_mark_message_id END
-                    WHERE conversation_id=?1 AND user_id=?2 AND (?3=0 OR EXISTS(SELECT 1 FROM messages WHERE id=?3 AND conversation_id=?1))
-                    RETURNING cleared_message_id)SQL",
-                                              params.conversation,
-                                              user,
-                                              *params.through);
-                if (!stmt)
-                {
-                    return std::unexpected(stmt.error());
-                }
-                auto row = stmt->step();
-                if (!row)
-                {
-                    return std::unexpected(row.error());
-                }
-                if (!*row)
-                {
-                    return -1;
-                }
-                auto actual = stmt->column_int64(0);
-                if (auto done = stmt->step(); !done)
-                {
-                    return std::unexpected(done.error());
-                }
-                return actual;
-            });
-        if (!floor || *floor < 0)
-        {
-            co_return floor ? serialize_json_rpc_error(-32006, "Conversation unavailable", std::move(request.id), response)
-                            : serialize_json_rpc_server_error(std::move(request.id), response);
-        }
-        publish_personal_view({params.conversation, hide ? "hide" : "clear", hide ? std::nullopt : std::optional(*floor)});
-        co_return serialize_json_rpc_success(
-            hide ? R"({"changed":true})" : R"({"through":)" + std::to_string(*floor) + "}", std::move(request.id), response);
-    }
     std::int64_t conversation = 0, value = 0, until = 0;
     std::string_view sql;
     bool const pin = request.method == "set_conversation_pinned";
@@ -168,6 +113,69 @@ boost::capy::task<simdjson::error_code> chat_session::handle_conversation_prefer
     }
     co_return serialize_json_rpc_success(
         pin ? (value ? R"({"pinned":true})" : R"({"pinned":false})") : R"({"changed":true})", std::move(request.id), response);
+}
+
+boost::capy::task<simdjson::error_code> chat_session::handle_conversation_view(json_rpc_request& request, std::string& response)
+{
+    simdjson::ondemand::parser parser;
+    simdjson::ondemand::document document;
+    if (!request.params.present || parser.iterate(request.params.json).get(document))
+    {
+        co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
+    }
+    view_params params;
+    if (json_codec::read(document, params) || !document.at_end() || params.conversation <= 0)
+    {
+        co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
+    }
+    bool const hide = request.method == "hide_conversation";
+    if (hide == params.through.has_value() || params.through.value_or(0) < 0)
+    {
+        co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
+    }
+    auto floor = co_await run_db(
+        [=, user = *user_id_](sqlite_database& db) -> std::expected<std::int64_t, sqlite_error>
+        {
+            auto stmt = hide ? db.prepare(R"SQL(UPDATE conversation_members SET hidden_at=(SELECT activity FROM conversations WHERE id=?1)
+                WHERE conversation_id=?1 AND user_id=?2 RETURNING cleared_message_id)SQL",
+                                          params.conversation,
+                                          user)
+                             : db.prepare(R"SQL(UPDATE conversation_members SET cleared_message_id=max(cleared_message_id,?3),
+                    unread_mark_message_id=CASE WHEN unread_mark_message_id>?3 THEN unread_mark_message_id END
+                WHERE conversation_id=?1 AND user_id=?2 AND (?3=0 OR EXISTS(SELECT 1 FROM messages WHERE id=?3 AND conversation_id=?1))
+                RETURNING cleared_message_id)SQL",
+                                          params.conversation,
+                                          user,
+                                          *params.through);
+            if (!stmt)
+            {
+                return std::unexpected(stmt.error());
+            }
+            auto row = stmt->step();
+            if (!row)
+            {
+                return std::unexpected(row.error());
+            }
+            if (!*row)
+            {
+                return -1;
+            }
+            auto actual = stmt->column_int64(0);
+            if (auto done = stmt->step(); !done)
+            {
+                return std::unexpected(done.error());
+            }
+            return actual;
+        });
+    if (!floor || *floor < 0)
+    {
+        co_return floor ? serialize_json_rpc_error(-32006, "Conversation unavailable", std::move(request.id), response)
+                        : serialize_json_rpc_server_error(std::move(request.id), response);
+    }
+    publish_personal_view({params.conversation, hide ? "hide" : "clear", hide ? std::nullopt : std::optional(*floor)});
+    co_return serialize_json_rpc_success(
+        hide ? R"({"changed":true})" : R"({"through":)" + std::to_string(*floor) + "}", std::move(request.id), response);
+
 }
 
 void chat_session::publish_personal_view(chat::conversation_view_event const& view)

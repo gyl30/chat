@@ -27,33 +27,6 @@ struct respond_params
 
 boost::capy::task<simdjson::error_code> chat_session::handle_contact_change(json_rpc_request& request, std::string& response)
 {
-    if (request.method == "get_friend_requests")
-    {
-        auto requests = co_await read_db([user = *user_id_](sqlite_database& db) { return read_friend_requests(db, user); });
-        if (!requests)
-        {
-            co_return serialize_json_rpc_server_error(std::move(request.id), response);
-        }
-        struct item
-        {
-            user_payload user;
-            std::int64_t created_at;
-        };
-        struct result
-        {
-            std::vector<item> incoming, outgoing;
-        };
-        result value;
-        for (auto const& request : requests->incoming)
-        {
-            value.incoming.push_back({make_user_payload(request.user), request.created_at});
-        }
-        for (auto const& request : requests->outgoing)
-        {
-            value.outgoing.push_back({make_user_payload(request.user), request.created_at});
-        }
-        co_return serialize_json_rpc_value(value, std::move(request.id), response);
-    }
     contact_params params;
     respond_params answer;
     bool parsed = request.method == "respond_friend_request" ? request.params.read(answer) : request.params.read(params);
@@ -135,4 +108,33 @@ boost::capy::task<simdjson::error_code> chat_session::handle_contact_change(json
             break;
     }
     co_return serialize_json_rpc_value(payload{make_user_payload(change.result.user), state}, std::move(request.id), response);
+}
+
+boost::capy::task<simdjson::error_code> chat_session::handle_get_friend_requests(json_rpc_request& request, std::string& response)
+{
+    auto requests = co_await read_db([user = *user_id_](sqlite_database& db) { return read_friend_requests(db, user); });
+    if (!requests)
+    {
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
+    }
+    struct item
+    {
+        user_payload user;
+        std::int64_t created_at;
+    };
+    struct result
+    {
+        std::vector<item> incoming, outgoing;
+    };
+    result value;
+    for (auto const& request : requests->incoming)
+    {
+        value.incoming.push_back({make_user_payload(request.user), request.created_at});
+    }
+    for (auto const& request : requests->outgoing)
+    {
+        value.outgoing.push_back({make_user_payload(request.user), request.created_at});
+    }
+    co_return serialize_json_rpc_value(value, std::move(request.id), response);
+
 }

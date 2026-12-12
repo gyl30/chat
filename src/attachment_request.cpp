@@ -173,10 +173,6 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
         co_return invalid();
     }
     auto const user = *user_id_;
-    if (request.method == "get_attachment")
-    {
-        co_return co_await download_attachment(doc, request, response);
-    }
     if (device_.empty())
     {
         co_return fail(-32008, "Device authentication required");
@@ -310,6 +306,18 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
         co_return *allowed == send_access::kMuted ? fail(chat::kGroupSpeechMuted, "Group speech is muted") : fail(-32006, "Conversation unavailable");
     }
     co_return co_await grant_attachment_part(t, confirmation.number, confirmation.etag, request, response);
+}
+
+boost::capy::task<simdjson::error_code> chat_session::handle_get_attachment(json_rpc_request& request, std::string& response)
+{
+    simdjson::ondemand::parser parser;
+    simdjson::ondemand::document doc;
+    if (!request.params.present || parser.iterate(request.params.json).get(doc))
+    {
+        co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
+    }
+    co_return co_await download_attachment(doc, request, response);
+
 }
 
 boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(

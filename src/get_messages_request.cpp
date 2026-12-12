@@ -58,38 +58,6 @@ bool valid_search(std::string_view query) { return !query.empty() && query.size(
 
 boost::capy::task<simdjson::error_code> chat_session::handle_get_messages(json_rpc_request& request, std::string& response)
 {
-    if (request.method == "message_search_scopes")
-    {
-        auto scopes = co_await database_.read([user = *user_id_](sqlite_database& db) { return read_message_search_scopes(db, user); });
-        if (!scopes)
-        {
-            co_return serialize_json_rpc_server_error(std::move(request.id), response);
-        }
-        co_return serialize_json_rpc_value(*scopes, std::move(request.id), response);
-    }
-    if (request.method == "search_all_messages")
-    {
-        search_all_params params{};
-        bool const parsed = request.params.read(params);
-        auto const category = params.category ? chat::parse_message_category(*params.category) : chat::message_category::kAll;
-        if (!parsed || !category || (params.query && !valid_search(*params.query)) || (params.before && *params.before <= 0) ||
-            (params.conversation && *params.conversation <= 0) || (params.sender && *params.sender <= 0) ||
-            (params.start && params.end && *params.start >= *params.end) ||
-            (!params.query && !params.conversation && *category == chat::message_category::kAll && !params.sender && !params.start && !params.end &&
-             !params.mentions_me.value_or(false)))
-        {
-            co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
-        }
-        chat::message_search_filter filter{
-            params.query.value_or(""), params.conversation, *category, params.sender, params.start, params.end, params.mentions_me.value_or(false)};
-        auto result =
-            co_await database_.read([&, user = *user_id_](sqlite_database& db) { return search_all_messages(db, user, filter, params.before); });
-        if (!result)
-        {
-            co_return serialize_json_rpc_server_error(std::move(request.id), response);
-        }
-        co_return serialize_json_rpc_value(*result, std::move(request.id), response);
-    }
     get_messages_params params{};
     bool const searching = request.method == "search_messages";
     bool const parsed = request.params.read(params);
@@ -147,6 +115,42 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_messages(json_r
         value.messages.push_back(make_message_payload(message, true));
     }
     co_return serialize_json_rpc_value(value, std::move(request.id), response);
+}
+
+boost::capy::task<simdjson::error_code> chat_session::handle_search_all_messages(json_rpc_request& request, std::string& response)
+{
+    search_all_params params{};
+    bool const parsed = request.params.read(params);
+    auto const category = params.category ? chat::parse_message_category(*params.category) : chat::message_category::kAll;
+    if (!parsed || !category || (params.query && !valid_search(*params.query)) || (params.before && *params.before <= 0) ||
+        (params.conversation && *params.conversation <= 0) || (params.sender && *params.sender <= 0) ||
+        (params.start && params.end && *params.start >= *params.end) ||
+        (!params.query && !params.conversation && *category == chat::message_category::kAll && !params.sender && !params.start && !params.end &&
+         !params.mentions_me.value_or(false)))
+    {
+        co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
+    }
+    chat::message_search_filter filter{
+        params.query.value_or(""), params.conversation, *category, params.sender, params.start, params.end, params.mentions_me.value_or(false)};
+    auto result =
+        co_await database_.read([&, user = *user_id_](sqlite_database& db) { return search_all_messages(db, user, filter, params.before); });
+    if (!result)
+    {
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
+    }
+    co_return serialize_json_rpc_value(*result, std::move(request.id), response);
+
+}
+
+boost::capy::task<simdjson::error_code> chat_session::handle_message_search_scopes(json_rpc_request& request, std::string& response)
+{
+    auto scopes = co_await database_.read([user = *user_id_](sqlite_database& db) { return read_message_search_scopes(db, user); });
+    if (!scopes)
+    {
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
+    }
+    co_return serialize_json_rpc_value(*scopes, std::move(request.id), response);
+
 }
 
 boost::capy::task<simdjson::error_code> chat_session::handle_message_bookmarks(json_rpc_request& request, std::string& response)
