@@ -65,12 +65,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-latest
-            arch: arm64
-          - runner: macos-15-intel
-            arch: x86_64
-    runs-on: ${{ matrix.runner }}
+        arch: [arm64, x86_64]
+    runs-on: macos-latest
+    timeout-minutes: 240
+    env:
+      DEPS: /Users/runner/x86deps
     steps:
       - uses: actions/checkout@v5
         with:
@@ -79,39 +78,82 @@ jobs:
         with:
           cmake-version: '3.31.10'
       - name: Install dependencies
-        run: brew install llvm boost qt openssl@3 ninja pkgconf
-      - name: Toolchain versions
         run: |
-          "$(brew --prefix llvm)/bin/clang++" --version
-          brew list --versions llvm boost qt openssl@3
-      - name: Configure
+          brew install llvm ninja pkgconf dylibbundler
+          if [ "${{ matrix.arch }}" = arm64 ]; then
+            brew install boost qt openssl@3
+          else
+            softwareupdate --install-rosetta --agree-to-license || true
+          fi
+          echo "LLVM_VERSION=$(brew list --versions llvm | awk '{print $2}')" >> "$GITHUB_ENV"
+      - name: Restore x86_64 dependencies
+        if: matrix.arch == 'x86_64'
+        uses: actions/cache@v5
+        with:
+          path: ${{ env.DEPS }}
+          key: macos-x86_64-deps-${{ env.LLVM_VERSION }}-${{ hashFiles('.github/scripts/macos-x86-deps.sh') }}
+      - name: Build x86_64 dependencies
+        if: matrix.arch == 'x86_64'
+        run: .github/scripts/macos-x86-deps.sh "$DEPS"
+      - name: Select toolchain
         run: |
           llvm="$(brew --prefix llvm)"
+          if [ "${{ matrix.arch }}" = arm64 ]; then
+            {
+              echo "BUILD_PREFIX=$(brew --prefix)/"
+              echo "RUNTIME_DIR=$llvm/lib/c++"
+              echo "UNWIND_DIR=$llvm/lib/unwind"
+              echo "CXX_HEADERS=$llvm/include/c++/v1"
+              echo "QT_DIR=$(brew --prefix qt)"
+              echo "PACKAGE_PREFIXES=$(brew --prefix qt);$(brew --prefix boost);$(brew --prefix openssl@3)"
+              echo "BOOST_LIBS=$(brew --prefix boost)/lib"
+              echo "OPENSSL_DIR=$(brew --prefix openssl@3)"
+              echo "RUN_PREFIX="
+            } >> "$GITHUB_ENV"
+          else
+            deps="$(cd "$DEPS" && pwd)"
+            {
+              echo "BUILD_PREFIX=$deps/"
+              echo "RUNTIME_DIR=$deps/lib"
+              echo "UNWIND_DIR=$deps/lib"
+              echo "CXX_HEADERS=$deps/include/c++/v1"
+              echo "QT_DIR=$(echo "$deps"/qt/*/macos)"
+              echo "PACKAGE_PREFIXES=$(echo "$deps"/qt/*/macos);$deps"
+              echo "BOOST_LIBS=$deps/lib"
+              echo "OPENSSL_DIR=$deps"
+              echo "RUN_PREFIX=arch -x86_64"
+            } >> "$GITHUB_ENV"
+          fi
+          echo "LLVM_DIR=$llvm" >> "$GITHUB_ENV"
+      - name: Toolchain versions
+        run: |
+          "$LLVM_DIR/bin/clang++" --version
+          echo "$QT_DIR $OPENSSL_DIR $BOOST_LIBS"
+      - name: Configure
+        run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCHAT_BUILD_CLIENT=ON \
-            -DCMAKE_C_COMPILER="$llvm/bin/clang" -DCMAKE_CXX_COMPILER="$llvm/bin/clang++" \
-            -DCMAKE_CXX_FLAGS="-stdlib=libc++ -nostdinc++ -isystem $llvm/include/c++/v1" \
-            -DCMAKE_EXE_LINKER_FLAGS="-L$llvm/lib/c++ -Wl,-rpath,$llvm/lib/c++" \
-            -DCMAKE_PREFIX_PATH="$(brew --prefix qt);$(brew --prefix boost);$(brew --prefix openssl@3)" \
-            -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
+            -DCMAKE_C_COMPILER="$LLVM_DIR/bin/clang" -DCMAKE_CXX_COMPILER="$LLVM_DIR/bin/clang++" \
+            -DCMAKE_OSX_ARCHITECTURES="${{ matrix.arch }}" \
+            -DCMAKE_CXX_FLAGS="-stdlib=libc++ -nostdinc++ -isystem $CXX_HEADERS" \
+            -DCMAKE_EXE_LINKER_FLAGS="-L$RUNTIME_DIR -Wl,-rpath,$RUNTIME_DIR" \
+            -DCMAKE_PREFIX_PATH="$PACKAGE_PREFIXES" \
+            -DOPENSSL_ROOT_DIR="$OPENSSL_DIR"
       - name: Build
         run: cmake --build build --target server sdk client -- -k 0
       - name: Package
         run: |
-          brew_prefix="$(brew --prefix)"
-          llvm="$(brew --prefix llvm)"
           quiet() { "$@" 2> >(grep -v 'invalidate the code signature' >&2); }
-          brew install dylibbundler
           mkdir -p dist
           cp build/server dist/server
-          quiet dylibbundler -od -b -x dist/server -d dist/lib -p @executable_path/lib -s "$llvm/lib/c++" -s "$llvm/lib/unwind" -s "$(brew --prefix boost)/lib" -s "$(brew --prefix openssl@3)/lib"
+          quiet dylibbundler -od -b -x dist/server -d dist/lib -p @executable_path/lib -s "$RUNTIME_DIR" -s "$UNWIND_DIR" -s "$BOOST_LIBS" -s "$OPENSSL_DIR/lib"
           cp -R build/qt/client.app dist/client.app
-          quiet "$(brew --prefix qt)/bin/macdeployqt" dist/client.app -libpath="$llvm/lib/c++" -libpath="$llvm/lib/unwind" -libpath="$(brew --prefix boost)/lib" -libpath="$(brew --prefix openssl@3)/lib"
+          quiet "$QT_DIR/bin/macdeployqt" dist/client.app -libpath="$RUNTIME_DIR" -libpath="$UNWIND_DIR" -libpath="$BOOST_LIBS" -libpath="$OPENSSL_DIR/lib"
           find dist/client.app -name '*qpdf*' -o -name '*virtualkeyboard*' | xargs rm -rf
           for file in dist/client.app/Contents/Frameworks/*.dylib; do
             quiet install_name_tool -id "@executable_path/../Frameworks/$(basename "$file")" "$file"
           done
           for file in $(find dist/client.app -type f \( -perm +111 -o -name '*.dylib' \)); do
-            otool -L "$file" | awk -v prefix="$brew_prefix/" 'index($1, prefix) == 1 {print $1}' | while read -r dependency; do
+            otool -L "$file" | awk -v prefix="$BUILD_PREFIX" 'index($1, prefix) == 1 {print $1}' | while read -r dependency; do
               if [ -e "dist/client.app/Contents/Frameworks/$(basename "$dependency")" ]; then
                 quiet install_name_tool -change "$dependency" "@executable_path/../Frameworks/$(basename "$dependency")" "$file"
               fi
@@ -130,12 +172,13 @@ jobs:
           codesign --force --deep --sign - dist/client.app
           status=0
           for file in dist/server $(find dist/client.app -type f \( -perm +111 -o -name '*.dylib' \)); do
-            if otool -L "$file" 2>/dev/null | grep -F "$brew_prefix/"; then
+            if otool -L "$file" 2>/dev/null | grep -F "$BUILD_PREFIX"; then
               echo "^^ $file"
               status=1
             fi
           done
-          dist/server --sqlite-version
+          lipo -archs dist/server
+          $RUN_PREFIX dist/server --sqlite-version
           exit $status
       - uses: actions/upload-artifact@v7
         with:
