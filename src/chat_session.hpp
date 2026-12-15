@@ -170,6 +170,7 @@ class chat_session
         kDenied,
         kFailed
     };
+    boost::capy::task<void> publish_conversation_changed(std::int64_t conversation);
     boost::capy::task<notification_result> publish_conversation(std::int64_t conversation,
                                                                 std::string notification,
                                                                 bool require_sender_permission = false,

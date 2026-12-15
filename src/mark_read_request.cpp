@@ -51,10 +51,14 @@ boost::capy::task<simdjson::error_code> chat_session::handle_mark_read(json_rpc_
 
 boost::capy::task<> chat_session::publish_read(std::int64_t conversation, std::int64_t message)
 {
-    std::string notification = "{\"jsonrpc\":\"2.0\",\"method\":\"read\",\"params\":{\"conversation\":";
-    notification.append(std::to_string(conversation));
-    notification.append(",\"user\":" + std::to_string(*user_id_) + ",\"message\":" + std::to_string(message) + "}}");
-    co_await publish_conversation(conversation, std::move(notification), false, message);
+    struct read_event
+    {
+        std::int64_t conversation = 0, user = 0, message = 0;
+    };
+    if (std::string json; !json_rpc_notification("read", read_event{conversation, *user_id_, message}).get(json))
+    {
+        co_await publish_conversation(conversation, std::move(json), false, message);
+    }
 }
 
 boost::capy::task<simdjson::error_code> chat_session::handle_bulk_read(json_rpc_request& request, std::string& response)

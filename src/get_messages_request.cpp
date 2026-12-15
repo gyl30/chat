@@ -219,10 +219,8 @@ boost::capy::task<simdjson::error_code> chat_session::handle_message_bookmarks(j
         {
             std::int64_t message;
         };
-        std::string payload;
-        if (!json_codec::to_string(notification{params.message}).get(payload))
+        if (std::string json; !json_rpc_notification("message_bookmark_changed", notification{params.message}).get(json))
         {
-            auto json = R"({"jsonrpc":"2.0","method":"message_bookmark_changed","params":)" + payload + "}";
             publish_to_user(*user_id_, json);
         }
     }

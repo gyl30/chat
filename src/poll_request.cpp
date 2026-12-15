@@ -45,11 +45,6 @@ boost::capy::task<simdjson::error_code> chat_session::handle_poll(json_rpc_reque
     auto& poll = std::get<poll_change>(*result);
     if (poll.changed)
     {
-        struct event
-        {
-            std::string_view jsonrpc, method;
-            chat::poll_update params;
-        };
         for (auto [user, choice] : poll.recipients)
         {
             auto sessions = users_.sessions(user);
@@ -57,10 +52,10 @@ boost::capy::task<simdjson::error_code> chat_session::handle_poll(json_rpc_reque
             {
                 continue;
             }
-            event notification{"2.0", "poll_updated", {p.conversation, p.message, poll.state.summary}};
-            project_ballot(notification.params.summary, choice);
+            chat::poll_update update{p.conversation, p.message, poll.state.summary};
+            project_ballot(update.summary, choice);
             std::string json;
-            if (auto err = json_codec::to_string(notification).get(json))
+            if (auto err = json_rpc_notification("poll_updated", update).get(json))
             {
                 co_return err;
             }

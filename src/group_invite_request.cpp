@@ -59,8 +59,6 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_invite(json_r
         co_return serialize_json_rpc_error(chat::rpc_error::kTooManyInviteAttempts, "Too many invite attempts", std::move(request.id), response);
     }
     auto const user = *user_id_;
-    auto const notification = [](std::int64_t id)
-    { return R"({"jsonrpc":"2.0","method":"conversation","params":{"conversation":)" + std::to_string(id) + "}}"; };
     if (joining)
     {
         auto joined = co_await run_db([&](sqlite_database& db) { return join_with_invite(db, user, token); });
@@ -82,7 +80,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_invite(json_r
         }
         if (added)
         {
-            co_await publish_conversation(group.result.conversation, notification(group.result.conversation));
+            co_await publish_conversation_changed(group.result.conversation);
         }
         struct result
         {
@@ -117,7 +115,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_invite(json_r
     auto& invite = std::get<group_invite_change>(*changed);
     if (invite.changed)
     {
-        co_await publish_conversation(conversation, notification(conversation));
+        co_await publish_conversation_changed(conversation);
     }
     struct result
     {

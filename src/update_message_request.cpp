@@ -127,9 +127,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_update_message(json
     }
     if (result.cleared_pin)
     {
-        co_await publish_conversation(
-            params.conversation,
-            R"({"jsonrpc":"2.0","method":"conversation","params":{"conversation":)" + std::to_string(params.conversation) + "}}");
+        co_await publish_conversation_changed(params.conversation);
     }
     response = std::move(result.acknowledgement);
     co_return simdjson::SUCCESS;

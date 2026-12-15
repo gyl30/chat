@@ -55,7 +55,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_create_conversation
     auto const conversation = std::to_string(**id);
     if (group)
     {
-        co_await publish_conversation(**id, R"({"jsonrpc":"2.0","method":"conversation","params":{"conversation":)" + conversation + "}}");
+        co_await publish_conversation_changed(**id);
     }
     co_return serialize_json_rpc_success("{\"conversation\":" + conversation + "}", std::move(request.id), response);
 }

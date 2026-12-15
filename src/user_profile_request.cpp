@@ -56,7 +56,15 @@ boost::capy::task<simdjson::error_code> chat_session::handle_user_profile(json_r
     {
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
-    std::string event = R"({"jsonrpc":"2.0","method":"profile_changed","params":{"user":)" + std::to_string(*user_id_) + "}}";
+    struct profile_event
+    {
+        std::int64_t user = 0;
+    };
+    std::string event;
+    if (json_rpc_notification("profile_changed", profile_event{*user_id_}).get(event))
+    {
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
+    }
     publish_to_user(*user_id_, event);
     auto audience = co_await read_db([user = *user_id_](sqlite_database& db) { return read_avatar_recipients(db, user); });
     if (audience)

@@ -76,9 +76,12 @@ boost::capy::task<simdjson::error_code> chat_session::handle_contact_change(json
     auto const& change = std::get<friendship_change>(*result);
     if (change.previous != change.result.state)
     {
-        for (auto recipient : {*user_id_, params.user})
+        if (std::string json; !json_rpc_notification("friendship", json_rpc_no_params{}).get(json))
         {
-            publish_to_user(recipient, R"({"jsonrpc":"2.0","method":"friendship","params":{}})");
+            for (auto recipient : {*user_id_, params.user})
+            {
+                publish_to_user(recipient, json);
+            }
         }
     }
     if (action == friendship_action::kRemove)

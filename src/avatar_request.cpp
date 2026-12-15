@@ -89,12 +89,20 @@ boost::capy::task<simdjson::error_code> chat_session::handle_avatar(json_rpc_req
         "{\"avatar_revision\":" + std::to_string(change.state.revision) + ",\"has_avatar\":" + (change.state.present ? "true}" : "false}");
     if (group && change.changed)
     {
-        co_await publish_conversation(group, R"({"jsonrpc":"2.0","method":"conversation","params":{"conversation":)" + std::to_string(group) + "}}");
+        co_await publish_conversation_changed(group);
     }
     else if (!group && change.changed)
     {
-        std::string notification =
-            "{\"jsonrpc\":\"2.0\",\"method\":\"avatar\",\"params\":{\"user\":" + std::to_string(*user_id_) + "," + state.substr(1) + "}";
+        struct avatar_event
+        {
+            std::int64_t user = 0, avatar_revision = 0;
+            bool has_avatar = false;
+        };
+        std::string notification;
+        if (json_rpc_notification("avatar", avatar_event{*user_id_, change.state.revision, change.state.present}).get(notification))
+        {
+            co_return serialize_json_rpc_server_error(std::move(request.id), response);
+        }
         publish_to_user(*user_id_, notification);
         auto recipients = co_await read_db([user = *user_id_](sqlite_database& db) { return read_avatar_recipients(db, user); });
         if (recipients)

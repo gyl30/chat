@@ -156,11 +156,8 @@ boost::capy::task<simdjson::error_code> chat_session::handle_conversation_view(j
 
 void chat_session::publish_personal_view(chat::conversation_view_event const& view)
 {
-    std::string payload;
-    if (json_codec::to_string(view).get(payload))
+    if (std::string json; !json_rpc_notification("conversation_view", view).get(json))
     {
-        return;
+        publish_to_user(*user_id_, json);
     }
-    auto json = R"({"jsonrpc":"2.0","method":"conversation_view","params":)" + payload + "}";
-    publish_to_user(*user_id_, json);
 }

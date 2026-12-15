@@ -10,6 +10,7 @@
 #include <simdjson.h>
 
 #include "json_codec.hpp"
+#include "json_rpc.hpp"
 
 struct message_payload
 {
@@ -84,23 +85,17 @@ struct message_broadcast
 
     simdjson::error_code serialize(std::string_view method, message_payload value)
     {
-        struct envelope
-        {
-            std::string_view jsonrpc, method;
-            message_payload params;
-        };
         id = value.id;
         value.client_id.reset();
-        envelope event{"2.0", method, std::move(value)};
-        if (auto error = json_codec::to_string(event).get(json))
+        if (auto error = json_rpc_notification(method, value).get(json))
         {
             return error;
         }
-        if (event.params.reply)
+        if (value.reply)
         {
-            quote.id = event.params.reply->id;
-            event.params.reply.reset();
-            return json_codec::to_string(event).get(quote.without_quote);
+            quote.id = value.reply->id;
+            value.reply.reset();
+            return json_rpc_notification(method, value).get(quote.without_quote);
         }
         return simdjson::SUCCESS;
     }

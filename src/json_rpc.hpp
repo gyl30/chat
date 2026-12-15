@@ -48,6 +48,27 @@ simdjson::error_code serialize_json_rpc_method_not_found(json_rpc_id id, std::st
 
 simdjson::error_code serialize_json_rpc_invalid_params(json_rpc_id id, std::string& response);
 
+struct json_rpc_no_params
+{
+};
+
+template <class T>
+simdjson::simdjson_result<std::string> json_rpc_notification(std::string_view method, T const& params)
+{
+    simdjson::builder::string_builder out;
+    out.append_raw(R"({"jsonrpc":"2.0","method":)");
+    out.escape_and_append_with_quotes(method);
+    out.append_raw(R"(,"params":)");
+    json_codec::write(out, params);
+    out.end_object();
+    std::string_view view;
+    if (auto error = out.view().get(view))
+    {
+        return error;
+    }
+    return std::string(view);
+}
+
 template <class T>
 simdjson::error_code serialize_json_rpc_value(T const& value, json_rpc_id id, std::string& response)
 {

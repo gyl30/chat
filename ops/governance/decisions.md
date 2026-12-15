@@ -49,3 +49,15 @@
 - `s3_settings` 下移到 `s3_signer.hpp`，`s3_signer.cpp` 不再包含 `s3_objects.hpp`。
 - `ops/lint.py` 检查依赖方向：`common/` 只依赖自身且不使用 `chat/` 公共头；SDK 只依赖 `client/` 与 `common/`；Qt 只依赖 `qt/src`、`common/` 与 `chat/` 公共头；服务端只依赖 `src/`、`common/` 与 `chat/` 公共头。
 - 全仓库头文件包含图保持无环，由 `ops/lint.py` 检查。
+
+## ADR-005 JSON-RPC 通知信封的唯一构造点
+
+状态：已采纳
+
+背景：服务端推送通知时，19 处手工拼接 `{"jsonrpc":"2.0","method":...}`，3 处各自声明 `{jsonrpc, method, params}` 结构体交给 `json_codec`。拼接写法绕过了转义，`conversation` 事件的同一段字符串重复 7 次。
+
+决策：
+- `src/json_rpc.hpp` 提供 `json_rpc_notification(method, params)`，信封在此处写出，参数由 `json_codec` 序列化；空参数使用 `json_rpc_no_params`。
+- 会话变更与移除事件在 `src/server_events.hpp` 中定义，`chat_session::publish_conversation_changed` 负责序列化与广播。
+- 其余事件的参数在使用处以聚合体声明，字段名与类型与 SDK 解析的结构一致，事件形状不变。
+- `ops/lint.py` 禁止在 `src/json_rpc.hpp`/`.cpp` 以外出现 JSON-RPC 版本字面量。

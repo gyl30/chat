@@ -19,15 +19,8 @@ boost::capy::task<simdjson::error_code> chat_session::handle_set_typing(json_rpc
     {
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
-    struct notification
-    {
-        std::string jsonrpc = "2.0";
-        std::string method = "typing";
-        chat::typing_event params;
-    };
-    notification value{"2.0", "typing", {params.conversation, *user_id_, username_, params.typing}};
     std::string json;
-    auto error = json_codec::to_string(value).get(json);
+    auto error = json_rpc_notification("typing", chat::typing_event{params.conversation, *user_id_, username_, params.typing}).get(json);
     if (error)
     {
         co_return error;

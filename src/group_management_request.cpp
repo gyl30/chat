@@ -9,6 +9,7 @@
 #include <chat/text.hpp>
 
 #include "chat_session.hpp"
+#include "server_events.hpp"
 #include "database.hpp"
 #include "conversation_store.hpp"
 #include "timestamp.hpp"
@@ -348,11 +349,12 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_management(js
             co_return serialize_group_rejection(*rejected, *operation, request, response);
         }
         auto const& former = std::get<std::vector<std::int64_t>>(*result);
-        auto const event =
-            R"({"jsonrpc":"2.0","method":"conversation","params":{"conversation":)" + std::to_string(change->conversation) + R"(,"removed":true}})";
-        for (auto user : former)
+        if (std::string event; !conversation_removed(change->conversation).get(event))
         {
-            publish_to_user(user, event);
+            for (auto user : former)
+            {
+                publish_to_user(user, event);
+            }
         }
         co_return serialize_json_rpc_success(former.empty() ? "{\"changed\":false}" : "{\"changed\":true}", std::move(request.id), response);
     }
@@ -368,12 +370,12 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_management(js
     bool const updated = std::get<bool>(*changed);
     if (updated)
     {
-        std::string notification = R"({"jsonrpc":"2.0","method":"conversation","params":{"conversation":)" + std::to_string(change->conversation);
-        if (operation->leaves != departure::kNone)
+        std::string removed;
+        if (operation->leaves != departure::kNone && !conversation_removed(change->conversation).get(removed))
         {
-            publish_to_user(operation->leaves == departure::kActor ? *user_id_ : change->user, notification + R"(,"removed":true}})");
+            publish_to_user(operation->leaves == departure::kActor ? *user_id_ : change->user, removed);
         }
-        co_await publish_conversation(change->conversation, notification + "}}");
+        co_await publish_conversation_changed(change->conversation);
     }
     co_return serialize_json_rpc_success(updated ? "{\"changed\":true}" : "{\"changed\":false}", std::move(request.id), response);
 }

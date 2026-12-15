@@ -63,7 +63,10 @@ boost::capy::task<simdjson::error_code> chat_session::handle_message_reaction(js
             }
             if (change.changed)
             {
-                result.notification = R"({"jsonrpc":"2.0","method":"reaction","params":)" + payload + "}";
+                if (json_rpc_notification("reaction", change.update).get(result.notification))
+                {
+                    return std::unexpected(sqlite_error{SQLITE_ERROR, "cannot serialize reaction notification"});
+                }
             }
             if (auto error = tx->commit(); error)
             {

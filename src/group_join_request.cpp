@@ -113,8 +113,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_join_request(
         }
         if (configuring || *choice)
         {
-            co_await publish_conversation(
-                conversation, R"({"jsonrpc":"2.0","method":"conversation","params":{"conversation":)" + std::to_string(conversation) + "}}");
+            co_await publish_conversation_changed(conversation);
         }
     }
     co_return serialize_json_rpc_success(changed ? "{\"changed\":true}" : "{\"changed\":false}", std::move(request.id), response);
@@ -127,8 +126,16 @@ boost::capy::task<void> chat_session::publish_join_request(std::int64_t conversa
     {
         co_return;
     }
-    std::string notification = R"({"jsonrpc":"2.0","method":"join_request","params":{"conversation":)" + std::to_string(conversation) +
-                               R"(,"user":)" + std::to_string(user) + R"(,"state":")" + state + "\"}}";
+    struct join_request_event
+    {
+        std::int64_t conversation = 0, user = 0;
+        std::string_view state;
+    };
+    std::string notification;
+    if (json_rpc_notification("join_request", join_request_event{conversation, user, state}).get(notification))
+    {
+        co_return;
+    }
     for (auto const recipient : *recipients)
     {
         publish_to_user(recipient, notification);

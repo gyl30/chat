@@ -194,6 +194,8 @@ def lint():
         if path not in (TEXT_RULES, "src/schema.cpp") and any(name in code for name in RESERVED_NAMES):
             problems.append(f"{path}: 保留分组名只在 {TEXT_RULES} 中定义，使用 chat::kDefaultFriendGroup 或 chat::kUngroupedFolder")
         problems += layering(path, code, text)
+        if path.startswith("src/") and path not in ("src/json_rpc.hpp", "src/json_rpc.cpp") and re.search(r'jsonrpc\\?"\s*:\s*\\?"2\.0|"2\.0"', text):
+            problems.append(f"{path}: JSON-RPC 信封只在 src/json_rpc.hpp/.cpp 中构造，使用 json_rpc_notification")
         if path.endswith((".hpp", ".h")):
             guard = "CHAT_" + re.sub(r"[^A-Za-z0-9]", "_", path).upper()
             if not re.match(rf"#ifndef {guard}\n#define {guard}\n", text) or not text.rstrip().endswith("#endif"):

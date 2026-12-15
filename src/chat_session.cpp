@@ -14,6 +14,7 @@
 #include <boost/corosio/timeout.hpp>
 
 #include "chat_session.hpp"
+#include "server_events.hpp"
 #include "message_payload.hpp"
 #include "invite_attempts.hpp"
 #include "database.hpp"
@@ -99,7 +100,10 @@ void chat_session::publish_login_changes(std::span<std::int64_t const> revoked)
         }
         else if (connection != this)
         {
-            connection->enqueue_message(R"({"jsonrpc":"2.0","method":"login_sessions_changed","params":{}})");
+            if (std::string json; !json_rpc_notification("login_sessions_changed", json_rpc_no_params{}).get(json))
+            {
+                connection->enqueue_message(std::move(json));
+            }
         }
     }
 }
@@ -117,8 +121,11 @@ boost::capy::task<void> chat_session::publish_presence(bool online)
     {
         co_return;
     }
-    auto notification = R"({"jsonrpc":"2.0","method":"presence","params":{"user":)" + std::to_string(user) + R"(,"online":)" +
-                        (online ? "true" : "false") + R"(,"last_seen":)" + std::to_string(presence->last_seen) + "}}";
+    std::string notification;
+    if (json_rpc_notification("presence", chat::presence{user, online, presence->last_seen}).get(notification))
+    {
+        co_return;
+    }
     for (auto const watcher : presence->recipients)
     {
         publish_to_user(watcher, notification);
@@ -261,7 +268,10 @@ boost::capy::task<void> chat_session::exchange_messages()
     {
         if (revoked_)
         {
-            co_await connection_.send_text(R"({"jsonrpc":"2.0","method":"login_session_revoked","params":{}})");
+            if (std::string json; !json_rpc_notification("login_session_revoked", json_rpc_no_params{}).get(json))
+            {
+                co_await connection_.send_text(json);
+            }
             connection_.close();
             co_return;
         }
@@ -500,4 +510,12 @@ boost::capy::task<simdjson::error_code> chat_session::dispatch_request(json_rpc_
     }
     auto task = (this->*found->handle)(request, response);
     co_return co_await std::move(task);
+}
+
+boost::capy::task<void> chat_session::publish_conversation_changed(std::int64_t conversation)
+{
+    if (std::string json; !conversation_changed(conversation).get(json))
+    {
+        co_await publish_conversation(conversation, std::move(json));
+    }
 }
