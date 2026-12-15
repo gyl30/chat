@@ -304,7 +304,6 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         {
             chat->contacts_->show();
         }
-        auto* dialog = chat->contacts_->dialog_;
         if (cmd.contains("filter"))
         {
             chat->contacts_->search_->setText(cmd["filter"].toString());
@@ -502,7 +501,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         out["requestBanner"] = !chat->request_banner_->isHidden();
         if (cmd["close"].toBool())
         {
-            dialog->reject();
+            chat->contacts_->close();
         }
     }
     else if (op == "group")

@@ -271,11 +271,20 @@ QWidget* chat_widget::create_sidebar()
     auto* conversation_panel = new QFrame(this);
     conversation_panel->setObjectName(QStringLiteral("conversationPanel"));
     conversation_panel->setFixedWidth(332);
-    auto* conversation_layout = new QVBoxLayout(conversation_panel);
+    auto* panel_layout = new QVBoxLayout(conversation_panel);
+    panel_layout->setContentsMargins(0, 0, 0, 0);
+    panel_layout->setSpacing(0);
+    sidebar_pages_ = new QStackedWidget(conversation_panel);
+    sidebar_pages_->setObjectName(QStringLiteral("sidebarPages"));
+    panel_layout->addWidget(sidebar_pages_);
+    auto* home = new QWidget(sidebar_pages_);
+    home->setObjectName(QStringLiteral("sidebarHome"));
+    sidebar_pages_->addWidget(home);
+    auto* conversation_layout = new QVBoxLayout(home);
     conversation_layout->setContentsMargins(0, 0, 0, 0);
     conversation_layout->setSpacing(0);
 
-    header_bar_ = new sidebar_header(conversation_panel);
+    header_bar_ = new sidebar_header(home);
     auto* header = header_bar_;
     conversation_layout->addWidget(header);
     auto* search_messages = new QAction(QStringLiteral("全局消息搜索"), this);
@@ -294,10 +303,10 @@ QWidget* chat_widget::create_sidebar()
     addAction(message_search_action_);
 
     conversations_ = new conversation_model(this, &avatars_);
-    conversation_list_ = new conversation_list(*conversations_, conversation_panel);
-    contacts_ = new contacts_panel(*this, avatars_);
-    groups_ = new groups_panel(*this, avatars_, *conversations_);
-    notice_ = new feedback_label(conversation_panel);
+    conversation_list_ = new conversation_list(*conversations_, home);
+    contacts_ = new contacts_panel(*this, *sidebar_pages_, avatars_);
+    groups_ = new groups_panel(*this, *sidebar_pages_, avatars_, *conversations_);
+    notice_ = new feedback_label(home);
     notice_->setObjectName(QStringLiteral("sidebarNotice"));
     notice_->setWordWrap(true);
     notice_->hide();
@@ -327,7 +336,7 @@ QWidget* chat_widget::create_sidebar()
                     set_message_status(QStringLiteral("正在加载消息…"));
                 }
             });
-    request_banner_ = new friend_request_banner(avatars_, conversation_panel);
+    request_banner_ = new friend_request_banner(avatars_, home);
     conversation_layout->addWidget(request_banner_);
     conversation_layout->addWidget(conversation_list_, 1);
     connect(header, &sidebar_header::create_group_requested, this, [this] { this->create_group(); });
@@ -892,6 +901,7 @@ void chat_widget::set_user(QString const& username, qint64 user, QString const& 
     messages_->reset(0);
     contacts_->reset(folder_settings_key, user);
     groups_->close();
+    sidebar_pages_->setCurrentIndex(0);
     update_main_menu();
     header_bar_->search().setFocus();
     update_chat_header({});
@@ -1548,6 +1558,7 @@ void chat_widget::refresh_theme()
 {
     header_bar_->refresh_theme();
     request_banner_->refresh_theme();
+    groups_->refresh_theme();
     reading_->refresh_theme();
     composer_->refresh_theme();
     header_bar_->set_account(self_username_, avatars_.image(self_user_), self_user_ > 0);

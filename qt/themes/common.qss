@@ -78,10 +78,6 @@ QMainWindow {
             background: transparent;
             border: 0;
         }
-        QListWidget#joinedGroupsList {
-            background: ${panel};
-            border: 0;
-        }
         QTabBar::tab {
             background: transparent;
             color: ${text_secondary};
@@ -273,10 +269,33 @@ QMainWindow {
         QFrame#conversationPanel {
             background: ${chat_sidebar};
         }
-        QFrame#conversationHeader {
+        QFrame#conversationHeader, QFrame#sidebarPageBar {
             background: ${chat_sidebar};
             border-bottom: 1px solid ${border};
         }
+        QStackedWidget#sidebarPages, QWidget#sidebarHome, QWidget#contactsPage, QWidget#groupsPage,
+        QStackedWidget#contactsPages, QListWidget#joinedGroupsList, QScrollArea#friendRequestsView, QWidget#friendRequestsContent {
+            background: ${chat_sidebar};
+            border: 0;
+        }
+        QLabel#sidebarPageTitle {
+            color: ${text};
+            font-size: 16px;
+            font-weight: 600;
+        }
+        QPushButton[sidebarEntry="true"] {
+            background: transparent;
+            color: ${accent};
+            border: 1px solid transparent;
+            border-radius: 0;
+            padding: 0 16px;
+            text-align: left;
+            font-size: 14px;
+        }
+        QPushButton[sidebarEntry="true"]:hover:enabled { background: ${canvas_hover}; }
+        QPushButton[sidebarEntry="true"]:focus { border-color: ${focus}; }
+        QPushButton[sidebarEntry="true"]:disabled { color: ${text_muted}; }
+        QPushButton[sidebarEntry="true"]::menu-indicator { image: none; width: 0; }
         QFrame#chatPanel {
             background: ${canvas};
         }
@@ -809,7 +828,6 @@ QLabel#contactsRequestFeedback {
     margin: 4px 12px 8px 12px; padding: 8px 12px;
     background: ${subtle}; color: ${text_secondary}; border-radius: 8px; font-size: 13px;
 }
-QScrollArea#friendRequestsView, QWidget#friendRequestsContent { background: ${panel}; border: 0; }
 QFrame#friendRequestRow, QFrame#friendRequestBannerRow { background: transparent; border: 0; }
 QFrame#friendRequestRow:hover, QFrame#friendRequestBannerRow:hover { background: ${canvas_hover}; }
 QLabel#friendRequestName { color: ${text}; font-size: 14px; font-weight: 600; background: transparent; }
@@ -825,7 +843,7 @@ QPushButton#friendRequestRejectButton, QPushButton#friendRequestCancelButton {
 QPushButton#friendRequestRejectButton:hover:enabled, QPushButton#friendRequestCancelButton:hover:enabled { background: ${selected}; }
 QPushButton#friendRequestRejectButton:focus, QPushButton#friendRequestCancelButton:focus { border-color: ${focus}; }
 QPushButton#friendRequestRejectButton:disabled, QPushButton#friendRequestCancelButton:disabled { color: ${text_muted}; }
-QFrame#friendRequestBanner { background: ${panel}; border: 0; border-bottom: 1px solid ${border}; }
+QFrame#friendRequestBanner { background: ${chat_sidebar}; border: 0; border-bottom: 1px solid ${border}; }
 QPushButton#friendRequestSummary {
     background: transparent; border: 1px solid transparent; border-radius: 0; padding: 0; text-align: left;
 }

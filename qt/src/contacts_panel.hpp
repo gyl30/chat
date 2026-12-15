@@ -30,6 +30,7 @@ class empty_state;
 class feedback_label;
 class friend_list_model;
 class friend_requests_view;
+class sidebar_page_bar;
 class user_model;
 
 class contacts_panel final : public QObject
@@ -37,7 +38,7 @@ class contacts_panel final : public QObject
     Q_OBJECT
 
    public:
-    contacts_panel(QWidget& host, avatar_cache& avatars);
+    contacts_panel(QWidget& host, QStackedWidget& sidebar, avatar_cache& avatars);
 
     user_model const& model() const { return *model_; }
     bool is_contact(qint64 user) const;
@@ -109,6 +110,7 @@ class contacts_panel final : public QObject
     QString relation_note(qint64 user) const;
 
     QWidget& host_;
+    QStackedWidget& sidebar_;
     avatar_cache& avatars_;
     qint64 self_user_ = 0;
     bool connection_available_ = true;
@@ -119,7 +121,8 @@ class contacts_panel final : public QObject
     QList<friend_request_data> outgoing_;
     QHash<qint64, std::pair<friend_action, QString>> pending_;
 
-    QDialog* dialog_ = nullptr;
+    QWidget* page_ = nullptr;
+    sidebar_page_bar* bar_ = nullptr;
     QStackedWidget* pages_ = nullptr;
     feedback_label* feedback_ = nullptr;
     QLineEdit* search_ = nullptr;

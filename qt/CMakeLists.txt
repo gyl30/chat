@@ -65,6 +65,8 @@ add_executable(client
     src/friend_requests_view.hpp
     src/groups_panel.cpp
     src/groups_panel.hpp
+    src/sidebar_page_bar.cpp
+    src/sidebar_page_bar.hpp
     src/conversation_dialogs.cpp
     src/conversation_dialogs.hpp
     src/forward_dialog.cpp

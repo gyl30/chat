@@ -272,6 +272,7 @@ class chat_widget final : public QWidget
     contacts_panel* contacts_ = nullptr;
     groups_panel* groups_ = nullptr;
     friend_request_banner* request_banner_ = nullptr;
+    QStackedWidget* sidebar_pages_ = nullptr;
     message_composer* composer_ = nullptr;
     reading_navigator* reading_ = nullptr;
     conversation_list* conversation_list_ = nullptr;
