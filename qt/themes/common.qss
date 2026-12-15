@@ -760,7 +760,7 @@ QMenu#mainNavigationMenu::item:selected {
 }
 
 QLabel#dialogTitle { color: ${text}; font-size: 20px; font-weight: 700; }
-QLabel#contactsStatus, QLabel#addUsersStatus { color: ${text_secondary}; font-size: 13px; }
+QLabel#contactsStatus { color: ${text_secondary}; font-size: 13px; }
 QToolButton#contactsAddButton {
     background: ${surface}; color: ${text}; border: 1px solid ${input_border}; border-radius: 8px; padding: 0 10px;
 }
@@ -854,6 +854,15 @@ QLabel#snapshotTime { color: ${text_secondary}; font-size: 12px; }
 QTextBrowser#snapshotBody { background: transparent; border: 0; padding: 0; }
 
 QLabel#pollFeedback { color: ${text_secondary}; }
+
+QLabel#dialogIntroIcon { background: ${subtle}; border-radius: 28px; }
+QLabel#newGroupBadge { background: ${subtle}; border-radius: 24px; }
+QLabel#dialogIntroText { color: ${text}; font-size: 15px; font-weight: 600; }
+QLabel#dialogIntroText[error="true"] { color: ${danger}; }
+QLabel#dialogIntroHint { color: ${text_secondary}; font-size: 13px; }
+QLabel#joinGroupProblem { color: ${danger}; font-size: 12px; }
+QLabel#groupSelectedCount { color: ${accent}; font-size: 13px; font-weight: 600; }
+QLineEdit#joinGroupInput { min-height: 40px; font-size: 16px; }
 
 QDialog[chatPopup="true"] {
     background: ${panel}; border: 1px solid ${border}; border-radius: 12px;

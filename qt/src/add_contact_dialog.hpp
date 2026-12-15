@@ -7,10 +7,10 @@
 #include "user_data.hpp"
 
 class avatar_cache;
-class QLabel;
+class dialog_intro;
+class QTimer;
 class QLineEdit;
 class QListView;
-class QPushButton;
 class user_model;
 
 class add_contact_dialog final : public QDialog
@@ -37,11 +37,11 @@ class add_contact_dialog final : public QDialog
     void search();
     void select(QModelIndex const& index);
     void clear_results();
-    void set_status(QString message = {});
+    void set_status(QString message = {}, QString hint = {}, bool error = false);
 
     QLineEdit* search_;
-    QPushButton* search_button_;
-    QLabel* status_;
+    dialog_intro* intro_;
+    QTimer* debounce_;
     user_model* users_;
     QListView* view_;
     quint64 request_ = 0;

@@ -1,6 +1,7 @@
 #include "empty_state.hpp"
 #include "create_group_dialog.hpp"
 #include "avatar.hpp"
+#include "icons.hpp"
 #include "theme.hpp"
 #include "theme_manager.hpp"
 #include "user_delegate.hpp"
@@ -21,6 +22,8 @@
 
 namespace
 {
+constexpr int kBadgeSize = 48;
+
 void toggle_member(QListWidgetItem& item)
 {
     bool const checked = !item.data(user_delegate::kChosenRole).toBool();
@@ -35,29 +38,52 @@ create_group_dialog::create_group_dialog(QWidget* parent, bool invite) : QDialog
     setWindowTitle(invite ? QStringLiteral("邀请好友") : QStringLiteral("创建群聊"));
     auto* layout = new QVBoxLayout(this);
     frame_dialog(*this);
-    layout->setContentsMargins(chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding);
-    layout->setSpacing(chat_theme::kDialogSpacing);
+    layout->setContentsMargins(0, 0, 0, chat_theme::kDialogPadding);
+    layout->setSpacing(0);
+    auto* top = new QVBoxLayout;
+    top->setContentsMargins(chat_theme::kDialogPadding, 4, chat_theme::kDialogPadding, 4);
+    top->setSpacing(chat_theme::kDialogSpacing);
     title_ = invite ? nullptr : new QLineEdit(this);
     if (title_)
     {
+        auto* identity = new QHBoxLayout;
+        identity->setSpacing(14);
+        badge_ = new QLabel(this);
+        badge_->setObjectName(QStringLiteral("newGroupBadge"));
+        badge_->setFixedSize(kBadgeSize, kBadgeSize);
+        badge_->setAlignment(Qt::AlignCenter);
+        identity->addWidget(badge_);
         title_->setObjectName(QStringLiteral("newGroupTitleEdit"));
         title_->setPlaceholderText(QStringLiteral("群名称"));
         title_->setAccessibleName(title_->placeholderText());
-        layout->addWidget(title_);
+        identity->addWidget(title_, 1);
+        top->addLayout(identity);
+        top->addSpacing(4);
+        connect(&theme_manager::instance(), &theme_manager::changed, this, &create_group_dialog::refresh_badge);
+        refresh_badge();
     }
     search_ = new QLineEdit(this);
     search_->setObjectName(QStringLiteral("groupContactSearch"));
     style_search_field(*search_);
     search_->setPlaceholderText(QStringLiteral("搜索好友"));
-    layout->addWidget(search_);
+    top->addWidget(search_);
+    layout->addLayout(top);
 
+    auto* section = new QHBoxLayout;
+    section->setContentsMargins(chat_theme::kDialogPadding, 12, chat_theme::kDialogPadding, 6);
+    auto* heading = new QLabel(invite ? QStringLiteral("选择要邀请的好友") : QStringLiteral("选择成员"), this);
+    heading->setObjectName(QStringLiteral("requestHeading"));
+    section->addWidget(heading, 1);
     selected_count_ = new QLabel(this);
-    layout->addWidget(selected_count_);
+    selected_count_->setObjectName(QStringLiteral("groupSelectedCount"));
+    section->addWidget(selected_count_);
+    layout->addLayout(section);
 
     list_ = new QListWidget(this);
     list_->setObjectName(QStringLiteral("groupContactPicker"));
     list_->setAccessibleName(QStringLiteral("选择群成员"));
     list_->setItemDelegate(new user_delegate(list_, {}, user_delegate::layout::kPicker));
+    list_->setFrameShape(QFrame::NoFrame);
     list_->setMouseTracking(true);
     list_->setUniformItemSizes(true);
     list_->setMinimumHeight(110);
@@ -66,6 +92,7 @@ create_group_dialog::create_group_dialog(QWidget* parent, bool invite) : QDialog
     layout->addWidget(list_, 1);
     empty_ = new empty_state(*list_->viewport(), QStringLiteral("groupPickerEmpty"));
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+    buttons->setContentsMargins(chat_theme::kDialogPadding, 16, chat_theme::kDialogPadding, 0);
     proceed_ = buttons->button(QDialogButtonBox::Ok);
     proceed_->setObjectName(invite ? QStringLiteral("groupInviteSubmitButton") : QStringLiteral("groupCreateButton"));
     proceed_->setProperty("primary", true);
@@ -106,6 +133,8 @@ create_group_dialog::create_group_dialog(QWidget* parent, bool invite) : QDialog
     (title_ ? title_ : search_)->setFocus(Qt::OtherFocusReason);
 }
 
+void create_group_dialog::refresh_badge() { badge_->setPixmap(svg_icon(u"groups", themed("accent"), {24, 24}).pixmap(24, 24)); }
+
 void create_group_dialog::filter_contacts()
 {
     auto const query = search_->text().trimmed();
@@ -125,7 +154,8 @@ void create_group_dialog::filter_contacts()
 
 void create_group_dialog::update_selection()
 {
-    selected_count_->setText(QStringLiteral("已选 %1 人").arg(selected_members().size()));
+    auto const count = selected_members().size();
+    selected_count_->setText(count ? QStringLiteral("已选 %1 人").arg(count) : QString{});
     update_proceed();
 }
 
@@ -176,7 +206,7 @@ void create_group_dialog::set_candidates(QList<user_data> const& candidates, ava
         layout()->activate();
         auto const viewport = std::clamp<int>(list_->count() * chat_theme::kMemberRowHeight + 4, list_->minimumHeight(), 380);
         auto const requested = layout()->minimumSize().height() - list_->minimumHeight() + viewport;
-        resize(452, std::min(requested, screen()->availableGeometry().height() - 46));
+        resize(460, std::min(requested, screen()->availableGeometry().height() - 46));
     }
 }
 

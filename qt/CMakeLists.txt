@@ -90,6 +90,8 @@ add_executable(client
     src/emoji_segments.hpp
     src/emoji_text.cpp
     src/emoji_text.hpp
+    src/dialog_intro.cpp
+    src/dialog_intro.hpp
     src/join_requests_view.cpp
     src/join_requests_view.hpp
     src/pending_request.hpp

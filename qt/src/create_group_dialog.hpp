@@ -26,12 +26,14 @@ class create_group_dialog final : public QDialog
     void update_selection();
     void filter_contacts();
     void update_proceed();
+    void refresh_badge();
 
     QLineEdit* search_;
     QLabel* selected_count_;
     QListWidget* list_;
     empty_state* empty_;
     QLineEdit* title_;
+    QLabel* badge_ = nullptr;
     QPushButton* proceed_;
     bool sized_ = false;
 };

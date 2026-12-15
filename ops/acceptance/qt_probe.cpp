@@ -555,11 +555,11 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                 QTimer::singleShot(0, action, &QAction::trigger);
             }
         }
-        auto* dialog = qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
         out["joinOpen"] = dialog && dialog->objectName() == "joinGroupDialog";
         if (out["joinOpen"].toBool() && cmd.contains("invite"))
         {
-            dialog->setTextValue(cmd["invite"].toString());
+            dialog->findChild<QLineEdit*>("joinGroupInput")->setText(cmd["invite"].toString());
             auto* join = dialog->findChild<QPushButton*>("joinGroupButton");
             out["joinSubmitted"] = join && join->isEnabled();
             if (out["joinSubmitted"].toBool())
