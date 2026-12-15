@@ -78,8 +78,7 @@ QMainWindow {
             background: transparent;
             border: 0;
         }
-        QTabWidget#contactCategories::pane, QTabWidget#contactCategories > QStackedWidget,
-        QTabWidget#contactCategories QTabBar, QListWidget#joinedGroupsList {
+        QListWidget#joinedGroupsList {
             background: ${panel};
             border: 0;
         }

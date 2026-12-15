@@ -4,6 +4,7 @@
 #include "sidebar_header.hpp"
 #include "join_group_dialog.hpp"
 #include "contacts_panel.hpp"
+#include "groups_panel.hpp"
 #include "message_composer.hpp"
 #include "reading_navigator.hpp"
 #include "conversation_list.hpp"
@@ -231,14 +232,14 @@ void chat_widget::connect_contacts()
     connect(contacts_, &contacts_panel::contact_removed, this, &chat_widget::profile_requested);
     connect(contacts_, &contacts_panel::notice, this, &chat_widget::set_error);
     connect(contacts_, &contacts_panel::chat_requested, this, &chat_widget::open_chat);
-    connect(contacts_, &contacts_panel::conversation_requested, this, &chat_widget::open_conversation);
-    connect(contacts_,
-            &contacts_panel::members_requested,
+    connect(groups_, &groups_panel::conversation_requested, this, &chat_widget::open_conversation);
+    connect(groups_,
+            &groups_panel::members_requested,
             this,
             [this](qint64 conversation, QString title, bool requests)
             { emit members_requested(conversation, self_user_, std::move(title), requests); });
-    connect(contacts_, &contacts_panel::group_create_requested, this, &chat_widget::create_group);
-    connect(contacts_, &contacts_panel::group_join_requested, this, [this] { findChild<QAction*>(QStringLiteral("joinGroupAction"))->trigger(); });
+    connect(groups_, &groups_panel::create_requested, this, [this] { create_group(); });
+    connect(groups_, &groups_panel::join_requested, this, &chat_widget::join_group);
     connect(contacts_,
             &contacts_panel::user_details_requested,
             this,
@@ -280,7 +281,8 @@ QWidget* chat_widget::create_sidebar()
 
     conversations_ = new conversation_model(this, &avatars_);
     conversation_list_ = new conversation_list(*conversations_, conversation_panel);
-    contacts_ = new contacts_panel(*this, avatars_, *conversations_);
+    contacts_ = new contacts_panel(*this, avatars_);
+    groups_ = new groups_panel(*this, avatars_, *conversations_);
     notice_ = new feedback_label(conversation_panel);
     notice_->setObjectName(QStringLiteral("sidebarNotice"));
     notice_->setWordWrap(true);
@@ -316,6 +318,7 @@ QWidget* chat_widget::create_sidebar()
     connect(header, &sidebar_header::add_friend_requested, this, [this] { contacts_->show_add_dialog(); });
     connect(header, &sidebar_header::join_group_requested, this, &chat_widget::join_group);
     connect(header, &sidebar_header::contacts_requested, this, [this] { contacts_->show(); });
+    connect(header, &sidebar_header::groups_requested, this, [this] { groups_->show(); });
     connect(header, &sidebar_header::profile_requested, this, [this] { show_user_details(self_user_, self_username_); });
     connect(header, &sidebar_header::settings_requested, this, &chat_widget::settings_requested);
     connect(conversation_list_, &conversation_list::conversation_chosen, this, &chat_widget::open_conversation);
@@ -872,6 +875,7 @@ void chat_widget::set_user(QString const& username, qint64 user, QString const& 
     selection_->set_selecting(false);
     messages_->reset(0);
     contacts_->reset(folder_settings_key, user);
+    groups_->close();
     update_main_menu();
     header_bar_->search().setFocus();
     update_chat_header({});
@@ -1121,6 +1125,7 @@ void chat_widget::set_connection_available(bool available)
     message_search_action_->setEnabled(available && active_conversation_ > 0);
     update_pinned_message();
     contacts_->set_connection_available(available);
+    groups_->set_connection_available(available);
 }
 
 void chat_widget::set_connection_status(QString text, bool retry_enabled)
@@ -1543,7 +1548,8 @@ void chat_widget::set_folders(conversation_folder_list folders) { conversations_
 void chat_widget::update_main_menu()
 {
     quint64 total = 0;
-    qint64 requests = contacts_->incoming_count();
+    qint64 const friend_requests = contacts_->incoming_count();
+    qint64 join_requests = 0;
     for (int row = 0; row < conversations_->rowCount(); ++row)
     {
         auto const index = conversations_->index(row, 0);
@@ -1552,7 +1558,7 @@ void chat_widget::update_main_menu()
         {
             continue;
         }
-        requests += item->join_requests;
+        join_requests += item->join_requests;
         if (item->hidden)
         {
             continue;
@@ -1563,7 +1569,7 @@ void chat_widget::update_main_menu()
         }
     }
     conversation_list_->watch_mute_expiry();
-    header_bar_->set_pending(total, requests);
+    header_bar_->set_pending(total, friend_requests, join_requests);
 }
 
 void chat_widget::show_loading_status()

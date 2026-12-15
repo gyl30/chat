@@ -1,7 +1,6 @@
 #ifndef CHAT_QT_SRC_CONTACTS_PANEL_HPP
 #define CHAT_QT_SRC_CONTACTS_PANEL_HPP
 
-#include <optional>
 #include <utility>
 
 #include <QHash>
@@ -14,7 +13,6 @@
 
 #include <chat/friendship.hpp>
 
-#include "conversation_data.hpp"
 #include "user_data.hpp"
 
 class QDialog;
@@ -28,7 +26,6 @@ class QToolButton;
 class QWidget;
 class add_contact_dialog;
 class avatar_cache;
-class conversation_model;
 class empty_state;
 class feedback_label;
 class friend_list_model;
@@ -47,7 +44,7 @@ class contacts_panel final : public QObject
     Q_OBJECT
 
    public:
-    contacts_panel(QWidget& host, avatar_cache& avatars, conversation_model const& rooms);
+    contacts_panel(QWidget& host, avatar_cache& avatars);
 
     user_model const& model() const { return *model_; }
     bool is_contact(qint64 user) const;
@@ -96,10 +93,6 @@ class contacts_panel final : public QObject
     void notice(QString message);
 
     void chat_requested(qint64 user, QString username);
-    void conversation_requested(conversation_data conversation);
-    void members_requested(qint64 conversation, QString title, bool requests);
-    void group_create_requested();
-    void group_join_requested();
     void user_details_requested(qint64 user, QString username);
 
    protected:
@@ -117,12 +110,10 @@ class contacts_panel final : public QObject
     void update_status();
     void update_actions();
     void select_friend(QModelIndex const& index);
-    std::optional<conversation_data> find_room(qint64 id) const;
     QString relation_note(qint64 user) const;
 
     QWidget& host_;
     avatar_cache& avatars_;
-    conversation_model const& rooms_;
     qint64 self_user_ = 0;
     bool connection_available_ = true;
 

@@ -60,6 +60,7 @@ sidebar_header::sidebar_header(QWidget* parent) : QFrame(parent)
     main_menu->setAccessibleName(QStringLiteral("主菜单"));
     style_menu_icons(*main_menu, chat_theme::kMenuAvatarSize);
     contacts_ = add_action(*main_menu, QStringLiteral("好友"), QStringLiteral("showContactsAction"), this, &sidebar_header::contacts_requested);
+    groups_ = add_action(*main_menu, QStringLiteral("群聊"), QStringLiteral("showGroupsAction"), this, &sidebar_header::groups_requested);
     main_menu->addSeparator();
     profile_ = add_action(*main_menu, QStringLiteral("我的资料"), QStringLiteral("selfProfileAction"), this, &sidebar_header::profile_requested);
     settings_ = add_action(*main_menu, QStringLiteral("设置"), QStringLiteral("showSettingsAction"), this, &sidebar_header::settings_requested);
@@ -107,9 +108,11 @@ void sidebar_header::set_account(QString const& username, QPixmap const& avatar,
     profile_->setEnabled(signed_in);
 }
 
-void sidebar_header::set_pending(quint64 unread, qint64 requests)
+void sidebar_header::set_pending(quint64 unread, qint64 friend_requests, qint64 join_requests)
 {
-    contacts_->setText(requests > 0 ? QStringLiteral("好友 · %1 个待处理申请").arg(requests) : QStringLiteral("好友"));
+    contacts_->setText(friend_requests > 0 ? QStringLiteral("好友 · %1 个待处理申请").arg(friend_requests) : QStringLiteral("好友"));
+    groups_->setText(join_requests > 0 ? QStringLiteral("群聊 · %1 个入群申请").arg(join_requests) : QStringLiteral("群聊"));
+    auto const requests = friend_requests + join_requests;
     badge_->setText(requests > 99 ? QStringLiteral("99+") : QString::number(requests));
     badge_->setVisible(requests > 0);
     auto const width = std::max(16, badge_->sizeHint().width());
@@ -132,6 +135,7 @@ void sidebar_header::refresh_theme()
     menu_button_->setIcon(svg_icon(u"menu", themed("text_secondary"), chat_theme::kToolbarIcon));
     add_button_->setIcon(svg_icon(u"plus", themed("text_secondary"), chat_theme::kToolbarIcon));
     contacts_->setIcon(navigation_menu_icon(u"contacts"));
+    groups_->setIcon(navigation_menu_icon(u"groups"));
     settings_->setIcon(navigation_menu_icon(u"settings"));
     create_group_->setIcon(create_menu_icon(u"groups"));
     add_friend_->setIcon(create_menu_icon(u"user-plus"));

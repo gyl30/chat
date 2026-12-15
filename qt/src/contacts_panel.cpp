@@ -20,12 +20,10 @@
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QStackedWidget>
-#include <QTabWidget>
 #include <QToolButton>
 #include <QVBoxLayout>
 
 #include "avatar.hpp"
-#include "conversation_model.hpp"
 #include "empty_state.hpp"
 #include "friend_list_model.hpp"
 #include "icons.hpp"
@@ -34,8 +32,7 @@
 #include "user_delegate.hpp"
 #include "user_model.hpp"
 
-contacts_panel::contacts_panel(QWidget& host, avatar_cache& avatars, conversation_model const& rooms)
-    : QObject(&host), host_(host), avatars_(avatars), rooms_(rooms)
+contacts_panel::contacts_panel(QWidget& host, avatar_cache& avatars) : QObject(&host), host_(host), avatars_(avatars)
 {
     setup_home();
     setup_add_dialog();
@@ -128,15 +125,6 @@ void contacts_panel::clear_feedback()
 void contacts_panel::set_groups(QStringList const& groups) { friends_->set_groups(groups); }
 
 void contacts_panel::set_presence(qint64 user, bool online, qint64 last_seen) { model_->set_presence(user, online, last_seen); }
-
-std::optional<conversation_data> contacts_panel::find_room(qint64 id) const
-{
-    if (auto const* item = rooms_.conversation_at(rooms_.index_for_conversation(id)))
-    {
-        return *item;
-    }
-    return std::nullopt;
-}
 
 bool contacts_panel::eventFilter(QObject* object, QEvent* event)
 {
@@ -309,14 +297,10 @@ void contacts_panel::setup_home()
     add_button_->setIcon(svg_icon(u"user-plus", themed("text_secondary"), QSize(20, 20)));
     connect(add_button_, &QToolButton::clicked, this, [this] { show_add_dialog(); });
     contacts_home_layout->addLayout(contact_search_layout);
-    auto* tabs = new QTabWidget(contacts_home);
-    tabs->setObjectName(QStringLiteral("contactCategories"));
-    auto* friends_page = new QWidget(tabs);
-    auto* friends_layout = new QVBoxLayout(friends_page);
+    auto* friends_layout = new QVBoxLayout;
     friends_layout->setContentsMargins(0, 0, 0, 0);
     friends_layout->setSpacing(0);
-    tabs->addTab(friends_page, QStringLiteral("好友"));
-    contacts_home_layout->addWidget(tabs, 1);
+    contacts_home_layout->addLayout(friends_layout, 1);
     requests_button_ = new QPushButton(contacts_home);
     requests_button_->setAutoDefault(false);
     requests_button_->setObjectName(QStringLiteral("contactsRequestsButton"));
@@ -395,186 +379,14 @@ void contacts_panel::setup_home()
     empty_ = new empty_state(*view_->viewport(), QStringLiteral("friendsEmpty"));
     update_status();
     status_->setAlignment(Qt::AlignCenter);
-    auto* groups_page = new QWidget(tabs);
-    auto* groups_layout = new QVBoxLayout(groups_page);
-    groups_layout->setContentsMargins(0, 0, 0, 0);
-    groups_layout->setSpacing(0);
-    auto* groups = new QListWidget(groups_page);
-    groups->setObjectName(QStringLiteral("joinedGroupsList"));
-    groups->setContextMenuPolicy(Qt::CustomContextMenu);
-    groups->setIconSize(QSize(34, 34));
-    groups_layout->addWidget(groups, 1);
-    auto* empty_groups = new empty_state(*groups->viewport(), QStringLiteral("groupsEmpty"));
-    tabs->addTab(groups_page, QStringLiteral("群聊"));
-    auto* pending = new QToolButton(groups_page);
-    pending->setObjectName(QStringLiteral("groupApplicationsButton"));
-    pending->setProperty("navigationTool", true);
-    pending->setText(QStringLiteral("待处理入群申请"));
-    pending->setPopupMode(QToolButton::InstantPopup);
-    groups_layout->insertWidget(0, pending);
-    auto* applications = new QMenu(pending);
-    pending->setMenu(applications);
-    connect(applications,
-            &QMenu::aboutToShow,
-            this,
-            [this, applications]
-            {
-                applications->clear();
-                for (auto const& room : rooms_.items())
-                {
-                    if (room.join_requests > 0)
-                    {
-                        applications->addAction(QStringLiteral("%1 (%2)").arg(room.username).arg(room.join_requests),
-                                                this,
-                                                [this, id = room.id]
-                                                {
-                                                    if (auto current = find_room(id); current && current->join_requests > 0)
-                                                    {
-                                                        dialog_->accept();
-                                                        emit members_requested(id, current->username, true);
-                                                    }
-                                                });
-                    }
-                }
-            });
-    auto refresh_groups = [this, groups, empty_groups, pending]
-    {
-        groups->clear();
-        pending->setVisible(std::ranges::any_of(rooms_.items(), [](auto const& room) { return room.join_requests > 0; }));
-        auto const query = search_->text().trimmed();
-        for (bool owned : {true, false})
-        {
-            QListWidgetItem* heading = nullptr;
-            for (auto const& room : rooms_.items())
-            {
-                if (!room.group || (room.speech_role == chat::member_role::kOwner) != owned || !room.username.contains(query, Qt::CaseInsensitive))
-                {
-                    continue;
-                }
-                if (!heading)
-                {
-                    heading = new QListWidgetItem(owned ? QStringLiteral("我创建的群聊") : QStringLiteral("我加入的群聊"), groups);
-                    heading->setFlags(Qt::NoItemFlags);
-                }
-                QString label = room.username + QStringLiteral("  ·  %1 人").arg(room.member_count);
-                if (room.speech_role == chat::member_role::kAdmin)
-                {
-                    label += QStringLiteral(" · 管理员");
-                }
-                if (room.join_requests)
-                {
-                    label += QStringLiteral("  ·  %1 个入群申请").arg(room.join_requests);
-                }
-                auto* row = new QListWidgetItem(avatar_icon(room.username, 34, avatars_.image(room.avatar_key()), room.id), label, groups);
-                row->setData(Qt::UserRole, room.id);
-                row->setToolTip(label);
-                row->setSizeHint(QSize(0, 46));
-            }
-        }
-        empty_groups->set_message(groups->count()   ? QString{}
-                                  : query.isEmpty() ? QStringLiteral("暂无群聊")
-                                                    : QStringLiteral("未找到群聊"),
-                                  query.isEmpty() ? u"groups" : u"search");
-    };
-    connect(tabs,
-            &QTabWidget::currentChanged,
-            this,
-            [this, refresh_groups](int tab)
-            {
-                search_->setPlaceholderText(tab ? QStringLiteral("搜索群聊") : QStringLiteral("搜索好友"));
-                refresh_groups();
-            });
-    connect(search_, &QLineEdit::textChanged, groups, refresh_groups);
-    connect(&rooms_, &QAbstractItemModel::modelReset, groups, refresh_groups);
-    connect(&avatars_,
-            &avatar_cache::changed,
-            groups,
-            [groups, refresh_groups](qint64 key)
-            {
-                if (key < 0 && groups->isVisible())
-                {
-                    refresh_groups();
-                }
-            });
-    auto open = [this](QListWidgetItem* row)
-    {
-        if (auto room = find_room(row->data(Qt::UserRole).toLongLong()))
-        {
-            dialog_->accept();
-            emit conversation_requested(*room);
-        }
-    };
-    connect(groups, &QListWidget::itemClicked, this, open);
-    connect(groups, &QListWidget::itemActivated, this, open);
-    connect(groups,
-            &QWidget::customContextMenuRequested,
-            this,
-            [this, groups](QPoint pos)
-            {
-                auto* row = groups->itemAt(pos);
-                if (!row)
-                {
-                    return;
-                }
-                auto const id = row->data(Qt::UserRole).toLongLong();
-                if (!id)
-                {
-                    return;
-                }
-                QMenu menu(groups);
-                auto* info = menu.addAction(QStringLiteral("群资料"));
-                if (menu.exec(groups->viewport()->mapToGlobal(pos)) == info)
-                {
-                    if (auto room = find_room(id))
-                    {
-                        dialog_->accept();
-                        emit members_requested(id, room->username, false);
-                    }
-                }
-            });
-    auto* group_create = new QPushButton(QStringLiteral("创建群聊"), contacts_home);
-    auto* group_join = new QPushButton(QStringLiteral("加入群聊"), contacts_home);
-    connect(group_create,
-            &QPushButton::clicked,
-            this,
-            [this]
-            {
-                dialog_->accept();
-                emit group_create_requested();
-            });
-    connect(group_join,
-            &QPushButton::clicked,
-            this,
-            [this]
-            {
-                dialog_->accept();
-                emit group_join_requested();
-            });
     auto* footer_row = new QHBoxLayout;
     footer_row->setContentsMargins(16, 6, 16, 10);
     footer_row->addWidget(add_button_);
     add_button_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     add_button_->setText(QStringLiteral("添加好友"));
     add_button_->setMinimumWidth(100);
-    footer_row->addWidget(group_create);
-    footer_row->addWidget(group_join);
     footer_row->addStretch();
     contacts_home_layout->addLayout(footer_row);
-    for (auto* button : {group_create, group_join})
-    {
-        button->setFixedHeight(36);
-    }
-    auto update_page_actions = [this, tabs, group_create, group_join]
-    {
-        bool const friends = tabs->currentIndex() == 0;
-        add_button_->setVisible(friends);
-        group_create->setVisible(!friends);
-        group_join->setVisible(!friends);
-    };
-    connect(tabs, &QTabWidget::currentChanged, this, update_page_actions);
-    connect(pages_, &QStackedWidget::currentChanged, this, update_page_actions);
-    update_page_actions();
-    refresh_groups();
     connect(search_,
             &QLineEdit::returnPressed,
             this,
@@ -865,7 +677,7 @@ void contacts_panel::set_requests(QList<user_data> incoming, QList<user_data> ou
     requests_summary_->setText(incoming_count > 0   ? outgoing_count > 0
                                                           ? QStringLiteral("%1 条待处理 · %2 条已发送").arg(incoming_count).arg(outgoing_count)
                                                           : QStringLiteral("%1 条待处理").arg(incoming_count)
-                                 : outgoing_count > 0 ? QStringLiteral("%1 条已发送，等待确认").arg(outgoing_count)
+                               : outgoing_count > 0 ? QStringLiteral("%1 条已发送，等待确认").arg(outgoing_count)
                                                     : QStringLiteral("查看收到和已发送的申请"));
     requests_button_->setAccessibleDescription(requests_summary_->text());
     update_actions();
