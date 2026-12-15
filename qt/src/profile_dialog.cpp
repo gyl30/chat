@@ -24,6 +24,7 @@
 #include "profile_media.hpp"
 #include "theme.hpp"
 #include "theme_manager.hpp"
+#include "toast.hpp"
 #include "user_data.hpp"
 #include "user_model.hpp"
 
@@ -42,6 +43,7 @@ profile_dialog::profile_dialog(chat_widget& chat, client_bridge* client, qint64 
     resize(456, 478);
     auto* layout = new QVBoxLayout(this);
     frame_dialog(*this);
+    toast_ = new toast(*this);
     layout->setContentsMargins(0, 0, 0, 8);
     layout->setSpacing(0);
     findChild<QLabel*>(QStringLiteral("dialogTitle"))->clear();
@@ -96,7 +98,7 @@ profile_dialog::profile_dialog(chat_widget& chat, client_bridge* client, qint64 
 
     auto* actions = new QHBoxLayout;
     actions->setSpacing(9);
-    auto* message_button = profile_action(header, QStringLiteral("消息"), u"chat");
+    auto* message_button = profile_action(header, QStringLiteral("消息"), {});
     message_button->setObjectName(QStringLiteral("profileMessageButton"));
     auto* mute = profile_action(header, QStringLiteral("静音"), {});
     mute->setObjectName(QStringLiteral("profileMuteButton"));
@@ -330,20 +332,43 @@ void profile_dialog::setup_friendship(
                     emit contact_remove_requested(user);
                 });
     }
-    auto* contact_status = new QLabel(info);
-    contact_status->setObjectName(QStringLiteral("profileContactStatus"));
-    contact_status->setWordWrap(true);
-    contact_status->hide();
-    info_layout->addWidget(contact_status);
-    auto* reject_request = new QPushButton(QStringLiteral("拒绝申请"), info);
-    reject_request->setObjectName(QStringLiteral("rejectFriendRequestButton"));
-    auto* cancel_request = new QPushButton(QStringLiteral("取消申请"), info);
-    cancel_request->setObjectName(QStringLiteral("cancelFriendRequestButton"));
-    info_layout->addWidget(reject_request);
-    info_layout->addWidget(cancel_request);
-    auto update_contact = [this, user, relationship, message_button, remove_contact_button, reject_request, cancel_request]
+    auto* header = relationship->parentWidget();
+    auto* header_layout = static_cast<QVBoxLayout*>(header->layout());
+    auto* decision = new QWidget(header);
+    decision->setObjectName(QStringLiteral("profileRequestActions"));
+    auto* decision_layout = new QHBoxLayout(decision);
+    decision_layout->setContentsMargins(0, 2, 0, 4);
+    decision_layout->setSpacing(10);
+    auto request_button = [decision, decision_layout](QString const& text, QString const& name, bool primary)
+    {
+        auto* button = new QPushButton(text, decision);
+        button->setObjectName(name);
+        button->setProperty("requestButton", true);
+        button->setProperty("primary", primary);
+        button->setAutoDefault(false);
+        button->setCursor(Qt::PointingHandCursor);
+        button->setFixedHeight(32);
+        button->setMinimumWidth(88);
+        decision_layout->addWidget(button);
+        return button;
+    };
+    decision_layout->addStretch();
+    auto* reject_request = request_button(QStringLiteral("拒绝"), QStringLiteral("rejectFriendRequestButton"), false);
+    auto* accept_request = request_button(QStringLiteral("接受"), QStringLiteral("acceptFriendRequestButton"), true);
+    auto* cancel_request = request_button(QStringLiteral("撤回申请"), QStringLiteral("cancelFriendRequestButton"), false);
+    decision_layout->addStretch();
+    header_layout->insertWidget(header_layout->indexOf(relationship) + 1, decision);
+    auto tile_icon = [this, user, message_button]
+    {
+        message_button->setIcon(svg_icon(contacts_->is_contact(user) ? u"chat" : u"user-plus", themed("text_secondary"), message_button->iconSize()));
+    };
+    connect(&theme_manager::instance(), &theme_manager::changed, message_button, tile_icon);
+    auto update_contact =
+        [this, user, relationship, message_button, remove_contact_button, decision, reject_request, accept_request, cancel_request, tile_icon]
     {
         auto const state = contacts_->state(user);
+        auto const incoming = state == chat::friendship_state::kIncomingPending;
+        auto const outgoing = state == chat::friendship_state::kOutgoingPending;
         if (user == self_user_)
         {
             relationship->setText(QStringLiteral("我的账号"));
@@ -354,83 +379,75 @@ void profile_dialog::setup_friendship(
             auto const text = presence_text(presence.online, presence.last_seen);
             relationship->setText(text.isEmpty() ? QStringLiteral("已是好友") : text);
         }
+        else if (incoming)
+        {
+            auto const& requests = contacts_->incoming_requests();
+            auto const found = std::ranges::find(requests, user, [](pending_request const& request) { return request.user.id; });
+            auto const when = found != requests.end() ? elapsed_text(found->created_at) : QString{};
+            relationship->setText(when.isEmpty() ? QStringLiteral("请求添加你为好友") : QStringLiteral("%1请求添加你为好友").arg(when));
+        }
         else
         {
-            relationship->setText(state == chat::friendship_state::kIncomingPending   ? QStringLiteral("对方向你发送了好友申请")
-                                  : state == chat::friendship_state::kOutgoingPending ? QStringLiteral("已发出申请，等待对方确认")
-                                                                                      : QStringLiteral("添加好友后可发送消息"));
+            relationship->setText(outgoing ? QStringLiteral("已发出申请，等待对方确认") : QStringLiteral("还不是好友"));
         }
-        message_button->setVisible(user != self_user_);
-        message_button->setText(state == chat::friendship_state::kAccepted          ? QStringLiteral("消息")
-                                : state == chat::friendship_state::kIncomingPending ? QStringLiteral("接受申请")
-                                : state == chat::friendship_state::kOutgoingPending ? QStringLiteral("等待验证")
-                                                                                    : QStringLiteral("添加好友"));
         auto const pending = contacts_->action_pending(user);
-        message_button->setEnabled(chat_.connection_available() && !pending && state != chat::friendship_state::kOutgoingPending);
+        auto const available = chat_.connection_available() && !pending;
+        message_button->setVisible(user != self_user_ && !incoming && !outgoing);
+        message_button->setText(state == chat::friendship_state::kAccepted ? QStringLiteral("消息") : QStringLiteral("添加好友"));
+        message_button->setEnabled(available);
+        tile_icon();
         if (remove_contact_button)
         {
             remove_contact_button->setVisible(state == chat::friendship_state::kAccepted);
             remove_contact_button->setEnabled(chat_.connection_available());
         }
-        reject_request->setVisible(user != self_user_ && state == chat::friendship_state::kIncomingPending);
-        cancel_request->setVisible(user != self_user_ && state == chat::friendship_state::kOutgoingPending);
-        reject_request->setEnabled(chat_.connection_available() && !pending);
-        cancel_request->setEnabled(chat_.connection_available() && !pending);
+        decision->setVisible(user != self_user_ && (incoming || outgoing));
+        reject_request->setVisible(incoming);
+        accept_request->setVisible(incoming);
+        cancel_request->setVisible(outgoing);
+        for (auto* button : {reject_request, accept_request, cancel_request})
+        {
+            button->setEnabled(available);
+        }
     };
     update_contact();
     connect(&contacts_->model(), &QAbstractItemModel::modelReset, this, update_contact);
     connect(&contacts_->model(), &QAbstractItemModel::dataChanged, this, update_contact);
     connect(contacts_, &contacts_panel::changed, this, update_contact);
-    connect(reject_request,
-            &QPushButton::clicked,
-            this,
-            [this, user, username, reject_request, message_button]
-            {
-                if (!chat_.connection_available() || contacts_->state(user) != chat::friendship_state::kIncomingPending)
-                {
-                    return;
-                }
-                reject_request->setEnabled(false);
-                message_button->setEnabled(false);
-                contacts_->request_action(user, username, friend_action::kReject);
-            });
-    connect(cancel_request,
-            &QPushButton::clicked,
-            this,
-            [this, user, username, cancel_request]
-            {
-                if (!chat_.connection_available() || contacts_->state(user) != chat::friendship_state::kOutgoingPending)
-                {
-                    return;
-                }
-                cancel_request->setEnabled(false);
-                contacts_->request_action(user, username, friend_action::kCancel);
-            });
+    auto respond = [this, user, username, decision](chat::friendship_state expected, friend_action action)
+    {
+        if (!chat_.connection_available() || contacts_->state(user) != expected)
+        {
+            return;
+        }
+        for (auto* button : decision->findChildren<QPushButton*>())
+        {
+            button->setEnabled(false);
+        }
+        contacts_->request_action(user, username, action);
+    };
+    connect(reject_request, &QPushButton::clicked, this, [respond] { respond(chat::friendship_state::kIncomingPending, friend_action::kReject); });
+    connect(accept_request, &QPushButton::clicked, this, [respond] { respond(chat::friendship_state::kIncomingPending, friend_action::kAccept); });
+    connect(cancel_request, &QPushButton::clicked, this, [respond] { respond(chat::friendship_state::kOutgoingPending, friend_action::kCancel); });
     connect(contacts_,
             &contacts_panel::action_finished,
             this,
-            [user, contact_status, update_contact](qint64 changed, QString error)
+            [this, user, update_contact](qint64 changed, QString error)
             {
                 if (changed != user)
                 {
                     return;
                 }
-                contact_status->setText(error);
-                contact_status->setVisible(!error.isEmpty());
                 if (!error.isEmpty())
                 {
+                    toast_->show_message(error, toast_kind::kError);
                     update_contact();
                 }
             });
-    if (user == self_user_)
-    {
-        message_button->hide();
-        contact_status->hide();
-    }
     connect(message_button,
             &QToolButton::clicked,
             this,
-            [this, user, username, message_button, contact_status]
+            [this, user, username, message_button]
             {
                 if (!chat_.connection_available() || user == self_user_)
                 {
@@ -441,15 +458,10 @@ void profile_dialog::setup_friendship(
                     accept();
                     emit chat_requested(user, username);
                 }
-                else if (contacts_->state(user) != chat::friendship_state::kOutgoingPending)
+                else if (contacts_->state(user) == chat::friendship_state::kNone)
                 {
                     message_button->setEnabled(false);
-                    message_button->setText(QStringLiteral("正在处理…"));
-                    contact_status->hide();
-                    contacts_->request_action(
-                        user,
-                        username,
-                        contacts_->state(user) == chat::friendship_state::kIncomingPending ? friend_action::kAccept : friend_action::kAdd);
+                    contacts_->request_action(user, username, friend_action::kAdd);
                 }
             });
 }

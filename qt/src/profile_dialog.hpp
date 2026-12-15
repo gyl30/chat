@@ -14,6 +14,8 @@ class client_bridge;
 class contacts_panel;
 class conversation_model;
 
+class toast;
+
 class profile_dialog final : public QDialog
 {
     Q_OBJECT
@@ -40,6 +42,7 @@ class profile_dialog final : public QDialog
     contacts_panel* contacts_;
     conversation_model* conversations_;
     qint64 self_user_;
+    toast* toast_ = nullptr;
 };
 
 #endif
