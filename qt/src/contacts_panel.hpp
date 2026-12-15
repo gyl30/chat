@@ -13,7 +13,8 @@
 
 #include <chat/friendship.hpp>
 
-#include "friend_request_data.hpp"
+#include "friend_action.hpp"
+#include "pending_request.hpp"
 #include "user_data.hpp"
 
 class QDialog;
@@ -44,7 +45,7 @@ class contacts_panel final : public QObject
     chat::friendship_state state(qint64 user) const;
     QString remark(qint64 user) const;
     qsizetype incoming_count() const { return incoming_.size(); }
-    QList<friend_request_data> const& incoming_requests() const { return incoming_; }
+    QList<pending_request> const& incoming_requests() const { return incoming_; }
     bool action_pending(qint64 user) const { return pending_.contains(user); }
     QWidget* dialog_parent() const;
 
@@ -62,7 +63,7 @@ class contacts_panel final : public QObject
     void set_presence(qint64 user, bool online, qint64 last_seen);
     void set_groups(QStringList const& groups);
     void show_status(QString message);
-    void set_requests(QList<friend_request_data> incoming, QList<friend_request_data> outgoing, QString error);
+    void set_requests(QList<pending_request> incoming, QList<pending_request> outgoing, QString error);
     void set_search_results(QList<user_data> users, quint64 request);
     void set_search_error(QString message, quint64 request);
     void finish_action(qint64 user, QString error);
@@ -115,8 +116,8 @@ class contacts_panel final : public QObject
 
     user_model* model_ = nullptr;
     friend_list_model* friends_ = nullptr;
-    QList<friend_request_data> incoming_;
-    QList<friend_request_data> outgoing_;
+    QList<pending_request> incoming_;
+    QList<pending_request> outgoing_;
     QHash<qint64, std::pair<friend_action, QString>> pending_;
 
     QWidget* page_ = nullptr;

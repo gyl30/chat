@@ -46,7 +46,9 @@
 #include "reconnect_controller.hpp"
 #include "chat_widget.hpp"
 #include "contacts_panel.hpp"
-#include "friend_request_banner.hpp"
+#include "request_banner.hpp"
+#include "request_row.hpp"
+#include "groups_panel.hpp"
 #include "message_composer.hpp"
 #include "message_selection_bar.hpp"
 #include "reading_navigator.hpp"
@@ -509,6 +511,34 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         auto id = cmd["id"].toInteger();
         QTimer::singleShot(0, chat, [chat, id] { emit chat->members_requested(id, chat->self_user(), "QA"); });
     }
+    else if (op == "join_requests")
+    {
+        auto* summary = chat->findChild<QPushButton*>("joinRequestSummary");
+        out["banner"] = summary && !summary->isHidden() ? summary->accessibleName() : QString{};
+        if (cmd["openBanner"].toBool() && summary && !summary->isHidden())
+        {
+            summary->click();
+        }
+        auto* page = chat->findChild<QWidget*>("joinRequestsPage");
+        out["page"] = page && page->isVisible();
+        QJsonArray rows;
+        for (auto* row : page ? page->findChildren<request_row*>() : QList<request_row*>{})
+        {
+            if (cmd.contains("accept") && row->user() == cmd["accept"].toInteger() && !row->resolved())
+            {
+                row->findChild<QPushButton*>("joinRequestAcceptButton")->click();
+            }
+            rows.append(QJsonObject{{"user", row->user()},
+                                    {"resolved", row->resolved()},
+                                    {"detail", row->findChild<QLabel*>("requestDetail")->text()},
+                                    {"outcome", row->findChild<QLabel*>("requestOutcome")->text()}});
+        }
+        out["rows"] = rows;
+        if (cmd["close"].toBool())
+        {
+            chat->groups().close();
+        }
+    }
     else if (op == "group_membership")
     {
         auto* group = window.findChild<QDialog*>("groupDialog");
@@ -843,7 +873,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         auto* dialog = window.findChild<QDialog*>("groupDialog");
         if (dialog)
         {
-            out["error"] = dialog->findChild<QLabel*>("groupStatus")->text();
+            out["error"] = dialog->findChild<QLabel*>("toastText")->text();
             auto const* pin = dialog->findChild<QPushButton*>("groupOverviewPinned");
             out["pin"] = pin->isVisible() ? pin->text() : QStringLiteral("暂无置顶消息");
             out["announcement"] = dialog->findChild<QLabel*>("groupOverviewAnnouncement")->text();

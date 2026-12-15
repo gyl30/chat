@@ -106,6 +106,7 @@ void conversation_dialogs::show_group_details(qint64 conversation, qint64 self_u
             &group_dialog::request_response_requested,
             &dialog,
             [this, conversation](qint64 user, bool accept) { client_.respond_group_join_request(conversation, user, accept); });
+    connect(&client_, &client_bridge::group_join_response_finished, &dialog, &group_dialog::finish_response);
     connect(&client_,
             &client_bridge::group_join_request_changed,
             &dialog,

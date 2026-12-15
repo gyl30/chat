@@ -500,7 +500,7 @@ void contacts_panel::finish_action(qint64 user, QString error)
     emit changed();
 }
 
-void contacts_panel::set_requests(QList<friend_request_data> incoming, QList<friend_request_data> outgoing, QString error)
+void contacts_panel::set_requests(QList<pending_request> incoming, QList<pending_request> outgoing, QString error)
 {
     if (!error.isEmpty())
     {

@@ -3,10 +3,12 @@
 
 #include <optional>
 
+#include <QHash>
 #include <QObject>
 #include <QString>
 
 #include "conversation_data.hpp"
+#include "pending_request.hpp"
 
 class QLineEdit;
 class QListWidget;
@@ -19,6 +21,7 @@ class QWidget;
 class avatar_cache;
 class conversation_model;
 class empty_state;
+class join_requests_view;
 class sidebar_page_bar;
 
 class groups_panel final : public QObject
@@ -29,7 +32,10 @@ class groups_panel final : public QObject
     groups_panel(QWidget& host, QStackedWidget& sidebar, avatar_cache& avatars, conversation_model const& rooms);
 
     void show();
+    void show_requests();
     void close();
+    void set_join_requests(qint64 conversation, QList<pending_request> const& requests, qint64 next, bool older, QString const& error);
+    void finish_join_response(qint64 conversation, qint64 user, bool accept, QString const& error);
     void set_connection_available(bool available);
     void refresh_theme();
 
@@ -38,11 +44,16 @@ class groups_panel final : public QObject
     void members_requested(qint64 conversation, QString title, bool requests);
     void create_requested();
     void join_requested();
+    void join_requests_needed(qint64 conversation, qint64 before);
+    void join_response_requested(qint64 conversation, qint64 user, bool accept);
+    void user_requested(qint64 user, QString username);
+    void failed(QString message);
 
    private:
     QPushButton* make_entry(QString const& text, QString const& name);
     void refresh();
-    void fill_applications();
+    void setup_requests_page();
+    void sync_request_groups();
     void open(QListWidgetItem* row);
     void row_menu(QPoint point);
     std::optional<conversation_data> find_room(qint64 id) const;
@@ -57,9 +68,12 @@ class groups_panel final : public QObject
     QPushButton* create_button_ = nullptr;
     QPushButton* join_button_ = nullptr;
     QPushButton* applications_button_ = nullptr;
-    QMenu* applications_ = nullptr;
     QListWidget* list_ = nullptr;
     empty_state* empty_ = nullptr;
+    QWidget* requests_page_ = nullptr;
+    sidebar_page_bar* requests_bar_ = nullptr;
+    join_requests_view* requests_ = nullptr;
+    QHash<qint64, qint64> requested_counts_;
 };
 
 #endif

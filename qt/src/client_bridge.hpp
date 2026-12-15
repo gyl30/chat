@@ -23,7 +23,8 @@
 #include "avatar.hpp"
 #include "message_data.hpp"
 #include "presence_data.hpp"
-#include "friend_request_data.hpp"
+#include "friend_action.hpp"
+#include "pending_request.hpp"
 #include "user_data.hpp"
 #include "member_data.hpp"
 #include "sdk_conversion.hpp"
@@ -172,7 +173,7 @@ class client_bridge final : public QObject
     void conversations_received(QList<conversation_data> conversations, QString error_message);
     void pin_finished(qint64 conversation, bool pinned, QString error_message);
     void friendship_changed();
-    void friend_requests_received(QList<friend_request_data> incoming, QList<friend_request_data> outgoing, QString error_message);
+    void friend_requests_received(QList<pending_request> incoming, QList<pending_request> outgoing, QString error_message);
     void friend_groups_received(QStringList groups);
     void profile_changed(qint64 user);
     void profile_received(qint64 user, QString username, QString nickname, QString signature);
@@ -198,7 +199,8 @@ class client_bridge final : public QObject
     void group_invite_received(qint64 conversation, QString token, QString error_message);
     void group_join_feedback(QString text);
     void group_join_request_changed(qint64 conversation, qint64 user, chat::group_join_request_state state);
-    void group_join_requests_received(qint64 conversation, QList<user_data> users, qint64 next, bool older, QString error_message);
+    void group_join_requests_received(qint64 conversation, QList<pending_request> requests, qint64 next, bool older, QString error_message);
+    void group_join_response_finished(qint64 conversation, qint64 user, bool accept, QString error_message);
     void group_pin_finished(qint64 conversation, QString error_message);
     void notifications_changed(qint64 conversation, chat::notification_level level, qint64 until);
     void personal_view_changed(qint64 conversation, QString action, qint64 through);

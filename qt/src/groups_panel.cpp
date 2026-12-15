@@ -17,6 +17,7 @@
 #include "conversation_model.hpp"
 #include "empty_state.hpp"
 #include "icons.hpp"
+#include "join_requests_view.hpp"
 #include "sidebar_page_bar.hpp"
 #include "theme.hpp"
 #include "theme_manager.hpp"
@@ -136,8 +137,6 @@ groups_panel::groups_panel(QWidget& host, QStackedWidget& sidebar, avatar_cache&
     create_button_ = make_entry(QStringLiteral("创建群聊"), QStringLiteral("createGroupEntry"));
     join_button_ = make_entry(QStringLiteral("加入群聊"), QStringLiteral("joinGroupEntry"));
     applications_button_ = make_entry(QStringLiteral("入群申请"), QStringLiteral("groupApplicationsButton"));
-    applications_ = new QMenu(applications_button_);
-    applications_button_->setMenu(applications_);
     for (auto* entry : {create_button_, join_button_, applications_button_})
     {
         layout->addWidget(entry);
@@ -154,7 +153,7 @@ groups_panel::groups_panel(QWidget& host, QStackedWidget& sidebar, avatar_cache&
     layout->addWidget(list_, 1);
     empty_ = new empty_state(*list_->viewport(), QStringLiteral("groupsEmpty"));
 
-    connect(applications_, &QMenu::aboutToShow, this, &groups_panel::fill_applications);
+    connect(applications_button_, &QPushButton::clicked, this, &groups_panel::show_requests);
     connect(search_, &QLineEdit::textChanged, this, &groups_panel::refresh);
     connect(&rooms_, &QAbstractItemModel::modelReset, this, &groups_panel::refresh);
     connect(&avatars_,
@@ -186,8 +185,84 @@ groups_panel::groups_panel(QWidget& host, QStackedWidget& sidebar, avatar_cache&
                 close();
                 emit join_requested();
             });
+    setup_requests_page();
     refresh_theme();
     refresh();
+}
+
+void groups_panel::setup_requests_page()
+{
+    requests_page_ = new QWidget(&sidebar_);
+    requests_page_->setObjectName(QStringLiteral("joinRequestsPage"));
+    requests_page_->setAccessibleName(QStringLiteral("入群申请"));
+    sidebar_.addWidget(requests_page_);
+    auto* layout = new QVBoxLayout(requests_page_);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    requests_bar_ = new sidebar_page_bar(QStringLiteral("入群申请"), requests_page_);
+    layout->addWidget(requests_bar_);
+    requests_ = new join_requests_view(avatars_, true, requests_page_);
+    layout->addWidget(requests_, 1);
+    auto back = [this] { sidebar_.setCurrentWidget(page_); };
+    connect(requests_bar_, &sidebar_page_bar::back_requested, this, back);
+    auto* leave = new QShortcut(QKeySequence(Qt::Key_Escape), requests_page_);
+    leave->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(leave, &QShortcut::activated, this, back);
+    connect(requests_, &join_requests_view::response_requested, this, &groups_panel::join_response_requested);
+    connect(requests_, &join_requests_view::more_requested, this, &groups_panel::join_requests_needed);
+    connect(requests_, &join_requests_view::user_requested, this, &groups_panel::user_requested);
+}
+
+void groups_panel::show_requests()
+{
+    requested_counts_.clear();
+    sync_request_groups();
+    sidebar_.setCurrentWidget(requests_page_);
+    requests_->setFocus();
+}
+
+void groups_panel::sync_request_groups()
+{
+    QList<join_requests_view::group> groups;
+    for (auto const& room : rooms_.items())
+    {
+        bool const manager = room.speech_role == chat::member_role::kOwner || room.speech_role == chat::member_role::kAdmin;
+        if (!room.group || !manager || (room.join_requests <= 0 && !requests_->has_group(room.id)))
+        {
+            continue;
+        }
+        groups.push_back({room.id, room.username});
+        if (requested_counts_.value(room.id, -1) != room.join_requests)
+        {
+            requested_counts_.insert(room.id, room.join_requests);
+            requests_->begin_loading(room.id);
+            emit join_requests_needed(room.id, 0);
+        }
+    }
+    requests_->set_groups(groups);
+}
+
+void groups_panel::set_join_requests(qint64 conversation, QList<pending_request> const& requests, qint64 next, bool older, QString const& error)
+{
+    if (!error.isEmpty())
+    {
+        requests_->set_error(conversation, error);
+        return;
+    }
+    requests_->set_requests(conversation, requests, next, older);
+}
+
+void groups_panel::finish_join_response(qint64 conversation, qint64 user, bool accept, QString const& error)
+{
+    if (!requests_->has_group(conversation))
+    {
+        return;
+    }
+    requests_->finish_response(conversation, user, accept, error.isEmpty());
+    if (!error.isEmpty() && sidebar_.currentWidget() == requests_page_)
+    {
+        emit failed(error);
+    }
 }
 
 QPushButton* groups_panel::make_entry(QString const& text, QString const& name)
@@ -217,7 +292,7 @@ void groups_panel::show()
 
 void groups_panel::close()
 {
-    if (sidebar_.currentWidget() == page_)
+    if (sidebar_.currentWidget() == page_ || sidebar_.currentWidget() == requests_page_)
     {
         sidebar_.setCurrentIndex(0);
     }
@@ -227,11 +302,13 @@ void groups_panel::set_connection_available(bool available)
 {
     create_button_->setEnabled(available);
     join_button_->setEnabled(available);
+    requests_->set_connection_available(available);
 }
 
 void groups_panel::refresh_theme()
 {
     bar_->refresh_theme();
+    requests_bar_->refresh_theme();
     create_button_->setIcon(svg_icon(u"plus", themed("accent"), chat_theme::kActionIcon));
     join_button_->setIcon(svg_icon(u"link", themed("accent"), chat_theme::kActionIcon));
     applications_button_->setIcon(svg_icon(u"user-plus", themed("accent"), chat_theme::kActionIcon));
@@ -248,6 +325,10 @@ void groups_panel::refresh()
     }
     applications_button_->setVisible(requests > 0);
     applications_button_->setText(QStringLiteral("入群申请 · %1").arg(requests));
+    if (sidebar_.currentWidget() == requests_page_)
+    {
+        sync_request_groups();
+    }
     auto const query = search_->text().trimmed();
     for (bool manage : {true, false})
     {
@@ -278,28 +359,6 @@ void groups_panel::refresh()
                                           : QStringLiteral("未找到群聊"),
                         query.isEmpty() ? u"groups" : u"search",
                         list_->count() || !query.isEmpty() ? QString{} : QStringLiteral("创建一个群聊，或用邀请码加入"));
-}
-
-void groups_panel::fill_applications()
-{
-    applications_->clear();
-    for (auto const& room : rooms_.items())
-    {
-        if (room.join_requests <= 0)
-        {
-            continue;
-        }
-        applications_->addAction(QStringLiteral("%1 (%2)").arg(room.username).arg(room.join_requests),
-                                 this,
-                                 [this, id = room.id]
-                                 {
-                                     if (auto current = find_room(id); current && current->join_requests > 0)
-                                     {
-                                         close();
-                                         emit members_requested(id, current->username, true);
-                                     }
-                                 });
-    }
 }
 
 void groups_panel::open(QListWidgetItem* row)

@@ -1,4 +1,5 @@
 #include "main_window.hpp"
+#include "groups_panel.hpp"
 #include "reconnect_controller.hpp"
 #include "conversation_dialogs.hpp"
 #include "message_notifications.hpp"
@@ -853,10 +854,22 @@ void main_window::connect_group_actions()
                 else
                 {
                     client_->get_conversations();
-                    if (state == chat::group_join_request_state::kPending)
-                    {
-                        chat_page_->show_info(QStringLiteral("收到新的入群申请"));
-                    }
+                }
+            });
+    auto& groups = chat_page_->groups();
+    connect(&groups, &groups_panel::join_requests_needed, client_.get(), &client_bridge::get_group_join_requests);
+    connect(&groups, &groups_panel::join_response_requested, client_.get(), &client_bridge::respond_group_join_request);
+    connect(client_.get(), &client_bridge::group_join_requests_received, &groups, &groups_panel::set_join_requests);
+    connect(client_.get(),
+            &client_bridge::group_join_response_finished,
+            this,
+            [this](qint64 conversation, qint64 user, bool accept, QString const& error)
+            {
+                chat_page_->groups().finish_join_response(conversation, user, accept, error);
+                if (error.isEmpty())
+                {
+                    client_->get_members(conversation);
+                    client_->get_conversations();
                 }
             });
     connect(client_.get(),

@@ -2,7 +2,8 @@
 #include "profile_media.hpp"
 #include "empty_state.hpp"
 #include "group_dialog.hpp"
-#include "group_requests_page.hpp"
+#include "join_requests_view.hpp"
+#include "toast.hpp"
 #include "pinned_message_button.hpp"
 #include "emoji_segments.hpp"
 #include "create_group_dialog.hpp"
@@ -94,12 +95,7 @@ group_dialog::group_dialog(client_bridge& client,
     connect(back_, &QToolButton::clicked, this, [this] { show_page(overview_scroll_); });
     connect(pages_, &QStackedWidget::currentChanged, this, &group_dialog::update_title);
     connect(overview_scroll_->verticalScrollBar(), &QScrollBar::valueChanged, this, &group_dialog::update_title);
-    status_ = new QLabel(this);
-    status_->setObjectName(QStringLiteral("groupStatus"));
-    status_->setTextFormat(Qt::PlainText);
-    status_->setWordWrap(true);
-    status_->setAlignment(Qt::AlignCenter);
-    outer->addWidget(status_);
+    toast_ = new toast(*this);
     update_title();
     connect_member_actions();
     connect_approval_actions();
@@ -407,7 +403,7 @@ void group_dialog::setup_management(bool join_approval)
                 auto image = choose_avatar(this);
                 if (!image)
                 {
-                    status_->setText(image.error());
+                    toast_->show_message(image.error(), toast_kind::kError);
                 }
                 else if (!image->isEmpty())
                 {
@@ -637,28 +633,15 @@ void group_dialog::setup_members(QVBoxLayout* members_layout)
 
 void group_dialog::setup_join_requests()
 {
-    requests_ = new group_requests_page(avatars_, pages_);
+    requests_ = new join_requests_view(*avatars_, false, pages_);
+    requests_->set_groups({{conversation_, title_}});
     pages_->addWidget(requests_);
-    connect(requests_, &group_requests_page::user_requested, this, &group_dialog::user_requested);
-    connect(requests_, &group_requests_page::selection_changed, this, &group_dialog::update_actions);
+    connect(requests_, &join_requests_view::user_requested, this, &group_dialog::user_requested);
     connect(requests_,
-            &group_requests_page::response_requested,
+            &join_requests_view::response_requested,
             this,
-            [this](qint64 user, bool accept)
-            {
-                pending_ = true;
-                update_actions();
-                emit request_response_requested(user, accept);
-            });
-    connect(requests_,
-            &group_requests_page::more_requested,
-            this,
-            [this](qint64 before)
-            {
-                pending_ = true;
-                update_actions();
-                emit requests_requested(before);
-            });
+            [this](qint64, qint64 user, bool accept) { emit request_response_requested(user, accept); });
+    connect(requests_, &join_requests_view::more_requested, this, [this](qint64, qint64 before) { emit requests_requested(before); });
 }
 
 void group_dialog::connect_member_actions()
@@ -791,8 +774,7 @@ void group_dialog::connect_member_actions()
                 }
                 if (candidates.isEmpty())
                 {
-                    status_->setText(QStringLiteral("没有可邀请的好友"));
-                    update_actions();
+                    toast_->show_message(QStringLiteral("没有可邀请的好友"), toast_kind::kInfo);
                     return;
                 }
                 dialog.set_candidates(candidates, avatars_);
@@ -930,8 +912,7 @@ void group_dialog::connect_group_settings()
                 if (!invite_edit_->text().isEmpty())
                 {
                     QGuiApplication::clipboard()->setText(invite_edit_->text());
-                    status_->setText(QStringLiteral("邀请码已复制"));
-                    update_actions();
+                    toast_->show_message(QStringLiteral("邀请码已复制"), toast_kind::kInfo);
                     return;
                 }
                 copy_after_create_ = true;
@@ -1067,7 +1048,6 @@ void group_dialog::set_members(qint64 conversation, QList<member_data> members, 
     filter_members();
     update_title();
     available_ = true;
-    status_->clear();
     refresh_speech();
     update_actions();
     auto const self = std::find_if(members_.begin(), members_.end(), [this](auto const& member) { return member.id == self_user_; });
@@ -1095,7 +1075,10 @@ void group_dialog::finish_action(qint64 conversation, bool left, QString const& 
         return;
     }
     pending_ = false;
-    status_->setText(error);
+    if (!error.isEmpty())
+    {
+        toast_->show_message(error, toast_kind::kError);
+    }
     update_actions();
 }
 
@@ -1149,7 +1132,7 @@ void group_dialog::set_contacts(QList<user_data> contacts, QString const& error)
     }
     if (!error.isEmpty())
     {
-        status_->setText(error);
+        toast_->show_message(error, toast_kind::kError);
     }
     update_actions();
 }
@@ -1233,7 +1216,7 @@ void group_dialog::set_error(QString const& error)
 {
     available_ = false;
     pending_ = false;
-    status_->setText(error);
+    toast_->show_message(error, toast_kind::kError);
     update_actions();
 }
 
@@ -1251,8 +1234,7 @@ void group_dialog::set_invite(qint64 conversation, QString const& token, QString
     if (!error.isEmpty())
     {
         copy_after_create_ = false;
-        status_->setText(error);
-        status_->show();
+        toast_->show_message(error, toast_kind::kError);
         return;
     }
     invite_edit_->setText(token.isEmpty() ? QString{} : QString::fromStdString(chat::format_invite_token(token.toStdString())));
@@ -1260,45 +1242,52 @@ void group_dialog::set_invite(qint64 conversation, QString const& token, QString
     if (std::exchange(copy_after_create_, false) && !token.isEmpty())
     {
         QGuiApplication::clipboard()->setText(invite_edit_->text());
-        status_->setText(QStringLiteral("邀请码已复制"));
+        toast_->show_message(QStringLiteral("邀请码已复制"), toast_kind::kInfo);
     }
     update_actions();
 }
 
-void group_dialog::set_requests(qint64 conversation, QList<user_data> users, qint64 next, bool older, QString const& error)
+void group_dialog::set_requests(qint64 conversation, QList<pending_request> requests, qint64 next, bool older, QString const& error)
 {
     if (conversation != conversation_)
     {
         return;
     }
-    if (older)
-    {
-        pending_ = false;
-    }
-    auto const self = std::find_if(members_.begin(), members_.end(), [this](auto const& member) { return member.id == self_user_; });
-    if (!available_ || self == members_.end() || self->role == chat::member_role::kMember)
-    {
-        update_actions();
-        return;
-    }
     if (!error.isEmpty())
     {
-        status_->setText(error);
-        requests_->show_load_error();
-        update_actions();
+        requests_->set_error(conversation, error);
+    }
+    else
+    {
+        requests_->set_requests(conversation, requests, next, older);
+    }
+    update_request_count(next > 0);
+}
+
+void group_dialog::finish_response(qint64 conversation, qint64 user, bool accept, QString const& error)
+{
+    if (conversation != conversation_)
+    {
         return;
     }
-    requests_->show_requests(users, next, older);
-    requests_button_->setText(requests_->count()
-                                  ? QStringLiteral("入群申请 (%1%2)").arg(requests_->count()).arg(next ? QStringLiteral("+") : QString{})
-                                  : QStringLiteral("入群申请"));
-    update_actions();
+    requests_->finish_response(conversation, user, accept, error.isEmpty());
+    if (!error.isEmpty())
+    {
+        toast_->show_message(error, toast_kind::kError);
+    }
+    update_request_count(false);
+}
+
+void group_dialog::update_request_count(bool more)
+{
+    auto const count = requests_->pending_count(conversation_);
+    requests_button_->setText(count ? QStringLiteral("入群申请 (%1%2)").arg(count).arg(more ? QStringLiteral("+") : QString{})
+                                    : QStringLiteral("入群申请"));
 }
 
 void group_dialog::refresh_requests()
 {
-    requests_->begin_refresh();
-    update_actions();
+    requests_->begin_loading(conversation_);
     emit requests_requested(0);
 }
 
@@ -1371,11 +1360,6 @@ void group_dialog::update_actions()
     all_mute_->setEnabled(enabled && manager);
     dissolve_button_->setVisible(owner);
     dissolve_button_->setEnabled(enabled && owner);
-    if (pending_)
-    {
-        status_->setText(QStringLiteral("正在处理…"));
-    }
-    status_->setVisible(!status_->text().isEmpty());
     invite_controls_->setVisible(manager);
     approval_->setEnabled(enabled && manager);
     management_button_->setVisible(can_manage);
@@ -1394,13 +1378,12 @@ void group_dialog::update_actions()
     overview_copy_invite_->setEnabled(enabled && manager);
     if (!can_manage)
     {
-        requests_->clear();
         if (pages_->currentWidget() == management_scroll_ || pages_->currentWidget() == requests_)
         {
             show_page(overview_scroll_);
         }
     }
-    requests_->apply_permissions(can_manage, enabled && manager);
+    requests_->set_connection_available(available_);
     create_invite_button_->setVisible(!has_invite);
     copy_invite_button_->setVisible(has_invite);
     revoke_invite_button_->setVisible(has_invite);

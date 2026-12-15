@@ -56,9 +56,7 @@ add_executable(client
     src/add_contact_dialog.hpp
     src/contacts_panel.cpp
     src/contacts_panel.hpp
-    src/friend_request_banner.cpp
-    src/friend_request_banner.hpp
-    src/friend_request_data.hpp
+    src/friend_action.hpp
     src/friend_request_row.cpp
     src/friend_request_row.hpp
     src/friend_requests_view.cpp
@@ -92,8 +90,13 @@ add_executable(client
     src/emoji_segments.hpp
     src/emoji_text.cpp
     src/emoji_text.hpp
-    src/group_requests_page.cpp
-    src/group_requests_page.hpp
+    src/join_requests_view.cpp
+    src/join_requests_view.hpp
+    src/pending_request.hpp
+    src/request_banner.cpp
+    src/request_banner.hpp
+    src/request_row.cpp
+    src/request_row.hpp
     src/group_dialog.cpp
     src/group_dialog.hpp
     src/member_data.hpp

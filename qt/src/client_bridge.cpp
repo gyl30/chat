@@ -28,7 +28,7 @@ client_bridge::client_bridge(QObject* parent)
     qRegisterMetaType<chat::avatar_state>();
     qRegisterMetaType<chat::group_join_request_state>();
     qRegisterMetaType<QList<conversation_data>>();
-    qRegisterMetaType<QList<friend_request_data>>();
+    qRegisterMetaType<QList<pending_request>>();
     qRegisterMetaType<conversation_data>();
     qRegisterMetaType<read_positions>();
     qRegisterMetaType<message_data>();
@@ -452,12 +452,12 @@ void client_bridge::get_group_join_requests(qint64 conversation, qint64 before)
         deliver(
             [this, conversation, before](auto result)
             {
-                QList<user_data> values;
+                QList<pending_request> values;
                 if (result)
                 {
                     for (auto const& request : result->requests)
                     {
-                        values.push_back(to_user_data(request.applicant));
+                        values.push_back({to_user_data(request.applicant), request.created_at});
                     }
                 }
                 emit group_join_requests_received(
@@ -467,7 +467,18 @@ void client_bridge::get_group_join_requests(qint64 conversation, qint64 before)
 
 void client_bridge::respond_group_join_request(qint64 conversation, qint64 user, bool accept)
 {
-    client_->respond_group_join_request(conversation, user, accept, group_action_result(conversation));
+    client_->respond_group_join_request(conversation,
+                                        user,
+                                        accept,
+                                        deliver(
+                                            [this, conversation, user, accept](auto result)
+                                            {
+                                                if (result)
+                                                {
+                                                    ++conversations_generation_;
+                                                }
+                                                emit group_join_response_finished(conversation, user, accept, error_text(result));
+                                            }));
 }
 
 void client_bridge::get_members(qint64 conversation)
@@ -1230,7 +1241,7 @@ void client_bridge::get_friend_requests()
     client_->get_friend_requests(deliver_latest(friend_requests_generation_,
                                                 [this](auto result)
                                                 {
-                                                    QList<friend_request_data> incoming, outgoing;
+                                                    QList<pending_request> incoming, outgoing;
                                                     if (!result)
                                                     {
                                                         emit friend_requests_received({}, {}, display_error(result.error()));

@@ -6,6 +6,7 @@
 #include <optional>
 #include "member_data.hpp"
 #include "conversation_data.hpp"
+#include "pending_request.hpp"
 #include "user_data.hpp"
 
 class avatar_cache;
@@ -20,7 +21,8 @@ class QCheckBox;
 class QStackedWidget;
 class QToolButton;
 class empty_state;
-class group_requests_page;
+class join_requests_view;
+class toast;
 class QTimer;
 class QScrollArea;
 
@@ -47,7 +49,8 @@ class group_dialog final : public QDialog
     void discard_history(qint64 conversation, qint64 through);
     void set_error(QString const& error);
     void set_invite(qint64 conversation, QString const& token, QString const& error);
-    void set_requests(qint64 conversation, QList<user_data> users, qint64 next, bool older, QString const& error);
+    void set_requests(qint64 conversation, QList<pending_request> requests, qint64 next, bool older, QString const& error);
+    void finish_response(qint64 conversation, qint64 user, bool accept, QString const& error);
     void refresh_requests();
     void refresh_notifications();
     void refresh_member_status();
@@ -91,6 +94,7 @@ class group_dialog final : public QDialog
     void update_actions();
     void update_announcement_preview();
     void update_title();
+    void update_request_count(bool more);
     void show_page(QWidget* page);
 
     bool open_requests_ = false;
@@ -138,11 +142,11 @@ class group_dialog final : public QDialog
     QToolButton* notification_;
     QToolButton* management_button_;
     QPushButton* requests_button_;
-    group_requests_page* requests_;
+    join_requests_view* requests_;
     QLabel* description_heading_;
     QLabel* announcement_heading_;
     QScrollArea* management_scroll_;
-    QLabel* status_;
+    toast* toast_;
     QLabel* overview_title_;
     QLabel* overview_avatar_;
     QLabel* overview_count_;

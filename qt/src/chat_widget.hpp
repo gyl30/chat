@@ -36,7 +36,7 @@ class QPushButton;
 class QMenu;
 class contacts_panel;
 class toast;
-class friend_request_banner;
+class request_banner;
 class groups_panel;
 class conversation_list;
 class message_composer;
@@ -72,6 +72,7 @@ class chat_widget final : public QWidget
     avatar_cache& avatars() { return avatars_; }
     message_images& images() { return images_; }
     contacts_panel& contacts() { return *contacts_; }
+    groups_panel& groups() { return *groups_; }
     message_composer& composer() { return *composer_; }
     reading_navigator& reading() { return *reading_; }
     conversation_list& list() { return *conversation_list_; }
@@ -271,7 +272,7 @@ class chat_widget final : public QWidget
     conversation_model* conversations_ = nullptr;
     contacts_panel* contacts_ = nullptr;
     groups_panel* groups_ = nullptr;
-    friend_request_banner* request_banner_ = nullptr;
+    request_banner* request_banner_ = nullptr;
     QStackedWidget* sidebar_pages_ = nullptr;
     message_composer* composer_ = nullptr;
     reading_navigator* reading_ = nullptr;

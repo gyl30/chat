@@ -5,7 +5,7 @@
 #include "join_group_dialog.hpp"
 #include "contacts_panel.hpp"
 #include "toast.hpp"
-#include "friend_request_banner.hpp"
+#include "request_banner.hpp"
 #include "groups_panel.hpp"
 #include "message_composer.hpp"
 #include "reading_navigator.hpp"
@@ -214,12 +214,13 @@ void chat_widget::connect_contacts()
                     request_banner_->set_busy(request.user.id, contacts_->action_pending(request.user.id));
                 }
             });
-    connect(contacts_, &contacts_panel::request_resolved, request_banner_, &friend_request_banner::resolve);
-    connect(request_banner_, &friend_request_banner::action_requested, contacts_, &contacts_panel::request_action);
-    connect(request_banner_, &friend_request_banner::chat_requested, this, &chat_widget::open_chat);
-    connect(request_banner_, &friend_request_banner::open_requested, contacts_, &contacts_panel::show_requests_page);
+    connect(contacts_, &contacts_panel::request_resolved, request_banner_, &request_banner::resolve);
+    connect(request_banner_, &request_banner::action_requested, contacts_, &contacts_panel::request_action);
+    connect(request_banner_, &request_banner::chat_requested, this, &chat_widget::open_chat);
+    connect(request_banner_, &request_banner::open_requested, contacts_, &contacts_panel::show_requests_page);
+    connect(request_banner_, &request_banner::join_requests_requested, groups_, &groups_panel::show_requests);
     connect(request_banner_,
-            &friend_request_banner::details_requested,
+            &request_banner::details_requested,
             this,
             [this](qint64 user, QString const& username) { show_user_details(user, username); });
     connect(contacts_,
@@ -256,6 +257,8 @@ void chat_widget::connect_contacts()
             { emit members_requested(conversation, self_user_, std::move(title), requests); });
     connect(groups_, &groups_panel::create_requested, this, [this] { create_group(); });
     connect(groups_, &groups_panel::join_requested, this, &chat_widget::join_group);
+    connect(groups_, &groups_panel::failed, this, &chat_widget::show_error);
+    connect(groups_, &groups_panel::user_requested, this, [this](qint64 user, QString const& username) { show_user_details(user, username); });
     connect(contacts_,
             &contacts_panel::user_details_requested,
             this,
@@ -322,7 +325,7 @@ QWidget* chat_widget::create_sidebar()
                     set_message_status(QStringLiteral("正在加载消息…"));
                 }
             });
-    request_banner_ = new friend_request_banner(avatars_, home);
+    request_banner_ = new request_banner(avatars_, home);
     conversation_layout->addWidget(request_banner_);
     conversation_layout->addWidget(conversation_list_, 1);
     connect(header, &sidebar_header::create_group_requested, this, [this] { this->create_group(); });
@@ -1581,6 +1584,7 @@ void chat_widget::update_main_menu()
     }
     conversation_list_->watch_mute_expiry();
     header_bar_->set_pending(total, friend_requests, join_requests);
+    request_banner_->set_join_requests(join_requests);
 }
 
 void chat_widget::show_loading_status()

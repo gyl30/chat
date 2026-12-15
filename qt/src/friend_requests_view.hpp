@@ -4,13 +4,14 @@
 #include <QHash>
 #include <QScrollArea>
 
-#include "friend_request_data.hpp"
-#include "friend_request_row.hpp"
+#include "friend_action.hpp"
+#include "pending_request.hpp"
 
 class QLabel;
 class QVBoxLayout;
 class avatar_cache;
 class empty_state;
+class request_row;
 
 class friend_requests_view final : public QScrollArea
 {
@@ -19,7 +20,7 @@ class friend_requests_view final : public QScrollArea
    public:
     friend_requests_view(avatar_cache& avatars, QWidget* parent);
 
-    void set_requests(QList<friend_request_data> const& incoming, QList<friend_request_data> const& outgoing);
+    void set_requests(QList<pending_request> const& incoming, QList<pending_request> const& outgoing);
     void set_busy(qint64 user, bool busy);
     void set_connection_available(bool available);
     void resolve(qint64 user, friend_action action);
@@ -35,15 +36,15 @@ class friend_requests_view final : public QScrollArea
     {
         QLabel* heading = nullptr;
         QVBoxLayout* rows = nullptr;
-        friend_request_row::direction way;
+        bool incoming = false;
     };
 
-    void fill(section& part, QList<friend_request_data> const& requests);
-    friend_request_row* row_for(friend_request_data const& request, friend_request_row::direction way);
+    void fill(section& part, QList<pending_request> const& requests);
+    request_row* row_for(pending_request const& request, bool incoming);
     void update_sections();
 
     avatar_cache& avatars_;
-    QHash<qint64, friend_request_row*> rows_;
+    QHash<qint64, request_row*> rows_;
     section incoming_;
     section outgoing_;
     empty_state* empty_ = nullptr;
