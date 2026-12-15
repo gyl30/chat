@@ -47,7 +47,6 @@ QWidget* contacts_panel::dialog_parent() const { return add_dialog_->isVisible()
 void contacts_panel::reset(QString const& account, qint64 self_user)
 {
     self_user_ = self_user;
-    clear_feedback();
     close();
     add_dialog_->reset();
     model_->set_users({});
@@ -93,21 +92,6 @@ void contacts_panel::close()
         sidebar_.setCurrentIndex(0);
     }
     show_home();
-}
-
-void contacts_panel::show_feedback(QString const& message)
-{
-    if (page_->isVisible())
-    {
-        feedback_->setVisible(!message.isEmpty());
-        feedback_->show_error(message);
-    }
-}
-
-void contacts_panel::clear_feedback()
-{
-    feedback_->clear();
-    feedback_->hide();
 }
 
 void contacts_panel::set_groups(QStringList const& groups) { friends_->set_groups(groups); }
@@ -265,11 +249,6 @@ void contacts_panel::setup_home()
     auto* leave = new QShortcut(QKeySequence(Qt::Key_Escape), contacts_home);
     leave->setContext(Qt::WidgetWithChildrenShortcut);
     connect(leave, &QShortcut::activated, this, &contacts_panel::close);
-    feedback_ = new feedback_label(page_);
-    feedback_->setObjectName(QStringLiteral("contactsRequestFeedback"));
-    feedback_->setWordWrap(true);
-    feedback_->hide();
-    contacts_layout->addWidget(feedback_);
     search_ = new QLineEdit(page_);
     search_->setObjectName(QStringLiteral("userSearchEdit"));
     search_->setPlaceholderText(QStringLiteral("搜索好友"));
@@ -506,11 +485,11 @@ void contacts_panel::finish_action(qint64 user, QString error)
     requests_view_->set_busy(user, false);
     if (!error.isEmpty())
     {
-        emit notice(error);
+        emit failed(error);
     }
     else if (pending.first == friend_action::kAdd && !pending.second.isEmpty())
     {
-        emit notice(QStringLiteral("已向 %1 发送好友申请，等待对方验证").arg(pending.second));
+        emit informed(QStringLiteral("已向 %1 发送好友申请，等待对方验证").arg(pending.second));
     }
     else if (!pending.second.isEmpty())
     {

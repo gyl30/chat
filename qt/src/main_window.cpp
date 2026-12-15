@@ -307,7 +307,7 @@ void main_window::connect_conversation_preferences_and_avatar()
             {
                 if (!error.isEmpty())
                 {
-                    chat_page_->set_error(std::move(error));
+                    chat_page_->show_error(std::move(error));
                     return;
                 }
                 chat_page_->set_conversation_pinned(conversation, pinned);
@@ -484,7 +484,7 @@ void main_window::connect_authentication()
             }
             else
             {
-                chat_page_->set_error(message);
+                chat_page_->show_error(message);
             }
         },
         Qt::AutoConnection);
@@ -713,7 +713,7 @@ void main_window::connect_conversations_and_contacts()
         {
             if (!error_message.isEmpty())
             {
-                chat_page_->set_error(QStringLiteral("删除好友失败：%1").arg(error_message));
+                chat_page_->show_error(QStringLiteral("删除好友失败：%1").arg(error_message));
                 return;
             }
             client_->get_contacts();
@@ -797,7 +797,14 @@ void main_window::connect_group_actions()
             this,
             [this](qint64, bool bookmarked, QString const& error)
             {
-                chat_page_->set_error(!error.isEmpty() ? error : bookmarked ? QStringLiteral("已收藏") : QStringLiteral("已取消收藏"));
+                if (!error.isEmpty())
+                {
+                    chat_page_->show_error(error);
+                }
+                else
+                {
+                    chat_page_->show_info(bookmarked ? QStringLiteral("已收藏") : QStringLiteral("已取消收藏"));
+                }
             });
     connect(chat_page_, &chat_widget::chat_history_requested, dialogs_, &conversation_dialogs::show_chat_history);
     connect(chat_page_,
@@ -819,13 +826,13 @@ void main_window::connect_group_actions()
             {
                 if (!error.isEmpty())
                 {
-                    chat_page_->set_error(std::move(error));
+                    chat_page_->show_error(std::move(error));
                     return;
                 }
                 chat_page_->open_conversation(std::move(conversation));
                 client_->get_conversations();
             });
-    connect(client_.get(), &client_bridge::group_join_feedback, chat_page_, &chat_widget::set_error);
+    connect(client_.get(), &client_bridge::group_join_feedback, chat_page_, &chat_widget::show_info);
     connect(client_.get(),
             &client_bridge::group_join_request_changed,
             this,
@@ -839,7 +846,7 @@ void main_window::connect_group_actions()
                     }
                     if (state != chat::group_join_request_state::kPending)
                     {
-                        chat_page_->set_error(state == chat::group_join_request_state::kAccepted ? QStringLiteral("入群申请已通过")
+                        chat_page_->show_info(state == chat::group_join_request_state::kAccepted ? QStringLiteral("入群申请已通过")
                                                                                                  : QStringLiteral("入群申请被拒绝"));
                     }
                 }
@@ -848,7 +855,7 @@ void main_window::connect_group_actions()
                     client_->get_conversations();
                     if (state == chat::group_join_request_state::kPending)
                     {
-                        chat_page_->set_error(QStringLiteral("收到新的入群申请"));
+                        chat_page_->show_info(QStringLiteral("收到新的入群申请"));
                     }
                 }
             });

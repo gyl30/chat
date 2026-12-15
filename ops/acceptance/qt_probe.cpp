@@ -2643,7 +2643,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         out["emojiEnabled"] = button("emojiButton")->isEnabled();
         auto const* notice = window.findChild<QLabel*>("groupSpeechNotice");
         out["speech"] = notice->isVisible() ? notice->text() : QString{};
-        out["notice"] = window.findChild<QLabel*>("sidebarNotice")->text();
+        out["notice"] = window.findChild<QLabel*>("toastText")->text();
         out["draft"] = edit->toPlainText();
         out["markdown"] = button("markdownButton")->isChecked();
         out["reply"] = button("cancelReplyButton")->isVisible();

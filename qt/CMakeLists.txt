@@ -67,6 +67,8 @@ add_executable(client
     src/groups_panel.hpp
     src/sidebar_page_bar.cpp
     src/sidebar_page_bar.hpp
+    src/toast.cpp
+    src/toast.hpp
     src/conversation_dialogs.cpp
     src/conversation_dialogs.hpp
     src/forward_dialog.cpp

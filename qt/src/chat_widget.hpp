@@ -35,6 +35,7 @@ class QListView;
 class QPushButton;
 class QMenu;
 class contacts_panel;
+class toast;
 class friend_request_banner;
 class groups_panel;
 class conversation_list;
@@ -51,7 +52,6 @@ class QToolButton;
 class QTimer;
 class conversation_model;
 class empty_state;
-class feedback_label;
 class message_model;
 class message_list_view;
 
@@ -91,7 +91,8 @@ class chat_widget final : public QWidget
     void refresh_theme();
     void set_members(qint64 conversation, QList<member_data> members, QString const& error);
     void set_loading();
-    void set_error(QString message);
+    void show_error(QString message);
+    void show_info(QString message);
     void set_conversations_error(QString message);
     void set_connection_available(bool available);
     void set_connection_status(QString text, bool retry_enabled);
@@ -248,8 +249,7 @@ class chat_widget final : public QWidget
     QAction* global_search_action_ = nullptr;
     sidebar_header* header_bar_ = nullptr;
     QLabel* file_drop_hint_ = nullptr;
-    feedback_label* notice_ = nullptr;
-    QTimer* notice_timer_ = nullptr;
+    toast* toast_ = nullptr;
     QTimer* loading_status_timer_ = nullptr;
     chat_header* header_ = nullptr;
     pinned_message_bar* pinned_bar_ = nullptr;

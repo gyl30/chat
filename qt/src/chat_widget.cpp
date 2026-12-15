@@ -4,6 +4,7 @@
 #include "sidebar_header.hpp"
 #include "join_group_dialog.hpp"
 #include "contacts_panel.hpp"
+#include "toast.hpp"
 #include "friend_request_banner.hpp"
 #include "groups_panel.hpp"
 #include "message_composer.hpp"
@@ -148,7 +149,7 @@ void chat_widget::connect_composer()
     connect(composer_, &message_composer::files_pasted, this, [this](QStringList const& paths) { send_files(active_conversation_, paths); });
     connect(composer_, &message_composer::image_pasted, this, &chat_widget::send_image);
     connect(composer_, &message_composer::status, this, &chat_widget::set_message_status);
-    connect(composer_, &message_composer::notice, this, &chat_widget::set_error);
+    connect(composer_, &message_composer::notice, this, &chat_widget::show_error);
     connect(composer_, &message_composer::screenshot_requested, this, &chat_widget::take_screenshot);
     connect(composer_, &message_composer::history_requested, this, [this] { emit chat_history_requested(active_conversation_, active_username_); });
     connect(composer_,
@@ -244,7 +245,8 @@ void chat_widget::connect_contacts()
             });
     connect(contacts_, &contacts_panel::contact_renamed, this, &chat_widget::update_author);
     connect(contacts_, &contacts_panel::contact_removed, this, &chat_widget::profile_requested);
-    connect(contacts_, &contacts_panel::notice, this, &chat_widget::set_error);
+    connect(contacts_, &contacts_panel::failed, this, &chat_widget::show_error);
+    connect(contacts_, &contacts_panel::informed, this, &chat_widget::show_info);
     connect(contacts_, &contacts_panel::chat_requested, this, &chat_widget::open_chat);
     connect(groups_, &groups_panel::conversation_requested, this, &chat_widget::open_conversation);
     connect(groups_,
@@ -306,23 +308,7 @@ QWidget* chat_widget::create_sidebar()
     conversation_list_ = new conversation_list(*conversations_, home);
     contacts_ = new contacts_panel(*this, *sidebar_pages_, avatars_);
     groups_ = new groups_panel(*this, *sidebar_pages_, avatars_, *conversations_);
-    notice_ = new feedback_label(home);
-    notice_->setObjectName(QStringLiteral("sidebarNotice"));
-    notice_->setWordWrap(true);
-    notice_->hide();
-    conversation_layout->addWidget(notice_);
-    notice_timer_ = new QTimer(this);
-    notice_timer_->setSingleShot(true);
-    notice_timer_->setInterval(6000);
-    connect(notice_timer_,
-            &QTimer::timeout,
-            this,
-            [this]
-            {
-                notice_->clear();
-                notice_->hide();
-                contacts_->clear_feedback();
-            });
+    toast_ = new toast(*this);
     loading_status_timer_ = new QTimer(this);
     loading_status_timer_->setSingleShot(true);
     loading_status_timer_->setInterval(400);
@@ -362,7 +348,7 @@ QWidget* chat_widget::create_sidebar()
                     show_user_details(item.user, item.username);
                 }
             });
-    connect(conversation_list_, &conversation_list::notice, this, &chat_widget::set_error);
+    connect(conversation_list_, &conversation_list::notice, this, &chat_widget::show_error);
     connect(conversation_list_, &conversation_list::menu_created, this, [this](QMenu& menu) { reading_->resume_after_menu(menu); });
     connect(conversation_list_, &conversation_list::local_content_requested, this, &chat_widget::add_local_content);
     connect(conversation_list_, &conversation_list::notification_level_requested, this, &chat_widget::notification_level_requested);
@@ -1092,13 +1078,9 @@ void chat_widget::set_loading()
     conversation_list_->set_status(QStringLiteral("正在加载…"));
 }
 
-void chat_widget::set_error(QString message)
-{
-    contacts_->show_feedback(message);
-    notice_->setVisible(!message.isEmpty());
-    notice_->show_error(std::move(message));
-    notice_timer_->start();
-}
+void chat_widget::show_error(QString message) { toast_->show_message(std::move(message), toast_kind::kError); }
+
+void chat_widget::show_info(QString message) { toast_->show_message(std::move(message), toast_kind::kInfo); }
 
 void chat_widget::set_conversations_error(QString message) { conversation_list_->set_status(std::move(message)); }
 
@@ -1390,7 +1372,7 @@ void chat_widget::finish_poll_write(qint64 room, qint64 message, QString error)
     }
     if (active_conversation_ == room && !error.isEmpty())
     {
-        set_error(error);
+        show_error(error);
     }
 }
 
@@ -1847,7 +1829,7 @@ void chat_widget::join_group()
     auto const token = chat::normalize_invite_token(input->toStdString());
     if (!token)
     {
-        set_error(QStringLiteral("邀请码无效，请检查后重新输入"));
+        show_error(QStringLiteral("邀请码无效，请检查后重新输入"));
         return;
     }
     emit group_join_requested(QString::fromStdString(*token));

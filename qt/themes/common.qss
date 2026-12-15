@@ -278,6 +278,18 @@ QMainWindow {
             background: ${chat_sidebar};
             border: 0;
         }
+        QFrame#toast {
+            background: rgba(28, 28, 32, 232);
+            border-radius: 12px;
+        }
+        QFrame#toast[error="true"] {
+            background: ${danger};
+        }
+        QLabel#toastText, QLabel#toastText[error="true"] {
+            color: #FFFFFF;
+            background: transparent;
+            font-size: 14px;
+        }
         QLabel#sidebarPageTitle {
             color: ${text};
             font-size: 16px;
@@ -302,15 +314,7 @@ QMainWindow {
         QLabel#subtleText {
             color: ${text_muted};
         }
-        QLabel#sidebarNotice {
-            margin: 0 12px 8px 12px;
-            padding: 8px 12px;
-            border-radius: 10px;
-            background: ${subtle};
-            color: ${accent};
-            font-size: 13px;
-        }
-        QLabel#subtleText[error="true"], QLabel#sidebarNotice[error="true"],
+        QLabel#subtleText[error="true"],
         QFrame#loginCard QLabel#subtleText[error="true"], QDialog#registrationDialog QLabel#subtleText[error="true"] {
             color: ${danger};
         }
@@ -823,10 +827,6 @@ QPushButton#contactsRequestsButton QLabel#contactsRequestsBadge {
     background: ${danger}; color: ${on_accent};
     min-width: 18px; max-height: 20px; padding: 0 4px;
     border-radius: 10px; font-size: 12px; font-weight: 600;
-}
-QLabel#contactsRequestFeedback {
-    margin: 4px 12px 8px 12px; padding: 8px 12px;
-    background: ${subtle}; color: ${text_secondary}; border-radius: 8px; font-size: 13px;
 }
 QFrame#friendRequestRow, QFrame#friendRequestBannerRow { background: transparent; border: 0; }
 QFrame#friendRequestRow:hover, QFrame#friendRequestBannerRow:hover { background: ${canvas_hover}; }

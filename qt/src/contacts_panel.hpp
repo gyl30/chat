@@ -27,7 +27,6 @@ class QWidget;
 class add_contact_dialog;
 class avatar_cache;
 class empty_state;
-class feedback_label;
 class friend_list_model;
 class friend_requests_view;
 class sidebar_page_bar;
@@ -57,8 +56,6 @@ class contacts_panel final : public QObject
     void show_add_dialog();
     void show_requests_page();
     void close();
-    void show_feedback(QString const& message);
-    void clear_feedback();
     void request_action(qint64 user, QString const& username, friend_action action);
 
     void set_contacts(QList<user_data> contacts);
@@ -87,7 +84,8 @@ class contacts_panel final : public QObject
     void contact_removed(qint64 user);
     void action_finished(qint64 user, QString error);
     void request_resolved(qint64 user, friend_action action);
-    void notice(QString message);
+    void failed(QString message);
+    void informed(QString message);
 
     void chat_requested(qint64 user, QString username);
     void user_details_requested(qint64 user, QString username);
@@ -124,7 +122,6 @@ class contacts_panel final : public QObject
     QWidget* page_ = nullptr;
     sidebar_page_bar* bar_ = nullptr;
     QStackedWidget* pages_ = nullptr;
-    feedback_label* feedback_ = nullptr;
     QLineEdit* search_ = nullptr;
     QToolButton* add_button_ = nullptr;
     QListView* view_ = nullptr;
