@@ -1,5 +1,5 @@
-#ifndef CHAT_SRC_CURL_TRANSFERS_HPP
-#define CHAT_SRC_CURL_TRANSFERS_HPP
+#ifndef CHAT_COMMON_CURL_TRANSFERS_HPP
+#define CHAT_COMMON_CURL_TRANSFERS_HPP
 
 #include <condition_variable>
 #include <cstddef>

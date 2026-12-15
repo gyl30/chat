@@ -1,5 +1,5 @@
-#ifndef CHAT_SRC_SQLITE_DATABASE_HPP
-#define CHAT_SRC_SQLITE_DATABASE_HPP
+#ifndef CHAT_COMMON_SQLITE_DATABASE_HPP
+#define CHAT_COMMON_SQLITE_DATABASE_HPP
 
 #include <cstddef>
 #include <cstdint>

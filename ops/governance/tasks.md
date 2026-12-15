@@ -5,6 +5,7 @@
 - T1 JSON-RPC 错误码唯一来源（ADR-001）
 - T2 用户输入规则唯一来源（ADR-002），C3 已并入
 - T3 接口层与存储层分离（ADR-003）
+- T4 共享基础设施独立为 common，依赖方向 lint（ADR-004），C2、C4 已并入
 
 ## 待确认（涉及协议契约或产品决策）
 
@@ -14,6 +15,8 @@
 
 ## 候选
 
-- C1 Qt 实现文件之间的循环包含：`chat_widget` ↔ `profile_dialog`/`profile_media`/`sidebar_search`，`client_bridge` ↔ `download_tasks`，`message_delegate` ↔ `message_list_view`，`theme_manager` ↔ `chat_background`
-- C2 服务端 `s3_objects` ↔ `s3_signer` 循环包含
-- C4 依赖方向的机器检查：SDK 不依赖服务端与 Qt，服务端不依赖 Qt，Qt 只通过 `chat/` 公共头使用 SDK
+- C1 `chat_widget` 与 `profile_dialog`、`profile_media`、`sidebar_search` 互相依赖：子面板读取主窗口的连接可用性、成员在线状态、历史下限与头像更新状态，并订阅其信号。拆除需要先从 `chat_widget` 提取会话状态对象，属于主窗口的较大重构，待单独评估。
+
+## 已评估不改
+
+- `theme_manager` ↔ `chat_background`、`client_bridge` ↔ `download_tasks`、`message_delegate` ↔ `message_list_view`：只在实现文件层互相包含，头文件无环，分别是值类型与绘制、宿主与订阅者、视图与其委托的正常协作；拆开需要引入额外接口，收益低于成本。头文件无环由 lint 保证。

@@ -1,5 +1,4 @@
 #include "s3_signer.hpp"
-#include "s3_objects.hpp"
 
 #include <algorithm>
 #include <array>

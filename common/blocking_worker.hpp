@@ -1,5 +1,5 @@
-#ifndef CHAT_SRC_BLOCKING_WORKER_HPP
-#define CHAT_SRC_BLOCKING_WORKER_HPP
+#ifndef CHAT_COMMON_BLOCKING_WORKER_HPP
+#define CHAT_COMMON_BLOCKING_WORKER_HPP
 
 #include <condition_variable>
 #include <coroutine>

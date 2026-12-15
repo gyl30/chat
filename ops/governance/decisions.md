@@ -35,3 +35,15 @@
 - 以上两条约束由 `ops/lint.py` 检查。
 
 不做：`message_history.cpp`、`attachment_cleanup.cpp` 等本身就是存储职责、但不叫 `*_store` 的文件不改名，避免无意义的移动。
+
+## ADR-004 共享基础设施独立为 common 组件，依赖方向由 lint 检查
+
+状态：已采纳
+
+背景：WebSocket 握手、SQLite 封装、阻塞工作线程、curl 传输与诊断日志由服务端、SDK、Qt 共用，但放在服务端的 `src/` 中。SDK 与 Qt 因此把整个 `src/` 加入包含路径，能看到全部服务端内部头文件；这几份源文件还在服务端和 SDK 中各编译一次。另外 `s3_settings` 定义在上层的 `s3_objects.hpp`，使 `s3_signer` 与 `s3_objects` 互相包含。
+
+决策：
+- 这 6 个模块移入 `common/`，构建为静态库 `chat_common`，服务端、SDK、Qt 链接它；SDK 与 Qt 的包含路径不再含 `src/`。
+- `s3_settings` 下移到 `s3_signer.hpp`，`s3_signer.cpp` 不再包含 `s3_objects.hpp`。
+- `ops/lint.py` 检查依赖方向：`common/` 只依赖自身且不使用 `chat/` 公共头；SDK 只依赖 `client/` 与 `common/`；Qt 只依赖 `qt/src`、`common/` 与 `chat/` 公共头；服务端只依赖 `src/`、`common/` 与 `chat/` 公共头。
+- 全仓库头文件包含图保持无环，由 `ops/lint.py` 检查。

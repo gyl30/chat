@@ -200,11 +200,12 @@ qt_add_resources(client chat_icons
 
 set_target_properties(client PROPERTIES AUTOMOC ON WIN32_EXECUTABLE ON MACOSX_BUNDLE ON)
 target_compile_options(client PRIVATE -Wall -Wextra -Wpedantic $<$<CXX_COMPILER_ID:GNU>:-Wno-maybe-uninitialized>)
-target_include_directories(client PRIVATE "${chat_unicode_include}" "${CMAKE_CURRENT_SOURCE_DIR}/../src")
+target_include_directories(client PRIVATE "${chat_unicode_include}")
 
 target_link_libraries(client
     PRIVATE
         sdk
+        chat_common
         Qt6::Svg
         Qt6::Widgets
         spdlog::spdlog_header_only

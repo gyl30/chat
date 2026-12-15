@@ -81,15 +81,27 @@ add_subdirectory(third/sqlite EXCLUDE_FROM_ALL)
 include(cmake/chat_curl.cmake)
 add_subdirectory(third/yxml EXCLUDE_FROM_ALL)
 
-set(common_sources
-    src/websocket_handshake.cpp
-    src/sqlite_database.cpp
-    src/blocking_worker.cpp
-    src/curl_transfers.cpp
+add_library(chat_common STATIC
+    common/websocket_handshake.cpp
+    common/sqlite_database.cpp
+    common/blocking_worker.cpp
+    common/curl_transfers.cpp
+)
+target_include_directories(chat_common PUBLIC common)
+target_compile_options(chat_common PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(chat_common
+    PUBLIC
+        Boost::headers
+        Boost::capy
+        SQLite::SQLite3
+        CURL::libcurl_static
+        spdlog::spdlog_header_only
+    PRIVATE
+        OpenSSL::Crypto
+        Threads::Threads
 )
 
 add_library(sdk STATIC
-    ${common_sources}
     client/src/attachment_files.cpp
     client/src/avatar_transfer.cpp
     client/src/text_outbox.cpp
@@ -99,13 +111,14 @@ add_library(sdk STATIC
     client/src/websocket.cpp
 )
 
-target_include_directories(sdk PUBLIC client/include PRIVATE src)
+target_include_directories(sdk PUBLIC client/include)
 target_compile_options(sdk PRIVATE -Wall -Wextra -Wpedantic)
 
 target_link_libraries(sdk
     PUBLIC
         Boost::headers
     PRIVATE
+        chat_common
         Boost::corosio_openssl
         simdjson::simdjson
         Boost::capy
@@ -130,7 +143,6 @@ if(CHAT_BUILD_CLIENT)
 endif()
 
 add_executable(server
-    ${common_sources}
     src/attachment_access.cpp
     src/upload_store.cpp
     src/attachment_cleanup.cpp
@@ -198,6 +210,7 @@ target_compile_options(server PRIVATE -Wall -Wextra -Wpedantic)
 
 target_link_libraries(server
     PRIVATE
+        chat_common
         Boost::corosio_openssl
         OpenSSL::SSL
         Boost::capy

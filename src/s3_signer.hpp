@@ -7,7 +7,11 @@
 #include <utility>
 #include <vector>
 
-struct s3_settings;
+struct s3_settings
+{
+    std::string endpoint, bucket, access_key, secret_key, region, presign_endpoint;
+    bool https = true;
+};
 
 namespace s3
 {

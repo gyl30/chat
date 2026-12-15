@@ -1,5 +1,5 @@
-#ifndef CHAT_SRC_DIAGNOSTIC_LOG_HPP
-#define CHAT_SRC_DIAGNOSTIC_LOG_HPP
+#ifndef CHAT_COMMON_DIAGNOSTIC_LOG_HPP
+#define CHAT_COMMON_DIAGNOSTIC_LOG_HPP
 
 #include <atomic>
 #include <chrono>

@@ -3,13 +3,9 @@
 #include <unordered_map>
 
 #include "curl_transfers.hpp"
+#include "s3_signer.hpp"
 #include "upload_store.hpp"
 
-struct s3_settings
-{
-    std::string endpoint, bucket, access_key, secret_key, region, presign_endpoint;
-    bool https = true;
-};
 struct s3_error
 {
     int status;

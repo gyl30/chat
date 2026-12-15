@@ -11,7 +11,7 @@ sys.dont_write_bytecode = True
 from lint_naming import naming, overrides
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCES = ("src", "client/src", "client/include", "qt/src", "ops/acceptance")
+SOURCES = ("common", "src", "client/src", "client/include", "qt/src", "ops/acceptance")
 RPC_ERRORS = "client/include/chat/rpc_error.hpp"
 TEXT_RULES = "client/include/chat/text.hpp"
 RESERVED_NAMES = ("我的好友", "未分组")
@@ -112,8 +112,33 @@ def documented():
     return problems
 
 
-def layering(path, code, text):
+COMPONENTS = (
+    ("common/", ("common",), False),
+    ("client/", ("client/src", "client/include", "client/include/chat", "common"), True),
+    ("qt/src/", ("qt/src", "common"), True),
+    ("src/", ("src", "common"), True),
+)
+QUOTED_ROOTS = ("common", "src", "client/src", "client/include", "client/include/chat", "qt/src")
+
+
+def dependencies(path, text):
     problems = []
+    for prefix, allowed, public in COMPONENTS:
+        if not path.startswith(prefix):
+            continue
+        for header in re.findall(r'#include "([^"]+)"', text):
+            local = (ROOT / path).parent / header
+            found = [root for root in QUOTED_ROOTS if (ROOT / root / header).is_file()]
+            if not local.is_file() and found and not any(root in allowed for root in found):
+                problems.append(f"{path}: 不得包含 {'/'.join([found[0], header])}，{prefix} 只依赖 {', '.join(allowed)}")
+        if not public and re.search(r"#include <chat/", text):
+            problems.append(f"{path}: common 不依赖 SDK 公共头")
+        break
+    return problems
+
+
+def layering(path, code, text):
+    problems = dependencies(path, text)
     handler = re.fullmatch(r"src/(\w+_request|chat_session\w*)\.cpp", path)
     if handler and re.search(r"\b(prepare|exec)\(|R\"SQL\(", code):
         problems.append(f"{path}: 接口层不直接访问 SQLite，查询放到对应的 *_store")
@@ -122,11 +147,39 @@ def layering(path, code, text):
     return problems
 
 
+def header_cycles(sources):
+    graph = {}
+    for path, text in sources.items():
+        if path.endswith(".hpp"):
+            parent = (ROOT / path).parent
+            graph[path] = [
+                str((parent / header).relative_to(ROOT))
+                for header in re.findall(r'#include "([^"]+\.hpp)"', text)
+                if (parent / header).is_file()
+            ]
+    problems, state = [], {}
+
+    def visit(node, trail):
+        state[node] = 1
+        for nxt in graph.get(node, ()):
+            if state.get(nxt) == 1:
+                problems.append("头文件循环包含: " + " -> ".join(trail[trail.index(nxt):] + [nxt]))
+            elif nxt not in state:
+                visit(nxt, trail + [nxt])
+        state[node] = 2
+
+    for node in graph:
+        if node not in state:
+            visit(node, [node])
+    return problems
+
+
 def lint():
     problems = documented() + script_comments()
     sources = {path: (ROOT / path).read_text(encoding="utf-8") for path in files()}
     codes = {path: code_and_comments(text) for path, text in sources.items()}
     overridden = overrides(code for code, _ in codes.values())
+    problems += header_cycles(sources)
     for path, text in sources.items():
         code, comments = codes[path]
         problems += naming(path, code, overridden)

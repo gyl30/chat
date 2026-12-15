@@ -1,5 +1,5 @@
-#ifndef CHAT_SRC_CURL_HANDLES_HPP
-#define CHAT_SRC_CURL_HANDLES_HPP
+#ifndef CHAT_COMMON_CURL_HANDLES_HPP
+#define CHAT_COMMON_CURL_HANDLES_HPP
 
 #include <curl/curl.h>
 #include <cstdlib>
