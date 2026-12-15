@@ -59,6 +59,7 @@ add_executable(client
     src/conversation_dialogs.cpp
     src/conversation_dialogs.hpp
     src/forward_dialog.cpp
+    src/forward_dialog.hpp
     src/create_group_dialog.cpp
     src/create_group_dialog.hpp
     src/clipboard_image.cpp

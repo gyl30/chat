@@ -1,4 +1,5 @@
 #include "chat_widget.hpp"
+#include "forward_dialog.hpp"
 #include "sidebar_search.hpp"
 #include "sidebar_header.hpp"
 #include "join_group_dialog.hpp"
@@ -2112,4 +2113,49 @@ void chat_widget::finish_avatar_update(QString error)
 {
     avatar_updating_ = false;
     emit avatar_update_finished(std::move(error));
+}
+
+void chat_widget::choose_forward_target(QList<QPersistentModelIndex> const& rows)
+{
+    if (!connection_available_ || rows.isEmpty())
+    {
+        return;
+    }
+    auto const owner = self_user_;
+    auto const visit = conversation_visit_;
+    auto const unchanged = [this, owner, visit] { return connection_available_ && self_user_ == owner && visit == conversation_visit_; };
+    forward_dialog dialog({*conversations_, *contacts_, *messages_, avatars_, [this](qint64 user) { return member_presence(user); }, unchanged}, rows, this);
+    connect(this, &chat_widget::conversation_selected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted || !unchanged())
+    {
+        return;
+    }
+    auto choice = dialog.choice();
+    if (!choice)
+    {
+        return;
+    }
+    if (!choice->conversation)
+    {
+        if (contacts_->is_contact(choice->peer))
+        {
+            emit forward_to_contact_requested(choice->peer, std::move(choice->messages), choice->merged);
+            selection_->set_selecting(false);
+        }
+        return;
+    }
+    auto const room = conversation(choice->conversation);
+    if (!room || room->speech_blocked())
+    {
+        return;
+    }
+    if (choice->merged)
+    {
+        emit bundle_requested(choice->conversation, std::move(choice->messages));
+    }
+    else
+    {
+        emit forward_requested(choice->conversation, std::move(choice->messages));
+    }
+    selection_->set_selecting(false);
 }
