@@ -85,8 +85,11 @@ boost::capy::task<simdjson::error_code> chat_session::handle_avatar(json_rpc_req
         co_return serialize_json_rpc_error(chat::rpc_error::kConversationUnavailable, "Group unavailable", std::move(request.id), response);
     }
     auto const& change = **changed;
-    std::string state =
-        "{\"avatar_revision\":" + std::to_string(change.state.revision) + ",\"has_avatar\":" + (change.state.present ? "true}" : "false}");
+    struct avatar_result
+    {
+        std::int64_t avatar_revision = 0;
+        bool has_avatar = false;
+    };
     if (group && change.changed)
     {
         co_await publish_conversation_changed(group);
@@ -113,7 +116,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_avatar(json_rpc_req
             }
         }
     }
-    co_return serialize_json_rpc_success(state, std::move(request.id), response);
+    co_return serialize_json_rpc_value(avatar_result{change.state.revision, change.state.present}, std::move(request.id), response);
 }
 
 boost::capy::task<simdjson::error_code> chat_session::handle_begin_avatar_upload(json_rpc_request& request, std::string& response)
@@ -158,7 +161,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_begin_avatar_upload
     }
     auto const id = static_cast<std::int64_t>((random & 0x7fffffffffffffffULL) | 1);
     avatar_upload_.emplace(id, params.size, std::string{}, params.conversation.value_or(0));
-    co_return serialize_json_rpc_success("{\"upload\":" + std::to_string(id) + "}", std::move(request.id), response);
+    co_return serialize_json_rpc_field("upload", id, std::move(request.id), response);
 }
 
 boost::capy::task<simdjson::error_code> chat_session::handle_get_avatar(json_rpc_request& request, std::string& response)
@@ -254,7 +257,7 @@ simdjson::error_code chat_session::update_avatar_upload(simdjson::ondemand::docu
             return serialize_json_rpc_invalid_params(std::move(request.id), response);
         }
         avatar_upload_->content.append(*bytes);
-        return serialize_json_rpc_success("{\"offset\":" + std::to_string(avatar_upload_->content.size()) + "}", std::move(request.id), response);
+        return serialize_json_rpc_field("offset", avatar_upload_->content.size(), std::move(request.id), response);
     }
     struct cancel_avatar_params
     {
@@ -270,5 +273,5 @@ simdjson::error_code chat_session::update_avatar_upload(simdjson::ondemand::docu
     {
         avatar_upload_.reset();
     }
-    return serialize_json_rpc_success(cancelled ? "{\"cancelled\":true}" : "{\"cancelled\":false}", std::move(request.id), response);
+    return serialize_json_rpc_field("cancelled", cancelled, std::move(request.id), response);
 }

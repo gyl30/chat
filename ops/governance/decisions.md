@@ -61,3 +61,12 @@
 - 会话变更与移除事件在 `src/server_events.hpp` 中定义，`chat_session::publish_conversation_changed` 负责序列化与广播。
 - 其余事件的参数在使用处以聚合体声明，字段名与类型与 SDK 解析的结构一致，事件形状不变。
 - `ops/lint.py` 禁止在 `src/json_rpc.hpp`/`.cpp` 以外出现 JSON-RPC 版本字面量。
+
+## ADR-006 接口层响应体统一序列化
+
+状态：已采纳
+
+背景：约 20 处响应以字符串字面量或拼接写出，如 `{"changed":true}` 存在两种写法。
+
+决策：单字段响应使用 `serialize_json_rpc_field(key, value)`，多字段响应使用聚合体与 `serialize_json_rpc_value`，嵌入已序列化的消息使用 `json_rpc_raw`。`ops/lint.py` 禁止接口层出现 JSON 对象字面量。
+

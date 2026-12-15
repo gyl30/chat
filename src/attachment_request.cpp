@@ -142,7 +142,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
             {
                 co_return fail(chat::rpc_error::kConversationUnavailable, "Conversation unavailable");
             }
-            co_return serialize_json_rpc_success("{\"message\":" + (**sent).json + "}", std::move(request.id), response);
+            co_return serialize_json_rpc_field("message", json_rpc_raw{(**sent).json}, std::move(request.id), response);
         }
         auto access = co_await read_db([&](sqlite_database& db) { return can_send_to_conversation(db, p.conversation, user); });
         if (!access)
@@ -187,7 +187,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
             }
             if (*sent && (**sent).member && ((**sent).attachment || (**sent).deleted))
             {
-                co_return serialize_json_rpc_success("{\"message\":" + (**sent).json + "}", std::move(request.id), response);
+                co_return serialize_json_rpc_field("message", json_rpc_raw{(**sent).json}, std::move(request.id), response);
             }
         }
     }
@@ -222,7 +222,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
         {
             co_return fail(chat::rpc_error::kServerError, "Abort pending");
         }
-        co_return serialize_json_rpc_success(cancel ? "{\"cancelled\":true}" : "{\"paused\":true}", std::move(request.id), response);
+        co_return serialize_json_rpc_field(cancel ? "cancelled" : "paused", true, std::move(request.id), response);
     }
     auto allowed = co_await read_db([&](sqlite_database& db) { return can_send_to_conversation(db, t.conversation, user); });
     if (!allowed)

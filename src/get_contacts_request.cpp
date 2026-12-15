@@ -100,5 +100,5 @@ boost::capy::task<simdjson::error_code> chat_session::handle_contact_settings(js
     {
         publish_to_user(*user_id_, json);
     }
-    co_return serialize_json_rpc_success(R"({"changed":true})", std::move(request.id), response);
+    co_return serialize_json_rpc_field("changed", true, std::move(request.id), response);
 }

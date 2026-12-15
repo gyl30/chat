@@ -356,7 +356,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_management(js
                 publish_to_user(user, event);
             }
         }
-        co_return serialize_json_rpc_success(former.empty() ? "{\"changed\":false}" : "{\"changed\":true}", std::move(request.id), response);
+        co_return serialize_json_rpc_field("changed", !former.empty(), std::move(request.id), response);
     }
     auto changed = co_await run_db([&, actor = *user_id_](sqlite_database& db) { return operation->apply(db, actor, *change); });
     if (!changed)
@@ -377,5 +377,5 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_management(js
         }
         co_await publish_conversation_changed(change->conversation);
     }
-    co_return serialize_json_rpc_success(updated ? "{\"changed\":true}" : "{\"changed\":false}", std::move(request.id), response);
+    co_return serialize_json_rpc_field("changed", updated, std::move(request.id), response);
 }

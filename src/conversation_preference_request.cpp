@@ -111,8 +111,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_conversation_prefer
     {
         publish_personal_view({conversation, "preferences"});
     }
-    co_return serialize_json_rpc_success(
-        pin ? (value ? R"({"pinned":true})" : R"({"pinned":false})") : R"({"changed":true})", std::move(request.id), response);
+    co_return serialize_json_rpc_field(pin ? "pinned" : "changed", pin ? value != 0 : true, std::move(request.id), response);
 }
 
 boost::capy::task<simdjson::error_code> chat_session::handle_conversation_view(json_rpc_request& request, std::string& response)
@@ -150,8 +149,11 @@ boost::capy::task<simdjson::error_code> chat_session::handle_conversation_view(j
             : serialize_json_rpc_server_error(std::move(request.id), response);
     }
     publish_personal_view({params.conversation, hide ? "hide" : "clear", hide ? std::nullopt : std::optional(*floor)});
-    co_return serialize_json_rpc_success(
-        hide ? R"({"changed":true})" : R"({"through":)" + std::to_string(*floor) + "}", std::move(request.id), response);
+    if (hide)
+    {
+        co_return serialize_json_rpc_field("changed", true, std::move(request.id), response);
+    }
+    co_return serialize_json_rpc_field("through", *floor, std::move(request.id), response);
 }
 
 void chat_session::publish_personal_view(chat::conversation_view_event const& view)

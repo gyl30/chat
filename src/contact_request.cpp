@@ -86,8 +86,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_contact_change(json
     }
     if (action == friendship_action::kRemove)
     {
-        co_return serialize_json_rpc_success(
-            change.previous == chat::friendship_state::kAccepted ? "{\"removed\":true}" : "{\"removed\":false}", std::move(request.id), response);
+        co_return serialize_json_rpc_field("removed", change.previous == chat::friendship_state::kAccepted, std::move(request.id), response);
     }
     struct payload
     {

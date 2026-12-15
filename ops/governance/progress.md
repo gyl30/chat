@@ -10,3 +10,4 @@
 | 4 | 共享基础设施与依赖方向 | 6 个共享模块移入 `common/` 静态库，SDK 与 Qt 不再能包含服务端头文件，拆除 `s3_signer`↔`s3_objects` 循环，加入依赖方向 lint；头文件无环 lint，C1 评估入任务池 | 完整验收 PASS=131 |
 | 5 | 群简介与公告规则补齐 | 群简介 256 个字符上限与公告校验并入 `chat::valid_group_notice`，服务端模板参数与 Qt 提示改用共享常量，加入属性测试 | 完整验收 PASS=132 |
 | 6 | 通知信封唯一构造点 | 19 处手工拼接与 3 处自定义信封改用 `json_rpc_notification`，会话事件集中到 `server_events.hpp` 与 `publish_conversation_changed`，加入 lint | 完整验收 PASS=132（首轮 profile_media 偶发超时，单独 3/3 通过后重跑全绿） |
+| 7 | 响应体统一序列化 | 20 处手写 `{"changed":…}` 等响应改用 `serialize_json_rpc_field`/`serialize_json_rpc_value`，嵌入已序列化消息用 `json_rpc_raw`，lint 禁止接口层手写 JSON 对象 | 完整验收 PASS=132 |

@@ -84,5 +84,5 @@ boost::capy::task<simdjson::error_code> chat_session::handle_bulk_read(json_rpc_
             }
         }
     }
-    co_return serialize_json_rpc_success(targets->empty() ? R"({"changed":false})" : R"({"changed":true})", std::move(request.id), response);
+    co_return serialize_json_rpc_field("changed", !targets->empty(), std::move(request.id), response);
 }

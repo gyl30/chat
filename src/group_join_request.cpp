@@ -116,7 +116,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_join_request(
             co_await publish_conversation_changed(conversation);
         }
     }
-    co_return serialize_json_rpc_success(changed ? "{\"changed\":true}" : "{\"changed\":false}", std::move(request.id), response);
+    co_return serialize_json_rpc_field("changed", changed, std::move(request.id), response);
 }
 
 boost::capy::task<void> chat_session::publish_join_request(std::int64_t conversation, std::int64_t user, std::string state)

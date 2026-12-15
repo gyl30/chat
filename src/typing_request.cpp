@@ -34,6 +34,5 @@ boost::capy::task<simdjson::error_code> chat_session::handle_set_typing(json_rpc
                                            std::move(request.id),
                                            response);
     }
-    co_return serialize_json_rpc_success(
-        realtime == notification_result::kDelivered ? "{\"realtime\":true}" : "{\"realtime\":false}", std::move(request.id), response);
+    co_return serialize_json_rpc_field("realtime", realtime == notification_result::kDelivered, std::move(request.id), response);
 }

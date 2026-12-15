@@ -82,5 +82,5 @@ boost::capy::task<simdjson::error_code> chat_session::handle_conversation_folder
             chat::rpc_error::kConversationUnavailable, "Folder or conversation unavailable", std::move(request.id), response);
     }
     publish_personal_view({p.conversation.value_or(0), "folders"});
-    co_return serialize_json_rpc_success(R"({"changed":true})", std::move(request.id), response);
+    co_return serialize_json_rpc_field("changed", true, std::move(request.id), response);
 }

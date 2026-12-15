@@ -74,5 +74,5 @@ boost::capy::task<simdjson::error_code> chat_session::handle_user_profile(json_r
             publish_to_user(peer, event);
         }
     }
-    co_return serialize_json_rpc_success(R"({"changed":true})", std::move(request.id), response);
+    co_return serialize_json_rpc_field("changed", true, std::move(request.id), response);
 }

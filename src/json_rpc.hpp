@@ -3,6 +3,7 @@
 
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 #include <simdjson.h>
@@ -52,6 +53,11 @@ struct json_rpc_no_params
 {
 };
 
+struct json_rpc_raw
+{
+    std::string_view json;
+};
+
 template <class T>
 simdjson::simdjson_result<std::string> json_rpc_notification(std::string_view method, T const& params)
 {
@@ -67,6 +73,30 @@ simdjson::simdjson_result<std::string> json_rpc_notification(std::string_view me
         return error;
     }
     return std::string(view);
+}
+
+template <class T>
+simdjson::error_code serialize_json_rpc_field(std::string_view key, T const& value, json_rpc_id id, std::string& response)
+{
+    simdjson::builder::string_builder out;
+    out.start_object();
+    out.escape_and_append_with_quotes(key);
+    out.append_colon();
+    if constexpr (std::is_same_v<T, json_rpc_raw>)
+    {
+        out.append_raw(value.json);
+    }
+    else
+    {
+        json_codec::write(out, value);
+    }
+    out.end_object();
+    std::string_view view;
+    if (auto error = out.view().get(view))
+    {
+        return error;
+    }
+    return serialize_json_rpc_success(view, std::move(id), response);
 }
 
 template <class T>
