@@ -287,29 +287,23 @@ simdjson::error_code serialize_group_rejection(group_member_rejection rejected,
                                                json_rpc_request& request,
                                                std::string& response)
 {
-    rejection_text text{chat::rpc_error::kServerError, "Server error"};
+    auto reply = [&](rejection_text const& text) { return serialize_json_rpc_error(text.code, text.message, std::move(request.id), response); };
     switch (rejected)
     {
         case group_member_rejection::kUnavailable:
-            text = {chat::rpc_error::kConversationUnavailable, "Group unavailable"};
-            break;
+            return reply(rejection_text{chat::rpc_error::kConversationUnavailable, "Group unavailable"});
         case group_member_rejection::kPermissionDenied:
-            text = operation.denied;
-            break;
+            return reply(operation.denied);
         case group_member_rejection::kInvalidTarget:
-            text = operation.invalid_target;
-            break;
+            return reply(operation.invalid_target);
         case group_member_rejection::kMemberNotFound:
-            text = {chat::rpc_error::kUserUnavailable, "Member unavailable"};
-            break;
+            return reply(rejection_text{chat::rpc_error::kUserUnavailable, "Member unavailable"});
         case group_member_rejection::kContactRequired:
-            text = {chat::rpc_error::kUserUnavailable, "Invitees must be your contacts"};
-            break;
+            return reply(rejection_text{chat::rpc_error::kUserUnavailable, "Invitees must be your contacts"});
         case group_member_rejection::kAdminLimit:
-            text = {chat::rpc_error::kAdministratorLimit, "At most three administrators are allowed"};
-            break;
+            return reply(rejection_text{chat::rpc_error::kAdministratorLimit, "At most three administrators are allowed"});
     }
-    return serialize_json_rpc_error(text.code, text.message, std::move(request.id), response);
+    return serialize_json_rpc_server_error(std::move(request.id), response);
 }
 
 std::optional<group_change> parse_operation(group_operation const& operation, json_rpc_request& request, std::int64_t actor)

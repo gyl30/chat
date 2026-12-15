@@ -142,6 +142,8 @@ def layering(path, code, text):
     handler = re.fullmatch(r"src/(\w+_request|chat_session\w*)\.cpp", path)
     if handler and re.search(r"\b(prepare|exec)\(|R\"SQL\(", code):
         problems.append(f"{path}: 接口层不直接访问 SQLite，查询放到对应的 *_store")
+    if handler and '"Server error"' in text:
+        problems.append(f"{path}: 服务器错误使用 serialize_json_rpc_server_error")
     if handler and re.search(r'R"\(\{"|"\{\\"', text):
         problems.append(f"{path}: 接口层不手写 JSON 对象，使用 serialize_json_rpc_field/serialize_json_rpc_value")
     if re.fullmatch(r"src/\w+_store\.(cpp|hpp)", path) and re.search(r'#include "(chat_session|json_rpc)\.hpp"', text):

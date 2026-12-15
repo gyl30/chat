@@ -106,7 +106,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_authenticate(json_r
         auto account = co_await database_.read([&](sqlite_database& db) { return find_account(db, params.username); });
         if (!account)
         {
-            co_return fail(chat::rpc_error::kServerError, "Server error");
+            co_return serialize_json_rpc_server_error(std::move(request.id), response);
         }
         std::string_view const hash = *account ? std::string_view((*account)->password_hash) : kDummyPasswordHash;
         auto matches = co_await passwords_.run([&] { return check_password(params.password, hash); }, password_queue_error);
@@ -121,7 +121,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_authenticate(json_r
         auto generated = new_login_token();
         if (!generated)
         {
-            co_return fail(chat::rpc_error::kServerError, "Server error");
+            co_return serialize_json_rpc_server_error(std::move(request.id), response);
         }
         token = std::move(*generated);
         auto digest = login_digest(token);
@@ -142,7 +142,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_authenticate(json_r
 
     if (!login)
     {
-        co_return fail(chat::rpc_error::kServerError, "Server error");
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     if (!*login)
     {
@@ -186,9 +186,6 @@ boost::capy::task<simdjson::error_code> chat_session::handle_authenticate(json_r
 
 boost::capy::task<simdjson::error_code> chat_session::handle_login_management(json_rpc_request& request, std::string& response)
 {
-    auto fail = [&](chat::rpc_error code, std::string_view message)
-    { return serialize_json_rpc_error(code, message, std::move(request.id), response); };
-
     std::optional<std::int64_t> target;
     if (request.method == "revoke_login_session")
     {
@@ -206,7 +203,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_login_management(js
     auto revoked = co_await run_db([&](sqlite_database& db) { return revoke_logins(db, *user_id_, login_id_, target, epoch_milliseconds()); });
     if (!revoked)
     {
-        co_return fail(chat::rpc_error::kServerError, "Server error");
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     if (!revoked->empty())
     {
@@ -227,7 +224,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_change_password(jso
     auto account = co_await read_db([this](sqlite_database& db) { return find_account(db, username_); });
     if (!account || !*account)
     {
-        co_return fail(chat::rpc_error::kServerError, "Server error");
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     auto const& previous = (*account)->password_hash;
     auto matches = co_await passwords_.run([&] { return check_password(params.current_password, previous); }, password_queue_error);
@@ -248,7 +245,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_change_password(jso
                                    { return change_login_password(db, *user_id_, login_id_, previous, *replacement, epoch_milliseconds()); });
     if (!changed)
     {
-        co_return fail(chat::rpc_error::kServerError, "Server error");
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     if (!*changed)
     {
@@ -260,12 +257,10 @@ boost::capy::task<simdjson::error_code> chat_session::handle_change_password(jso
 
 boost::capy::task<simdjson::error_code> chat_session::handle_list_login_sessions(json_rpc_request& request, std::string& response)
 {
-    auto fail = [&](chat::rpc_error code, std::string_view message)
-    { return serialize_json_rpc_error(code, message, std::move(request.id), response); };
     auto sessions = co_await read_db([this](sqlite_database& db) { return list_logins(db, *user_id_, login_id_, epoch_milliseconds()); });
     if (!sessions)
     {
-        co_return fail(chat::rpc_error::kServerError, "Server error");
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     struct result
     {

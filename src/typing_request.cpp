@@ -29,10 +29,9 @@ boost::capy::task<simdjson::error_code> chat_session::handle_set_typing(json_rpc
     if (realtime == notification_result::kDenied || realtime == notification_result::kFailed)
     {
         auto const denied = realtime == notification_result::kDenied;
-        co_return serialize_json_rpc_error(denied ? chat::rpc_error::kConversationUnavailable : chat::rpc_error::kServerError,
-                                           denied ? "Communication not allowed" : "Server error",
-                                           std::move(request.id),
-                                           response);
+        co_return denied
+            ? serialize_json_rpc_error(chat::rpc_error::kConversationUnavailable, "Communication not allowed", std::move(request.id), response)
+            : serialize_json_rpc_server_error(std::move(request.id), response);
     }
     co_return serialize_json_rpc_field("realtime", realtime == notification_result::kDelivered, std::move(request.id), response);
 }
