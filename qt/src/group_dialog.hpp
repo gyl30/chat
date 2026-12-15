@@ -89,6 +89,7 @@ class group_dialog final : public QDialog
     void connect_approval_actions();
     void connect_group_settings();
 
+    void show_member_menu(QPoint point, QPoint popup, bool right_aligned);
     void filter_members();
     void refresh_speech();
     void update_actions();

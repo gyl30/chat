@@ -8,6 +8,7 @@
 
 #include "avatar.hpp"
 #include "emoji_text.hpp"
+#include "icons.hpp"
 #include "presence.hpp"
 #include "theme.hpp"
 #include "user_model.hpp"
@@ -18,6 +19,13 @@ QRect user_avatar_rect(QRect const& row, user_delegate::layout mode)
 {
     auto const avatar_size = mode == user_delegate::layout::kCompact ? 40 : 48;
     return {row.left() + chat_theme::kDialogLeft, row.top() + (row.height() - avatar_size) / 2, avatar_size, avatar_size};
+}
+
+constexpr int kMenuButton = 28;
+
+QRect user_menu_rect(QRect const& row)
+{
+    return {row.right() - chat_theme::kDialogRight - kMenuButton + 1, row.center().y() - kMenuButton / 2, kMenuButton, kMenuButton};
 }
 }
 
@@ -37,7 +45,11 @@ bool user_delegate::editorEvent(QEvent* event, QAbstractItemModel* model, QStyle
     {
         return false;
     }
-    if (user_avatar_rect(option.rect, mode_).contains(mouse->position().toPoint()))
+    if (index.data(kMenuRole).toBool() && user_menu_rect(option.rect).contains(mouse->position().toPoint()))
+    {
+        emit menu_requested(index, user_menu_rect(option.rect).bottomRight());
+    }
+    else if (user_avatar_rect(option.rect, mode_).contains(mouse->position().toPoint()))
     {
         emit avatar_clicked(index);
     }
@@ -76,6 +88,15 @@ void user_delegate::paint(QPainter* painter, QStyleOptionViewItem const& option,
 
     auto const left = avatar_rect.right() + 12;
     auto right = rect.right() - chat_theme::kDialogRight + 1;
+    if (index.data(kMenuRole).toBool())
+    {
+        if (selected || hovered)
+        {
+            auto const area = user_menu_rect(rect);
+            svg_icon(u"more", themed("text_secondary"), {20, 20}).paint(painter, area.adjusted(4, 4, -4, -4));
+        }
+        right -= kMenuButton + 8;
+    }
     auto const badge = index.data(kBadgeRole).toString();
     const auto request_status = index.data(Qt::StatusTipRole);
     const auto status = status_ ? status_(index) : request_status.isValid() ? request_status.toString() : presence_text(online, last_seen);

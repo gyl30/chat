@@ -16,6 +16,7 @@ class user_delegate : public QStyledItemDelegate
     };
     static constexpr int kBadgeRole = Qt::UserRole + 20;
     static constexpr int kChosenRole = Qt::UserRole + 21;
+    static constexpr int kMenuRole = Qt::UserRole + 22;
     explicit user_delegate(QObject* parent = nullptr, std::function<QString(QModelIndex const&)> status = {}, layout mode = layout::kCompact);
     void paint(QPainter* painter, QStyleOptionViewItem const& option, QModelIndex const& index) const override;
     QSize sizeHint(QStyleOptionViewItem const& option, QModelIndex const& index) const override;
@@ -28,6 +29,7 @@ class user_delegate : public QStyledItemDelegate
    signals:
     void avatar_clicked(QModelIndex index);
     void body_clicked(QModelIndex index);
+    void menu_requested(QModelIndex index, QPoint anchor);
 };
 
 #endif

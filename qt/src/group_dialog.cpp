@@ -648,57 +648,11 @@ void group_dialog::connect_member_actions()
 {
     connect(list_, &QListWidget::currentRowChanged, this, [this] { update_actions(); });
     list_->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(list_,
-            &QWidget::customContextMenuRequested,
+    connect(list_, &QWidget::customContextMenuRequested, this, [this](QPoint point) { show_member_menu(point, point, false); });
+    connect(static_cast<user_delegate*>(list_->itemDelegate()),
+            &user_delegate::menu_requested,
             this,
-            [this](QPoint point)
-            {
-                if (auto* item = list_->itemAt(point))
-                {
-                    list_->setCurrentItem(item);
-                }
-                if (!list_->currentItem())
-                {
-                    return;
-                }
-                update_actions();
-                QMenu menu(this);
-                auto const target = members_[list_->currentRow()].id;
-                menu.addAction(QStringLiteral("个人资料"),
-                               [this, target]
-                               {
-                                   auto found =
-                                       std::find_if(members_.begin(), members_.end(), [target](auto const& member) { return member.id == target; });
-                                   if (found != members_.end())
-                                   {
-                                       emit user_requested(found->id, found->username);
-                                   }
-                               });
-                for (auto* button : {admin_button_, transfer_button_, remove_button_, member_mute_button_})
-                {
-                    if (button->isEnabled())
-                    {
-                        auto const label = button->text();
-                        menu.addAction(label,
-                                       [this, target, button, label]
-                                       {
-                                           auto found = std::find_if(
-                                               members_.begin(), members_.end(), [target](auto const& member) { return member.id == target; });
-                                           if (found == members_.end())
-                                           {
-                                               return;
-                                           }
-                                           list_->setCurrentRow(static_cast<int>(std::distance(members_.begin(), found)));
-                                           update_actions();
-                                           if (button->isEnabled() && button->text() == label)
-                                           {
-                                               button->click();
-                                           }
-                                       });
-                    }
-                }
-                menu.exec(list_->viewport()->mapToGlobal(point));
-            });
+            [this](QModelIndex const& index, QPoint anchor) { show_member_menu(list_->visualRect(index).center(), anchor, true); });
     connect(list_,
             &QListWidget::itemDoubleClicked,
             this,
@@ -1082,6 +1036,59 @@ void group_dialog::finish_action(qint64 conversation, bool left, QString const& 
     update_actions();
 }
 
+void group_dialog::show_member_menu(QPoint point, QPoint popup, bool right_aligned)
+{
+    if (auto* item = list_->itemAt(point))
+    {
+        list_->setCurrentItem(item);
+    }
+    if (!list_->currentItem())
+    {
+        return;
+    }
+    update_actions();
+    QMenu menu(this);
+    auto const target = members_[list_->currentRow()].id;
+    menu.addAction(QStringLiteral("个人资料"),
+                   [this, target]
+                   {
+                       auto found = std::find_if(members_.begin(), members_.end(), [target](auto const& member) { return member.id == target; });
+                       if (found != members_.end())
+                       {
+                           emit user_requested(found->id, found->username);
+                       }
+                   });
+    for (auto* button : {admin_button_, transfer_button_, remove_button_, member_mute_button_})
+    {
+        if (button->isEnabled())
+        {
+            auto const label = button->text();
+            menu.addAction(label,
+                           [this, target, button, label]
+                           {
+                               auto found =
+                                   std::find_if(members_.begin(), members_.end(), [target](auto const& member) { return member.id == target; });
+                               if (found == members_.end())
+                               {
+                                   return;
+                               }
+                               list_->setCurrentRow(static_cast<int>(std::distance(members_.begin(), found)));
+                               update_actions();
+                               if (button->isEnabled() && button->text() == label)
+                               {
+                                   button->click();
+                               }
+                           });
+        }
+    }
+    auto position = list_->viewport()->mapToGlobal(popup);
+    if (right_aligned)
+    {
+        position.rx() -= menu.sizeHint().width();
+    }
+    menu.exec(position);
+}
+
 void group_dialog::filter_members()
 {
     auto const query = member_search_->text().trimmed();
@@ -1432,4 +1439,10 @@ void group_dialog::update_actions()
     member_mute_button_->setEnabled(enabled && manager && selected && members_[row].role == chat::member_role::kMember);
     remove_button_->setEnabled(enabled && manager && selected && members_[row].id != self_user_ && members_[row].role != chat::member_role::kOwner &&
                                (owner || !admin));
+    for (int index = 0; index < list_->count() && index < members_.size(); ++index)
+    {
+        auto const& member = members_[index];
+        list_->item(index)->setData(user_delegate::kMenuRole,
+                                    manager && member.id != self_user_ && (owner || member.role == chat::member_role::kMember));
+    }
 }
