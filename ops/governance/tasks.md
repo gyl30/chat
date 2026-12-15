@@ -3,6 +3,7 @@
 ## 已完成
 
 - T1 JSON-RPC 错误码唯一来源（ADR-001）
+- T2 用户输入规则唯一来源（ADR-002），C3 已并入
 
 ## 待确认（涉及协议契约或产品决策）
 
@@ -14,5 +15,4 @@
 
 - C1 Qt 实现文件之间的循环包含：`chat_widget` ↔ `profile_dialog`/`profile_media`/`sidebar_search`，`client_bridge` ↔ `download_tasks`，`message_delegate` ↔ `message_list_view`，`theme_manager` ↔ `chat_background`
 - C2 服务端 `s3_objects` ↔ `s3_signer` 循环包含
-- C3 客户端与服务端重复的输入校验规则（密码字节上限、投票选项限制等）是否有唯一来源
 - C4 依赖方向的机器检查：SDK 不依赖服务端与 Qt，服务端不依赖 Qt，Qt 只通过 `chat/` 公共头使用 SDK

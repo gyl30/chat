@@ -9,6 +9,7 @@
 
 #include "chat_session.hpp"
 #include "password_hash.hpp"
+#include <chat/text.hpp>
 #include "user_store.hpp"
 
 namespace
@@ -70,7 +71,8 @@ simdjson::error_code chat_session::password_failure(std::error_code error, json_
 
 boost::capy::task<simdjson::error_code> chat_session::handle_authenticate(json_rpc_request& request, std::string& response)
 {
-    auto fail = [&](chat::rpc_error code, std::string_view message) { return serialize_json_rpc_error(code, message, std::move(request.id), response); };
+    auto fail = [&](chat::rpc_error code, std::string_view message)
+    { return serialize_json_rpc_error(code, message, std::move(request.id), response); };
     auto invalid = [&] { return serialize_json_rpc_invalid_params(std::move(request.id), response); };
     if (user_id_)
     {
@@ -94,7 +96,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_authenticate(json_r
     else
     {
         authenticate_params params;
-        if (!request.params.read(params) || params.username.empty() || !valid_password(params.password) ||
+        if (!request.params.read(params) || params.username.empty() || !chat::valid_password(params.password) ||
             (params.device_secret && !valid_login_token(*params.device_secret)) || (params.device_name && params.device_name->size() > 128) ||
             (params.client_type && params.client_type->size() > 48))
         {
@@ -184,7 +186,8 @@ boost::capy::task<simdjson::error_code> chat_session::handle_authenticate(json_r
 
 boost::capy::task<simdjson::error_code> chat_session::handle_login_management(json_rpc_request& request, std::string& response)
 {
-    auto fail = [&](chat::rpc_error code, std::string_view message) { return serialize_json_rpc_error(code, message, std::move(request.id), response); };
+    auto fail = [&](chat::rpc_error code, std::string_view message)
+    { return serialize_json_rpc_error(code, message, std::move(request.id), response); };
 
     std::optional<std::int64_t> target;
     if (request.method == "revoke_login_session")
@@ -214,9 +217,10 @@ boost::capy::task<simdjson::error_code> chat_session::handle_login_management(js
 
 boost::capy::task<simdjson::error_code> chat_session::handle_change_password(json_rpc_request& request, std::string& response)
 {
-    auto fail = [&](chat::rpc_error code, std::string_view message) { return serialize_json_rpc_error(code, message, std::move(request.id), response); };
+    auto fail = [&](chat::rpc_error code, std::string_view message)
+    { return serialize_json_rpc_error(code, message, std::move(request.id), response); };
     password_params params;
-    if (!request.params.read(params) || !valid_password(params.current_password) || !valid_password(params.new_password))
+    if (!request.params.read(params) || !chat::valid_password(params.current_password) || !chat::valid_password(params.new_password))
     {
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
@@ -256,7 +260,8 @@ boost::capy::task<simdjson::error_code> chat_session::handle_change_password(jso
 
 boost::capy::task<simdjson::error_code> chat_session::handle_list_login_sessions(json_rpc_request& request, std::string& response)
 {
-    auto fail = [&](chat::rpc_error code, std::string_view message) { return serialize_json_rpc_error(code, message, std::move(request.id), response); };
+    auto fail = [&](chat::rpc_error code, std::string_view message)
+    { return serialize_json_rpc_error(code, message, std::move(request.id), response); };
     auto sessions = co_await read_db([this](sqlite_database& db) { return list_logins(db, *user_id_, login_id_, epoch_milliseconds()); });
     if (!sessions)
     {

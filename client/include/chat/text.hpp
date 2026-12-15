@@ -1,6 +1,8 @@
 #ifndef CHAT_CLIENT_INCLUDE_CHAT_TEXT_HPP
 #define CHAT_CLIENT_INCLUDE_CHAT_TEXT_HPP
 
+#include <algorithm>
+#include <cstddef>
 #include <string_view>
 
 #include <boost/locale/utf.hpp>
@@ -26,6 +28,36 @@ inline bool text_is_blank(std::string_view text)
     }
     return true;
 }
+
+inline std::size_t code_point_count(std::string_view text)
+{
+    return static_cast<std::size_t>(std::ranges::count_if(text, [](unsigned char c) { return (c & 0xc0) != 0x80; }));
+}
+
+inline bool valid_short_text(std::string_view text, std::size_t max_code_points)
+{
+    return !text.contains('\0') && !text_is_blank(text) && code_point_count(text) <= max_code_points;
+}
+
+inline constexpr std::size_t kMaxPasswordBytes = 72;
+
+inline bool valid_password(std::string_view password)
+{
+    return !password.empty() && password.size() <= kMaxPasswordBytes && !password.contains('\0');
+}
+
+inline constexpr std::size_t kMaxLabelLength = 32;
+inline constexpr std::string_view kDefaultFriendGroup = "我的好友";
+inline constexpr std::string_view kUngroupedFolder = "未分组";
+
+inline bool valid_label(std::string_view label) { return !label.contains('\0') && code_point_count(label) <= kMaxLabelLength; }
+
+inline bool valid_group_name(std::string_view name, std::string_view reserved)
+{
+    return !name.empty() && valid_short_text(name, kMaxLabelLength) && name != reserved;
+}
+
+inline constexpr std::size_t kMaxGroupNoticeBytes = 4096;
 
 inline bool valid_username(std::string_view username)
 {

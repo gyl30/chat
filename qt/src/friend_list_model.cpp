@@ -1,4 +1,5 @@
 #include "icons.hpp"
+#include <chat/text.hpp>
 #include "theme_manager.hpp"
 #include <QPainter>
 #include <QMouseEvent>
@@ -66,7 +67,8 @@ QVariant friend_list_model::data(QModelIndex const& ix, int role) const
         case user_model::kFriendGroupRole:
             return group;
         case Qt::DisplayRole:
-            return group.isEmpty() ? QStringLiteral("我的好友") : group;
+            return group.isEmpty() ? QString::fromUtf8(chat::kDefaultFriendGroup.data(), static_cast<qsizetype>(chat::kDefaultFriendGroup.size()))
+                                   : group;
         case kCollapsedRole:
             return query_.isEmpty() && collapsed_.contains(group);
         case kCountRole:

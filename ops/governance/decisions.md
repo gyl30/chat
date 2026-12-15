@@ -9,3 +9,13 @@
 决策：全部错误码定义在 `client/include/chat/rpc_error.hpp` 的 `chat::rpc_error` 枚举中，包括 JSON-RPC 标准码。服务端 `serialize_json_rpc_error` 只接受该枚举；客户端用 `chat::error::is(rpc_error)` 判断。`ops/lint.py` 拒绝在其他第一方 C++ 文件中出现 `-320xx`、`-326xx`、`-32700` 字面量。
 
 线上数值保持不变。已有的一值多义用同值别名显式标出，是否拆分记入待确认事项。
+
+## ADR-002 用户输入规则的唯一来源
+
+状态：已采纳
+
+背景：密码字节上限、投票问题与选项长度、分组名与好友备注长度、保留分组名、群公告字节上限在服务端与 Qt 各写一份数值。分组名的长度和保留名只靠数据库 CHECK 拦截，违规输入得到误导性的 `-32006 Folder or conversation unavailable`。
+
+决策：规则以判断函数和常量的形式放在 `chat/text.hpp`（`valid_password`、`valid_label`、`valid_group_name`、`valid_short_text`、`code_point_count`、`kMaxGroupNoticeBytes`、保留名）和 `chat/message.hpp`（投票数量与长度上限）。服务端用它们做权威校验，Qt 用同一份函数做提前提示，提示文字中的数值也取自常量。`schema.cpp` 中的 CHECK 作为数据库层兜底保留。`ops/lint.py` 拒绝在其他第一方 C++ 文件中出现保留分组名字面量。
+
+行为变化：非法分组名与好友分组名统一返回 `-32602 Invalid params`。

@@ -13,6 +13,8 @@ from lint_naming import naming, overrides
 ROOT = Path(__file__).resolve().parent.parent
 SOURCES = ("src", "client/src", "client/include", "qt/src", "ops/acceptance")
 RPC_ERRORS = "client/include/chat/rpc_error.hpp"
+TEXT_RULES = "client/include/chat/text.hpp"
+RESERVED_NAMES = ("我的好友", "未分组")
 EXCEPTION_ALLOWED = {("client/src/websocket.cpp", "try"): 1, ("client/src/websocket.cpp", "catch"): 1}
 
 
@@ -126,6 +128,8 @@ def lint():
                 problems.append(f"{path}: 第一方代码不使用 {word}")
         if path != RPC_ERRORS and re.search(r"-32[0-7]\d\d\b", code):
             problems.append(f"{path}: JSON-RPC 错误码只在 {RPC_ERRORS} 中定义，使用 chat::rpc_error")
+        if path not in (TEXT_RULES, "src/schema.cpp") and any(name in code for name in RESERVED_NAMES):
+            problems.append(f"{path}: 保留分组名只在 {TEXT_RULES} 中定义，使用 chat::kDefaultFriendGroup 或 chat::kUngroupedFolder")
         if path.endswith((".hpp", ".h")):
             guard = "CHAT_" + re.sub(r"[^A-Za-z0-9]", "_", path).upper()
             if not re.match(rf"#ifndef {guard}\n#define {guard}\n", text) or not text.rstrip().endswith("#endif"):

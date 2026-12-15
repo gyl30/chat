@@ -63,7 +63,8 @@ boost::capy::task<simdjson::error_code> chat_session::handle_avatar(json_rpc_req
         if (!avatar_upload_ || avatar_upload_->id != params.upload ||
             avatar_upload_->content.size() != static_cast<std::size_t>(avatar_upload_->size))
         {
-            co_return serialize_json_rpc_error(chat::rpc_error::kAvatarUploadUnavailable, "Avatar upload unavailable or incomplete", std::move(request.id), response);
+            co_return serialize_json_rpc_error(
+                chat::rpc_error::kAvatarUploadUnavailable, "Avatar upload unavailable or incomplete", std::move(request.id), response);
         }
         group = avatar_upload_->group;
         content = std::move(avatar_upload_->content);

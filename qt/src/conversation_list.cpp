@@ -1,4 +1,5 @@
 #include "conversation_list.hpp"
+#include <chat/text.hpp>
 
 #include <algorithm>
 #include <functional>
@@ -294,9 +295,11 @@ void conversation_list::edit_folder_name(qint64 folder, QString current)
     {
         return;
     }
-    if (name.isEmpty() || name.toUcs4().size() > 32 || name == QStringLiteral("未分组"))
+    if (!chat::valid_group_name(name.toStdString(), chat::kUngroupedFolder))
     {
-        emit notice(QStringLiteral("请输入 1–32 个字符的分组名称，「未分组」为系统保留名称。"));
+        emit notice(QStringLiteral("请输入 1–%1 个字符的分组名称，「%2」为系统保留名称。")
+                        .arg(chat::kMaxLabelLength)
+                        .arg(QString::fromUtf8(chat::kUngroupedFolder.data(), static_cast<qsizetype>(chat::kUngroupedFolder.size()))));
         return;
     }
     if (folder)
@@ -384,7 +387,11 @@ void conversation_list::show_folder_menu(QPoint point, QModelIndex const& index)
             this,
             [this, id]
             {
-                if (confirm_action(this, QStringLiteral("删除分组"), QStringLiteral("分组内的会话将移回「未分组」。"), QStringLiteral("删除")))
+                if (confirm_action(this,
+                                   QStringLiteral("删除分组"),
+                                   QStringLiteral("分组内的会话将移回「%1」。")
+                                       .arg(QString::fromUtf8(chat::kUngroupedFolder.data(), static_cast<qsizetype>(chat::kUngroupedFolder.size()))),
+                                   QStringLiteral("删除")))
                 {
                     emit delete_conversation_folder(id);
                 }
@@ -423,7 +430,7 @@ void conversation_list::show_room_menu(QPoint point, conversation_data const& ro
         {
             add(id, name);
         }
-        add(0, QStringLiteral("未分组"));
+        add(0, QString::fromUtf8(chat::kUngroupedFolder.data(), static_cast<qsizetype>(chat::kUngroupedFolder.size())));
     }
     menu.addSeparator();
     add_list_actions(*menu.addMenu(menu_icon(u"list"), QStringLiteral("会话列表")));

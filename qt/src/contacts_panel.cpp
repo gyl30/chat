@@ -1,4 +1,5 @@
 #include "contacts_panel.hpp"
+#include <chat/text.hpp>
 #include "add_contact_dialog.hpp"
 
 #include <algorithm>
@@ -177,7 +178,11 @@ void contacts_panel::group_menu(QPoint point, QString const& group)
     }
     if (action == remove)
     {
-        if (confirm_action(dialog_, QStringLiteral("删除分组"), QStringLiteral("该组好友将移回「我的好友」。"), QStringLiteral("删除")) &&
+        if (confirm_action(dialog_,
+                           QStringLiteral("删除分组"),
+                           QStringLiteral("该组好友将移回「%1」。")
+                               .arg(QString::fromUtf8(chat::kDefaultFriendGroup.data(), static_cast<qsizetype>(chat::kDefaultFriendGroup.size()))),
+                           QStringLiteral("删除")) &&
             connection_available_ && friends_->groups().contains(group))
         {
             emit friend_group_delete_requested(group);
@@ -191,9 +196,9 @@ void contacts_panel::group_menu(QPoint point, QString const& group)
     {
         return;
     }
-    if (name.isEmpty() || name.toUcs4().size() > 32 || name == QStringLiteral("我的好友"))
+    if (!chat::valid_group_name(name.toStdString(), chat::kDefaultFriendGroup))
     {
-        show_status(QStringLiteral("请输入 1–32 个字符的自定义分组名称"));
+        show_status(QStringLiteral("请输入 1–%1 个字符的自定义分组名称").arg(chat::kMaxLabelLength));
         return;
     }
     if (action == create)
@@ -226,7 +231,8 @@ void contacts_panel::friend_menu(QPoint point)
     auto* move = menu.addMenu(QStringLiteral("移动到分组"));
     for (auto const& name : friends_->groups())
     {
-        auto* group = move->addAction(name.isEmpty() ? QStringLiteral("我的好友") : name);
+        auto* group = move->addAction(
+            name.isEmpty() ? QString::fromUtf8(chat::kDefaultFriendGroup.data(), static_cast<qsizetype>(chat::kDefaultFriendGroup.size())) : name);
         group->setData(name);
         group->setEnabled(item->group != name);
     }
@@ -250,9 +256,9 @@ void contacts_panel::friend_menu(QPoint point)
     {
         return;
     }
-    if (value.toUcs4().size() > 32)
+    if (!chat::valid_label(value.toStdString()))
     {
-        show_status(QStringLiteral("好友备注最多 32 个字符"));
+        show_status(QStringLiteral("好友备注最多 %1 个字符").arg(chat::kMaxLabelLength));
         return;
     }
     emit remark_requested(user, value);

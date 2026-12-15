@@ -1,4 +1,5 @@
 #include "create_poll_dialog.hpp"
+#include <chat/message.hpp>
 #include "chat_widget.hpp"
 #include "message_composer.hpp"
 #include "reading_navigator.hpp"
@@ -107,8 +108,6 @@ class poll_form final : public QDialog
     }
 
    private:
-    static constexpr int kMaxOptions = 10;
-
     void add_title(QString text)
     {
         auto* label = new QLabel(text);
@@ -162,7 +161,7 @@ class poll_form final : public QDialog
         anonymous_->setChecked(true);
         multiple_ = add_toggle(QStringLiteral("允许多选"), "pollMultiple");
         quiz_ = add_toggle(QStringLiteral("问答模式"), "pollQuiz");
-        explanation_ = add_editor("pollExplanation", QStringLiteral("答案解析（选填，最多 200 个字符）"));
+        explanation_ = add_editor("pollExplanation", QStringLiteral("答案解析（选填，最多 %1 个字符）").arg(chat::kMaxPollExplanationLength));
         feedback_ = new QLabel;
         feedback_->setWordWrap(true);
         feedback_->setObjectName("pollFeedback");
@@ -193,7 +192,7 @@ class poll_form final : public QDialog
                 continue;
             }
             duplicate |= labels.contains(label);
-            too_long |= label.toUcs4().size() > 80;
+            too_long |= static_cast<std::size_t>(label.toUcs4().size()) > chat::kMaxPollOptionLength;
             labels.append(label);
             if (quiz_->isChecked() && row->findChild<QRadioButton*>()->isChecked())
             {
@@ -209,9 +208,9 @@ class poll_form final : public QDialog
         {
             return QStringLiteral("请输入投票问题");
         }
-        if (q.toUcs4().size() > 256)
+        if (static_cast<std::size_t>(q.toUcs4().size()) > chat::kMaxPollQuestionLength)
         {
-            return QStringLiteral("问题最多可写 256 个字符");
+            return QStringLiteral("问题最多可写 %1 个字符").arg(chat::kMaxPollQuestionLength);
         }
         if (duplicate)
         {
@@ -219,9 +218,9 @@ class poll_form final : public QDialog
         }
         if (too_long)
         {
-            return QStringLiteral("每个选项最多可写 80 个字符");
+            return QStringLiteral("每个选项最多可写 %1 个字符").arg(chat::kMaxPollOptionLength);
         }
-        if (labels.size() < 2)
+        if (static_cast<std::size_t>(labels.size()) < chat::kMinPollOptions)
         {
             return QStringLiteral("至少填写两个选项");
         }
@@ -229,9 +228,9 @@ class poll_form final : public QDialog
         {
             return QStringLiteral("请选择正确答案");
         }
-        if (quiz_->isChecked() && explanation_->toPlainText().trimmed().toUcs4().size() > 200)
+        if (quiz_->isChecked() && static_cast<std::size_t>(explanation_->toPlainText().trimmed().toUcs4().size()) > chat::kMaxPollExplanationLength)
         {
-            return QStringLiteral("解析最多可写 200 个字符");
+            return QStringLiteral("解析最多可写 %1 个字符").arg(chat::kMaxPollExplanationLength);
         }
         return QString{};
     }
@@ -273,10 +272,11 @@ class poll_form final : public QDialog
         }
         else if (error.isEmpty())
         {
-            feedback_->setText(QStringLiteral("问题还可输入 %1 字").arg(256 - question_->toPlainText().trimmed().toUcs4().size()));
+            feedback_->setText(QStringLiteral("问题还可输入 %1 字")
+                                   .arg(static_cast<qsizetype>(chat::kMaxPollQuestionLength) - question_->toPlainText().trimmed().toUcs4().size()));
         }
-        remaining_->setText(QStringLiteral("还可添加 %1 个选项").arg(kMaxOptions - labels.size()));
-        remaining_->setVisible(labels.size() < kMaxOptions);
+        remaining_->setText(QStringLiteral("还可添加 %1 个选项").arg(static_cast<int>(chat::kMaxPollOptions) - labels.size()));
+        remaining_->setVisible(labels.size() < static_cast<int>(chat::kMaxPollOptions));
         explanation_->setVisible(quiz_->isChecked());
         for (int i = 0; i < rows_->count(); ++i)
         {
@@ -305,7 +305,8 @@ class poll_form final : public QDialog
             last->setParent(nullptr);
             last->deleteLater();
         }
-        if (rows_->count() < kMaxOptions && (!rows_->count() || !option_field(rows_->count() - 1)->text().trimmed().isEmpty()))
+        if (rows_->count() < static_cast<int>(chat::kMaxPollOptions) &&
+            (!rows_->count() || !option_field(rows_->count() - 1)->text().trimmed().isEmpty()))
         {
             add_option();
         }

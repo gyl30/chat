@@ -1416,9 +1416,12 @@ void group_dialog::update_actions()
     auto const announcement = announcement_edit_->toPlainText();
     auto const announcement_bytes = announcement.toUtf8();
     auto const announcement_value = chat::text_is_blank(announcement_bytes.toStdString()) ? QString{} : announcement;
-    announcement_button_->setEnabled(enabled && manager && announcement_value != announcement_ && announcement_bytes.size() <= 4096 &&
+    announcement_button_->setEnabled(enabled && manager && announcement_value != announcement_ &&
+                                     static_cast<std::size_t>(announcement_bytes.size()) <= chat::kMaxGroupNoticeBytes &&
                                      !announcement.contains(QChar{}));
-    announcement_button_->setToolTip(announcement.toUtf8().size() > 4096 ? QStringLiteral("公告超过 4 KiB，请缩短后保存。") : QString{});
+    announcement_button_->setToolTip(static_cast<std::size_t>(announcement.toUtf8().size()) > chat::kMaxGroupNoticeBytes
+                                         ? QStringLiteral("公告超过 %1 KiB，请缩短后保存。").arg(chat::kMaxGroupNoticeBytes / 1024)
+                                         : QString{});
     clear_announcement_button_->setVisible(!announcement_.isEmpty());
     clear_announcement_button_->setEnabled(enabled && manager);
     rename_button_->setEnabled(enabled && manager && chat::valid_group_title(title_edit_->text().toUtf8().toStdString()) &&

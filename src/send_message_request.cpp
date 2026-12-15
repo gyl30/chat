@@ -72,17 +72,13 @@ bool read_send_params(json_rpc_params& params, send_message_params& value, bool 
     }
     if (value.poll_options)
     {
-        auto valid = [](std::string_view s, std::size_t max)
-        {
-            return !s.contains('\0') && !chat::text_is_blank(s) &&
-                   std::ranges::count_if(s, [](unsigned char c) { return (c & 0xc0) != 0x80; }) <= static_cast<std::ptrdiff_t>(max);
-        };
-        if (!value.text || !valid(*value.text, 256) || value.bundle || value.forward || value.markdown || value.mention_all || value.reply_to)
+        if (!value.text || !chat::valid_short_text(*value.text, chat::kMaxPollQuestionLength) || value.bundle || value.forward || value.markdown ||
+            value.mention_all || value.reply_to)
         {
             return false;
         }
         auto const& options = *value.poll_options;
-        if (options.size() < 2 || options.size() > 10)
+        if (options.size() < chat::kMinPollOptions || options.size() > chat::kMaxPollOptions)
         {
             return false;
         }
@@ -90,13 +86,15 @@ bool read_send_params(json_rpc_params& params, send_message_params& value, bool 
         {
             auto const& settings = *value.poll_settings;
             if (settings.correct < 0 || settings.correct > static_cast<std::int64_t>(options.size()) || (settings.correct && settings.multiple) ||
-                (!settings.explanation.empty() && (!settings.correct || !valid(settings.explanation, 200))))
+                (!settings.explanation.empty() &&
+                 (!settings.correct || !chat::valid_short_text(settings.explanation, chat::kMaxPollExplanationLength))))
             {
                 return false;
             }
         }
         std::set<std::string_view> unique;
-        return std::ranges::all_of(options, [&](auto const& label) { return valid(label, 80) && unique.insert(label).second; });
+        return std::ranges::all_of(
+            options, [&](auto const& label) { return chat::valid_short_text(label, chat::kMaxPollOptionLength) && unique.insert(label).second; });
     }
     if (value.bundle)
     {

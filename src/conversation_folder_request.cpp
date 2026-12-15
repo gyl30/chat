@@ -17,7 +17,7 @@ struct folder_params
 
 std::string_view folder_sql(std::string_view method, folder_params const& p)
 {
-    if (p.name && (p.name->find('\0') != std::string::npos || chat::text_is_blank(*p.name)))
+    if (p.name && !chat::valid_group_name(*p.name, chat::kUngroupedFolder))
     {
         return {};
     }
@@ -107,7 +107,8 @@ boost::capy::task<simdjson::error_code> chat_session::handle_conversation_folder
     }
     if (!*changed)
     {
-        co_return serialize_json_rpc_error(chat::rpc_error::kConversationUnavailable, "Folder or conversation unavailable", std::move(request.id), response);
+        co_return serialize_json_rpc_error(
+            chat::rpc_error::kConversationUnavailable, "Folder or conversation unavailable", std::move(request.id), response);
     }
     publish_personal_view({p.conversation.value_or(0), "folders"});
     co_return serialize_json_rpc_success(R"({"changed":true})", std::move(request.id), response);

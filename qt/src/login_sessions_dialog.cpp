@@ -1,4 +1,5 @@
 #include "login_sessions_dialog.hpp"
+#include <chat/text.hpp>
 
 #include <QDateTime>
 #include <algorithm>
@@ -318,9 +319,9 @@ void login_sessions_dialog::revoke_others()
 
 void login_sessions_dialog::submit_password()
 {
-    if (new_password_->text() != repeat_password_->text() || new_password_->text().toUtf8().size() > 72)
+    if (new_password_->text() != repeat_password_->text() || !chat::valid_password(new_password_->text().toStdString()))
     {
-        password_status_->setText(QStringLiteral("两次输入的新密码须一致，且不超过 72 个 UTF-8 字节。"));
+        password_status_->setText(QStringLiteral("两次输入的新密码须一致，且不超过 %1 个 UTF-8 字节。").arg(chat::kMaxPasswordBytes));
         password_status_->show();
         return;
     }

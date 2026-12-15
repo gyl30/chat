@@ -85,7 +85,16 @@ struct poll_settings
     std::string explanation{};
 };
 
-constexpr std::int64_t poll_bit(std::int64_t position) { return position >= 1 && position <= 10 ? std::int64_t{1} << (position - 1) : 0; }
+inline constexpr std::size_t kMinPollOptions = 2;
+inline constexpr std::size_t kMaxPollOptions = 10;
+inline constexpr std::size_t kMaxPollQuestionLength = 256;
+inline constexpr std::size_t kMaxPollOptionLength = 80;
+inline constexpr std::size_t kMaxPollExplanationLength = 200;
+
+constexpr std::int64_t poll_bit(std::int64_t position)
+{
+    return position >= 1 && position <= static_cast<std::int64_t>(kMaxPollOptions) ? std::int64_t{1} << (position - 1) : 0;
+}
 
 struct poll_summary
 {

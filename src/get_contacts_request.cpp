@@ -33,16 +33,11 @@ struct contact_settings_params
     std::optional<std::string> remark;
 };
 
-bool valid_label(std::string_view s)
-{
-    return s.find('\0') == std::string_view::npos && std::count_if(s.begin(), s.end(), [](unsigned char c) { return (c & 0xc0) != 0x80; }) <= 32;
-}
-
 std::optional<std::string_view> contact_settings_sql(std::string_view method, contact_settings_params const& p)
 {
     if (p.user && *p.user > 0 && !p.name)
     {
-        if (method == "set_friend_remark" && p.remark && !p.group && valid_label(*p.remark))
+        if (method == "set_friend_remark" && p.remark && !p.group && chat::valid_label(*p.remark))
         {
             return "UPDATE contacts SET remark=?3 WHERE owner_id=?1 AND contact_id=?2";
         }
@@ -55,7 +50,7 @@ std::optional<std::string_view> contact_settings_sql(std::string_view method, co
     {
         return {};
     }
-    if (p.name && (!valid_label(*p.name) || chat::text_is_blank(*p.name) || *p.name == "我的好友"))
+    if (p.name && !chat::valid_group_name(*p.name, chat::kDefaultFriendGroup))
     {
         return {};
     }
@@ -122,7 +117,8 @@ boost::capy::task<simdjson::error_code> chat_session::handle_contact_settings(js
     }
     if (!*result)
     {
-        co_return serialize_json_rpc_error(chat::rpc_error::kConversationUnavailable, "Contact or group unavailable", std::move(request.id), response);
+        co_return serialize_json_rpc_error(
+            chat::rpc_error::kConversationUnavailable, "Contact or group unavailable", std::move(request.id), response);
     }
     publish_to_user(*user_id_, R"({"jsonrpc":"2.0","method":"contacts_changed","params":{}})");
     co_return serialize_json_rpc_success(R"({"changed":true})", std::move(request.id), response);

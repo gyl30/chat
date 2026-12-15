@@ -49,7 +49,8 @@ boost::capy::task<simdjson::error_code> chat_session::handle_create_conversation
     }
     if (!*id)
     {
-        co_return serialize_json_rpc_error(chat::rpc_error::kUserUnavailable, group ? "User unavailable" : "Contact required", std::move(request.id), response);
+        co_return serialize_json_rpc_error(
+            chat::rpc_error::kUserUnavailable, group ? "User unavailable" : "Contact required", std::move(request.id), response);
     }
     auto const conversation = std::to_string(**id);
     if (group)

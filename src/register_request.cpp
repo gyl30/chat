@@ -29,7 +29,7 @@ struct register_result
 boost::capy::task<simdjson::error_code> chat_session::handle_register(json_rpc_request& request, std::string& response)
 {
     register_params params{};
-    if (!request.params.read(params) || !chat::valid_username(params.username) || !valid_password(params.password))
+    if (!request.params.read(params) || !chat::valid_username(params.username) || !chat::valid_password(params.password))
     {
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }

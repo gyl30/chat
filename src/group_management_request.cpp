@@ -48,7 +48,8 @@ struct group_operation
     bool (*parse)(simdjson::ondemand::document& document, std::int64_t actor, group_change& change);
     group_result (*apply)(sqlite_database& db, std::int64_t actor, group_change const& change);
     rejection_text denied = {chat::rpc_error::kPermissionDenied, "Group permission denied"};
-    rejection_text invalid_target = {chat::rpc_error::kInvalidParams, "Use leave_group to leave; ownership must be transferred to another administrator"};
+    rejection_text invalid_target = {chat::rpc_error::kInvalidParams,
+                                     "Use leave_group to leave; ownership must be transferred to another administrator"};
     departure leaves = departure::kNone;
 };
 
@@ -187,7 +188,8 @@ bool parse_text(simdjson::ondemand::document& document, std::int64_t, group_chan
         std::optional<std::string> text;
     };
     params_type params;
-    if (!read_params(document, params) || !params.text || params.text->size() > 4096 || params.text->find('\0') != std::string::npos)
+    if (!read_params(document, params) || !params.text || params.text->size() > chat::kMaxGroupNoticeBytes ||
+        params.text->find('\0') != std::string::npos)
     {
         return false;
     }

@@ -303,7 +303,8 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
     }
     if (*allowed != send_access::kAllowed)
     {
-        co_return *allowed == send_access::kMuted ? fail(chat::rpc_error::kGroupSpeechMuted, "Group speech is muted") : fail(chat::rpc_error::kConversationUnavailable, "Conversation unavailable");
+        co_return *allowed == send_access::kMuted ? fail(chat::rpc_error::kGroupSpeechMuted, "Group speech is muted")
+                                                  : fail(chat::rpc_error::kConversationUnavailable, "Conversation unavailable");
     }
     co_return co_await grant_attachment_part(t, confirmation.number, confirmation.etag, request, response);
 }
@@ -346,7 +347,8 @@ boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
         {
             return serialize_json_rpc_server_error(std::move(request.id), response);
         }
-        return *access == send_access::kMuted ? fail(chat::rpc_error::kGroupSpeechMuted, "Group speech is muted") : fail(chat::rpc_error::kUploadUnavailable, "Upload unavailable");
+        return *access == send_access::kMuted ? fail(chat::rpc_error::kGroupSpeechMuted, "Group speech is muted")
+                                              : fail(chat::rpc_error::kUploadUnavailable, "Upload unavailable");
     };
     const auto touch_sql = request.method == "resume_attachment"
                                ? "UPDATE attachment_uploads SET touched=?,state='active' WHERE id=? AND state IN ('active','paused')"

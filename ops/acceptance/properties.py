@@ -171,6 +171,18 @@ async def concurrent_votes(rng, login, db, b, conversation, client_ids):
     print("PASS properties: 并发投票后票数、参与人数与选票表一致")
 
 
+async def name_rules(rng, a):
+    for method, reserved in (("create_conversation_folder", "未分组"), ("create_friend_group", "我的好友")):
+        accepted = "".join(rng.choice("组名好友ab") for _ in range(32))
+        for name in ("x" * 33, "好" * 33, reserved, " \u3000 ", ""):
+            response = await a.ask(method, name=name)
+            if response.get("error", {}).get("code") != -32602:
+                fail("非法分组名没有按参数错误拒绝", method=method, name=name, response=response)
+        if "error" in await a.ask(method, name=accepted):
+            fail("32 个字符的分组名被拒绝", method=method, name=accepted)
+    print("PASS properties: 超长、空白和保留分组名按参数错误拒绝，32 个字符可用")
+
+
 async def main(seed):
     rng = random.Random(seed)
     client_ids = iter(range(10_000, 1_000_000))
@@ -181,6 +193,7 @@ async def main(seed):
         await search_pagination(rng, a, direct, client_ids)
         await concurrent_client_id(rng, login, db, group, client_ids)
         await concurrent_votes(rng, login, db, b, group, client_ids)
+        await name_rules(rng, a)
 
 
 if __name__ == "__main__":

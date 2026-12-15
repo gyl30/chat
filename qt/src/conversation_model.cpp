@@ -1,4 +1,5 @@
 #include "conversation_model.hpp"
+#include <chat/text.hpp>
 #include "avatar.hpp"
 
 #include <utility>
@@ -78,7 +79,8 @@ QVariant conversation_model::data(QModelIndex const& index, int role) const
         }
         if (role == Qt::DisplayRole)
         {
-            return folder < folders_.size() ? folders_[folder].second : QStringLiteral("未分组");
+            return folder < folders_.size() ? folders_[folder].second
+                                            : QString::fromUtf8(chat::kUngroupedFolder.data(), static_cast<qsizetype>(chat::kUngroupedFolder.size()));
         }
         return {};
     }

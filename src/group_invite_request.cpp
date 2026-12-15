@@ -109,8 +109,10 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_invite(json_r
     if (auto const* rejected = std::get_if<group_member_rejection>(&*changed))
     {
         bool const unavailable = *rejected == group_member_rejection::kUnavailable;
-        co_return serialize_json_rpc_error(
-            unavailable ? chat::rpc_error::kConversationUnavailable : chat::rpc_error::kPermissionDenied, unavailable ? "Group unavailable" : "Group permission denied", std::move(request.id), response);
+        co_return serialize_json_rpc_error(unavailable ? chat::rpc_error::kConversationUnavailable : chat::rpc_error::kPermissionDenied,
+                                           unavailable ? "Group unavailable" : "Group permission denied",
+                                           std::move(request.id),
+                                           response);
     }
     auto& invite = std::get<group_invite_change>(*changed);
     if (invite.changed)
