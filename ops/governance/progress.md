@@ -11,3 +11,4 @@
 | 5 | 群简介与公告规则补齐 | 群简介 256 个字符上限与公告校验并入 `chat::valid_group_notice`，服务端模板参数与 Qt 提示改用共享常量，加入属性测试 | 完整验收 PASS=132 |
 | 6 | 通知信封唯一构造点 | 19 处手工拼接与 3 处自定义信封改用 `json_rpc_notification`，会话事件集中到 `server_events.hpp` 与 `publish_conversation_changed`，加入 lint | 完整验收 PASS=132（首轮 profile_media 偶发超时，单独 3/3 通过后重跑全绿） |
 | 7 | 响应体统一序列化 | 20 处手写 `{"changed":…}` 等响应改用 `serialize_json_rpc_field`/`serialize_json_rpc_value`，嵌入已序列化消息用 `json_rpc_raw`，lint 禁止接口层手写 JSON 对象 | 完整验收 PASS=132 |
+| 8 | 语言标准降为 C++23 | 反射移除后不再依赖 C++26；第一方、第三方与探针在 C++23 下全部通过，最低 CMake 降为 3.28 | 完整验收 PASS=132 |

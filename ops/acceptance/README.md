@@ -1,6 +1,6 @@
 # Linux 隔离验收
 
-在专用测试环境运行。使用项目要求的 GCC 16、C++26 Reflection、CMake、Qt 和[系统开发包](../../README.md#构建)，另需 Ninja、Python 3.10+、websockets 15、boto3、dbus-python、PyGObject、dbus-run-session、Silo 与 mc。把 Boost、Qt 等必要前缀加入 CMake 搜索路径，不使用 SQLite 或 libcurl 安装前缀。若 Silo 不在 PATH 中，用 SILO_BIN 指定可执行文件。
+在专用测试环境运行。使用项目要求的 GCC 16、CMake、Qt 和[系统开发包](../../README.md#构建)，另需 Ninja、Python 3.10+、websockets 15、boto3、dbus-python、PyGObject、dbus-run-session、Silo 与 mc。把 Boost、Qt 等必要前缀加入 CMake 搜索路径，不使用 SQLite 或 libcurl 安装前缀。若 Silo 不在 PATH 中，用 SILO_BIN 指定可执行文件。
 
 ```sh
 ops/build-sqlite-runtime.sh "$SQLITE_PREFIX"

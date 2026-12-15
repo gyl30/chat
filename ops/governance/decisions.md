@@ -70,3 +70,10 @@
 
 决策：单字段响应使用 `serialize_json_rpc_field(key, value)`，多字段响应使用聚合体与 `serialize_json_rpc_value`，嵌入已序列化的消息使用 `json_rpc_raw`。`ops/lint.py` 禁止接口层出现 JSON 对象字面量。
 
+## ADR-007 语言标准使用 C++23
+
+状态：已采纳（用户确认）
+
+背景：C++26 只为静态反射引入，反射已改用 Boost.PFR。C++26 迫使最低 CMake 为 3.30，本机只有 3.28。全部第一方、第三方编译单元与验收探针在 `-std=c++23` 下通过，CMake 3.28 能完成配置与完整构建。
+
+决策：`CMAKE_CXX_STANDARD` 改为 23，`cmake_minimum_required` 改为 3.28，README 同步。将来需要 C++26 特性时再整体升级。
