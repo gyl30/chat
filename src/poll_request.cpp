@@ -109,122 +109,203 @@ enum class rejection
 };
 using outcome = std::variant<poll_result, chat::poll_voters, rejection>;
 
-std::expected<outcome, sqlite_error> access_poll(sqlite_database& db, std::int64_t user, poll_params const& p, std::string_view method)
+struct poll_access
 {
-    bool const vote = method == "vote_poll", close = method == "close_poll", voters = method == "get_poll_voters";
-    auto tx = vote || close ? sqlite_transaction::begin_immediate(db) : sqlite_transaction::begin_read(db);
-    if (!tx)
-    {
-        return std::unexpected(tx.error());
-    }
-    auto access = db.prepare(R"SQL(SELECT m.body, m.sender_id=?1 OR c.owner_id=?1 OR own.is_admin,p.closed,
+    std::string question;
+    bool can_close;
+    bool closed;
+    bool anonymous;
+    bool multiple;
+    bool quiz;
+    std::int64_t previous;
+    std::int64_t count;
+    std::int64_t revision;
+};
+
+std::expected<std::optional<poll_access>, sqlite_error> load_poll_access(sqlite_database& db, std::int64_t user, poll_params const& p)
+{
+    auto query = db.prepare(R"SQL(SELECT m.body, m.sender_id=?1 OR c.owner_id=?1 OR own.is_admin,p.closed,
         coalesce((SELECT choices FROM poll_votes WHERE message=m.id AND user=?1),0),
         (SELECT count(*) FROM poll_options WHERE message=m.id),p.anonymous,p.multiple,p.correct,p.revision FROM readable_messages m
         JOIN polls p ON p.message=m.id JOIN conversations c ON c.id=m.conversation_id
         JOIN conversation_members own ON own.conversation_id=c.id AND own.user_id=?1
         WHERE c.id=?2 AND m.id=?3 AND NOT m.deleted AND m.id>own.visible_after)SQL",
-                             user,
-                             p.conversation,
-                             p.message);
-    if (!access)
+                            user,
+                            p.conversation,
+                            p.message);
+    if (!query)
     {
-        return std::unexpected(access.error());
+        return std::unexpected(query.error());
     }
-    auto found = access->step();
+    auto found = query->step();
     if (!found)
     {
         return std::unexpected(found.error());
     }
     if (!*found)
     {
+        return std::nullopt;
+    }
+    return poll_access{std::string(query->column_text(0)),
+                       query->column_int64(1) != 0,
+                       query->column_int64(2) != 0,
+                       query->column_int64(5) != 0,
+                       query->column_int64(6) != 0,
+                       query->column_int64(7) != 0,
+                       query->column_int64(3),
+                       query->column_int64(4),
+                       query->column_int64(8)};
+}
+
+std::expected<outcome, sqlite_error> list_poll_voters(sqlite_database& db, poll_params const& p, poll_access const& access)
+{
+    if (access.anonymous || (!access.closed && !access.previous))
+    {
+        return rejection::kForbidden;
+    }
+    if (*p.choice > access.count)
+    {
+        return rejection::kBadChoice;
+    }
+    int const limit = p.after.value_or(0) ? 50 : 15;
+    auto list = db.prepare(
+        R"SQL(SELECT u.id,u.username,u.nickname,u.avatar_revision,a.user_id IS NOT NULL FROM poll_votes v JOIN users u ON u.id=v.user LEFT JOIN user_avatars a ON a.user_id=u.id
+        WHERE v.message=? AND (v.choices & ?)<>0 AND v.user>? ORDER BY v.user LIMIT ?)SQL",
+        p.message,
+        chat::poll_bit(*p.choice),
+        p.after.value_or(0),
+        limit + 1);
+    if (!list)
+    {
+        return std::unexpected(list.error());
+    }
+    chat::poll_voters page;
+    for (;;)
+    {
+        auto row = list->step();
+        if (!row)
+        {
+            return std::unexpected(row.error());
+        }
+        if (!*row)
+        {
+            return page;
+        }
+        if (std::ssize(page.members) == limit)
+        {
+            page.next = page.members.back().id;
+            return page;
+        }
+        page.members.push_back({list->column_int64(0),
+                                std::string(list->column_text(1)),
+                                std::string(list->column_text(2)),
+                                {list->column_int64(3), list->column_int64(4) != 0}});
+    }
+}
+
+std::optional<rejection> check_vote(poll_access const& access, std::int64_t choices)
+{
+    if (access.closed)
+    {
+        return rejection::kClosed;
+    }
+    if (choices >= (1LL << access.count) || (!access.multiple && (choices & (choices - 1))))
+    {
+        return rejection::kBadChoice;
+    }
+    if (access.quiz && access.previous && access.previous != choices)
+    {
+        return rejection::kForbidden;
+    }
+    return std::nullopt;
+}
+
+sqlite_error write_vote(sqlite_database& db, std::int64_t user, poll_params const& p, poll_access const& access, std::int64_t choices)
+{
+    if (!choices)
+    {
+        return db.exec("DELETE FROM poll_votes WHERE message=? AND user=?", p.message, user);
+    }
+    return db.exec(
+        "INSERT INTO poll_votes(message,user,choices,voted_revision) VALUES(?,?,?,?) "
+        "ON CONFLICT(message,user) DO UPDATE SET choices=excluded.choices,voted_revision=excluded.voted_revision",
+        p.message,
+        user,
+        choices,
+        access.revision + 1);
+}
+
+sqlite_error load_poll_recipients(sqlite_database& db, poll_params const& p, poll_result& result)
+{
+    auto members = db.prepare(R"SQL(SELECT own.user_id, coalesce(v.choices,0)
+        FROM conversation_members own LEFT JOIN poll_votes v ON v.message=?2 AND v.user=own.user_id
+        WHERE own.conversation_id=?1 AND own.visible_after<?2)SQL",
+                              p.conversation,
+                              p.message);
+    if (!members)
+    {
+        return members.error();
+    }
+    for (;;)
+    {
+        auto row = members->step();
+        if (!row)
+        {
+            return row.error();
+        }
+        if (!*row)
+        {
+            return {};
+        }
+        result.recipients.emplace_back(members->column_int64(0), members->column_int64(1));
+    }
+}
+
+std::expected<outcome, sqlite_error> access_poll(sqlite_database& db, std::int64_t user, poll_params const& p, std::string_view method)
+{
+    bool const vote = method == "vote_poll", close = method == "close_poll";
+    auto tx = vote || close ? sqlite_transaction::begin_immediate(db) : sqlite_transaction::begin_read(db);
+    if (!tx)
+    {
+        return std::unexpected(tx.error());
+    }
+    auto access = load_poll_access(db, user, p);
+    if (!access)
+    {
+        return std::unexpected(access.error());
+    }
+    if (!*access)
+    {
         return rejection::kUnavailable;
     }
-    poll_result result;
-    result.state.question = access->column_text(0);
-    result.state.can_close = access->column_int64(1) != 0;
-    bool const closed = access->column_int64(2) != 0;
-    auto const previous = access->column_int64(3);
-    auto const count = access->column_int64(4);
-    auto const choices = p.choices.value_or(0);
-    bool const quiz = access->column_int64(7) != 0;
-    if (voters)
+    if (method == "get_poll_voters")
     {
-        if (access->column_int64(5) || (!closed && !previous))
-        {
-            return rejection::kForbidden;
-        }
-        if (*p.choice > count)
-        {
-            return rejection::kBadChoice;
-        }
-        int limit = p.after.value_or(0) ? 50 : 15;
-        auto list = db.prepare(
-            R"SQL(SELECT u.id,u.username,u.nickname,u.avatar_revision,a.user_id IS NOT NULL FROM poll_votes v JOIN users u ON u.id=v.user LEFT JOIN user_avatars a ON a.user_id=u.id
-            WHERE v.message=? AND (v.choices & ?)<>0 AND v.user>? ORDER BY v.user LIMIT ?)SQL",
-            p.message,
-            chat::poll_bit(*p.choice),
-            p.after.value_or(0),
-            limit + 1);
-        if (!list)
-        {
-            return std::unexpected(list.error());
-        }
-        chat::poll_voters page;
-        for (;;)
-        {
-            auto row = list->step();
-            if (!row)
-            {
-                return std::unexpected(row.error());
-            }
-            if (!*row)
-            {
-                return page;
-            }
-            if (std::ssize(page.members) == limit)
-            {
-                page.next = page.members.back().id;
-                return page;
-            }
-            page.members.push_back({list->column_int64(0),
-                                    std::string(list->column_text(1)),
-                                    std::string(list->column_text(2)),
-                                    {list->column_int64(3), list->column_int64(4) != 0}});
-        }
+        return list_poll_voters(db, p, **access);
     }
+    poll_result result;
+    result.state.question = (*access)->question;
+    result.state.can_close = (*access)->can_close;
+    auto const choices = p.choices.value_or(0);
     if (close && !result.state.can_close)
     {
         return rejection::kForbidden;
     }
-    if (vote && closed)
+    if (vote)
     {
-        return rejection::kClosed;
-    }
-    if (vote && (choices >= (1LL << count) || (!access->column_int64(6) && (choices & (choices - 1)))))
-    {
-        return rejection::kBadChoice;
-    }
-    if (vote && previous != choices)
-    {
-        if (quiz && previous)
+        if (auto rejected = check_vote(**access, choices))
         {
-            return rejection::kForbidden;
+            return *rejected;
         }
-        auto err = choices ? db.exec(
-                                 "INSERT INTO poll_votes(message,user,choices,voted_revision) VALUES(?,?,?,?) "
-                                 "ON CONFLICT(message,user) DO UPDATE SET choices=excluded.choices,voted_revision=excluded.voted_revision",
-                                 p.message,
-                                 user,
-                                 choices,
-                                 access->column_int64(8) + 1)
-                           : db.exec("DELETE FROM poll_votes WHERE message=? AND user=?", p.message, user);
-        if (err)
+        if ((*access)->previous != choices)
         {
-            return std::unexpected(err);
+            if (auto err = write_vote(db, user, p, **access, choices); err)
+            {
+                return std::unexpected(err);
+            }
+            result.changed = true;
         }
-        result.changed = true;
     }
-    if (close && !closed)
+    if (close && !(*access)->closed)
     {
         result.changed = true;
     }
@@ -243,27 +324,9 @@ std::expected<outcome, sqlite_error> access_poll(sqlite_database& db, std::int64
     result.state.summary = std::move(*summary);
     if (result.changed)
     {
-        auto members = db.prepare(R"SQL(SELECT own.user_id, coalesce(v.choices,0)
-            FROM conversation_members own LEFT JOIN poll_votes v ON v.message=?2 AND v.user=own.user_id
-            WHERE own.conversation_id=?1 AND own.visible_after<?2)SQL",
-                                  p.conversation,
-                                  p.message);
-        if (!members)
+        if (auto err = load_poll_recipients(db, p, result); err)
         {
-            return std::unexpected(members.error());
-        }
-        for (;;)
-        {
-            auto row = members->step();
-            if (!row)
-            {
-                return std::unexpected(row.error());
-            }
-            if (!*row)
-            {
-                break;
-            }
-            result.recipients.emplace_back(members->column_int64(0), members->column_int64(1));
+            return std::unexpected(err);
         }
     }
     if (auto err = tx->commit(); err)

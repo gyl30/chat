@@ -11,6 +11,7 @@ class QLabel;
 class QPushButton;
 class QStackedWidget;
 class QToolButton;
+class QVBoxLayout;
 
 class settings_dialog final : public QDialog
 {
@@ -34,6 +35,13 @@ class settings_dialog final : public QDialog
     void keyPressEvent(QKeyEvent* event) override;
 
    private:
+    void build_header(QVBoxLayout& outer);
+    void build_home_page();
+    void build_notification_page();
+    void build_chat_page();
+    void add_background_choices(QVBoxLayout& chat);
+    void build_desktop_page();
+    void connect_navigation();
     void show_page(int page);
     void refresh_icons();
 
