@@ -13,13 +13,13 @@
 
 #include <chat/friendship.hpp>
 
+#include "friend_request_data.hpp"
 #include "user_data.hpp"
 
 class QDialog;
 class QLabel;
 class QLineEdit;
 class QListView;
-class QListWidget;
 class QPushButton;
 class QStackedWidget;
 class QToolButton;
@@ -29,15 +29,8 @@ class avatar_cache;
 class empty_state;
 class feedback_label;
 class friend_list_model;
+class friend_requests_view;
 class user_model;
-
-enum class friend_action
-{
-    kAdd,
-    kAccept,
-    kReject,
-    kCancel,
-};
 
 class contacts_panel final : public QObject
 {
@@ -51,6 +44,7 @@ class contacts_panel final : public QObject
     chat::friendship_state state(qint64 user) const;
     QString remark(qint64 user) const;
     qsizetype incoming_count() const { return incoming_.size(); }
+    QList<friend_request_data> const& incoming_requests() const { return incoming_; }
     bool action_pending(qint64 user) const { return pending_.contains(user); }
     QWidget* dialog_parent() const;
 
@@ -60,6 +54,7 @@ class contacts_panel final : public QObject
     void refresh_theme();
     void show();
     void show_add_dialog();
+    void show_requests_page();
     void close();
     void show_feedback(QString const& message);
     void clear_feedback();
@@ -69,7 +64,7 @@ class contacts_panel final : public QObject
     void set_presence(qint64 user, bool online, qint64 last_seen);
     void set_groups(QStringList const& groups);
     void show_status(QString message);
-    void set_requests(QList<user_data> incoming, QList<user_data> outgoing, QString error);
+    void set_requests(QList<friend_request_data> incoming, QList<friend_request_data> outgoing, QString error);
     void set_search_results(QList<user_data> users, quint64 request);
     void set_search_error(QString message, quint64 request);
     void finish_action(qint64 user, QString error);
@@ -90,6 +85,7 @@ class contacts_panel final : public QObject
     void contact_renamed(qint64 user, QString name);
     void contact_removed(qint64 user);
     void action_finished(qint64 user, QString error);
+    void request_resolved(qint64 user, friend_action action);
     void notice(QString message);
 
     void chat_requested(qint64 user, QString username);
@@ -119,8 +115,8 @@ class contacts_panel final : public QObject
 
     user_model* model_ = nullptr;
     friend_list_model* friends_ = nullptr;
-    QList<user_data> incoming_;
-    QList<user_data> outgoing_;
+    QList<friend_request_data> incoming_;
+    QList<friend_request_data> outgoing_;
     QHash<qint64, std::pair<friend_action, QString>> pending_;
 
     QDialog* dialog_ = nullptr;
@@ -137,14 +133,7 @@ class contacts_panel final : public QObject
     QLabel* requests_summary_ = nullptr;
     QLabel* requests_badge_ = nullptr;
 
-    QLabel* requests_status_ = nullptr;
-    QListWidget* incoming_list_ = nullptr;
-    QListWidget* outgoing_list_ = nullptr;
-    QLabel* incoming_title_ = nullptr;
-    QLabel* outgoing_title_ = nullptr;
-    QPushButton* accept_button_ = nullptr;
-    QPushButton* reject_button_ = nullptr;
-    QPushButton* cancel_button_ = nullptr;
+    friend_requests_view* requests_view_ = nullptr;
 
     add_contact_dialog* add_dialog_ = nullptr;
 };

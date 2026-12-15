@@ -13,7 +13,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
-#include <QListWidget>
 #include <QMenu>
 #include <QPushButton>
 #include <QScrollBar>
@@ -26,6 +25,7 @@
 #include "avatar.hpp"
 #include "empty_state.hpp"
 #include "friend_list_model.hpp"
+#include "friend_requests_view.hpp"
 #include "icons.hpp"
 #include "theme.hpp"
 #include "theme_manager.hpp"
@@ -37,27 +37,7 @@ contacts_panel::contacts_panel(QWidget& host, avatar_cache& avatars) : QObject(&
     setup_home();
     setup_add_dialog();
     setup_requests();
-    for (auto* button : {requests_button_, accept_button_, reject_button_, cancel_button_})
-    {
-        button->installEventFilter(this);
-    }
-    connect(&avatars_,
-            &avatar_cache::changed,
-            this,
-            [this](qint64 user)
-            {
-                for (auto* list : {incoming_list_, outgoing_list_})
-                {
-                    for (int row = 0; row < list->count(); ++row)
-                    {
-                        auto* item = list->item(row);
-                        if (item->data(Qt::UserRole).toLongLong() == user)
-                        {
-                            item->setData(Qt::DecorationRole, avatars_.image(user));
-                        }
-                    }
-                }
-            });
+    requests_button_->installEventFilter(this);
 }
 
 QWidget* contacts_panel::dialog_parent() const { return add_dialog_->isVisible() ? add_dialog_ : dialog_->isVisible() ? dialog_ : nullptr; }
@@ -90,6 +70,7 @@ void contacts_panel::set_connection_available(bool available)
     update_actions();
     add_button_->setEnabled(available);
     add_dialog_->set_connection_available(available);
+    requests_view_->set_connection_available(available);
     emit changed();
 }
 
@@ -137,17 +118,9 @@ bool contacts_panel::eventFilter(QObject* object, QEvent* event)
     {
         return QObject::eventFilter(object, event);
     }
-    if (object == requests_button_ || object == accept_button_ || object == reject_button_ || object == cancel_button_)
+    if (object == requests_button_)
     {
-        static_cast<QAbstractButton*>(object)->click();
-        return true;
-    }
-    if (object == incoming_list_ || object == outgoing_list_)
-    {
-        if (auto* item = static_cast<QListWidget*>(object)->currentItem())
-        {
-            emit user_details_requested(item->data(Qt::UserRole).toLongLong(), item->data(Qt::UserRole + 1).toString());
-        }
+        requests_button_->click();
         return true;
     }
     return QObject::eventFilter(object, event);
@@ -448,104 +421,21 @@ QString contacts_panel::relation_note(qint64 user) const
 
 void contacts_panel::setup_requests()
 {
-    auto* requests_page = new QWidget(pages_);
-    auto* requests_layout = new QVBoxLayout(requests_page);
-    requests_layout->setContentsMargins(0, 0, 0, 0);
-    requests_layout->setSpacing(0);
-    requests_status_ = new QLabel(requests_page);
-    requests_status_->setObjectName(QStringLiteral("friendRequestsStatus"));
-    requests_status_->setWordWrap(true);
-    requests_status_->setContentsMargins(18, 8, 18, 8);
-    requests_status_->hide();
-    requests_layout->addWidget(requests_status_);
-    auto make_request_group = [requests_page, requests_layout](QString name, QString accessible, QListWidget*& list, QLabel*& heading)
-    {
-        auto* group = new QWidget(requests_page);
-        auto* group_layout = new QVBoxLayout(group);
-        group_layout->setContentsMargins(0, 0, 0, 8);
-        group_layout->setSpacing(0);
-        heading = new QLabel(group);
-        heading->setObjectName(QStringLiteral("friendRequestHeading"));
-        auto* heading_layout = new QHBoxLayout;
-        heading_layout->setContentsMargins(18, 12, 18, 8);
-        heading_layout->addWidget(heading);
-        group_layout->addLayout(heading_layout);
-        list = new QListWidget(group);
-        list->setObjectName(std::move(name));
-        list->setAccessibleName(std::move(accessible));
-        group_layout->addWidget(list, 1);
-        requests_layout->addWidget(group, 1);
-        return group_layout;
-    };
-    auto* incoming_layout =
-        make_request_group(QStringLiteral("incomingFriendRequests"), QStringLiteral("收到的好友申请"), incoming_list_, incoming_title_);
-    auto* outgoing_layout =
-        make_request_group(QStringLiteral("outgoingFriendRequests"), QStringLiteral("发出的好友申请"), outgoing_list_, outgoing_title_);
-    auto make_request_button = [](QVBoxLayout* group_layout, QString text, QString name)
-    {
-        auto* button = new QPushButton(std::move(text), group_layout->parentWidget());
-        button->setAutoDefault(false);
-        button->setObjectName(std::move(name));
-        button->setAccessibleName(button->text());
-        button->setMinimumHeight(36);
-        button->setCursor(Qt::PointingHandCursor);
-        return button;
-    };
-    accept_button_ = make_request_button(incoming_layout, QStringLiteral("接受"), QStringLiteral("friendRequestAcceptButton"));
-    accept_button_->setProperty("primary", true);
-    reject_button_ = make_request_button(incoming_layout, QStringLiteral("拒绝"), QStringLiteral("friendRequestRejectButton"));
-    cancel_button_ = make_request_button(outgoing_layout, QStringLiteral("撤回申请"), QStringLiteral("friendRequestCancelButton"));
-    auto* incoming_actions = new QHBoxLayout;
-    incoming_actions->setContentsMargins(18, 8, 18, 0);
-    incoming_actions->addStretch();
-    incoming_actions->addWidget(reject_button_);
-    incoming_actions->addWidget(accept_button_);
-    incoming_layout->addLayout(incoming_actions);
-    auto* outgoing_actions = new QHBoxLayout;
-    outgoing_actions->setContentsMargins(18, 8, 18, 0);
-    outgoing_actions->addStretch();
-    outgoing_actions->addWidget(cancel_button_);
-    outgoing_layout->addLayout(outgoing_actions);
-    auto request_selected = [this](QListWidget* list, friend_action action)
-    {
-        if (auto* item = list->currentItem())
-        {
-            request_action(item->data(Qt::UserRole).toLongLong(), item->data(Qt::UserRole + 1).toString(), action);
-        }
-    };
-    connect(accept_button_, &QPushButton::clicked, this, [request_selected, this] { request_selected(incoming_list_, friend_action::kAccept); });
-    connect(reject_button_, &QPushButton::clicked, this, [request_selected, this] { request_selected(incoming_list_, friend_action::kReject); });
-    connect(cancel_button_, &QPushButton::clicked, this, [request_selected, this] { request_selected(outgoing_list_, friend_action::kCancel); });
-    requests_layout->addStretch();
-    pages_->addWidget(requests_page);
-    auto* back = new QShortcut(QKeySequence(Qt::Key_Escape), requests_page);
+    requests_view_ = new friend_requests_view(avatars_, pages_);
+    pages_->addWidget(requests_view_);
+    auto* back = new QShortcut(QKeySequence(Qt::Key_Escape), requests_view_);
     back->setContext(Qt::WidgetWithChildrenShortcut);
     connect(back, &QShortcut::activated, this, &contacts_panel::show_home);
-    for (auto* list : {incoming_list_, outgoing_list_})
-    {
-        auto* delegate = new user_delegate(list);
-        list->setItemDelegate(delegate);
-        connect(delegate,
-                &user_delegate::avatar_clicked,
-                this,
-                [this](QModelIndex const& index)
-                { emit user_details_requested(index.data(Qt::UserRole).toLongLong(), index.data(Qt::UserRole + 1).toString()); });
-        connect(delegate,
-                &user_delegate::body_clicked,
-                this,
-                [this, list](QModelIndex const& index)
-                {
-                    list->setCurrentRow(index.row());
-                    emit user_details_requested(index.data(Qt::UserRole).toLongLong(), index.data(Qt::UserRole + 1).toString());
-                });
-        connect(list, &QListWidget::currentItemChanged, this, [this] { update_actions(); });
-        list->setUniformItemSizes(true);
-        list->setFrameShape(QFrame::NoFrame);
-        list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-        list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        list->setMouseTracking(true);
-        list->installEventFilter(this);
-    }
+    connect(requests_view_, &friend_requests_view::action_requested, this, &contacts_panel::request_action);
+    connect(requests_view_, &friend_requests_view::details_requested, this, &contacts_panel::user_details_requested);
+    connect(requests_view_,
+            &friend_requests_view::chat_requested,
+            this,
+            [this](qint64 user, QString const& username)
+            {
+                dialog_->accept();
+                emit chat_requested(user, username);
+            });
 }
 
 void contacts_panel::set_contacts(QList<user_data> contacts)
@@ -605,73 +495,42 @@ void contacts_panel::finish_action(qint64 user, QString error)
 {
     auto const pending = pending_.take(user);
     emit action_finished(user, error);
+    requests_view_->set_busy(user, false);
     if (!error.isEmpty())
     {
         emit notice(error);
     }
+    else if (pending.first == friend_action::kAdd && !pending.second.isEmpty())
+    {
+        emit notice(QStringLiteral("已向 %1 发送好友申请，等待对方验证").arg(pending.second));
+    }
     else if (!pending.second.isEmpty())
     {
-        static constexpr char const* kDone[] = {
-            "已向 %1 发送好友申请，等待对方验证", "已添加 %1 为好友", "已拒绝 %1 的好友申请", "已撤回给 %1 的好友申请"};
-        emit notice(QString::fromUtf8(kDone[static_cast<int>(pending.first)]).arg(pending.second));
-    }
-    if (error.isEmpty() && incoming_.isEmpty() && outgoing_.isEmpty() && pending_.isEmpty() && pages_->currentIndex() == 1)
-    {
-        show_home();
+        requests_view_->resolve(user, pending.first);
+        emit request_resolved(user, pending.first);
     }
     update_actions();
     emit changed();
 }
 
-void contacts_panel::set_requests(QList<user_data> incoming, QList<user_data> outgoing, QString error)
+void contacts_panel::set_requests(QList<friend_request_data> incoming, QList<friend_request_data> outgoing, QString error)
 {
     if (!error.isEmpty())
     {
-        requests_status_->setText(error);
-        requests_status_->show();
+        requests_view_->set_error(error);
         return;
     }
     incoming_ = std::move(incoming);
     outgoing_ = std::move(outgoing);
-
-    auto populate = [this](QListWidget* list, QList<user_data> const& users, QString const& hint)
+    requests_view_->set_requests(incoming_, outgoing_);
+    for (auto it = pending_.cbegin(); it != pending_.cend(); ++it)
     {
-        auto const selected_user = list->currentItem() ? list->currentItem()->data(Qt::UserRole).toLongLong() : 0;
-        auto const scroll_position = list->verticalScrollBar()->value();
-        QSignalBlocker const blocked(list);
-        list->clear();
-        for (auto const& user : users)
-        {
-            avatars_.observe(user.id, user.avatar);
-            auto* item = new QListWidgetItem(user.display_name(), list);
-            item->setData(Qt::UserRole, user.id);
-            item->setData(Qt::UserRole + 1, user.username);
-            item->setData(Qt::StatusTipRole, hint);
-            item->setData(Qt::DecorationRole, avatars_.image(user.id));
-            item->setToolTip(user.username + QStringLiteral(" · ") + hint);
-            if (user.id == selected_user)
-            {
-                list->setCurrentItem(item);
-            }
-        }
-        list->setMaximumHeight(list->count() * chat_theme::kUserRowHeight);
-        auto* group = list->parentWidget();
-        group->setVisible(!users.isEmpty());
-        group->setMaximumHeight(group->layout()->sizeHint().height());
-        list->doItemsLayout();
-        list->verticalScrollBar()->setValue(scroll_position);
-    };
-    populate(incoming_list_, incoming_, QStringLiteral("请求添加你为好友"));
-    populate(outgoing_list_, outgoing_, QStringLiteral("等待对方确认"));
-    incoming_title_->setText(QStringLiteral("收到的申请 · %1").arg(incoming_.size()));
-    outgoing_title_->setText(QStringLiteral("发出的申请 · %1").arg(outgoing_.size()));
+        requests_view_->set_busy(it.key(), true);
+    }
     auto const incoming_count = incoming_.size();
     auto const outgoing_count = outgoing_.size();
     auto const has_requests = incoming_count > 0 || outgoing_count > 0;
     requests_button_->setVisible(has_requests);
-    requests_status_->setText(has_requests ? QString{} : QStringLiteral("暂无好友申请"));
-    requests_status_->setAlignment(Qt::AlignCenter);
-    requests_status_->setVisible(!has_requests);
     requests_badge_->setText(incoming_count > 99 ? QStringLiteral("99+") : QString::number(incoming_count));
     requests_badge_->setVisible(incoming_count > 0);
     requests_summary_->setText(incoming_count > 0   ? outgoing_count > 0
@@ -692,14 +551,14 @@ chat::friendship_state contacts_panel::state(qint64 user) const
     }
     for (auto const& request : incoming_)
     {
-        if (request.id == user)
+        if (request.user.id == user)
         {
             return chat::friendship_state::kIncomingPending;
         }
     }
     for (auto const& request : outgoing_)
     {
-        if (request.id == user)
+        if (request.user.id == user)
         {
             return chat::friendship_state::kOutgoingPending;
         }
@@ -722,6 +581,12 @@ void contacts_panel::show_requests()
     pages_->setCurrentIndex(1);
     dialog_->setWindowTitle(QStringLiteral("好友申请"));
     dialog_->setFocus(Qt::OtherFocusReason);
+}
+
+void contacts_panel::show_requests_page()
+{
+    show();
+    show_requests();
 }
 
 void contacts_panel::show()
@@ -783,18 +648,7 @@ void contacts_panel::select_friend(QModelIndex const& index)
     emit chat_requested(user, username);
 }
 
-void contacts_panel::update_actions()
-{
-    add_dialog_->refresh_notes();
-    auto enabled = [this](QListWidget* list)
-    {
-        auto const* item = list->currentItem();
-        return connection_available_ && item && !pending_.contains(item->data(Qt::UserRole).toLongLong());
-    };
-    accept_button_->setEnabled(enabled(incoming_list_));
-    reject_button_->setEnabled(enabled(incoming_list_));
-    cancel_button_->setEnabled(enabled(outgoing_list_));
-}
+void contacts_panel::update_actions() { add_dialog_->refresh_notes(); }
 
 void contacts_panel::request_action(qint64 user, QString const& username, friend_action action)
 {
@@ -810,6 +664,7 @@ void contacts_panel::request_action(qint64 user, QString const& username, friend
         return;
     }
     pending_.insert(user, {action, username});
+    requests_view_->set_busy(user, true);
     switch (action)
     {
         case friend_action::kAdd:

@@ -28,6 +28,7 @@ client_bridge::client_bridge(QObject* parent)
     qRegisterMetaType<chat::avatar_state>();
     qRegisterMetaType<chat::group_join_request_state>();
     qRegisterMetaType<QList<conversation_data>>();
+    qRegisterMetaType<QList<friend_request_data>>();
     qRegisterMetaType<conversation_data>();
     qRegisterMetaType<read_positions>();
     qRegisterMetaType<message_data>();
@@ -709,7 +710,8 @@ void client_bridge::create_poll(qint64 room, qint64 request, QString question, Q
                                  {
                                      emit message_received(to_message_data(*result, friend_remark_));
                                  }
-                                 const bool refused = !result && (result.error().is(chat::rpc_error::kInvalidParams) || result.error().is(chat::rpc_error::kGroupSpeechMuted));
+                                 const bool refused = !result && (result.error().is(chat::rpc_error::kInvalidParams) ||
+                                                                  result.error().is(chat::rpc_error::kGroupSpeechMuted));
                                  emit poll_created(request, error_text(result), refused);
                              }));
 }
@@ -948,8 +950,8 @@ void client_bridge::publish_pending_text(chat::pending_text const& item)
     if (item.state == chat::outbox_state::kFailed)
     {
         rejection = item.rejection == std::to_underlying(chat::rpc_error::kConversationUnavailable) ? QStringLiteral("会话不可用")
-                    : item.rejection == std::to_underlying(chat::rpc_error::kGroupSpeechMuted) ? QStringLiteral("群聊禁言，解除后可手动重试")
-                                                                     : QStringLiteral("服务器拒绝了消息");
+                    : item.rejection == std::to_underlying(chat::rpc_error::kGroupSpeechMuted)      ? QStringLiteral("群聊禁言，解除后可手动重试")
+                                                                                                    : QStringLiteral("服务器拒绝了消息");
     }
     emit pending_text_changed(item.conversation,
                               item.client_id,
@@ -1228,7 +1230,7 @@ void client_bridge::get_friend_requests()
     client_->get_friend_requests(deliver_latest(friend_requests_generation_,
                                                 [this](auto result)
                                                 {
-                                                    QList<user_data> incoming, outgoing;
+                                                    QList<friend_request_data> incoming, outgoing;
                                                     if (!result)
                                                     {
                                                         emit friend_requests_received({}, {}, display_error(result.error()));
@@ -1236,11 +1238,11 @@ void client_bridge::get_friend_requests()
                                                     }
                                                     for (auto const& request : result->incoming)
                                                     {
-                                                        incoming.push_back(to_user_data(request.user));
+                                                        incoming.push_back({to_user_data(request.user), request.created_at});
                                                     }
                                                     for (auto const& request : result->outgoing)
                                                     {
-                                                        outgoing.push_back(to_user_data(request.user));
+                                                        outgoing.push_back({to_user_data(request.user), request.created_at});
                                                     }
                                                     emit friend_requests_received(std::move(incoming), std::move(outgoing), {});
                                                 }));

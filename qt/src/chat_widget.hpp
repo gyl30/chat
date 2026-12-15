@@ -35,6 +35,7 @@ class QListView;
 class QPushButton;
 class QMenu;
 class contacts_panel;
+class friend_request_banner;
 class groups_panel;
 class conversation_list;
 class message_composer;
@@ -270,6 +271,7 @@ class chat_widget final : public QWidget
     conversation_model* conversations_ = nullptr;
     contacts_panel* contacts_ = nullptr;
     groups_panel* groups_ = nullptr;
+    friend_request_banner* request_banner_ = nullptr;
     message_composer* composer_ = nullptr;
     reading_navigator* reading_ = nullptr;
     conversation_list* conversation_list_ = nullptr;

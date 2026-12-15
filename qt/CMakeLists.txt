@@ -56,6 +56,13 @@ add_executable(client
     src/add_contact_dialog.hpp
     src/contacts_panel.cpp
     src/contacts_panel.hpp
+    src/friend_request_banner.cpp
+    src/friend_request_banner.hpp
+    src/friend_request_data.hpp
+    src/friend_request_row.cpp
+    src/friend_request_row.hpp
+    src/friend_requests_view.cpp
+    src/friend_requests_view.hpp
     src/groups_panel.cpp
     src/groups_panel.hpp
     src/conversation_dialogs.cpp

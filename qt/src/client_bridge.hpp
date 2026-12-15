@@ -23,6 +23,7 @@
 #include "avatar.hpp"
 #include "message_data.hpp"
 #include "presence_data.hpp"
+#include "friend_request_data.hpp"
 #include "user_data.hpp"
 #include "member_data.hpp"
 #include "sdk_conversion.hpp"
@@ -171,7 +172,7 @@ class client_bridge final : public QObject
     void conversations_received(QList<conversation_data> conversations, QString error_message);
     void pin_finished(qint64 conversation, bool pinned, QString error_message);
     void friendship_changed();
-    void friend_requests_received(QList<user_data> incoming, QList<user_data> outgoing, QString error_message);
+    void friend_requests_received(QList<friend_request_data> incoming, QList<friend_request_data> outgoing, QString error_message);
     void friend_groups_received(QStringList groups);
     void profile_changed(qint64 user);
     void profile_received(qint64 user, QString username, QString nickname, QString signature);

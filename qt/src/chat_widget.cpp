@@ -4,6 +4,7 @@
 #include "sidebar_header.hpp"
 #include "join_group_dialog.hpp"
 #include "contacts_panel.hpp"
+#include "friend_request_banner.hpp"
 #include "groups_panel.hpp"
 #include "message_composer.hpp"
 #include "reading_navigator.hpp"
@@ -206,7 +207,20 @@ void chat_widget::connect_contacts()
             {
                 update_main_menu();
                 composer_->update_state();
+                request_banner_->set_requests(contacts_->incoming_requests());
+                for (auto const& request : contacts_->incoming_requests())
+                {
+                    request_banner_->set_busy(request.user.id, contacts_->action_pending(request.user.id));
+                }
             });
+    connect(contacts_, &contacts_panel::request_resolved, request_banner_, &friend_request_banner::resolve);
+    connect(request_banner_, &friend_request_banner::action_requested, contacts_, &contacts_panel::request_action);
+    connect(request_banner_, &friend_request_banner::chat_requested, this, &chat_widget::open_chat);
+    connect(request_banner_, &friend_request_banner::open_requested, contacts_, &contacts_panel::show_requests_page);
+    connect(request_banner_,
+            &friend_request_banner::details_requested,
+            this,
+            [this](qint64 user, QString const& username) { show_user_details(user, username); });
     connect(contacts_,
             &contacts_panel::contacts_updated,
             this,
@@ -313,6 +327,8 @@ QWidget* chat_widget::create_sidebar()
                     set_message_status(QStringLiteral("正在加载消息…"));
                 }
             });
+    request_banner_ = new friend_request_banner(avatars_, conversation_panel);
+    conversation_layout->addWidget(request_banner_);
     conversation_layout->addWidget(conversation_list_, 1);
     connect(header, &sidebar_header::create_group_requested, this, [this] { this->create_group(); });
     connect(header, &sidebar_header::add_friend_requested, this, [this] { contacts_->show_add_dialog(); });
@@ -1126,6 +1142,7 @@ void chat_widget::set_connection_available(bool available)
     update_pinned_message();
     contacts_->set_connection_available(available);
     groups_->set_connection_available(available);
+    request_banner_->set_connection_available(available);
 }
 
 void chat_widget::set_connection_status(QString text, bool retry_enabled)
@@ -1530,6 +1547,7 @@ qint64 chat_widget::latest_message_id() const { return messages_->last_message_i
 void chat_widget::refresh_theme()
 {
     header_bar_->refresh_theme();
+    request_banner_->refresh_theme();
     reading_->refresh_theme();
     composer_->refresh_theme();
     header_bar_->set_account(self_username_, avatars_.image(self_user_), self_user_ > 0);

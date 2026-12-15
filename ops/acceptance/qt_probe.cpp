@@ -46,6 +46,7 @@
 #include "reconnect_controller.hpp"
 #include "chat_widget.hpp"
 #include "contacts_panel.hpp"
+#include "friend_request_banner.hpp"
 #include "message_composer.hpp"
 #include "message_selection_bar.hpp"
 #include "reading_navigator.hpp"
@@ -378,10 +379,6 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         {
             chat->contacts_->requests_button_->click();
         }
-        if (cmd["selectRequest"].toBool())
-        {
-            chat->contacts_->incoming_list_->setCurrentRow(0);
-        }
         if (cmd["accept"].toBool())
         {
             button("friendRequestAcceptButton")->click();
@@ -501,7 +498,8 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         out["names"] = contacts;
         out["groups"] = groups;
         out["requestsEntry"] = !chat->contacts_->requests_button_->isHidden();
-        out["requests"] = chat->contacts_->incoming_list_->count();
+        out["requests"] = chat->contacts_->incoming_count();
+        out["requestBanner"] = !chat->request_banner_->isHidden();
         if (cmd["close"].toBool())
         {
             dialog->reject();

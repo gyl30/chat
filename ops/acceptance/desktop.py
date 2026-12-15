@@ -786,9 +786,9 @@ async def contacts_cases(ui, stack, url, a):
 
     c = await login(stack, url, "c", "c", True)
     await c.ok("send_friend_request", user=1)
-    await ui.wait("contacts", lambda r: r["requests"] == 1 and r["requestsEntry"])
-    await ui.call("contacts", requests=True, selectRequest=True, reject=True)
-    await ui.wait("contacts", lambda r: r["requests"] == 0 and not r["requestsEntry"])
+    await ui.wait("contacts", lambda r: r["requests"] == 1 and r["requestsEntry"] and r["requestBanner"])
+    await ui.call("contacts", requests=True, reject=True)
+    await ui.wait("contacts", lambda r: r["requests"] == 0 and not r["requestsEntry"] and not r["requestBanner"])
     assert (await ui.call("contacts"))["names"] == ["小北"]
     await a.ok("send_friend_request", user=3)
     await ui.wait("contacts", lambda r: not r["requests"] and r["requestsEntry"])

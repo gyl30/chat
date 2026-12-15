@@ -295,7 +295,7 @@ QMainWindow {
         QFrame#loginCard QLabel#subtleText[error="true"], QDialog#registrationDialog QLabel#subtleText[error="true"] {
             color: ${danger};
         }
-        QLabel#friendRequestsStatus, QLabel#friendRequestHeading {
+        QLabel#friendRequestHeading {
             color: ${text_secondary};
             font-size: 13px;
         }
@@ -477,8 +477,7 @@ QMainWindow {
             background: ${canvas_hover};
             border: 0;
         }
-        QListView#conversationList, QListView#userList, QListView#messageList, QListView#searchContextMessages, QListView#messageSearchResults,
-        QListWidget#incomingFriendRequests, QListWidget#outgoingFriendRequests {
+        QListView#conversationList, QListView#userList, QListView#messageList, QListView#searchContextMessages, QListView#messageSearchResults {
             border: 0;
             outline: 0;
             background: transparent;
@@ -810,16 +809,31 @@ QLabel#contactsRequestFeedback {
     margin: 4px 12px 8px 12px; padding: 8px 12px;
     background: ${subtle}; color: ${text_secondary}; border-radius: 8px; font-size: 13px;
 }
-QDialog#contactsDialog QPushButton#friendRequestRejectButton,
-QDialog#contactsDialog QPushButton#friendRequestCancelButton { color: ${danger}; }
-QDialog#contactsDialog QPushButton#friendRequestRejectButton:hover:enabled,
-QDialog#contactsDialog QPushButton#friendRequestCancelButton:hover:enabled { background: ${subtle}; }
-QDialog#contactsDialog QPushButton#friendRequestRejectButton:pressed:enabled,
-QDialog#contactsDialog QPushButton#friendRequestCancelButton:pressed:enabled { background: ${selected}; }
-QDialog#contactsDialog QPushButton#friendRequestRejectButton:focus,
-QDialog#contactsDialog QPushButton#friendRequestCancelButton:focus { border-color: ${focus}; }
-QDialog#contactsDialog QPushButton#friendRequestRejectButton:disabled,
-QDialog#contactsDialog QPushButton#friendRequestCancelButton:disabled { color: ${text_muted}; }
+QScrollArea#friendRequestsView, QWidget#friendRequestsContent { background: ${panel}; border: 0; }
+QFrame#friendRequestRow, QFrame#friendRequestBannerRow { background: transparent; border: 0; }
+QFrame#friendRequestRow:hover, QFrame#friendRequestBannerRow:hover { background: ${canvas_hover}; }
+QLabel#friendRequestName { color: ${text}; font-size: 14px; font-weight: 600; background: transparent; }
+QLabel#friendRequestDetail { color: ${text_secondary}; font-size: 12px; background: transparent; }
+QLabel#friendRequestOutcome { color: ${text_secondary}; font-size: 13px; background: transparent; }
+QPushButton#friendRequestAcceptButton, QPushButton#friendRequestRejectButton,
+QPushButton#friendRequestCancelButton, QPushButton#friendRequestChatButton {
+    min-width: 52px; padding: 0 12px; border-radius: 15px; font-size: 13px;
+}
+QPushButton#friendRequestRejectButton, QPushButton#friendRequestCancelButton {
+    background: ${subtle}; color: ${text}; border: 1px solid transparent;
+}
+QPushButton#friendRequestRejectButton:hover:enabled, QPushButton#friendRequestCancelButton:hover:enabled { background: ${selected}; }
+QPushButton#friendRequestRejectButton:focus, QPushButton#friendRequestCancelButton:focus { border-color: ${focus}; }
+QPushButton#friendRequestRejectButton:disabled, QPushButton#friendRequestCancelButton:disabled { color: ${text_muted}; }
+QFrame#friendRequestBanner { background: ${panel}; border: 0; border-bottom: 1px solid ${border}; }
+QPushButton#friendRequestSummary {
+    background: transparent; border: 1px solid transparent; border-radius: 0; padding: 0; text-align: left;
+}
+QPushButton#friendRequestSummary:hover { background: ${canvas_hover}; }
+QPushButton#friendRequestSummary:focus { border-color: ${focus}; }
+QPushButton#friendRequestSummary QLabel { background: transparent; border: none; }
+QLabel#friendRequestSummaryIcon { background: ${subtle}; border-radius: 20px; }
+QLabel#friendRequestSummaryText { color: ${text}; font-size: 14px; font-weight: 600; }
 
 QLabel#snapshotAuthor { color: ${message_sender}; font-weight: bold; }
 QLabel#snapshotTime { color: ${text_secondary}; font-size: 12px; }
