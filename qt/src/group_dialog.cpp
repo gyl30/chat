@@ -388,7 +388,12 @@ void group_dialog::setup_management(bool join_approval)
             [this]
             {
                 bool ok = false;
-                auto text = prompt_text(this, QStringLiteral("群简介"), QStringLiteral("最多 256 个字符"), description_->text(), ok, true);
+                auto text = prompt_text(this,
+                                        QStringLiteral("群简介"),
+                                        QStringLiteral("最多 %1 个字符").arg(chat::kMaxGroupDescriptionLength),
+                                        description_->text(),
+                                        ok,
+                                        true);
                 if (ok)
                 {
                     emit description_requested(std::move(text));
@@ -410,7 +415,7 @@ void group_dialog::setup_management(bool join_approval)
                 }
             });
     connect(clear_avatar_, &QPushButton::clicked, this, [this] { emit group_avatar_requested({}); });
-    auto* edit_announcement_heading = new QLabel(QStringLiteral("群公告 · 纯文本，最多 4 KiB"), management);
+    auto* edit_announcement_heading = new QLabel(QStringLiteral("群公告 · 纯文本，最多 %1 KiB").arg(chat::kMaxGroupNoticeBytes / 1024), management);
     edit_announcement_heading->setObjectName(QStringLiteral("groupSectionHeading"));
     layout->addWidget(edit_announcement_heading);
     announcement_edit_ = new QPlainTextEdit(announcement_, this);

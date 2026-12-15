@@ -179,7 +179,7 @@ bool parse_rename(simdjson::ondemand::document& document, std::int64_t, group_ch
     return true;
 }
 
-template <std::ptrdiff_t kMaxCharacters>
+template <std::size_t kMaxCodePoints>
 bool parse_text(simdjson::ondemand::document& document, std::int64_t, group_change& change)
 {
     struct params_type
@@ -188,17 +188,9 @@ bool parse_text(simdjson::ondemand::document& document, std::int64_t, group_chan
         std::optional<std::string> text;
     };
     params_type params;
-    if (!read_params(document, params) || !params.text || params.text->size() > chat::kMaxGroupNoticeBytes ||
-        params.text->find('\0') != std::string::npos)
+    if (!read_params(document, params) || !params.text || !chat::valid_group_notice(*params.text, kMaxCodePoints))
     {
         return false;
-    }
-    if constexpr (kMaxCharacters > 0)
-    {
-        if (std::count_if(params.text->begin(), params.text->end(), [](unsigned char c) { return (c & 0xc0) != 0x80; }) > kMaxCharacters)
-        {
-            return false;
-        }
     }
     change.conversation = params.conversation;
     if (!chat::text_is_blank(*params.text))
@@ -278,11 +270,11 @@ constexpr group_operation kOperations[] = {
      [](auto& db, auto actor, auto const& change) { return set_group_pin(db, change.conversation, actor, std::nullopt); }},
     {"rename_group", parse_rename, [](auto& db, auto actor, auto const& change) { return apply_text(db, actor, change, group_text_field::kTitle); }},
     {"set_group_announcement",
-     parse_text<0>,
+     parse_text<chat::kMaxGroupNoticeBytes>,
      [](auto& db, auto actor, auto const& change) { return apply_text(db, actor, change, group_text_field::kAnnouncement); }},
     {"dissolve_group", parse_conversation, nullptr},
     {"set_group_description",
-     parse_text<256>,
+     parse_text<chat::kMaxGroupDescriptionLength>,
      [](auto& db, auto actor, auto const& change) { return apply_text(db, actor, change, group_text_field::kDescription); }},
     {"invite_group_members",
      parse_invite,

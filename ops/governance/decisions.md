@@ -20,6 +20,8 @@
 
 行为变化：非法分组名与好友分组名统一返回 `-32602 Invalid params`。
 
+补充（第 5 轮）：群简介字符上限 `kMaxGroupDescriptionLength` 与公告校验 `valid_group_notice` 同样归入 `chat/text.hpp`。
+
 ## ADR-003 接口层与存储层分离
 
 状态：已采纳

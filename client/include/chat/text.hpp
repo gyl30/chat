@@ -58,6 +58,12 @@ inline bool valid_group_name(std::string_view name, std::string_view reserved)
 }
 
 inline constexpr std::size_t kMaxGroupNoticeBytes = 4096;
+inline constexpr std::size_t kMaxGroupDescriptionLength = 256;
+
+inline bool valid_group_notice(std::string_view text, std::size_t max_code_points)
+{
+    return text.size() <= kMaxGroupNoticeBytes && !text.contains('\0') && code_point_count(text) <= max_code_points;
+}
 
 inline bool valid_username(std::string_view username)
 {

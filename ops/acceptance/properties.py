@@ -183,6 +183,22 @@ async def name_rules(rng, a):
     print("PASS properties: 超长、空白和保留分组名按参数错误拒绝，32 个字符可用")
 
 
+async def group_text_rules(rng, a, group):
+    wide = "".join(rng.choice("群简介ab") for _ in range(256))
+    cases = (
+        ("set_group_description", wide, True),
+        ("set_group_description", wide + "x", False),
+        ("set_group_announcement", "公" * 1365 + "a", True),
+        ("set_group_announcement", "公" * 1366, False),
+        ("set_group_announcement", "a\u0000b", False),
+    )
+    for method, text, accepted in cases:
+        response = await a.ask(method, conversation=group, text=text)
+        if ("error" not in response) != accepted or (not accepted and response["error"]["code"] != -32602):
+            fail("群简介或公告的长度规则不一致", method=method, length=len(text), response=response)
+    print("PASS properties: 群简介 256 个字符、公告 4096 字节为界，越界按参数错误拒绝")
+
+
 async def main(seed):
     rng = random.Random(seed)
     client_ids = iter(range(10_000, 1_000_000))
@@ -194,6 +210,7 @@ async def main(seed):
         await concurrent_client_id(rng, login, db, group, client_ids)
         await concurrent_votes(rng, login, db, b, group, client_ids)
         await name_rules(rng, a)
+        await group_text_rules(rng, a, group)
 
 
 if __name__ == "__main__":
