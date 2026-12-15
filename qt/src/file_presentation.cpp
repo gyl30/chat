@@ -48,7 +48,7 @@ void paint_file_row(
         {
             auto const symbol = transfer.action == file_action::kCancel ? u"close"
                                 : transfer.action == file_action::kOpen ? QStringView(u"check")
-                                                                       : glyph;
+                                                                        : glyph;
             svg_icon(symbol, foreground).paint(&painter, QRect(center - QPoint(10, 10), QSize(20, 20)));
             break;
         }

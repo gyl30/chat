@@ -11,12 +11,22 @@ namespace
 {
 static error file_queue_error(blocking_worker::unavailable) { return make_error(error_kind::kFileTransfer, "附件工作线程繁忙，请稍后继续"); }
 
-void complete_download(download_trace trace, result_handler<std::string> const& handler,
-                              file_result<std::string> result, download_statistics statistics = {})
+void complete_download(download_trace trace,
+                       result_handler<std::string> const& handler,
+                       file_result<std::string> result,
+                       download_statistics statistics = {})
 {
-    diagnostics::log("layer=sdk event=download_end transfer={} conversation={} message_id={} item={} bytes={} ok={} checksum_validated={} error_kind={} code={}",
-                     trace.id, trace.conversation, trace.message, trace.item, statistics.bytes, bool(result), statistics.checksum_validated,
-                     result ? -1 : static_cast<int>(result.error().kind), result ? 0 : result.error().code);
+    diagnostics::log(
+        "layer=sdk event=download_end transfer={} conversation={} message_id={} item={} bytes={} ok={} checksum_validated={} error_kind={} code={}",
+        trace.id,
+        trace.conversation,
+        trace.message,
+        trace.item,
+        statistics.bytes,
+        bool(result),
+        statistics.checksum_validated,
+        result ? -1 : static_cast<int>(result.error().kind),
+        result ? 0 : result.error().code);
     if (handler)
     {
         handler(std::move(result));
@@ -36,18 +46,24 @@ bool attachment_transfer::retire_published_attachment(message const& receipt, st
     }
 
     if (auto e = journal().exec("DELETE FROM tasks WHERE user=? AND client=? AND conversation=? AND size=?",
-                               host_.remote_user(), *receipt.client_id, receipt.conversation, *size);
+                                host_.remote_user(),
+                                *receipt.client_id,
+                                receipt.conversation,
+                                *size);
         e)
     {
         diagnostics::log("layer=sdk event=attachment_task_removal_failed user={} client_id={} message_id={} code={}",
-                         host_.remote_user(), *receipt.client_id, receipt.id, e.code);
+                         host_.remote_user(),
+                         *receipt.client_id,
+                         receipt.id,
+                         e.code);
         host_.report_error(make_error(error_kind::kFileTransfer, "无法清理已发送的本地上传记录"));
         return false;
     }
     else if (journal().changes() != 0)
     {
-        diagnostics::log("layer=sdk event=attachment_task_removed user={} client_id={} message_id={}",
-                         host_.remote_user(), *receipt.client_id, receipt.id);
+        diagnostics::log(
+            "layer=sdk event=attachment_task_removed user={} client_id={} message_id={}", host_.remote_user(), *receipt.client_id, receipt.id);
     }
     return true;
 }
@@ -83,17 +99,18 @@ boost::capy::task<> attachment_transfer::transfer_part(job_ptr job, std::string 
     }
     job->putting = true;
     auto const client_id = job->task.client_id;
-    auto payload = co_await file_worker_.run([&] { return read_part(job->task.path, job->file, offset, length, job->stop.get_token()); },
-                                            file_queue_error);
+    auto payload =
+        co_await file_worker_.run([&] { return read_part(job->task.path, job->file, offset, length, job->stop.get_token()); }, file_queue_error);
     file_result<std::string> result = std::unexpected(payload ? error{} : payload.error());
     if (payload)
     {
         auto const slot = co_await slots_.acquire();
-        result = co_await put_part(
-            transfers_, std::move(url), job->task.path, job->file, std::move(*payload), job->stop.get_token(), client_id, number);
+        result =
+            co_await put_part(transfers_, std::move(url), job->task.path, job->file, std::move(*payload), job->stop.get_token(), client_id, number);
     }
     job->putting = false;
-    diagnostics::log("layer=sdk event=part_put client_id={} upload={} part={} part_size={} ok={}", client_id, client_id, number, length, bool(result));
+    diagnostics::log(
+        "layer=sdk event=part_put client_id={} upload={} part={} part_size={} ok={}", client_id, client_id, number, length, bool(result));
     if (job->stop.stop_requested() || host_.shutting_down())
     {
         end_upload(job, std::unexpected(make_error(error_kind::kFileTransfer, "上传已暂停")));
@@ -105,8 +122,8 @@ boost::capy::task<> attachment_transfer::transfer_part(job_ptr job, std::string 
         co_return;
     }
     host_.send_request("confirm_attachment",
-                 make_params("upload", job->task.client_id, "number", number, "etag", *result),
-                 [this, job](auto r) { on_grant(job, std::move(r)); });
+                       make_params("upload", job->task.client_id, "number", number, "etag", *result),
+                       [this, job](auto r) { on_grant(job, std::move(r)); });
 }
 void attachment_transfer::on_grant(job_ptr const& job, std::expected<dom::element, error> response)
 {
@@ -133,14 +150,14 @@ void attachment_transfer::on_grant(job_ptr const& job, std::expected<dom::elemen
     read_payload(*response, grant);
     auto const n = grant.number, offset = grant.offset, length = grant.length, part_size = grant.part_size, count = grant.part_count;
     if (journal().exec("UPDATE tasks SET touched=CAST(strftime('%s','now') AS INTEGER),part_size=?,count=?,number=?,confirmed=?,length=? WHERE "
-                      "user=? AND client=?",
-                      part_size,
-                      count,
-                      n,
-                      offset,
-                      length,
-                      host_.remote_user(),
-                      job->task.client_id))
+                       "user=? AND client=?",
+                       part_size,
+                       count,
+                       n,
+                       offset,
+                       length,
+                       host_.remote_user(),
+                       job->task.client_id))
     {
         end_upload(job, std::unexpected(make_error(error_kind::kFileTransfer, "无法保存分片进度")));
         return;
@@ -150,11 +167,14 @@ void attachment_transfer::on_grant(job_ptr const& job, std::expected<dom::elemen
         job->progress(offset, job->file.size);
     }
     diagnostics::log("layer=sdk event=part_progress user={} client_id={} next_part={} confirmed={} size={}",
-                     host_.remote_user(), job->task.client_id, n, offset, job->file.size);
+                     host_.remote_user(),
+                     job->task.client_id,
+                     n,
+                     offset,
+                     job->file.size);
     if (n)
     {
-        host_.spawn(
-            transfer_part(job, std::move(grant.url), static_cast<int>(n), offset, length));
+        host_.spawn(transfer_part(job, std::move(grant.url), static_cast<int>(n), offset, length));
         return;
     }
     request_params params = make_params("upload", job->task.client_id);
@@ -163,36 +183,38 @@ void attachment_transfer::on_grant(job_ptr const& job, std::expected<dom::elemen
         params.add("reply_to", job->task.reply_to);
     }
     host_.send_request("finish_attachment",
-                 std::move(params),
-                 [this, job](auto r)
-                 {
-                     if (job->stop.stop_requested())
-                     {
-                         return;
-                     }
-                     if (!r)
-                     {
-                         end_upload(job, std::unexpected(r.error()));
-                         return;
-                     }
-                     accept_file_message(job, *r);
-                 });
+                       std::move(params),
+                       [this, job](auto r)
+                       {
+                           if (job->stop.stop_requested())
+                           {
+                               return;
+                           }
+                           if (!r)
+                           {
+                               end_upload(job, std::unexpected(r.error()));
+                               return;
+                           }
+                           accept_file_message(job, *r);
+                       });
 }
-std::expected<attachment_transfer::upload_record, char const*> attachment_transfer::prepare_upload_record(pending_attachment const& task, std::int64_t size, std::int64_t stamp)
+std::expected<attachment_transfer::upload_record, char const*> attachment_transfer::prepare_upload_record(pending_attachment const& task,
+                                                                                                          std::int64_t size,
+                                                                                                          std::int64_t stamp)
 {
     if (journal().exec("INSERT OR IGNORE INTO tasks(user,client,conversation,path,size,stamp,reply,checksum) VALUES(?,?,?,?,?,?,?,'')",
-                      host_.remote_user(),
-                      task.client_id,
-                      task.conversation,
-                      task.path,
-                      size,
-                      stamp,
-                      task.reply_to))
+                       host_.remote_user(),
+                       task.client_id,
+                       task.conversation,
+                       task.path,
+                       size,
+                       stamp,
+                       task.reply_to))
     {
         return std::unexpected("无法保存上传任务");
     }
-    auto query =
-        journal().prepare("SELECT path,conversation,size,stamp,checksum,part_size FROM tasks WHERE user=? AND client=?", host_.remote_user(), task.client_id);
+    auto query = journal().prepare(
+        "SELECT path,conversation,size,stamp,checksum,part_size FROM tasks WHERE user=? AND client=?", host_.remote_user(), task.client_id);
     if (!query)
     {
         return std::unexpected("无法读取上传记录");
@@ -210,7 +232,9 @@ std::expected<attachment_transfer::upload_record, char const*> attachment_transf
     return upload_record{std::string(query->column_text(4)), query->column_int64(5) > 0};
 }
 
-boost::capy::task<> attachment_transfer::upload(pending_attachment task, result_handler<message> handler, std::function<void(std::int64_t, std::int64_t)> progress)
+boost::capy::task<> attachment_transfer::upload(pending_attachment task,
+                                                result_handler<message> handler,
+                                                std::function<void(std::int64_t, std::int64_t)> progress)
 {
     if (!journal().is_open())
     {
@@ -265,7 +289,8 @@ boost::capy::task<> attachment_transfer::upload(pending_attachment task, result_
         co_return;
     }
     job->file = std::move(*file);
-    if (journal().exec("UPDATE tasks SET checksum=?,reply=? WHERE user=? AND client=?", job->file.checksum, t.reply_to, host_.remote_user(), t.client_id))
+    if (journal().exec(
+            "UPDATE tasks SET checksum=?,reply=? WHERE user=? AND client=?", job->file.checksum, t.reply_to, host_.remote_user(), t.client_id))
     {
         fail("无法保存文件校验信息");
         co_return;
@@ -277,21 +302,25 @@ boost::capy::task<> attachment_transfer::upload(pending_attachment task, result_
         co_return;
     }
     diagnostics::log("layer=sdk event=attachment_begin user={} conversation={} client_id={} bytes={} sha256={}",
-                     host_.remote_user(), t.conversation, t.client_id, job->file.size, job->file.checksum);
+                     host_.remote_user(),
+                     t.conversation,
+                     t.client_id,
+                     job->file.size,
+                     job->file.checksum);
     host_.send_request("begin_attachment",
-                 make_params("conversation",
-                             t.conversation,
-                             "client_id",
-                             t.client_id,
-                             "size",
-                             job->file.size,
-                             "filename",
-                             t.filename,
-                             "media_type",
-                             job->file.media,
-                             "checksum",
-                             job->file.checksum),
-                 [this, job](auto r) { on_grant(job, std::move(r)); });
+                       make_params("conversation",
+                                   t.conversation,
+                                   "client_id",
+                                   t.client_id,
+                                   "size",
+                                   job->file.size,
+                                   "filename",
+                                   t.filename,
+                                   "media_type",
+                                   job->file.media,
+                                   "checksum",
+                                   job->file.checksum),
+                       [this, job](auto r) { on_grant(job, std::move(r)); });
 }
 boost::capy::task<> attachment_transfer::restore(result_handler<std::vector<pending_attachment>> handler)
 {
@@ -333,13 +362,8 @@ boost::capy::task<> attachment_transfer::restore(result_handler<std::vector<pend
         {
             awaiting_receipts.push_back(records.size());
         }
-        records.push_back({q->column_int64(0),
-                           q->column_int64(1),
-                           q->column_int64(3),
-                           q->column_int64(4),
-                           q->column_int64(5),
-                           std::move(path),
-                           std::move(name)});
+        records.push_back(
+            {q->column_int64(0), q->column_int64(1), q->column_int64(3), q->column_int64(4), q->column_int64(5), std::move(path), std::move(name)});
     }
     if (awaiting_receipts.empty())
     {
@@ -353,27 +377,26 @@ boost::capy::task<> attachment_transfer::restore(result_handler<std::vector<pend
         std::size_t outstanding;
         result_handler<std::vector<pending_attachment>> handler;
     };
-    auto restored = std::make_shared<restore_result>(
-        restore_result{std::move(records), awaiting_receipts.size(), std::move(handler)});
+    auto restored = std::make_shared<restore_result>(restore_result{std::move(records), awaiting_receipts.size(), std::move(handler)});
     auto const user = host_.remote_user();
     for (auto const index : awaiting_receipts)
     {
         host_.send_request("query_attachment",
-                     make_params("upload", restored->records[index].client_id),
-                     [this, restored, index, user](auto response)
-                     {
-                         auto& task = restored->records[index];
-                         auto wrapped = response && host_.remote_user() == user ? find_field(*response, "message") : std::nullopt;
-                         if (wrapped && !wrapped->is_null() && retire_published_attachment(read_receipt(*wrapped), task.size))
-                         {
-                             task.client_id = 0;
-                         }
-                         if (--restored->outstanding == 0)
-                         {
-                             std::erase_if(restored->records, [](auto const& item) { return item.client_id == 0; });
-                             restored->handler(std::move(restored->records));
-                         }
-                     });
+                           make_params("upload", restored->records[index].client_id),
+                           [this, restored, index, user](auto response)
+                           {
+                               auto& task = restored->records[index];
+                               auto wrapped = response && host_.remote_user() == user ? find_field(*response, "message") : std::nullopt;
+                               if (wrapped && !wrapped->is_null() && retire_published_attachment(read_receipt(*wrapped), task.size))
+                               {
+                                   task.client_id = 0;
+                               }
+                               if (--restored->outstanding == 0)
+                               {
+                                   std::erase_if(restored->records, [](auto const& item) { return item.client_id == 0; });
+                                   restored->handler(std::move(restored->records));
+                               }
+                           });
     }
     co_return;
 }
@@ -393,44 +416,48 @@ boost::capy::task<> attachment_transfer::interrupt(std::int64_t id, bool cancel,
             end_upload(job, std::unexpected(make_error(error_kind::kFileTransfer, "上传已暂停")));
         }
     }
-    host_.send_request(cancel ? "cancel_attachment" : "pause_attachment",
-                 make_params("upload", id),
-                 [this, id, cancel, handler = std::move(handler)](auto r)
-                 {
-                     if (!r && !(r.error().kind == error_kind::kRpc && r.error().code == -32008))
-                     {
-                         handler(std::unexpected(r.error()));
-                         return;
-                     }
-                     if (cancel && journal().exec("DELETE FROM tasks WHERE user=? AND client=?", host_.remote_user(), id))
-                     {
-                         handler(std::unexpected(make_error(error_kind::kFileTransfer, "无法清理上传记录")));
-                         return;
-                     }
-                     diagnostics::log("layer=sdk event={} user={} client_id={}",
-                                      cancel ? "attachment_cancelled" : "attachment_paused", host_.remote_user(), id);
-                     handler(true);
-                 });
+    host_.send_request(
+        cancel ? "cancel_attachment" : "pause_attachment",
+        make_params("upload", id),
+        [this, id, cancel, handler = std::move(handler)](auto r)
+        {
+            if (!r && !(r.error().kind == error_kind::kRpc && r.error().code == -32008))
+            {
+                handler(std::unexpected(r.error()));
+                return;
+            }
+            if (cancel && journal().exec("DELETE FROM tasks WHERE user=? AND client=?", host_.remote_user(), id))
+            {
+                handler(std::unexpected(make_error(error_kind::kFileTransfer, "无法清理上传记录")));
+                return;
+            }
+            diagnostics::log(
+                "layer=sdk event={} user={} client_id={}", cancel ? "attachment_cancelled" : "attachment_paused", host_.remote_user(), id);
+            handler(true);
+        });
     co_return;
 }
 boost::capy::task<> attachment_transfer::save_download(download_trace trace,
-                                  std::string url,
-                                  std::string checksum,
-                                  std::int64_t size,
-                                  std::string target,
-                                  result_handler<std::string> handler,
-                                  std::stop_token stop,
-                                  download_options options)
+                                                       std::string url,
+                                                       std::string checksum,
+                                                       std::int64_t size,
+                                                       std::string target,
+                                                       result_handler<std::string> handler,
+                                                       std::stop_token stop,
+                                                       download_options options)
 {
     download_statistics statistics;
     auto const slot = co_await slots_.acquire();
-    auto result = co_await download_file(
-        transfers_, std::move(url), size, std::move(checksum), std::move(target), stop, std::move(options), trace, statistics);
+    auto result =
+        co_await download_file(transfers_, std::move(url), size, std::move(checksum), std::move(target), stop, std::move(options), trace, statistics);
     complete_download(trace, host_.shutting_down() ? result_handler<std::string>{} : std::move(handler), std::move(result), statistics);
 }
-boost::capy::task<> attachment_transfer::download(
-    std::int64_t conversation, std::int64_t message, std::int64_t item, std::string target, download_options options,
-    result_handler<std::string> handler)
+boost::capy::task<> attachment_transfer::download(std::int64_t conversation,
+                                                  std::int64_t message,
+                                                  std::int64_t item,
+                                                  std::string target,
+                                                  download_options options,
+                                                  result_handler<std::string> handler)
 {
     static std::atomic_uint64_t next_transfer_id{};
     download_trace const trace{diagnostics::enabled() ? ++next_transfer_id : 0, conversation, message, item};
@@ -440,12 +467,17 @@ boost::capy::task<> attachment_transfer::download(
         params.add("item", item);
     }
     diagnostics::log("layer=sdk event=download_start transfer={} conversation={} message_id={} item={} connection={} request_id={}",
-                     trace.id, conversation, message, item, host_.connection_serial(), host_.pending_request_id());
+                     trace.id,
+                     conversation,
+                     message,
+                     item,
+                     host_.connection_serial(),
+                     host_.pending_request_id());
     host_.send_request(
         "get_attachment",
         std::move(params),
-        [this, trace, target = std::move(target), handler = std::move(handler), options = std::move(options),
-         stop = transfer_stop_.get_token()](auto r) mutable
+        [this, trace, target = std::move(target), handler = std::move(handler), options = std::move(options), stop = transfer_stop_.get_token()](
+            auto r) mutable
         {
             if (stop.stop_requested() || (options.control && options.control->cancelled()))
             {
@@ -470,13 +502,13 @@ boost::capy::task<> attachment_transfer::download(
                 return;
             }
             host_.spawn(save_download(trace,
-                                                                             std::move(grant.url),
-                                                                             std::move(grant.checksum),
-                                                                             grant.size,
-                                                                             std::move(target),
-                                                                             std::move(handler),
-                                                                             std::move(stop),
-                                                                             std::move(options)));
+                                      std::move(grant.url),
+                                      std::move(grant.checksum),
+                                      grant.size,
+                                      std::move(target),
+                                      std::move(handler),
+                                      std::move(stop),
+                                      std::move(options)));
         });
     co_return;
 }

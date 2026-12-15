@@ -268,27 +268,26 @@ void main_window::connect_conversation_preferences_and_avatar()
                     chat_page_->hide_conversation(id);
                 }
             });
-    connect(
-        client_.get(),
-        &client_bridge::personal_view_changed,
-        this,
-        [this](qint64 id, QString const& action, qint64 through)
-        {
-            if (action == "hide")
+    connect(client_.get(),
+            &client_bridge::personal_view_changed,
+            this,
+            [this](qint64 id, QString const& action, qint64 through)
             {
-                chat_page_->hide_conversation(id);
-            }
-            if (action == "clear")
-            {
-                if (unconfirmed_clears_.value(id) <= through)
+                if (action == "hide")
                 {
-                    unconfirmed_clears_.remove(id);
+                    chat_page_->hide_conversation(id);
                 }
-                notifications_->discard_through(id, through);
-                chat_page_->discard_history(id, through);
-            }
-            client_->get_conversations();
-        });
+                if (action == "clear")
+                {
+                    if (unconfirmed_clears_.value(id) <= through)
+                    {
+                        unconfirmed_clears_.remove(id);
+                    }
+                    notifications_->discard_through(id, through);
+                    chat_page_->discard_history(id, through);
+                }
+                client_->get_conversations();
+            });
     connect(client_.get(), &client_bridge::notifications_changed, chat_page_, &chat_widget::set_notifications);
     connect(chat_page_, &chat_widget::notification_level_requested, client_.get(), &client_bridge::set_notification_level);
     connect(&chat_page_->list(), &conversation_list::create_conversation_folder, client_.get(), &client_bridge::create_conversation_folder);
@@ -841,7 +840,7 @@ void main_window::connect_group_actions()
                     if (state != chat::group_join_request_state::kPending)
                     {
                         chat_page_->set_error(state == chat::group_join_request_state::kAccepted ? QStringLiteral("入群申请已通过")
-                                                                                                : QStringLiteral("入群申请被拒绝"));
+                                                                                                 : QStringLiteral("入群申请被拒绝"));
                     }
                 }
                 else
@@ -1218,7 +1217,8 @@ void main_window::show_devices()
 void main_window::confirm_logout()
 {
     auto const warning = chat_page_->composer().saving_text() ? QStringLiteral("正在保存一条消息。") : QString{};
-    if (confirm_action(settings_, QStringLiteral("退出登录"), warning + QStringLiteral("退出当前账号？应用会返回登录页。"), QStringLiteral("退出登录")))
+    if (confirm_action(
+            settings_, QStringLiteral("退出登录"), warning + QStringLiteral("退出当前账号？应用会返回登录页。"), QStringLiteral("退出登录")))
     {
         settings_->close();
         logout();
@@ -1235,7 +1235,10 @@ void main_window::show_settings()
                 this,
                 [this] { chat_page_->show_user_details(chat_page_->self_user(), session_username_, settings_); });
         connect(settings_, &settings_dialog::devices_requested, this, &main_window::show_devices);
-        connect(chat_page_, &chat_widget::connection_availability_changed, settings_, [this] { settings_->set_online(chat_page_->connection_available()); });
+        connect(chat_page_,
+                &chat_widget::connection_availability_changed,
+                settings_,
+                [this] { settings_->set_online(chat_page_->connection_available()); });
         connect(settings_, &settings_dialog::logout_requested, this, &main_window::confirm_logout);
         connect(settings_,
                 &settings_dialog::desktop_notifications_changed,

@@ -31,8 +31,12 @@ class attachment_transfer
     boost::capy::task<> upload(pending_attachment task, result_handler<message> handler, std::function<void(std::int64_t, std::int64_t)> progress);
     boost::capy::task<> restore(result_handler<std::vector<pending_attachment>> handler);
     boost::capy::task<> interrupt(std::int64_t id, bool cancel, result_handler<bool> handler);
-    boost::capy::task<> download(
-        std::int64_t conversation, std::int64_t message, std::int64_t item, std::string target, download_options options, result_handler<std::string> handler);
+    boost::capy::task<> download(std::int64_t conversation,
+                                 std::int64_t message,
+                                 std::int64_t item,
+                                 std::string target,
+                                 download_options options,
+                                 result_handler<std::string> handler);
 
     void reopen() { transfer_stop_ = std::stop_source{}; }
     void stop();

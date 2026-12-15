@@ -139,7 +139,6 @@ boost::capy::task<simdjson::error_code> chat_session::handle_search_all_messages
         co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     co_return serialize_json_rpc_value(*result, std::move(request.id), response);
-
 }
 
 boost::capy::task<simdjson::error_code> chat_session::handle_message_search_scopes(json_rpc_request& request, std::string& response)
@@ -150,7 +149,6 @@ boost::capy::task<simdjson::error_code> chat_session::handle_message_search_scop
         co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     co_return serialize_json_rpc_value(*scopes, std::move(request.id), response);
-
 }
 
 boost::capy::task<simdjson::error_code> chat_session::handle_message_bookmarks(json_rpc_request& request, std::string& response)

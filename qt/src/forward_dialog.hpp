@@ -55,7 +55,15 @@ class forward_dialog final : public QDialog
     bool merged() const;
     void refresh();
     void populate();
-    void add_target(qint64 id, qint64 peer, QString const& name, QString const& username, QString const& nickname, qint64 avatar, QString const& query, qint64 previous, qint64 previous_peer);
+    void add_target(qint64 id,
+                    qint64 peer,
+                    QString const& name,
+                    QString const& username,
+                    QString const& nickname,
+                    qint64 avatar,
+                    QString const& query,
+                    qint64 previous,
+                    qint64 previous_peer);
 
     sources sources_;
     QList<QPersistentModelIndex> rows_;

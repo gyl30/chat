@@ -256,7 +256,9 @@ std::expected<std::optional<chat::messages_result>, sqlite_error> read_message_h
     auto read_page = [&](std::string_view range, std::int64_t cursor, std::size_t limit) -> std::expected<bool, sqlite_error>
     {
         std::string query(kMessageColumns);
-        query += "WHERE m.conversation_id=?2 AND (?5='' OR (m.deleted=0 AND chat_search_contains(m.body,chat_lower(?5),chat_search_literal(chat_lower(?5)))))";
+        query +=
+            "WHERE m.conversation_id=?2 AND (?5='' OR (m.deleted=0 AND "
+            "chat_search_contains(m.body,chat_lower(?5),chat_search_literal(chat_lower(?5)))))";
         if (category)
         {
             query += " AND m.deleted=0";

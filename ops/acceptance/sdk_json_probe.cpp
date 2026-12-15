@@ -101,7 +101,8 @@ int main(int argc, char** argv)
         auto const cid = std::numeric_limits<std::int64_t>::max() - static_cast<std::int64_t>(bytes);
         auto const send = "{\"jsonrpc\":\"2.0\",\"method\":\"send_message\",\"params\":{\"conversation\":" + conversation +
                           ",\"text\":\"\",\"client_id\":" + std::to_string(cid) + "},\"id\":9223372036854775807}";
-        auto result = request<void>([&](auto cb) { sdk.send_message({.conversation = conv, .text = message_text(bytes, send), .client_id = cid}, std::move(cb)); });
+        auto result = request<void>(
+            [&](auto cb) { sdk.send_message({.conversation = conv, .text = message_text(bytes, send), .client_id = cid}, std::move(cb)); });
         if (bytes == 65537)
         {
             assert(!result && result.error().kind == chat::error_kind::kProtocol);

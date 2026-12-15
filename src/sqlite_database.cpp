@@ -196,8 +196,8 @@ std::expected<sqlite_database, sqlite_error> sqlite_database::open(std::string c
                                  sql_function{"chat_search_literal", 1, search_literal},
                                  sql_function{"chat_search_contains", 3, search_contains}})
     {
-        auto const code = sqlite3_create_function_v2(handle, function.name, function.arguments, SQLITE_UTF8 | SQLITE_DETERMINISTIC,
-                                                     nullptr, function.callback, nullptr, nullptr, nullptr);
+        auto const code = sqlite3_create_function_v2(
+            handle, function.name, function.arguments, SQLITE_UTF8 | SQLITE_DETERMINISTIC, nullptr, function.callback, nullptr, nullptr, nullptr);
         if (code != SQLITE_OK)
         {
             return std::unexpected(make_error(handle, code));

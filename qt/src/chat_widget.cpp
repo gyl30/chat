@@ -1284,8 +1284,8 @@ void chat_widget::set_messages(qint64 user,
 {
     if (user != active_conversation_)
     {
-        chat::diagnostics::log("layer=qt event=history_ignored conversation={} active={} page={}",
-                               user, active_conversation_, static_cast<int>(page));
+        chat::diagnostics::log(
+            "layer=qt event=history_ignored conversation={} active={} page={}", user, active_conversation_, static_cast<int>(page));
         return;
     }
 
@@ -1374,7 +1374,11 @@ void chat_widget::update_poll(chat::poll_update const& update)
 void chat_widget::add_message(qint64 user, message_data message)
 {
     chat::diagnostics::log("layer=qt event=message_received user={} conversation={} sender={} client_id={} message_id={}",
-                           self_user_, message.conversation, message.from, message.client_id, message.id);
+                           self_user_,
+                           message.conversation,
+                           message.from,
+                           message.client_id,
+                           message.id);
     if (!visible_message(message) || user != active_conversation_)
     {
         settle(message);
@@ -1908,7 +1912,9 @@ void chat_widget::choose_attachment(qint64 target)
     auto const visit = conversation_visit_;
     QFileDialog dialog(this, QStringLiteral("发送文件或图片"));
     dialog.setFileMode(QFileDialog::ExistingFiles);
-    connect(messages_, &QAbstractItemModel::modelReset, &dialog,
+    connect(messages_,
+            &QAbstractItemModel::modelReset,
+            &dialog,
             [this, &dialog, visit]
             {
                 if (visit != conversation_visit_)
@@ -2124,7 +2130,8 @@ void chat_widget::choose_forward_target(QList<QPersistentModelIndex> const& rows
     auto const owner = self_user_;
     auto const visit = conversation_visit_;
     auto const unchanged = [this, owner, visit] { return connection_available_ && self_user_ == owner && visit == conversation_visit_; };
-    forward_dialog dialog({*conversations_, *contacts_, *messages_, avatars_, [this](qint64 user) { return member_presence(user); }, unchanged}, rows, this);
+    forward_dialog dialog(
+        {*conversations_, *contacts_, *messages_, avatars_, [this](qint64 user) { return member_presence(user); }, unchanged}, rows, this);
     connect(this, &chat_widget::conversation_selected, &dialog, &QDialog::reject);
     if (dialog.exec() != QDialog::Accepted || !unchanged())
     {

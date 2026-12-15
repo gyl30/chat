@@ -147,8 +147,7 @@ message_data to_message_data(chat::message const& value, remark_lookup const& re
     message.client_id = value.client_id.value_or(0);
     if (value.attachment)
     {
-        message.attachment =
-            attachment_data{from_utf8(value.attachment->filename), from_utf8(value.attachment->media_type), value.attachment->size};
+        message.attachment = attachment_data{from_utf8(value.attachment->filename), from_utf8(value.attachment->media_type), value.attachment->size};
     }
     return message;
 }

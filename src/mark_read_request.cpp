@@ -128,8 +128,7 @@ std::expected<std::vector<read_target>, sqlite_error> mark_listed_read(sqlite_da
 boost::capy::task<simdjson::error_code> chat_session::handle_bulk_read(json_rpc_request& request, std::string& response)
 {
     read_scope scope;
-    if (!request.params.read(scope) ||
-        (scope.conversation && (scope.folder || *scope.conversation <= 0)) || scope.folder.value_or(0) < 0)
+    if (!request.params.read(scope) || (scope.conversation && (scope.folder || *scope.conversation <= 0)) || scope.folder.value_or(0) < 0)
     {
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }

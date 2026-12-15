@@ -136,5 +136,4 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_friend_requests
         value.outgoing.push_back({make_user_payload(request.user), request.created_at});
     }
     co_return serialize_json_rpc_value(value, std::move(request.id), response);
-
 }

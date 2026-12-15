@@ -295,7 +295,7 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> set_grou
     }
     auto const query = field == group_text_field::kTitle         ? "UPDATE conversations SET title=?2 WHERE id=?1 AND title<>?2"
                        : field == group_text_field::kDescription ? "UPDATE conversations SET description=?2 WHERE id=?1 AND description<>?2"
-                                                                : "UPDATE conversations SET announcement=?2 WHERE id=?1 AND announcement<>?2";
+                                                                 : "UPDATE conversations SET announcement=?2 WHERE id=?1 AND announcement<>?2";
     if (auto error = db.exec(query, group, text); error)
     {
         return std::unexpected(std::move(error));

@@ -14,16 +14,10 @@
 namespace
 {
 constexpr int kQuoteIndent = 13;
-int quote_depth(QTextFormat const& format)
-{
-    return qMin(6, format.intProperty(QTextFormat::BlockQuoteLevel));
-}
+int quote_depth(QTextFormat const& format) { return qMin(6, format.intProperty(QTextFormat::BlockQuoteLevel)); }
 }
 
-QVariant message_markdown::loadResource(int, QUrl const&)
-{
-    return QImage{};
-}
+QVariant message_markdown::loadResource(int, QUrl const&) { return QImage{}; }
 
 message_markdown::message_markdown(QString const& source, QFont const& font, int width, QList<mention_data> const& mentions)
 {

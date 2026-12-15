@@ -156,8 +156,7 @@ struct client::impl final : detail::session_host
             {
                 return;
             }
-            diagnostics::log("layer=sdk event=request_ended connection={} request_id={} kind={}",
-                             connection_id, id, static_cast<int>(value.kind));
+            diagnostics::log("layer=sdk event=request_ended connection={} request_id={} kind={}", connection_id, id, static_cast<int>(value.kind));
             handler(std::unexpected(value));
         }
     }
@@ -181,8 +180,8 @@ struct client::impl final : detail::session_host
             handler(std::unexpected(payload.error()));
             return;
         }
-        diagnostics::log("layer=sdk event=request_enqueue connection={} request_id={} method={} bytes={}",
-                         connection_id, id, method, payload->size());
+        diagnostics::log(
+            "layer=sdk event=request_enqueue connection={} request_id={} method={} bytes={}", connection_id, id, method, payload->size());
         pending_requests.emplace(id, std::move(handler));
         outgoing.push_back({id, std::move(*payload)});
         websocket.interrupt_receive();
@@ -236,7 +235,13 @@ struct client::impl final : detail::session_host
         {
             auto notification = read_params<message>(fields);
             diagnostics::log("layer=sdk event=notification_decoded method={} connection={} user={} conversation={} sender={} message_id={} bytes={}",
-                             method_name, connection_id, account, notification.conversation, notification.from, notification.id, notification.text.size());
+                             method_name,
+                             connection_id,
+                             account,
+                             notification.conversation,
+                             notification.from,
+                             notification.id,
+                             notification.text.size());
             attachments.retire_published_attachment(notification);
             notify(method_name == "message_updated" ? events.message_updated : events.message_received, std::move(notification));
             return;
@@ -461,7 +466,9 @@ struct client::impl final : detail::session_host
             }
         }
         diagnostics::log("layer=sdk event=connection_end connection={} pending={} code={}",
-                         connection_id, pending_requests.size(), connection_error.value_or(std::error_code{}).value());
+                         connection_id,
+                         pending_requests.size(),
+                         connection_error.value_or(std::error_code{}).value());
         websocket.close();
         outgoing.clear();
         connection = connection_state::kDisconnected;
@@ -513,8 +520,11 @@ struct client::impl final : detail::session_host
         login_token.clear();
     }
 
-    boost::capy::task<> authenticate(
-        std::string username, std::optional<std::string> password, std::string device_name, std::string client_type, result_handler<authentication_result> handler)
+    boost::capy::task<> authenticate(std::string username,
+                                     std::optional<std::string> password,
+                                     std::string device_name,
+                                     std::string client_type,
+                                     result_handler<authentication_result> handler)
     {
         request_params params;
         if (!account)
@@ -601,8 +611,8 @@ struct client::impl final : detail::session_host
                                          INSERT INTO login_credentials(username,token) VALUES(?,?)
                                          ON CONFLICT(username) DO UPDATE SET token=excluded.token
                                      )SQL",
-                                                                    login_username,
-                                                                    login_token);
+                                                                   login_username,
+                                                                   login_token);
                                          error)
                                      {
                                          report_error(local_storage_error("无法保存登录凭证，仅在本次运行中保留"));
@@ -719,15 +729,16 @@ struct client::impl final : detail::session_host
                          {
                              attachments.retire_published_attachment(item);
                          }
-                         diagnostics::log("layer=sdk event=history_decoded connection={} user={} conversation={} before={} after={} around={} category={} rows={}",
-                                          connection_id,
-                                          account,
-                                          query.conversation,
-                                          query.before.value_or(0),
-                                          query.after.value_or(0),
-                                          query.around.value_or(0),
-                                          query.category ? category_name(*query.category) : "",
-                                          page.messages.size());
+                         diagnostics::log(
+                             "layer=sdk event=history_decoded connection={} user={} conversation={} before={} after={} around={} category={} rows={}",
+                             connection_id,
+                             account,
+                             query.conversation,
+                             query.before.value_or(0),
+                             query.after.value_or(0),
+                             query.around.value_or(0),
+                             query.category ? category_name(*query.category) : "",
+                             page.messages.size());
                          handler(std::move(page));
                      });
 
@@ -860,13 +871,19 @@ void client::revoke_login_session(std::int64_t session, result_handler<bool> han
     impl_->call("revoke_login_session", make_params("session", session), "changed", std::move(handler));
 }
 
-void client::revoke_other_login_sessions(result_handler<bool> handler) { impl_->call("revoke_other_login_sessions", {}, "changed", std::move(handler)); }
+void client::revoke_other_login_sessions(result_handler<bool> handler)
+{
+    impl_->call("revoke_other_login_sessions", {}, "changed", std::move(handler));
+}
 
 void client::logout_session(result_handler<bool> handler) { impl_->spawn(impl_->logout_session(std::move(handler))); }
 
 void client::change_password(std::string current, std::string replacement, result_handler<bool> handler)
 {
-    impl_->call("change_password", make_params("current_password", std::move(current), "new_password", std::move(replacement)), "changed", std::move(handler));
+    impl_->call("change_password",
+                make_params("current_password", std::move(current), "new_password", std::move(replacement)),
+                "changed",
+                std::move(handler));
 }
 
 void client::get_conversations(std::optional<conversation_cursor> before, bool include_hidden, result_handler<conversations_result> handler)
@@ -1045,7 +1062,9 @@ void client::set_group_join_approval(std::int64_t conversation, bool required, r
     impl_->call("set_group_join_approval", make_params("conversation", conversation, "required", required), "changed", std::move(handler));
 }
 
-void client::get_group_join_requests(std::int64_t conversation, std::optional<std::int64_t> before, result_handler<group_join_requests_result> handler)
+void client::get_group_join_requests(std::int64_t conversation,
+                                     std::optional<std::int64_t> before,
+                                     result_handler<group_join_requests_result> handler)
 {
     auto params = make_params("conversation", conversation);
     if (before)
@@ -1057,7 +1076,8 @@ void client::get_group_join_requests(std::int64_t conversation, std::optional<st
 
 void client::respond_group_join_request(std::int64_t conversation, std::int64_t user, bool accept, result_handler<bool> handler)
 {
-    impl_->call("respond_group_join_request", make_params("conversation", conversation, "user", user, "accept", accept), "changed", std::move(handler));
+    impl_->call(
+        "respond_group_join_request", make_params("conversation", conversation, "user", user, "accept", accept), "changed", std::move(handler));
 }
 
 void client::invite_group_members(std::int64_t conversation, std::vector<std::int64_t> members, result_handler<bool> handler)
@@ -1220,18 +1240,29 @@ void client::send_message(outgoing_text text, result_handler<void> handler)
         .text = std::move(text.text),
         .options = text.options,
     };
-    impl_->post([this, item = std::move(item), revision = text.draft_revision, handler = std::move(handler)] mutable { impl_->outbox.queue(std::move(item), revision, std::move(handler)); });
+    impl_->post([this, item = std::move(item), revision = text.draft_revision, handler = std::move(handler)] mutable
+                { impl_->outbox.queue(std::move(item), revision, std::move(handler)); });
 }
 
-void client::get_pending_texts(result_handler<std::vector<pending_text>> handler) { impl_->post([this, handler = std::move(handler)] mutable { impl_->outbox.list(std::move(handler)); }); }
+void client::get_pending_texts(result_handler<std::vector<pending_text>> handler)
+{
+    impl_->post([this, handler = std::move(handler)] mutable { impl_->outbox.list(std::move(handler)); });
+}
 
-void client::retry_text(std::int64_t client_id, result_handler<void> handler) { impl_->post([this, client_id, handler = std::move(handler)] mutable { impl_->outbox.change(client_id, false, std::move(handler)); }); }
+void client::retry_text(std::int64_t client_id, result_handler<void> handler)
+{
+    impl_->post([this, client_id, handler = std::move(handler)] mutable { impl_->outbox.change(client_id, false, std::move(handler)); });
+}
 
-void client::discard_text(std::int64_t client_id, result_handler<void> handler) { impl_->post([this, client_id, handler = std::move(handler)] mutable { impl_->outbox.change(client_id, true, std::move(handler)); }); }
+void client::discard_text(std::int64_t client_id, result_handler<void> handler)
+{
+    impl_->post([this, client_id, handler = std::move(handler)] mutable { impl_->outbox.change(client_id, true, std::move(handler)); });
+}
 
 void client::save_draft(std::int64_t user, compose_draft draft, result_handler<void> handler)
 {
-    impl_->post([this, user, draft = std::move(draft), handler = std::move(handler)] mutable { impl_->outbox.save_draft(user, std::move(draft), std::move(handler)); });
+    impl_->post([this, user, draft = std::move(draft), handler = std::move(handler)] mutable
+                { impl_->outbox.save_draft(user, std::move(draft), std::move(handler)); });
 }
 
 void client::load_drafts(std::int64_t user, result_handler<std::vector<compose_draft>> handler)
@@ -1241,7 +1272,8 @@ void client::load_drafts(std::int64_t user, result_handler<std::vector<compose_d
 
 void client::edit_message(std::int64_t conversation, std::int64_t message_id, std::string text, result_handler<message> handler)
 {
-    impl_->call_message("edit_message", make_params("conversation", conversation, "message", message_id, "text", std::move(text)), std::move(handler));
+    impl_->call_message(
+        "edit_message", make_params("conversation", conversation, "message", message_id, "text", std::move(text)), std::move(handler));
 }
 
 void client::delete_message(std::int64_t conversation, std::int64_t message_id, result_handler<message> handler)
@@ -1297,7 +1329,8 @@ void client::close_poll(std::int64_t conversation, std::int64_t message, result_
     impl_->call("close_poll", make_params("conversation", conversation, "message", message), std::move(handler));
 }
 
-void client::get_poll_voters(std::int64_t conversation, std::int64_t message, std::int64_t choice, std::int64_t after, result_handler<poll_voters> handler)
+void client::get_poll_voters(
+    std::int64_t conversation, std::int64_t message, std::int64_t choice, std::int64_t after, result_handler<poll_voters> handler)
 {
     impl_->call(
         "get_poll_voters", make_params("conversation", conversation, "message", message, "choice", choice, "after", after), std::move(handler));
@@ -1306,7 +1339,8 @@ void client::get_poll_voters(std::int64_t conversation, std::int64_t message, st
 void client::send_attachment(outgoing_file file, result_handler<message> handler)
 {
     auto name = std::filesystem::path(file.path).filename().string();
-    pending_attachment task{file.client_id ? file.client_id : new_client_id(), file.conversation, 0, file.reply_to, 0, std::move(file.path), std::move(name)};
+    pending_attachment task{
+        file.client_id ? file.client_id : new_client_id(), file.conversation, 0, file.reply_to, 0, std::move(file.path), std::move(name)};
     impl_->spawn(impl_->attachments.upload(std::move(task), std::move(handler), std::move(file.progress)));
 }
 
@@ -1358,7 +1392,8 @@ void client::get_avatar(std::int64_t user, std::int64_t revision, result_handler
 
 void client::get_group_avatar(std::int64_t conversation, std::int64_t revision, result_handler<avatar> handler)
 {
-    impl_->post([this, conversation, revision, handler = std::move(handler)] mutable { impl_->avatars.download(0, conversation, revision, std::move(handler)); });
+    impl_->post([this, conversation, revision, handler = std::move(handler)] mutable
+                { impl_->avatars.download(0, conversation, revision, std::move(handler)); });
 }
 
 }

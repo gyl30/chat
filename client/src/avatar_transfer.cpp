@@ -49,31 +49,32 @@ void avatar_transfer::send_next_chunk(std::shared_ptr<upload_job> job)
     if (job->offset == job->data.size())
     {
         host_.send_request("finish_avatar_upload",
-              make_params("upload", job->upload),
-              [this, job](auto response)
-              {
-                  if (!response)
-                  {
-                      fail_upload(job, std::move(response.error()));
-                      return;
-                  }
-                  job->handler(read_avatar(*response));
-              });
+                           make_params("upload", job->upload),
+                           [this, job](auto response)
+                           {
+                               if (!response)
+                               {
+                                   fail_upload(job, std::move(response.error()));
+                                   return;
+                               }
+                               job->handler(read_avatar(*response));
+                           });
         return;
     }
     auto count = std::min(kAvatarChunkSize, job->data.size() - job->offset);
-    host_.send_request("upload_avatar_chunk",
-          make_params("upload", job->upload, "offset", job->offset, "data", encode_base64(std::string_view(job->data).substr(job->offset, count))),
-          [this, job, count](auto response)
-          {
-              if (!response)
-              {
-                  fail_upload(job, std::move(response.error()));
-                  return;
-              }
-              job->offset += count;
-              send_next_chunk(job);
-          });
+    host_.send_request(
+        "upload_avatar_chunk",
+        make_params("upload", job->upload, "offset", job->offset, "data", encode_base64(std::string_view(job->data).substr(job->offset, count))),
+        [this, job, count](auto response)
+        {
+            if (!response)
+            {
+                fail_upload(job, std::move(response.error()));
+                return;
+            }
+            job->offset += count;
+            send_next_chunk(job);
+        });
 }
 
 void avatar_transfer::upload(std::string data, std::int64_t group, result_handler<avatar_state> handler)
@@ -92,17 +93,17 @@ void avatar_transfer::upload(std::string data, std::int64_t group, result_handle
         params.add("conversation", group);
     }
     host_.send_request("begin_avatar_upload",
-          std::move(params),
-          [this, job](auto response)
-          {
-              if (!response)
-              {
-                  fail_upload(job, std::move(response.error()));
-                  return;
-              }
-              job->upload = integer_field(*response, "upload").value_or(0);
-              send_next_chunk(job);
-          });
+                       std::move(params),
+                       [this, job](auto response)
+                       {
+                           if (!response)
+                           {
+                               fail_upload(job, std::move(response.error()));
+                               return;
+                           }
+                           job->upload = integer_field(*response, "upload").value_or(0);
+                           send_next_chunk(job);
+                       });
 }
 
 void avatar_transfer::clear(std::int64_t group, result_handler<avatar_state> handler)
@@ -113,59 +114,59 @@ void avatar_transfer::clear(std::int64_t group, result_handler<avatar_state> han
         params.add("conversation", group);
     }
     host_.send_request("clear_avatar",
-          std::move(params),
-          [handler = std::move(handler)](auto response) mutable
-          {
-              if (!response)
-              {
-                  handler(std::unexpected(std::move(response.error())));
-                  return;
-              }
-              handler(read_avatar(*response));
-          });
+                       std::move(params),
+                       [handler = std::move(handler)](auto response) mutable
+                       {
+                           if (!response)
+                           {
+                               handler(std::unexpected(std::move(response.error())));
+                               return;
+                           }
+                           handler(read_avatar(*response));
+                       });
 }
 
 void avatar_transfer::request_next_chunk(std::shared_ptr<download_job> job)
 {
     host_.send_request("get_avatar",
-          make_params(job->value.conversation ? "conversation" : "user",
-                      job->value.conversation ? job->value.conversation : job->value.user,
-                      "revision",
-                      job->value.state.revision,
-                      "offset",
-                      job->value.data.size()),
-          [this, job](auto response)
-          {
-              if (!response)
-              {
-                  job->handler(std::unexpected(std::move(response.error())));
-                  return;
-              }
-              struct avatar_chunk
-              {
-                  avatar_state avatar;
-                  std::string data, media_type;
-                  bool has_more = false;
-              };
-              avatar_chunk chunk;
-              read_payload(*response, chunk);
-              if (chunk.avatar.revision != job->value.state.revision || !chunk.avatar.present)
-              {
-                  job->handler(avatar{job->value.user, job->value.conversation, chunk.avatar, {}, {}});
-                  return;
-              }
-              job->value.state = chunk.avatar;
-              job->value.media_type = std::move(chunk.media_type);
-              job->value.data.append(decode_base64(chunk.data).value_or(std::string{}));
-              if (chunk.has_more)
-              {
-                  request_next_chunk(job);
-              }
-              else
-              {
-                  job->handler(std::move(job->value));
-              }
-          });
+                       make_params(job->value.conversation ? "conversation" : "user",
+                                   job->value.conversation ? job->value.conversation : job->value.user,
+                                   "revision",
+                                   job->value.state.revision,
+                                   "offset",
+                                   job->value.data.size()),
+                       [this, job](auto response)
+                       {
+                           if (!response)
+                           {
+                               job->handler(std::unexpected(std::move(response.error())));
+                               return;
+                           }
+                           struct avatar_chunk
+                           {
+                               avatar_state avatar;
+                               std::string data, media_type;
+                               bool has_more = false;
+                           };
+                           avatar_chunk chunk;
+                           read_payload(*response, chunk);
+                           if (chunk.avatar.revision != job->value.state.revision || !chunk.avatar.present)
+                           {
+                               job->handler(avatar{job->value.user, job->value.conversation, chunk.avatar, {}, {}});
+                               return;
+                           }
+                           job->value.state = chunk.avatar;
+                           job->value.media_type = std::move(chunk.media_type);
+                           job->value.data.append(decode_base64(chunk.data).value_or(std::string{}));
+                           if (chunk.has_more)
+                           {
+                               request_next_chunk(job);
+                           }
+                           else
+                           {
+                               job->handler(std::move(job->value));
+                           }
+                       });
 }
 
 void avatar_transfer::download(std::int64_t user, std::int64_t group, std::int64_t revision, result_handler<avatar> handler)

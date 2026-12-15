@@ -154,9 +154,9 @@ void message_list_view::dataChanged(const QModelIndex& first, const QModelIndex&
 {
     auto update = [&] { QListView::dataChanged(first, last, roles); };
     if (preserve_layout_ && (roles.empty() || roles.contains(Qt::SizeHintRole) || roles.contains(message_model::kTextRole) ||
-                            roles.contains(message_model::kReplyTextRole) || roles.contains(message_model::kSenderNameRole) ||
-                            roles.contains(message_model::kImageRole) || roles.contains(message_model::kReactionsRole) ||
-                            roles.contains(message_model::kPollRole) || roles.contains(message_model::kDownloadStatusRole)))
+                             roles.contains(message_model::kReplyTextRole) || roles.contains(message_model::kSenderNameRole) ||
+                             roles.contains(message_model::kImageRole) || roles.contains(message_model::kReactionsRole) ||
+                             roles.contains(message_model::kPollRole) || roles.contains(message_model::kDownloadStatusRole)))
     {
         preserve_layout_(update);
     }

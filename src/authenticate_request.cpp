@@ -252,7 +252,6 @@ boost::capy::task<simdjson::error_code> chat_session::handle_change_password(jso
     }
     publish_login_changes(**changed);
     co_return serialize_json_rpc_success("{\"changed\":true}", std::move(request.id), response);
-
 }
 
 boost::capy::task<simdjson::error_code> chat_session::handle_list_login_sessions(json_rpc_request& request, std::string& response)
@@ -268,5 +267,4 @@ boost::capy::task<simdjson::error_code> chat_session::handle_list_login_sessions
         std::vector<chat::login_session> sessions;
     };
     co_return serialize_json_rpc_value(result{std::move(*sessions)}, std::move(request.id), response);
-
 }

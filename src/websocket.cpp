@@ -69,7 +69,9 @@ bool websocket_upgrade_accept(boost::http::request_base const& request, std::str
 websocket_connection::websocket_connection(boost::corosio::tcp_socket& socket,
                                            boost::capy::any_stream stream,
                                            chat::detail::websocket_heartbeat_config heartbeat)
-    : socket_(socket), stream_(std::move(stream)), pump_(stream_, heartbeat, kMaxBufferedRequests + chat::detail::websocket_pump::kInputBufferSize / 6 + 1)
+    : socket_(socket),
+      stream_(std::move(stream)),
+      pump_(stream_, heartbeat, kMaxBufferedRequests + chat::detail::websocket_pump::kInputBufferSize / 6 + 1)
 {
     pump_.open_server(chat::detail::kMaxWebsocketRequestSize);
 }

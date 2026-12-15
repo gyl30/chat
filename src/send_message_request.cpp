@@ -77,8 +77,7 @@ bool read_send_params(json_rpc_params& params, send_message_params& value, bool 
             return !s.contains('\0') && !chat::text_is_blank(s) &&
                    std::ranges::count_if(s, [](unsigned char c) { return (c & 0xc0) != 0x80; }) <= static_cast<std::ptrdiff_t>(max);
         };
-        if (!value.text || !valid(*value.text, 256) || value.bundle || value.forward || value.markdown || value.mention_all ||
-            value.reply_to)
+        if (!value.text || !valid(*value.text, 256) || value.bundle || value.forward || value.markdown || value.mention_all || value.reply_to)
         {
             return false;
         }
@@ -102,8 +101,7 @@ bool read_send_params(json_rpc_params& params, send_message_params& value, bool 
     if (value.bundle)
     {
         auto& ids = *value.bundle;
-        if (ids.size() < 2 || ids.size() > 50 || value.text || value.forward || value.reply_to || value.markdown ||
-            value.mention_all)
+        if (ids.size() < 2 || ids.size() > 50 || value.text || value.forward || value.reply_to || value.markdown || value.mention_all)
         {
             return false;
         }
@@ -302,7 +300,9 @@ boost::capy::task<simdjson::error_code> chat_session::handle_send_message(json_r
             if (auto completed = co_await objects_.complete(t); !completed)
             {
                 chat::diagnostics::log("layer=server event=object_complete upload={} result=failed http_status={} reason={}",
-                                       t.id, completed.error().status, completed.error().reason);
+                                       t.id,
+                                       completed.error().status,
+                                       completed.error().reason);
                 co_return serialize_json_rpc_error(-32000, "Multipart completion failed", std::move(request.id), response);
             }
 
@@ -332,7 +332,8 @@ boost::capy::task<simdjson::error_code> chat_session::handle_send_message(json_r
     }
     if (!delivered)
     {
-        chat::diagnostics::log("layer=server event=message_failed user={} conversation={} code={}", user, params.conversation, delivered.error().code);
+        chat::diagnostics::log(
+            "layer=server event=message_failed user={} conversation={} code={}", user, params.conversation, delivered.error().code);
         if (attaching)
         {
             spdlog::warn("attachment publication failed (SQLite {})", delivered.error().code);
@@ -342,8 +343,8 @@ boost::capy::task<simdjson::error_code> chat_session::handle_send_message(json_r
     }
     if (auto const* rejected = std::get_if<message_write_rejection>(&*delivered))
     {
-        chat::diagnostics::log("layer=server event=message_rejected user={} conversation={} rejection={}",
-                               user, params.conversation, static_cast<int>(*rejected));
+        chat::diagnostics::log(
+            "layer=server event=message_rejected user={} conversation={} rejection={}", user, params.conversation, static_cast<int>(*rejected));
         if (*rejected == message_write_rejection::kMuted)
         {
             co_return serialize_json_rpc_error(chat::kGroupSpeechMuted, "Group speech is muted", std::move(request.id), response);

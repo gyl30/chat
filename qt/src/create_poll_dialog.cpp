@@ -369,7 +369,8 @@ class poll_form final : public QDialog
         if (request_id_)
         {
             return !sending_ &&
-                   confirm_action(this, QStringLiteral("关闭投票表单"), QStringLiteral("这次创建尚未确认，投票可能已经发送。"), QStringLiteral("关闭"));
+                   confirm_action(
+                       this, QStringLiteral("关闭投票表单"), QStringLiteral("这次创建尚未确认，投票可能已经发送。"), QStringLiteral("关闭"));
         }
         QStringList labels;
         chat::poll_settings settings;
@@ -451,7 +452,10 @@ class poll_form final : public QDialog
 
     void connect_session()
     {
-        connect(&client_, &client_bridge::poll_created, this, [this](qint64 request, QString error, bool refused) { finish_creation(request, std::move(error), refused); });
+        connect(&client_,
+                &client_bridge::poll_created,
+                this,
+                [this](qint64 request, QString error, bool refused) { finish_creation(request, std::move(error), refused); });
         connect(&client_,
                 &client_bridge::disconnected,
                 this,

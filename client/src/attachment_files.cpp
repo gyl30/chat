@@ -366,8 +366,15 @@ boost::capy::task<file_result<std::string>> put_part(curl_transfers& transfers,
         {
             curl_off_t sent = 0;
             curl_easy_getinfo(curl.get(), CURLINFO_SIZE_UPLOAD_T, &sent);
-            diagnostics::log("layer=sdk event=attachment_http method=PUT client_id={} upload={} part={} attempt={} curl_code={} http_status={} bytes={}",
-                             client_id, client_id, part, attempt, static_cast<int>(result.code), result.status, sent);
+            diagnostics::log(
+                "layer=sdk event=attachment_http method=PUT client_id={} upload={} part={} attempt={} curl_code={} http_status={} bytes={}",
+                client_id,
+                client_id,
+                part,
+                attempt,
+                static_cast<int>(result.code),
+                result.status,
+                sent);
         }
         co_return result;
     };
@@ -518,8 +525,17 @@ boost::capy::task<file_result<std::string>> download_file(curl_transfers& transf
             co_return performed;
         }
         auto const result = *performed;
-        diagnostics::log("layer=sdk event=attachment_http method=GET transfer={} conversation={} message_id={} item={} attempt={} curl_code={} http_status={} bytes={}",
-                         trace.id, trace.conversation, trace.message, trace.item, attempt, static_cast<int>(result.code), result.status, count);
+        diagnostics::log(
+            "layer=sdk event=attachment_http method=GET transfer={} conversation={} message_id={} item={} attempt={} curl_code={} http_status={} "
+            "bytes={}",
+            trace.id,
+            trace.conversation,
+            trace.message,
+            trace.item,
+            attempt,
+            static_cast<int>(result.code),
+            result.status,
+            count);
         co_return result;
     };
     auto performed = co_await receive(1);

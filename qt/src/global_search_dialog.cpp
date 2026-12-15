@@ -420,12 +420,12 @@ chat::message_search_filter global_search_dialog::search_filter() const
     };
     auto const query = query_->text();
     chat::message_search_filter filter{query.trimmed().isEmpty() ? std::string{} : query.toStdString(),
-                                      id(conversation_),
-                                      static_cast<chat::message_category>(category_->currentIndex()),
-                                      id(sender_),
-                                      {},
-                                      {},
-                                      mentions_me_->isChecked()};
+                                       id(conversation_),
+                                       static_cast<chat::message_category>(category_->currentIndex()),
+                                       id(sender_),
+                                       {},
+                                       {},
+                                       mentions_me_->isChecked()};
     auto const period = period_->currentIndex();
     if (period == 1 || period == 2)
     {
@@ -482,7 +482,9 @@ void global_search_dialog::search(qint64 before)
 void global_search_dialog::open_context(QListWidgetItem* item)
 {
     results_->setCurrentItem(item);
-    show_context(item->data(preview_role::kConversation).toLongLong(), item->data(preview_role::kMessage).toLongLong(), item->data(preview_role::kTitle).toString());
+    show_context(item->data(preview_role::kConversation).toLongLong(),
+                 item->data(preview_role::kMessage).toLongLong(),
+                 item->data(preview_role::kTitle).toString());
 }
 
 void global_search_dialog::locate(qint64 conversation, qint64 anchor, std::function<void()> unavailable, QString const& title)

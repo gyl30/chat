@@ -32,7 +32,6 @@ QIcon svg_icon(QStringView name, QColor const& color, QSize size, int inset)
     return QIcon(pixmap);
 }
 
-
 namespace
 {
 class menu_icon_style final : public QProxyStyle

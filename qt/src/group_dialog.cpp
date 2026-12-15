@@ -864,21 +864,20 @@ void group_dialog::connect_member_actions()
                     emit dissolve_requested();
                 }
             });
-    connect(leave_button_,
-            &QToolButton::clicked,
-            this,
-            [this]
+    connect(
+        leave_button_,
+        &QToolButton::clicked,
+        this,
+        [this]
+        {
+            if (confirm_action(
+                    this, QStringLiteral("退出群聊"), QStringLiteral("退出后将无法访问本群的聊天记录。确定退出群聊？"), QStringLiteral("退出群聊")))
             {
-                if (confirm_action(this,
-                                   QStringLiteral("退出群聊"),
-                                   QStringLiteral("退出后将无法访问本群的聊天记录。确定退出群聊？"),
-                                   QStringLiteral("退出群聊")))
-                {
-                    pending_ = true;
-                    update_actions();
-                    emit leave_requested();
-                }
-            });
+                pending_ = true;
+                update_actions();
+                emit leave_requested();
+            }
+        });
 }
 
 void group_dialog::connect_approval_actions()
@@ -977,9 +976,8 @@ void group_dialog::connect_group_settings()
 void group_dialog::update_announcement_preview()
 {
     read_announcement_button_->setVisible(
-        !announcement_.isEmpty() &&
-        (overview_announcement_->heightForWidth(overview_announcement_->width()) > overview_announcement_->height() ||
-         overview_announcement_->minimumSizeHint().width() > overview_announcement_->width()));
+        !announcement_.isEmpty() && (overview_announcement_->heightForWidth(overview_announcement_->width()) > overview_announcement_->height() ||
+                                     overview_announcement_->minimumSizeHint().width() > overview_announcement_->width()));
 }
 
 bool group_dialog::eventFilter(QObject* object, QEvent* event)
@@ -988,15 +986,15 @@ bool group_dialog::eventFilter(QObject* object, QEvent* event)
     {
         switch (event->type())
         {
-        case QEvent::Resize:
-        case QEvent::Show:
-        case QEvent::FontChange:
-        case QEvent::StyleChange:
-        case QEvent::ContentsRectChange:
-            QTimer::singleShot(0, this, &group_dialog::update_announcement_preview);
-            break;
-        default:
-            break;
+            case QEvent::Resize:
+            case QEvent::Show:
+            case QEvent::FontChange:
+            case QEvent::StyleChange:
+            case QEvent::ContentsRectChange:
+                QTimer::singleShot(0, this, &group_dialog::update_announcement_preview);
+                break;
+            default:
+                break;
         }
         return QDialog::eventFilter(object, event);
     }
@@ -1310,7 +1308,7 @@ void group_dialog::refresh_speech()
         auto const& member = members_[row];
         auto const role = member.role == chat::member_role::kOwner   ? QStringLiteral("群主")
                           : member.role == chat::member_role::kAdmin ? QStringLiteral("管理员")
-                                                                    : QString{};
+                                                                     : QString{};
         auto badge = role;
         if (member.id == self_user_)
         {

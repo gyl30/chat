@@ -135,10 +135,13 @@ std::expected<std::optional<message_content>, sqlite_error> load_forward_source(
     {
         return std::nullopt;
     }
-    return message_content{std::string(source->column_text(0)), std::string(source->column_text(2)), source->column_int64(1), source->column_int64(3) != 0};
+    return message_content{
+        std::string(source->column_text(0)), std::string(source->column_text(2)), source->column_int64(1), source->column_int64(3) != 0};
 }
 
-std::expected<std::optional<std::string>, sqlite_error> load_attachment_name(sqlite_database& db, message_to_write const& message, std::string_view object_key)
+std::expected<std::optional<std::string>, sqlite_error> load_attachment_name(sqlite_database& db,
+                                                                             message_to_write const& message,
+                                                                             std::string_view object_key)
 {
     auto query = db.prepare(R"SQL(SELECT filename FROM files WHERE object_key=?1 AND uploader_id=?2
               AND NOT EXISTS(SELECT 1 FROM attachment_cleanup WHERE object_key=?1 AND reserved_at=0))SQL",

@@ -92,9 +92,9 @@ void conversation_delegate::paint(QPainter* painter, QStyleOptionViewItem const&
 
     auto const rect = option.rect;
     auto const state = option.state;
-    auto const background = state.testFlag(QStyle::State_Selected) ? "selected"
-                          : state.testFlag(QStyle::State_MouseOver)    ? "surface"
-                                                                     : "chat_sidebar";
+    auto const background = state.testFlag(QStyle::State_Selected)    ? "selected"
+                            : state.testFlag(QStyle::State_MouseOver) ? "surface"
+                                                                      : "chat_sidebar";
     if (option.state & (QStyle::State_Selected | QStyle::State_MouseOver))
     {
         painter->fillRect(rect, themed(background));

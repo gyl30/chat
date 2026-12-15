@@ -37,8 +37,14 @@ chat_session::chat_session(websocket_connection& connection,
                            database& storage,
                            s3_objects& objects,
                            std::chrono::steady_clock::time_point authentication_deadline)
-    : connection_(connection), users_(users), invite_attempts_(invite_attempts), passwords_(passwords), database_(storage), objects_(objects),
-      authentication_deadline_(authentication_deadline), connection_id_(++next_connection_id)
+    : connection_(connection),
+      users_(users),
+      invite_attempts_(invite_attempts),
+      passwords_(passwords),
+      database_(storage),
+      objects_(objects),
+      authentication_deadline_(authentication_deadline),
+      connection_id_(++next_connection_id)
 {
 }
 
@@ -204,7 +210,12 @@ boost::capy::task<chat_session::notification_result> chat_session::publish_conve
             }
             auto const queued = session->enqueue_message(omit_quote ? quote->without_quote : notification, conversation, message);
             chat::diagnostics::log("layer=server event=notification_enqueue connection={} user={} conversation={} message_id={} queued={} depth={}",
-                                   session->connection_id_, recipient, conversation, message, queued, session->outgoing_messages_.size());
+                                   session->connection_id_,
+                                   recipient,
+                                   conversation,
+                                   message,
+                                   queued,
+                                   session->outgoing_messages_.size());
             realtime = queued || realtime;
         }
     }
@@ -215,8 +226,8 @@ boost::capy::task<void> chat_session::run()
 {
     chat::diagnostics::log("layer=server event=connection_open connection={}", connection_id_);
     co_await exchange_messages();
-    chat::diagnostics::log("layer=server event=connection_end connection={} user={} queued={}",
-                           connection_id_, user_id_.value_or(0), outgoing_messages_.size());
+    chat::diagnostics::log(
+        "layer=server event=connection_end connection={} user={} queued={}", connection_id_, user_id_.value_or(0), outgoing_messages_.size());
     if (user_id_)
     {
         if (!device_.empty() &&
@@ -254,7 +265,11 @@ boost::capy::io_task<> chat_session::send_notification()
     outgoing_messages_.pop_front();
     auto [ec] = co_await connection_.send_text(message.payload);
     chat::diagnostics::log("layer=server event=notification_write connection={} user={} conversation={} message_id={} code={}",
-                           connection_id_, user_id_.value_or(0), message.conversation, message.message_id, ec.value());
+                           connection_id_,
+                           user_id_.value_or(0),
+                           message.conversation,
+                           message.message_id,
+                           ec.value());
     co_return ec;
 }
 
@@ -297,7 +312,8 @@ boost::capy::task<void> chat_session::exchange_messages()
         {
             continue;
         }
-        auto receive_result = user_id_ ? co_await connection_.receive() : co_await boost::corosio::timeout(connection_.receive(), authentication_deadline_);
+        auto receive_result =
+            user_id_ ? co_await connection_.receive() : co_await boost::corosio::timeout(connection_.receive(), authentication_deadline_);
         auto& [ec, message] = receive_result;
         if (ec == std::errc::interrupted)
         {
@@ -320,7 +336,11 @@ boost::capy::task<void> chat_session::exchange_messages()
                 trace_id = 0;
             }
             chat::diagnostics::log("layer=server event=request_read connection={} user={} request_id={} bytes={} parse_code={}",
-                                   connection_id_, user_id_.value_or(0), trace_id, message.payload.size(), static_cast<int>(rpc_error));
+                                   connection_id_,
+                                   user_id_.value_or(0),
+                                   trace_id,
+                                   message.payload.size(),
+                                   static_cast<int>(rpc_error));
         }
         if (rpc_error)
         {
@@ -369,7 +389,10 @@ boost::capy::task<void> chat_session::exchange_messages()
 
         auto [send_ec] = co_await connection_.send_text(response);
         chat::diagnostics::log("layer=server event=response_write connection={} user={} request_id={} code={}",
-                               connection_id_, user_id_.value_or(0), trace_id, send_ec.value());
+                               connection_id_,
+                               user_id_.value_or(0),
+                               trace_id,
+                               send_ec.value());
         if (send_ec)
         {
             break;

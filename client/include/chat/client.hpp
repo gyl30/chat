@@ -135,11 +135,8 @@ class client
     void connect(std::string url);
     void close(bool keep_local_account);
 
-    void authenticate(std::string username,
-                      std::string password,
-                      std::string device_name,
-                      std::string client_type,
-                      result_handler<authentication_result> handler);
+    void authenticate(
+        std::string username, std::string password, std::string device_name, std::string client_type, result_handler<authentication_result> handler);
     void resume_session(std::string username, result_handler<authentication_result> handler);
     void register_user(std::string username, std::string password, result_handler<std::int64_t> handler);
     void get_login_sessions(result_handler<std::vector<login_session>> handler);
@@ -232,7 +229,8 @@ class client
     void get_poll(std::int64_t conversation, std::int64_t message, result_handler<poll_state> handler);
     void vote_poll(std::int64_t conversation, std::int64_t message, std::int64_t choices, result_handler<poll_state> handler);
     void close_poll(std::int64_t conversation, std::int64_t message, result_handler<poll_state> handler);
-    void get_poll_voters(std::int64_t conversation, std::int64_t message, std::int64_t choice, std::int64_t after, result_handler<poll_voters> handler);
+    void get_poll_voters(
+        std::int64_t conversation, std::int64_t message, std::int64_t choice, std::int64_t after, result_handler<poll_voters> handler);
 
     void send_attachment(outgoing_file file, result_handler<message> handler);
     void get_pending_attachments(result_handler<std::vector<pending_attachment>> handler);

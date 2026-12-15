@@ -139,9 +139,9 @@ class history_media_delegate final : public QStyledItemDelegate
         else if (category == chat::message_category::kFiles)
         {
             auto const transfer =
-                downloads_ ? downloads_->transfer(
-                                 {index.data(preview_role::kConversation).toLongLong(), index.data(preview_role::kMessage).toLongLong()})
-                           : file_transfer{file_action::kDownload, {}};
+                downloads_
+                    ? downloads_->transfer({index.data(preview_role::kConversation).toLongLong(), index.data(preview_role::kMessage).toLongLong()})
+                    : file_transfer{file_action::kDownload, {}};
             auto details = transfer.status.isEmpty() ? file_size(index.data(kSizeRole).toLongLong()) : transfer.status;
             details += QStringLiteral(" · ") + index.data(preview_role::kSender).toString() + QStringLiteral(" · ") +
                        index.data(preview_role::kTime).toString();
@@ -629,9 +629,9 @@ void chat_history_dialog::show_menu(QPoint position)
     connect(this, &QDialog::finished, &menu, &QMenu::close);
     auto const category = static_cast<chat_history_dialog::category>(item->data(kCategoryRole).toInt());
     auto const url = item->data(kLinkRole).toUrl();
-    auto* open = !url.isEmpty()                 ? menu.addAction(QStringLiteral("打开链接"))
+    auto* open = !url.isEmpty()                  ? menu.addAction(QStringLiteral("打开链接"))
                  : category == category::kImages ? menu.addAction(QStringLiteral("查看图片"))
-                                                : nullptr;
+                                                 : nullptr;
     auto* copy_link = !url.isEmpty() ? menu.addAction(QStringLiteral("复制链接")) : nullptr;
     auto* save = (category == category::kImages || category == category::kFiles) && downloads_ ? menu.addAction(QStringLiteral("另存为")) : nullptr;
     auto* save_open = category == category::kFiles && downloads_ ? menu.addAction(QStringLiteral("保存并打开")) : nullptr;

@@ -235,8 +235,7 @@ class popup_shapes final : public QObject
     {
         if (event->type() == QEvent::Polish)
         {
-            if (auto* popup = qobject_cast<QWidget*>(object);
-                popup && (popup->windowType() == Qt::Popup || popup->windowType() == Qt::ToolTip))
+            if (auto* popup = qobject_cast<QWidget*>(object); popup && (popup->windowType() == Qt::Popup || popup->windowType() == Qt::ToolTip))
             {
                 auto const compact = popup->windowType() == Qt::ToolTip || qobject_cast<QMenu*>(popup);
                 round_window(*popup, compact ? chat_theme::kMenuRadius : chat_theme::kPopupRadius);

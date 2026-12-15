@@ -80,9 +80,8 @@ std::function<void(std::expected<chat::message, chat::error>)> client_bridge::se
                         if (!result)
                         {
                             auto const& error = result.error();
-                            status = error.kind == chat::error_kind::kRpc && error.code == chat::kConversationUnavailable
-                                         ? send_status::kUnavailable
-                                         : send_status::kFailed;
+                            status = error.kind == chat::error_kind::kRpc && error.code == chat::kConversationUnavailable ? send_status::kUnavailable
+                                                                                                                          : send_status::kFailed;
                         }
                         emit send_finished(
                             conversation, client_id, result ? to_message_data(*result, friend_remark_) : message_data{}, error_text(result), status);
@@ -119,7 +118,6 @@ void client_bridge::start_download(qint64 id,
     client_->get_attachment(conversation, message, item, path.toStdString(), std::move(options), std::move(done));
 }
 
-
 quint64 client_bridge::get_message_image(qint64 conversation, qint64 message, qint64 item)
 {
     auto const request = item ? ++content_request_ : 0;
@@ -139,40 +137,39 @@ quint64 client_bridge::get_message_image(qint64 conversation, qint64 message, qi
         return request;
     }
     auto path = tmp->filePath("preview");
-    client_->get_attachment(
-        conversation,
-        message,
-        item,
-        path.toStdString(),
-        {.limit = chat::kMaxImagePreviewSize},
-        [this, request, tmp, path, conversation, message, item, g = connection_generation_.load()](auto result)
-        {
-            QFile file(path);
-            auto error = error_text(result);
-            QByteArray bytes;
-            if (result)
-            {
-                if (file.open(QIODevice::ReadOnly))
-                {
-                    bytes = file.read(chat::kMaxImagePreviewSize);
-                }
-                if (!file.isOpen() || file.error() != QFileDevice::NoError)
-                {
-                    error = file.errorString();
-                }
-            }
-            post_result(g,
-                        [this, request, conversation, message, item, bytes = std::move(bytes), error = std::move(error)]
-                        {
-                            if (item)
+    client_->get_attachment(conversation,
+                            message,
+                            item,
+                            path.toStdString(),
+                            {.limit = chat::kMaxImagePreviewSize},
+                            [this, request, tmp, path, conversation, message, item, g = connection_generation_.load()](auto result)
                             {
-                                emit bundle_image_received(request, message, item, bytes, error);
-                            }
-                            else
-                            {
-                                emit message_image_received(conversation, message, bytes, error);
-                            }
-                        });
-        });
+                                QFile file(path);
+                                auto error = error_text(result);
+                                QByteArray bytes;
+                                if (result)
+                                {
+                                    if (file.open(QIODevice::ReadOnly))
+                                    {
+                                        bytes = file.read(chat::kMaxImagePreviewSize);
+                                    }
+                                    if (!file.isOpen() || file.error() != QFileDevice::NoError)
+                                    {
+                                        error = file.errorString();
+                                    }
+                                }
+                                post_result(g,
+                                            [this, request, conversation, message, item, bytes = std::move(bytes), error = std::move(error)]
+                                            {
+                                                if (item)
+                                                {
+                                                    emit bundle_image_received(request, message, item, bytes, error);
+                                                }
+                                                else
+                                                {
+                                                    emit message_image_received(conversation, message, bytes, error);
+                                                }
+                                            });
+                            });
     return request;
 }

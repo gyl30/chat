@@ -239,10 +239,12 @@ group_result apply_text(sqlite_database& db, std::int64_t actor, group_change co
 constexpr group_operation kOperations[] = {
     {"set_group_mute",
      parse_group_mute,
-     [](auto& db, auto actor, auto const& change) { return set_group_speech(db, change.conversation, actor, change.user, change.mute_until, change.admin); }},
+     [](auto& db, auto actor, auto const& change)
+     { return set_group_speech(db, change.conversation, actor, change.user, change.mute_until, change.admin); }},
     {"set_group_member_mute",
      parse_member_mute,
-     [](auto& db, auto actor, auto const& change) { return set_group_speech(db, change.conversation, actor, change.user, change.mute_until, change.admin); }},
+     [](auto& db, auto actor, auto const& change)
+     { return set_group_speech(db, change.conversation, actor, change.user, change.mute_until, change.admin); }},
     {"set_group_admin",
      parse_admin,
      [](auto& db, auto actor, auto const& change)
@@ -269,17 +271,26 @@ constexpr group_operation kOperations[] = {
      [](auto& db, auto actor, auto const& change) { return set_group_pin(db, change.conversation, actor, std::optional(change.pinned_message)); },
      {-32009, "Group permission denied"},
      {-32007, "Message unavailable"}},
-    {"unpin_group_message", parse_conversation, [](auto& db, auto actor, auto const& change) { return set_group_pin(db, change.conversation, actor, std::nullopt); }},
+    {"unpin_group_message",
+     parse_conversation,
+     [](auto& db, auto actor, auto const& change) { return set_group_pin(db, change.conversation, actor, std::nullopt); }},
     {"rename_group", parse_rename, [](auto& db, auto actor, auto const& change) { return apply_text(db, actor, change, group_text_field::kTitle); }},
     {"set_group_announcement",
      parse_text<0>,
      [](auto& db, auto actor, auto const& change) { return apply_text(db, actor, change, group_text_field::kAnnouncement); }},
     {"dissolve_group", parse_conversation, nullptr},
-    {"set_group_description", parse_text<256>, [](auto& db, auto actor, auto const& change) { return apply_text(db, actor, change, group_text_field::kDescription); }},
-    {"invite_group_members", parse_invite, [](auto& db, auto actor, auto const& change) { return invite_group_members(db, change.conversation, actor, change.members); }},
+    {"set_group_description",
+     parse_text<256>,
+     [](auto& db, auto actor, auto const& change) { return apply_text(db, actor, change, group_text_field::kDescription); }},
+    {"invite_group_members",
+     parse_invite,
+     [](auto& db, auto actor, auto const& change) { return invite_group_members(db, change.conversation, actor, change.members); }},
 };
 
-simdjson::error_code serialize_group_rejection(group_member_rejection rejected, group_operation const& operation, json_rpc_request& request, std::string& response)
+simdjson::error_code serialize_group_rejection(group_member_rejection rejected,
+                                               group_operation const& operation,
+                                               json_rpc_request& request,
+                                               std::string& response)
 {
     rejection_text text{-32000, "Server error"};
     switch (rejected)
@@ -343,8 +354,8 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_management(js
             co_return serialize_group_rejection(*rejected, *operation, request, response);
         }
         auto const& former = std::get<std::vector<std::int64_t>>(*result);
-        auto const event = R"({"jsonrpc":"2.0","method":"conversation","params":{"conversation":)" + std::to_string(change->conversation) +
-                           R"(,"removed":true}})";
+        auto const event =
+            R"({"jsonrpc":"2.0","method":"conversation","params":{"conversation":)" + std::to_string(change->conversation) + R"(,"removed":true}})";
         for (auto user : former)
         {
             publish_to_user(user, event);

@@ -151,7 +151,9 @@ message_search_dialog::message_search_dialog(
     connect(results_, &QListView::activated, this, activate);
     connect(results_, &QListView::doubleClicked, this, activate);
     connect(more_button_, &QPushButton::clicked, this, [this] { request_search(true); });
-    connect(input_, &QLineEdit::textChanged, this,
+    connect(input_,
+            &QLineEdit::textChanged,
+            this,
             [this, search_button]
             {
                 auto const text = input_->text().trimmed();

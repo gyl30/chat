@@ -222,8 +222,8 @@ void download_tasks::enqueue(qint64 conversation, qint64 message, QString filena
         return;
     }
     auto id = ++next_id_;
-    auto it = tasks_.insert(
-        id, {{conversation, message, item}, std::move(filename), path, {}, {}, open, QFileInfo::exists(path), 0, state::kRunning, {}});
+    auto it =
+        tasks_.insert(id, {{conversation, message, item}, std::move(filename), path, {}, {}, open, QFileInfo::exists(path), 0, state::kRunning, {}});
     start(id, *it);
 }
 void download_tasks::start(qint64 id, task& value)

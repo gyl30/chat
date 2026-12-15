@@ -221,9 +221,7 @@ void bookmarks_dialog::set_page(quint64 request, chat::bookmark_page const& page
     }
     request_ = 0;
     before_ = page.next_before.value_or(0);
-    status_->setText(results_->count() ? QString{}
-                     : query_->text().isEmpty()    ? QStringLiteral("暂无收藏")
-                                                   : QStringLiteral("没有匹配的收藏消息"));
+    status_->setText(results_->count() ? QString{} : query_->text().isEmpty() ? QStringLiteral("暂无收藏") : QStringLiteral("没有匹配的收藏消息"));
     status_->hide();
     empty_->set_message(status_->text(), u"bookmark");
     update_actions();

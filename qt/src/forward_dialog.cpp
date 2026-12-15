@@ -138,7 +138,7 @@ void forward_dialog::refresh()
 {
     auto const ids = source_ids();
     auto* target = targets_->currentItem();
-    empty_->set_message(targets_->count()                      ? QString{}
+    empty_->set_message(targets_->count()                     ? QString{}
                         : search_->text().trimmed().isEmpty() ? QStringLiteral("暂无可转发的会话")
                                                               : QStringLiteral("未找到转发目标"),
                         u"search");
@@ -214,7 +214,15 @@ void forward_dialog::populate()
         }
         if (!room.speech_blocked())
         {
-            add_target(room.id, room.group ? 0 : room.user, room.display_name(), room.username, room.nickname, room.avatar_key(), query, previous, previous_peer);
+            add_target(room.id,
+                       room.group ? 0 : room.user,
+                       room.display_name(),
+                       room.username,
+                       room.nickname,
+                       room.avatar_key(),
+                       query,
+                       previous,
+                       previous_peer);
         }
     }
     auto const& contacts = sources_.contacts.model();

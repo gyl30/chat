@@ -163,7 +163,10 @@ class preview_delegate final : public QStyledItemDelegate
             painter->setPen(themed("text"));
             draw_excerpt(*painter,
                          QRect(avatar.right() + 10, row.center().y() - QFontMetrics(font).height() / 2, row.right() - avatar.right() - 20, 20),
-                         text, needle, font, false);
+                         text,
+                         needle,
+                         font,
+                         false);
         }
         else
         {
@@ -172,7 +175,8 @@ class preview_delegate final : public QStyledItemDelegate
             font.setBold(more || index.data(preview_role::kHeading).toBool());
             painter->setFont(font);
             painter->setPen(themed(more ? "link" : "text_secondary"));
-            painter->drawText(row.adjusted(12, 0, -10, 0), Qt::AlignVCenter | (more ? Qt::AlignHCenter : Qt::AlignLeft),
+            painter->drawText(row.adjusted(12, 0, -10, 0),
+                              Qt::AlignVCenter | (more ? Qt::AlignHCenter : Qt::AlignLeft),
                               QFontMetrics(font).elidedText(text, Qt::ElideRight, row.width() - 22));
         }
         painter->restore();
@@ -203,7 +207,8 @@ class preview_delegate final : public QStyledItemDelegate
         auto const time_width = std::min(small_metrics.horizontalAdvance(time), std::max(0, (right - left) / 2));
         painter.setFont(small);
         painter.setPen(themed("text_muted"));
-        painter.drawText(QRect(right - time_width, y, time_width, 19), Qt::AlignRight | Qt::AlignVCenter,
+        painter.drawText(QRect(right - time_width, y, time_width, 19),
+                         Qt::AlignRight | Qt::AlignVCenter,
                          small_metrics.elidedText(time, Qt::ElideLeft, time_width));
 
         auto const name = compact_ && !title.isEmpty() ? title : sender;
@@ -219,7 +224,8 @@ class preview_delegate final : public QStyledItemDelegate
         painter.drawText(QRect(left, y, name_width, 19), Qt::AlignVCenter, name_text);
         painter.setFont(small);
         painter.setPen(themed("text_secondary"));
-        painter.drawText(QRect(left + name_width, y, available - name_width, 19), Qt::AlignVCenter,
+        painter.drawText(QRect(left + name_width, y, available - name_width, 19),
+                         Qt::AlignVCenter,
                          small_metrics.elidedText(source, Qt::ElideRight, available - name_width));
         painter.setPen(themed("text"));
         draw_excerpt(painter, QRect(left, y + 21, right - left, 39), text, needle, font, !compact_);
@@ -227,8 +233,8 @@ class preview_delegate final : public QStyledItemDelegate
         {
             painter.setFont(small);
             painter.setPen(themed("text_secondary"));
-            painter.drawText(QRect(left, row.bottom() - 20, right - left, 17), Qt::AlignVCenter,
-                             small_metrics.elidedText(note, Qt::ElideRight, right - left));
+            painter.drawText(
+                QRect(left, row.bottom() - 20, right - left, 17), Qt::AlignVCenter, small_metrics.elidedText(note, Qt::ElideRight, right - left));
         }
     }
 
@@ -277,8 +283,13 @@ void set_preview_snippet(QListWidgetItem& item, QString snippet)
 {
     item.setText(snippet.simplified());
     item.setData(Qt::AccessibleTextRole,
-                 QStringLiteral("%1 %2 %3 %4 %5").arg(item.data(preview_role::kSender).toString(), item.data(preview_role::kTitle).toString(),
-                                                       item.data(preview_role::kTime).toString(), item.text(), item.data(preview_role::kNote).toString()).simplified());
+                 QStringLiteral("%1 %2 %3 %4 %5")
+                     .arg(item.data(preview_role::kSender).toString(),
+                          item.data(preview_role::kTitle).toString(),
+                          item.data(preview_role::kTime).toString(),
+                          item.text(),
+                          item.data(preview_role::kNote).toString())
+                     .simplified());
 }
 
 void style_message_previews(QListWidget& list, QLineEdit& input, avatar_cache* avatars, bool compact)

@@ -23,9 +23,19 @@ std::string_view s3_error_reason(std::string_view body)
     auto parsed = s3::read_multipart_xml(body);
     if (parsed && parsed->root == "Error")
     {
-        for (std::string_view code : {"NoSuchBucket", "BucketAlreadyOwnedByYou", "BucketAlreadyExists", "AccessDenied", "InvalidAccessKeyId", "SignatureDoesNotMatch",
-                                      "AuthorizationHeaderMalformed", "RequestTimeTooSkewed", "InvalidRequest", "InvalidArgument",
-                                      "InternalError", "SlowDown", "ServiceUnavailable"})
+        for (std::string_view code : {"NoSuchBucket",
+                                      "BucketAlreadyOwnedByYou",
+                                      "BucketAlreadyExists",
+                                      "AccessDenied",
+                                      "InvalidAccessKeyId",
+                                      "SignatureDoesNotMatch",
+                                      "AuthorizationHeaderMalformed",
+                                      "RequestTimeTooSkewed",
+                                      "InvalidRequest",
+                                      "InvalidArgument",
+                                      "InternalError",
+                                      "SlowDown",
+                                      "ServiceUnavailable"})
         {
             if (parsed->error_code == code)
             {

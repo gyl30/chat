@@ -920,8 +920,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             }
             auto const room = chat->conversation(task.conversation);
             auto const name = room && !room->hidden ? room->display_name() : QStringLiteral("会话 #%1").arg(task.conversation);
-            auto label = name + QStringLiteral(" · ") + task.filename +
-                         QStringLiteral(" · ") +
+            auto label = name + QStringLiteral(" · ") + task.filename + QStringLiteral(" · ") +
                          (room && room->speech_blocked() && !task.unavailable ? QStringLiteral("群聊禁言，上传已暂停") : task.error);
             labels << label;
             confirmed << task.confirmed;
@@ -1091,8 +1090,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             }
             rows.append(QJsonObject{{"id", QString::number(it.key())},
                                     {"filename", task.filename},
-                                    {"source",
-                                     QStringLiteral("%1 · 消息 %2").arg(task.source.conversation).arg(task.source.message)},
+                                    {"source", QStringLiteral("%1 · 消息 %2").arg(task.source.conversation).arg(task.source.message)},
                                     {"path", task.path},
                                     {"progress", task.progress},
                                     {"status", task.description()}});
@@ -1144,13 +1142,15 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                 if (auto* item = list->item(cmd["save"].toInt()))
                 {
                     list->scrollToItem(item);
-                    QTimer::singleShot(0, list, [list, row = cmd["save"].toInt()]
-                    {
-                        if (auto* row_item = list->item(row))
-                        {
-                            choose_menu_action(list, list->visualItemRect(row_item).center(), QStringLiteral("另存为"));
-                        }
-                    });
+                    QTimer::singleShot(0,
+                                       list,
+                                       [list, row = cmd["save"].toInt()]
+                                       {
+                                           if (auto* row_item = list->item(row))
+                                           {
+                                               choose_menu_action(list, list->visualItemRect(row_item).center(), QStringLiteral("另存为"));
+                                           }
+                                       });
                 }
             }
             if (auto* chooser = qobject_cast<QFileDialog*>(QApplication::activeModalWidget()))
@@ -1890,20 +1890,24 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                 if (cmd.contains("findSender"))
                 {
                     auto const term = cmd["findSender"].toString();
-                    QTimer::singleShot(0, sender, [sender, term]
-                    {
-                        QTimer::singleShot(100, sender, [term]
-                        {
-                            if (auto* prompt = qobject_cast<QInputDialog*>(QApplication::activeModalWidget()))
-                            {
-                                prompt->setTextValue(term);
-                                prompt->accept();
-                            }
-                        });
-                        auto index = sender->findData(qint64(-1));
-                        sender->setCurrentIndex(index);
-                        emit sender->activated(index);
-                    });
+                    QTimer::singleShot(0,
+                                       sender,
+                                       [sender, term]
+                                       {
+                                           QTimer::singleShot(100,
+                                                              sender,
+                                                              [term]
+                                                              {
+                                                                  if (auto* prompt = qobject_cast<QInputDialog*>(QApplication::activeModalWidget()))
+                                                                  {
+                                                                      prompt->setTextValue(term);
+                                                                      prompt->accept();
+                                                                  }
+                                                              });
+                                           auto index = sender->findData(qint64(-1));
+                                           sender->setCurrentIndex(index);
+                                           emit sender->activated(index);
+                                       });
                 }
                 out["sender"] = sender->currentData().toLongLong();
                 out["mentions"] = mentions->isChecked();
@@ -2042,7 +2046,8 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             }
             if (!label.isEmpty())
             {
-                QTimer::singleShot(0, conv, [conv, pos, label, child = cmd["destination"].toString()] { choose_menu_action(conv, pos, label, child); });
+                QTimer::singleShot(
+                    0, conv, [conv, pos, label, child = cmd["destination"].toString()] { choose_menu_action(conv, pos, label, child); });
             }
         }
         else if (!label.isEmpty())
@@ -2220,7 +2225,8 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         auto* group = window.findChild<group_dialog*>("groupDialog");
         if (group && cmd.contains("member"))
         {
-            QTimer::singleShot(0, group, [group, user = cmd["member"].toInteger(), name = cmd["name"].toString()] { emit group->user_requested(user, name); });
+            QTimer::singleShot(
+                0, group, [group, user = cmd["member"].toInteger(), name = cmd["name"].toString()] { emit group->user_requested(user, name); });
         }
         auto* message = window.findChild<QAbstractButton*>("profileMessageButton");
         if (message && message->isVisible() && cmd["message"].toBool())
@@ -2616,9 +2622,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                             {"send_state", state}};
             if (m.attachment)
             {
-                row["attachment"] = QJsonObject{{"name", m.attachment->filename},
-                                               {"size", m.attachment->size},
-                                               {"type", m.attachment->media_type}};
+                row["attachment"] = QJsonObject{{"name", m.attachment->filename}, {"size", m.attachment->size}, {"type", m.attachment->media_type}};
             }
             rows.append(row);
         };
@@ -2628,8 +2632,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         }
         for (auto const& pending : chat->messages_->pending_)
         {
-            append(pending.message,
-                   pending.failed ? message_model::kFailed : pending.waiting ? message_model::kWaiting : message_model::kSending);
+            append(pending.message, pending.failed ? message_model::kFailed : pending.waiting ? message_model::kWaiting : message_model::kSending);
         }
         out["rows"] = rows;
     }
@@ -2710,18 +2713,18 @@ int main(int argc, char** argv)
     auto* chat = window.findChild<chat_widget*>();
     auto* bridge = window.client_.get();
     probe_controls controls;
-    QObject::connect(chat->messages_,
-                     &QAbstractItemModel::dataChanged,
-                     &window,
-                     [&](auto const& first, auto const& last, auto const& roles)
-                     {
-                         if (controls.trace_receipts && roles.contains(message_model::kReadRole))
-                         {
-                             controls.receipt_changes.append(QJsonArray{first.data(message_model::kIdRole).toLongLong(),
-                                                                       last.data(message_model::kIdRole).toLongLong(),
-                                                                       last.row() - first.row() + 1});
-                         }
-                     });
+    QObject::connect(
+        chat->messages_,
+        &QAbstractItemModel::dataChanged,
+        &window,
+        [&](auto const& first, auto const& last, auto const& roles)
+        {
+            if (controls.trace_receipts && roles.contains(message_model::kReadRole))
+            {
+                controls.receipt_changes.append(QJsonArray{
+                    first.data(message_model::kIdRole).toLongLong(), last.data(message_model::kIdRole).toLongLong(), last.row() - first.row() + 1});
+            }
+        });
     auto observe = [&](auto signal, QString key)
     { QObject::connect(bridge, signal, &window, [&, key] { controls.deliveries[key] = controls.deliveries.value(key).toInt() + 1; }); };
     observe(&client_bridge::poll_changed, "update");

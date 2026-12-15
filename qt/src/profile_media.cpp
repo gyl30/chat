@@ -206,8 +206,8 @@ void profile_media::update_entries()
         bool const present = entry.head.value_or(0) > 0;
         if (present != !entry.button->isHidden())
         {
-            chat::diagnostics::log("layer=qt event=profile_media conversation={} category={} present={}",
-                                   conversation_, (&entry - entries_.data()), present);
+            chat::diagnostics::log(
+                "layer=qt event=profile_media conversation={} category={} present={}", conversation_, (&entry - entries_.data()), present);
         }
         entry.button->setVisible(present);
         show |= present;

@@ -336,9 +336,8 @@ QVariant message_model::data(QModelIndex const& index, int role) const
         case kDownloadStatusRole:
             return downloads_ && message.attachment && !message.deleted ? downloads_->summary({message.conversation, message.id}) : QString{};
         case kTransferRole:
-            return QVariant::fromValue(downloads_ && message.attachment && !message.deleted
-                                           ? downloads_->transfer({message.conversation, message.id})
-                                           : file_transfer{});
+            return QVariant::fromValue(downloads_ && message.attachment && !message.deleted ? downloads_->transfer({message.conversation, message.id})
+                                                                                            : file_transfer{});
         case kAttachmentSizeRole:
             return message.attachment ? message.attachment->size : 0;
         case kAttachmentNameRole:
@@ -916,10 +915,7 @@ void message_model::set_read_positions(read_positions positions)
     }
 }
 
-void message_model::notify_read_changes(read_positions const& previous,
-                                        QList<member_data> const& previous_members,
-                                        qint64 after,
-                                        qint64 through)
+void message_model::notify_read_changes(read_positions const& previous, QList<member_data> const& previous_members, qint64 after, qint64 through)
 {
     const bool menu_changed = group_ && previous_members.isEmpty() != members_.isEmpty();
     if (group_ && previous_members.isEmpty() && members_.isEmpty())

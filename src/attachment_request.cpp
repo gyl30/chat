@@ -317,7 +317,6 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_attachment(json
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
     co_return co_await download_attachment(doc, request, response);
-
 }
 
 boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(

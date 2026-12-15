@@ -657,33 +657,32 @@ void client_bridge::get_messages(qint64 conversation, history_page page, qint64 
     {
         query.around = cursor;
     }
-    auto receive =
-        deliver_latest(
-            messages_generation_,
-            [this, conversation, page](auto result) mutable
+    auto receive = deliver_latest(
+        messages_generation_,
+        [this, conversation, page](auto result) mutable
+        {
+            if (!result)
             {
-                if (!result)
+                if (result.error().kind == chat::error_kind::kTransport)
                 {
-                    if (result.error().kind == chat::error_kind::kTransport)
-                    {
-                        return;
-                    }
-                    if (result.error().kind == chat::error_kind::kRpc && page != history_page::kAround &&
-                        result.error().code == chat::kConversationUnavailable)
-                    {
-                        emit conversation_changed(conversation, true);
-                        return;
-                    }
-                    emit messages_received(conversation, {}, {}, page, false, false, {}, display_error(result.error()));
                     return;
                 }
-                auto messages = to_messages(result->messages, friend_remark_);
-                auto positions = to_read_positions(result->read_positions);
-                emit history_boundary(
-                    conversation, result->visible_after, (page == history_page::kRefresh || page == history_page::kLatest) && result->hidden);
-                emit messages_received(
-                    conversation, std::move(messages), std::move(positions), page, result->has_more, result->has_newer, result->first_unread, {});
-            });
+                if (result.error().kind == chat::error_kind::kRpc && page != history_page::kAround &&
+                    result.error().code == chat::kConversationUnavailable)
+                {
+                    emit conversation_changed(conversation, true);
+                    return;
+                }
+                emit messages_received(conversation, {}, {}, page, false, false, {}, display_error(result.error()));
+                return;
+            }
+            auto messages = to_messages(result->messages, friend_remark_);
+            auto positions = to_read_positions(result->read_positions);
+            emit history_boundary(
+                conversation, result->visible_after, (page == history_page::kRefresh || page == history_page::kLatest) && result->hidden);
+            emit messages_received(
+                conversation, std::move(messages), std::move(positions), page, result->has_more, result->has_newer, result->first_unread, {});
+        });
     client_->get_messages(std::move(query), std::move(receive));
 }
 
@@ -951,7 +950,7 @@ void client_bridge::publish_pending_text(chat::pending_text const& item)
     if (item.state == chat::outbox_state::kFailed)
     {
         rejection = item.rejection == chat::kConversationUnavailable ? QStringLiteral("会话不可用")
-                    : item.rejection == chat::kGroupSpeechMuted     ? QStringLiteral("群聊禁言，解除后可手动重试")
+                    : item.rejection == chat::kGroupSpeechMuted      ? QStringLiteral("群聊禁言，解除后可手动重试")
                                                                      : QStringLiteral("服务器拒绝了消息");
     }
     emit pending_text_changed(item.conversation,

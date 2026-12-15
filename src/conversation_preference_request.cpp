@@ -63,7 +63,8 @@ boost::capy::task<simdjson::error_code> chat_session::handle_conversation_prefer
     else if (notify)
     {
         notification_params p;
-        if (json_codec::read(document, p) || p.level < 0 || p.level > 2 || (p.until.value_or(0) != 0 && (p.level != 2 || *p.until <= epoch_milliseconds())))
+        if (json_codec::read(document, p) || p.level < 0 || p.level > 2 ||
+            (p.until.value_or(0) != 0 && (p.level != 2 || *p.until <= epoch_milliseconds())))
         {
             co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
         }
@@ -175,7 +176,6 @@ boost::capy::task<simdjson::error_code> chat_session::handle_conversation_view(j
     publish_personal_view({params.conversation, hide ? "hide" : "clear", hide ? std::nullopt : std::optional(*floor)});
     co_return serialize_json_rpc_success(
         hide ? R"({"changed":true})" : R"({"through":)" + std::to_string(*floor) + "}", std::move(request.id), response);
-
 }
 
 void chat_session::publish_personal_view(chat::conversation_view_event const& view)

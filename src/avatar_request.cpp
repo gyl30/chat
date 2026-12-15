@@ -150,7 +150,6 @@ boost::capy::task<simdjson::error_code> chat_session::handle_begin_avatar_upload
     auto const id = static_cast<std::int64_t>((random & 0x7fffffffffffffffULL) | 1);
     avatar_upload_.emplace(id, params.size, std::string{}, params.conversation.value_or(0));
     co_return serialize_json_rpc_success("{\"upload\":" + std::to_string(id) + "}", std::move(request.id), response);
-
 }
 
 boost::capy::task<simdjson::error_code> chat_session::handle_get_avatar(json_rpc_request& request, std::string& response)
@@ -162,7 +161,6 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_avatar(json_rpc
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
     co_return co_await get_avatar_chunk(document, request, response);
-
 }
 
 boost::capy::task<simdjson::error_code> chat_session::get_avatar_chunk(simdjson::ondemand::document& document,
@@ -176,8 +174,8 @@ boost::capy::task<simdjson::error_code> chat_session::get_avatar_chunk(simdjson:
         std::int64_t offset = -1;
     };
     get_avatar_params params;
-    if (json_codec::read(document, params) || !document.at_end() || params.user.has_value() == params.conversation.has_value() || params.user.value_or(1) <= 0 ||
-        params.conversation.value_or(1) <= 0 || params.revision < 0 || params.offset < 0 ||
+    if (json_codec::read(document, params) || !document.at_end() || params.user.has_value() == params.conversation.has_value() ||
+        params.user.value_or(1) <= 0 || params.conversation.value_or(1) <= 0 || params.revision < 0 || params.offset < 0 ||
         params.offset > static_cast<std::int64_t>(chat::kMaxAvatarSize))
     {
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
