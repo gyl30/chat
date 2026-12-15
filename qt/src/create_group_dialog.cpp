@@ -4,7 +4,6 @@
 #include "theme.hpp"
 #include "theme_manager.hpp"
 #include "user_delegate.hpp"
-#include "emoji_text.hpp"
 #include "user_model.hpp"
 #include <chat/text.hpp>
 #include <QDialogButtonBox>
@@ -15,45 +14,13 @@
 #include <QSet>
 #include <QSignalBlocker>
 #include <QHBoxLayout>
-#include <QPainter>
-#include <QResizeEvent>
 #include <QScreen>
-#include <QScrollBar>
 #include <QShortcut>
 #include <QVBoxLayout>
 #include <algorithm>
 
 namespace
 {
-constexpr QSize kChipSize{128, 38};
-
-class selected_member_delegate final : public QStyledItemDelegate
-{
-   public:
-    using QStyledItemDelegate::QStyledItemDelegate;
-
-    QSize sizeHint(QStyleOptionViewItem const&, QModelIndex const&) const override { return kChipSize; }
-
-    void paint(QPainter* painter, QStyleOptionViewItem const& option, QModelIndex const& index) const override
-    {
-        auto const rect = option.rect.adjusted(2, 2, -4, -2);
-        painter->save();
-        painter->setRenderHint(QPainter::Antialiasing);
-        bool const focused = option.state.testFlag(QStyle::State_HasFocus);
-        painter->setPen(focused ? QPen(themed("focus")) : Qt::NoPen);
-        painter->setBrush(themed(option.state.testFlag(QStyle::State_MouseOver) ? "selected" : "subtle"));
-        painter->drawRoundedRect(rect, 15, 15);
-        auto const name = index.data().toString();
-        paint_avatar(*painter, {rect.left() + 4, rect.center().y() - 11, 24, 24}, name, 11, index.data(Qt::DecorationRole).value<QPixmap>());
-        paint_emoji_line(*painter, rect.adjusted(34, 0, -24, 0), name, option.font, themed("text"));
-        QPoint const close{rect.right() - 12, rect.center().y()};
-        painter->setPen(QPen(themed("text_secondary"), 1.2, Qt::SolidLine, Qt::RoundCap));
-        painter->drawLine(close + QPoint(-3, -3), close + QPoint(3, 3));
-        painter->drawLine(close + QPoint(-3, 3), close + QPoint(3, -3));
-        painter->restore();
-    }
-};
-
 void toggle_member(QListWidgetItem& item)
 {
     bool const checked = !item.data(user_delegate::kChosenRole).toBool();
@@ -86,21 +53,6 @@ create_group_dialog::create_group_dialog(QWidget* parent, bool invite) : QDialog
 
     selected_count_ = new QLabel(this);
     layout->addWidget(selected_count_);
-    selected_ = new QListWidget(this);
-    selected_->setObjectName(QStringLiteral("groupSelectedContacts"));
-    selected_->setTextElideMode(Qt::ElideRight);
-    selected_->setAccessibleName(QStringLiteral("已选成员，点击移除"));
-    selected_->setViewMode(QListView::IconMode);
-    selected_->setFlow(QListView::LeftToRight);
-    selected_->setWrapping(true);
-    selected_->setResizeMode(QListView::Adjust);
-    selected_->setMovement(QListView::Static);
-    selected_->setGridSize(kChipSize);
-    selected_->setItemDelegate(new selected_member_delegate(selected_));
-    selected_->setMouseTracking(true);
-    selected_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-    selected_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    layout->addWidget(selected_);
 
     list_ = new QListWidget(this);
     list_->setObjectName(QStringLiteral("groupContactPicker"));
@@ -149,33 +101,6 @@ create_group_dialog::create_group_dialog(QWidget* parent, bool invite) : QDialog
                     update_selection();
                 }
             });
-    auto remove = [this](QListWidgetItem* chip)
-    {
-        auto const id = chip->data(Qt::UserRole).toLongLong();
-        for (int row = 0; row < list_->count(); ++row)
-        {
-            auto* item = list_->item(row);
-            if (item->data(Qt::UserRole).toLongLong() == id)
-            {
-                toggle_member(*item);
-                break;
-            }
-        }
-    };
-    connect(selected_, &QListWidget::itemClicked, this, remove);
-    auto* remove_by_keyboard = new QShortcut(selected_);
-    remove_by_keyboard->setKeys({QKeySequence(Qt::Key_Return), QKeySequence(Qt::Key_Enter), QKeySequence(Qt::Key_Space)});
-    remove_by_keyboard->setContext(Qt::WidgetShortcut);
-    connect(remove_by_keyboard,
-            &QShortcut::activated,
-            selected_,
-            [this, remove]
-            {
-                if (auto* chip = selected_->currentItem())
-                {
-                    remove(chip);
-                }
-            });
     connect(search_, &QLineEdit::textChanged, this, &create_group_dialog::filter_contacts);
     update_selection();
     (title_ ? title_ : search_)->setFocus(Qt::OtherFocusReason);
@@ -200,51 +125,13 @@ void create_group_dialog::filter_contacts()
 
 void create_group_dialog::update_selection()
 {
-    QSignalBlocker blocked(selected_);
-    auto const scroll = selected_->verticalScrollBar()->value();
-    selected_->clear();
-    int count = 0;
-    for (int row = 0; row < list_->count(); ++row)
-    {
-        auto* item = list_->item(row);
-        if (!item->data(user_delegate::kChosenRole).toBool())
-        {
-            continue;
-        }
-        auto* chip = new QListWidgetItem(item->text(), selected_);
-        chip->setData(Qt::DecorationRole, item->data(Qt::DecorationRole));
-        chip->setData(Qt::AccessibleDescriptionRole, QStringLiteral("激活以移除"));
-        chip->setData(Qt::UserRole, item->data(Qt::UserRole));
-        chip->setToolTip(item->text());
-        ++count;
-    }
-    selected_count_->setText(QStringLiteral("已选 %1 人").arg(count));
-    selected_count_->setVisible(count > 0);
-    selected_->setVisible(count > 0);
-    update_chip_height();
-    selected_->verticalScrollBar()->setValue(scroll);
+    selected_count_->setText(QStringLiteral("已选 %1 人").arg(selected_members().size()));
     update_proceed();
 }
 
 void create_group_dialog::update_proceed()
 {
-    proceed_->setEnabled(selected_->count() > 0 && (!title_ || chat::valid_group_title(title_->text().toUtf8().toStdString())));
-}
-
-void create_group_dialog::update_chip_height()
-{
-    if (selected_->count())
-    {
-        auto const columns = std::max(1, selected_->width() / kChipSize.width());
-        auto const rows = (selected_->count() - 1) / columns + 1;
-        selected_->setFixedHeight(std::min(rows, 3) * kChipSize.height() + 2);
-    }
-}
-
-void create_group_dialog::resizeEvent(QResizeEvent* event)
-{
-    QDialog::resizeEvent(event);
-    update_chip_height();
+    proceed_->setEnabled(!selected_members().isEmpty() && (!title_ || chat::valid_group_title(title_->text().toUtf8().toStdString())));
 }
 
 void create_group_dialog::set_contacts(user_model const& contacts, qint64 self, avatar_cache const& avatars)

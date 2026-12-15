@@ -140,7 +140,7 @@ QMainWindow {
             color: ${text_muted};
             border-color: ${border};
         }
-        QListWidget#groupContactPicker, QListWidget#groupSelectedContacts, QListWidget#forwardTargets {
+        QListWidget#groupContactPicker, QListWidget#forwardTargets {
             background: transparent;
             border: 0;
             outline: 0;
