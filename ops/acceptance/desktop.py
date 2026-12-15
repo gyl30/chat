@@ -808,17 +808,18 @@ async def join_request_cases(ui, stack, url, a):
     group = (await a.ok("create_group", title="审批群", members=[2]))["conversation"]
     await a.ok("set_group_join_approval", conversation=group, required=True)
     token = (await a.ok("create_group_invite", conversation=group))["token"]
-    c = await login(stack, url, "c", "c", True)
-    await c.ok("join_group", token=token)
+    applicant = await login(stack, url, "applicant", "f", True)
+    await applicant.ok("join_group", token=token)
     await ui.wait("join_requests", lambda r: r["banner"] == "1 个入群申请待处理")
     await ui.call("join_requests", openBanner=True)
     rows = (await ui.wait("join_requests", lambda r: r["page"] and len(r["rows"]) == 1))["rows"]
-    assert rows[0]["user"] == 3 and rows[0]["detail"].startswith("@c · "), rows
-    await ui.call("join_requests", accept=3)
+    assert rows[0]["detail"].startswith("@applicant · "), rows
+    user = rows[0]["user"]
+    await ui.call("join_requests", accept=user)
     await ui.wait("join_requests", lambda r: r["rows"] and r["rows"][0]["resolved"] and r["rows"][0]["outcome"] == "已通过")
     await ui.wait("join_requests", lambda r: not r["banner"])
     members = await a.ok("get_members", conversation=group)
-    assert 3 in [m["id"] for m in members["members"]], members
+    assert user in [m["id"] for m in members["members"]], members
     await ui.wait("join_requests", lambda r: not r["rows"])
     await ui.call("join_requests", close=True)
     print("PASS join request banner, grouped sidebar page, inline approval with lingering outcome", flush=True)
