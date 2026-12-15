@@ -15,6 +15,7 @@
 #include <QLineEdit>
 #include <QListView>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QListWidget>
 #include <QVBoxLayout>
 
@@ -270,6 +271,16 @@ global_search_dialog::global_search_dialog(
                 }
             });
     connect(more_, &QPushButton::clicked, this, [this] { search(next_before_); });
+    connect(results_->verticalScrollBar(),
+            &QScrollBar::valueChanged,
+            this,
+            [this](int value)
+            {
+                if (value > 0 && value == results_->verticalScrollBar()->maximum() && next_before_ && !request_ && results_->isVisible())
+                {
+                    search(next_before_);
+                }
+            });
     connect(back_, &QPushButton::clicked, this, &global_search_dialog::show_results);
     connect(results_, &QListWidget::itemClicked, this, &global_search_dialog::open_context);
     connect(results_,

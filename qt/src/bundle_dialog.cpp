@@ -337,6 +337,16 @@ void show_bundle(client_bridge& client, chat_widget& chat, qint64 room, qint64 m
                          more->setEnabled(false);
                          query = client.get_bundle(room, message, cursor);
                      });
+    QObject::connect(scroller->verticalScrollBar(),
+                     &QScrollBar::valueChanged,
+                     &dialog,
+                     [&](int value)
+                     {
+                         if (value > 0 && value == scroller->verticalScrollBar()->maximum() && cursor != 0 && query == 0)
+                         {
+                             more->click();
+                         }
+                     });
     QObject::connect(&client,
                      &client_bridge::bundle_received,
                      &dialog,
