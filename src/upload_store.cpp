@@ -1,5 +1,6 @@
 #include "upload_store.hpp"
 #include "timestamp.hpp"
+#include "diagnostic_log.hpp"
 #include "conversation_store.hpp"
 #include "attachment_cleanup.hpp"
 #include <chat/attachment.hpp>
@@ -156,4 +157,103 @@ std::expected<bool, sqlite_error> register_uploaded_file(sqlite_database& db, st
         return std::unexpected(e);
     }
     return true;
+}
+
+std::expected<send_access, sqlite_error> active_upload(sqlite_database& db, multipart_upload const& upload, std::int64_t user)
+{
+    auto row = db.prepare("SELECT 1 FROM attachment_uploads WHERE id=? AND state='active' AND multipart=?", upload.id, upload.multipart);
+    if (!row)
+    {
+        return std::unexpected(row.error());
+    }
+    auto found = row->step();
+    if (!found)
+    {
+        return std::unexpected(found.error());
+    }
+    return *found ? can_send_to_conversation(db, upload.conversation, user) : std::expected<send_access, sqlite_error>(send_access::kUnavailable);
+}
+
+std::expected<send_access, sqlite_error> commit_upload_part(
+    sqlite_database& db, multipart_upload const& upload, std::int64_t user, attachment_part const& part, std::string_view etag)
+{
+    auto tx = sqlite_transaction::begin_immediate(db);
+    if (!tx)
+    {
+        return std::unexpected(tx.error());
+    }
+    auto access = active_upload(db, upload, user);
+    if (!access || *access != send_access::kAllowed)
+    {
+        return access;
+    }
+    auto written = exec_changed(db,
+                                "UPDATE attachment_parts SET etag=?,confirmed_at=COALESCE(confirmed_at,?) "
+                                "WHERE upload=? AND number=? AND (etag IS NULL OR etag=?)",
+                                etag,
+                                epoch_milliseconds(),
+                                upload.id,
+                                part.number,
+                                etag);
+    if (!written)
+    {
+        return std::unexpected(written.error());
+    }
+    if (!*written)
+    {
+        return send_access::kUnavailable;
+    }
+    if (auto error = tx->commit(); error)
+    {
+        return std::unexpected(error);
+    }
+    chat::diagnostics::log("layer=server event=part_commit user={} client_id={} upload={} part={} bytes={}",
+                           user,
+                           upload.client_id,
+                           upload.id,
+                           part.number,
+                           part.length);
+    return send_access::kAllowed;
+}
+
+std::expected<bool, sqlite_error> halt_upload(sqlite_database& db, std::int64_t upload, upload_halt halt)
+{
+    return exec_changed(db,
+                        "UPDATE attachment_uploads SET state=?,touched=? WHERE id=? AND state<>'discarding'",
+                        halt == upload_halt::kCancel ? "discarding" : "paused",
+                        epoch_milliseconds(),
+                        upload);
+}
+
+std::expected<bool, sqlite_error> touch_upload(sqlite_database& db, std::int64_t upload, bool resume)
+{
+    return exec_changed(db,
+                        resume ? "UPDATE attachment_uploads SET touched=?,state='active' WHERE id=? AND state IN ('active','paused')"
+                               : "UPDATE attachment_uploads SET touched=? WHERE id=? AND state='active'",
+                        epoch_milliseconds(),
+                        upload);
+}
+
+std::expected<bool, sqlite_error> save_multipart_id(sqlite_database& db, std::int64_t upload, std::string_view multipart)
+{
+    return exec_changed(db, "UPDATE attachment_uploads SET multipart=? WHERE id=? AND multipart='' AND state='active'", multipart, upload);
+}
+
+std::expected<bool, sqlite_error> upload_discarding(sqlite_database& db, std::int64_t upload)
+{
+    auto current = db.prepare("SELECT 1 FROM attachment_uploads WHERE id=? AND state<>'discarding'", upload);
+    if (!current)
+    {
+        return std::unexpected(current.error());
+    }
+    return current->step().transform([](bool active) { return !active; });
+}
+
+std::expected<bool, sqlite_error> pause_device_uploads(sqlite_database& db, std::int64_t user, std::string_view device)
+{
+    return exec_changed(db,
+                        "UPDATE attachment_uploads SET state='paused',touched=? WHERE user_id=? AND device=? AND state='active'",
+                        epoch_milliseconds(),
+                        user,
+                        device);
 }

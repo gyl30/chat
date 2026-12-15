@@ -198,3 +198,29 @@ std::expected<std::string, sqlite_error> read_contacts(sqlite_database& db, std:
     }
     return std::string(q->column_text(0));
 }
+
+std::expected<bool, sqlite_error> set_friend_remark(sqlite_database& db, std::int64_t owner, std::int64_t contact, std::string_view remark)
+{
+    return exec_changed_unless_conflict(db, "UPDATE contacts SET remark=?3 WHERE owner_id=?1 AND contact_id=?2", owner, contact, remark);
+}
+
+std::expected<bool, sqlite_error> move_friend(sqlite_database& db, std::int64_t owner, std::int64_t contact, std::string_view group)
+{
+    return exec_changed_unless_conflict(
+        db, "UPDATE contacts SET friend_group=nullif(?3,'') WHERE owner_id=?1 AND contact_id=?2", owner, contact, group);
+}
+
+std::expected<bool, sqlite_error> create_friend_group(sqlite_database& db, std::int64_t owner, std::string_view name)
+{
+    return exec_changed_unless_conflict(db, "INSERT INTO friend_groups(owner_id,name) VALUES(?1,?2)", owner, name);
+}
+
+std::expected<bool, sqlite_error> rename_friend_group(sqlite_database& db, std::int64_t owner, std::string_view group, std::string_view name)
+{
+    return exec_changed_unless_conflict(db, "UPDATE friend_groups SET name=?3 WHERE owner_id=?1 AND name=?2", owner, group, name);
+}
+
+std::expected<bool, sqlite_error> delete_friend_group(sqlite_database& db, std::int64_t owner, std::string_view group)
+{
+    return exec_changed_unless_conflict(db, "DELETE FROM friend_groups WHERE owner_id=?1 AND name=?2", owner, group);
+}

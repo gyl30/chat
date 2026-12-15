@@ -122,43 +122,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_join_request(
 
 boost::capy::task<void> chat_session::publish_join_request(std::int64_t conversation, std::int64_t user, std::string state)
 {
-    auto recipients = co_await run_db(
-        [&](sqlite_database& db) -> std::expected<std::vector<std::int64_t>, sqlite_error>
-        {
-            auto query = db.prepare(R"SQL(
-            WITH current AS (
-                SELECT EXISTS(SELECT 1 FROM group_join_requests WHERE conversation_id=?1 AND user_id=?2) AS pending,
-                       EXISTS(SELECT 1 FROM conversation_members WHERE conversation_id=?1 AND user_id=?2) AS member
-            ), recipients AS (
-                SELECT m.user_id FROM conversation_members m JOIN conversations c ON c.id=m.conversation_id
-                WHERE c.id=?1 AND (m.is_admin OR m.user_id=c.owner_id)
-                UNION SELECT ?2
-            )
-            SELECT user_id FROM recipients,current WHERE
-              CASE ?3 WHEN 'pending' THEN pending WHEN 'accepted' THEN member ELSE NOT pending AND NOT member END
-        )SQL",
-                                    conversation,
-                                    user,
-                                    state);
-            if (!query)
-            {
-                return std::unexpected(std::move(query.error()));
-            }
-            std::vector<std::int64_t> result;
-            for (;;)
-            {
-                auto row = query->step();
-                if (!row)
-                {
-                    return std::unexpected(std::move(row.error()));
-                }
-                if (!*row)
-                {
-                    return result;
-                }
-                result.push_back(query->column_int64(0));
-            }
-        });
+    auto recipients = co_await run_db([&](sqlite_database& db) { return read_join_request_audience(db, conversation, user, state); });
     if (!recipients)
     {
         co_return;

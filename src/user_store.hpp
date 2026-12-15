@@ -27,6 +27,9 @@ std::expected<std::optional<account_credentials>, sqlite_error> find_account(sql
 
 std::expected<std::vector<chat::user>, sqlite_error> search_accounts(sqlite_database& db, std::int64_t user, std::string_view prefix);
 
+std::expected<std::optional<chat::user_profile>, sqlite_error> read_user_profile(sqlite_database& db, std::int64_t user, std::int64_t viewer);
+std::expected<bool, sqlite_error> write_user_profile(sqlite_database& db, std::int64_t user, std::string_view nickname, std::string_view signature);
+
 struct avatar_chunk
 {
     chat::avatar_state state;

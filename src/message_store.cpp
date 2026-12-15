@@ -293,3 +293,30 @@ std::expected<message_write_outcome, sqlite_error> insert_message(sqlite_databas
     }
     return message_write{id, true};
 }
+
+std::expected<std::optional<client_message>, sqlite_error> find_client_message(sqlite_database& db, std::int64_t user, std::int64_t client_id)
+{
+    auto query = db.prepare(R"SQL(
+            SELECT id,conversation_id,deleted,
+                EXISTS(SELECT 1 FROM message_attachments WHERE message_id=m.id),
+                EXISTS(SELECT 1 FROM conversation_members WHERE conversation_id=m.conversation_id AND user_id=?1)
+            FROM messages m WHERE sender_id=?1 AND client_id=?2
+        )SQL",
+                            user,
+                            client_id);
+    if (!query)
+    {
+        return std::unexpected(std::move(query.error()));
+    }
+    auto row = query->step();
+    if (!row)
+    {
+        return std::unexpected(std::move(row.error()));
+    }
+    if (!*row)
+    {
+        return std::nullopt;
+    }
+    return client_message{
+        query->column_int64(0), query->column_int64(1), query->column_int64(2) != 0, query->column_int64(3) != 0, query->column_int64(4) != 0};
+}

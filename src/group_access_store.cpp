@@ -339,3 +339,43 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> respond_
     }
     return *removed;
 }
+
+std::expected<std::vector<std::int64_t>, sqlite_error> read_join_request_audience(sqlite_database& db,
+                                                                                  std::int64_t conversation,
+                                                                                  std::int64_t user,
+                                                                                  std::string_view state)
+{
+    auto query = db.prepare(R"SQL(
+        WITH current AS (
+            SELECT EXISTS(SELECT 1 FROM group_join_requests WHERE conversation_id=?1 AND user_id=?2) AS pending,
+                   EXISTS(SELECT 1 FROM conversation_members WHERE conversation_id=?1 AND user_id=?2) AS member
+        ), recipients AS (
+            SELECT m.user_id FROM conversation_members m JOIN conversations c ON c.id=m.conversation_id
+            WHERE c.id=?1 AND (m.is_admin OR m.user_id=c.owner_id)
+            UNION SELECT ?2
+        )
+        SELECT user_id FROM recipients,current WHERE
+          CASE ?3 WHEN 'pending' THEN pending WHEN 'accepted' THEN member ELSE NOT pending AND NOT member END
+    )SQL",
+                            conversation,
+                            user,
+                            state);
+    if (!query)
+    {
+        return std::unexpected(std::move(query.error()));
+    }
+    std::vector<std::int64_t> result;
+    for (;;)
+    {
+        auto row = query->step();
+        if (!row)
+        {
+            return std::unexpected(std::move(row.error()));
+        }
+        if (!*row)
+        {
+            return result;
+        }
+        result.push_back(query->column_int64(0));
+    }
+}

@@ -7,7 +7,7 @@
 #include <chat/conversation.hpp>
 
 #include "chat_session.hpp"
-#include "database.hpp"
+#include "member_preference_store.hpp"
 #include "timestamp.hpp"
 #include "json_codec.hpp"
 
@@ -46,7 +46,6 @@ boost::capy::task<simdjson::error_code> chat_session::handle_conversation_prefer
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
     std::int64_t conversation = 0, value = 0, until = 0;
-    std::string_view sql;
     bool const pin = request.method == "set_conversation_pinned";
     bool const notify = request.method == "set_notification_level";
     if (pin)
@@ -58,7 +57,6 @@ boost::capy::task<simdjson::error_code> chat_session::handle_conversation_prefer
         }
         conversation = p.conversation;
         value = *p.pinned;
-        sql = "UPDATE conversation_members SET pinned=?3 WHERE conversation_id=?1 AND user_id=?2";
     }
     else if (notify)
     {
@@ -71,7 +69,6 @@ boost::capy::task<simdjson::error_code> chat_session::handle_conversation_prefer
         conversation = p.conversation;
         value = p.level;
         until = p.until.value_or(0);
-        sql = "UPDATE conversation_members SET notification_level=?3,mute_until=?4 WHERE conversation_id=?1 AND user_id=?2";
     }
     else
     {
@@ -82,22 +79,23 @@ boost::capy::task<simdjson::error_code> chat_session::handle_conversation_prefer
         }
         conversation = p.conversation;
         value = *p.marked;
-        sql = R"SQL(UPDATE conversation_members SET unread_mark_message_id=CASE WHEN ?3 THEN
-            (SELECT coalesce(max(id),0) FROM messages WHERE conversation_id=?1) END WHERE conversation_id=?1 AND user_id=?2)SQL";
     }
     if (!document.at_end() || conversation <= 0)
     {
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
     auto updated = co_await run_db(
-        [=, user = *user_id_](sqlite_database& db) -> std::expected<bool, sqlite_error>
+        [=, user = *user_id_](sqlite_database& db)
         {
-            auto err = notify ? db.exec(sql, conversation, user, value, until) : db.exec(sql, conversation, user, value);
-            if (err)
+            if (pin)
             {
-                return std::unexpected(err);
+                return set_conversation_pinned(db, user, conversation, value != 0);
             }
-            return db.changes() == 1;
+            if (notify)
+            {
+                return set_notification_level(db, user, conversation, value, until);
+            }
+            return set_unread_mark(db, user, conversation, value != 0);
         });
     if (!updated || !*updated)
     {
@@ -138,36 +136,12 @@ boost::capy::task<simdjson::error_code> chat_session::handle_conversation_view(j
     auto floor = co_await run_db(
         [=, user = *user_id_](sqlite_database& db) -> std::expected<std::int64_t, sqlite_error>
         {
-            auto stmt = hide ? db.prepare(R"SQL(UPDATE conversation_members SET hidden_at=(SELECT activity FROM conversations WHERE id=?1)
-                WHERE conversation_id=?1 AND user_id=?2 RETURNING cleared_message_id)SQL",
-                                          params.conversation,
-                                          user)
-                             : db.prepare(R"SQL(UPDATE conversation_members SET cleared_message_id=max(cleared_message_id,?3),
-                    unread_mark_message_id=CASE WHEN unread_mark_message_id>?3 THEN unread_mark_message_id END
-                WHERE conversation_id=?1 AND user_id=?2 AND (?3=0 OR EXISTS(SELECT 1 FROM messages WHERE id=?3 AND conversation_id=?1))
-                RETURNING cleared_message_id)SQL",
-                                          params.conversation,
-                                          user,
-                                          *params.through);
-            if (!stmt)
+            if (hide)
             {
-                return std::unexpected(stmt.error());
+                return hide_conversation(db, user, params.conversation).transform([](bool changed) { return changed ? 0 : -1; });
             }
-            auto row = stmt->step();
-            if (!row)
-            {
-                return std::unexpected(row.error());
-            }
-            if (!*row)
-            {
-                return -1;
-            }
-            auto actual = stmt->column_int64(0);
-            if (auto done = stmt->step(); !done)
-            {
-                return std::unexpected(done.error());
-            }
-            return actual;
+            return clear_conversation_history(db, user, params.conversation, *params.through)
+                .transform([](std::optional<std::int64_t> through) { return through.value_or(-1); });
         });
     if (!floor || *floor < 0)
     {

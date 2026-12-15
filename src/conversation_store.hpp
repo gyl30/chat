@@ -5,6 +5,7 @@
 #include <expected>
 #include <optional>
 #include <span>
+#include <utility>
 #include <string_view>
 #include <variant>
 #include <vector>
@@ -35,6 +36,10 @@ enum class send_access
     kAllowed,
     kMuted
 };
+using conversation_audience = std::vector<std::pair<std::int64_t, bool>>;
+std::expected<conversation_audience, sqlite_error> read_conversation_audience(
+    sqlite_database& db, std::int64_t conversation, std::int64_t excluded_user, std::int64_t message, std::int64_t quoted_message);
+
 std::expected<send_access, sqlite_error> can_send_to_conversation(sqlite_database& db, std::int64_t conversation, std::int64_t actor);
 
 enum class group_member_action

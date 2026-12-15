@@ -1,7 +1,5 @@
 #include "bundle_store.hpp"
-#include "chat_session.hpp"
 #include "json_codec.hpp"
-#include <chat/message.hpp>
 
 std::expected<bool, sqlite_error> store_bundle(sqlite_database& db, std::int64_t parent, std::int64_t sender, std::span<std::int64_t const> sources)
 {
@@ -45,15 +43,7 @@ std::expected<bool, sqlite_error> store_bundle(sqlite_database& db, std::int64_t
     return true;
 }
 
-namespace
-{
-struct bundle_params
-{
-    std::int64_t conversation = 0, message = 0;
-    std::optional<std::int64_t> after;
-};
-
-std::expected<std::optional<chat::forwarded_page>, sqlite_error> read_bundle(sqlite_database& db, std::int64_t user, bundle_params const& p)
+std::expected<std::optional<chat::forwarded_page>, sqlite_error> read_bundle(sqlite_database& db, std::int64_t user, bundle_query const& p)
 {
     auto snapshot = sqlite_transaction::begin_read(db);
     if (!snapshot)
@@ -120,24 +110,4 @@ std::expected<std::optional<chat::forwarded_page>, sqlite_error> read_bundle(sql
         bytes += encoded.size() + 1;
         page.items.push_back(std::move(item));
     }
-}
-}
-
-boost::capy::task<simdjson::error_code> chat_session::handle_bundle(json_rpc_request& request, std::string& response)
-{
-    bundle_params p;
-    if (!request.params.read(p) || p.conversation <= 0 || p.message <= 0 || p.after.value_or(0) < 0)
-    {
-        co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
-    }
-    auto page = co_await read_db([&, user = *user_id_](sqlite_database& db) { return read_bundle(db, user, p); });
-    if (!page)
-    {
-        co_return serialize_json_rpc_server_error(std::move(request.id), response);
-    }
-    if (!*page)
-    {
-        co_return serialize_json_rpc_error(chat::rpc_error::kConversationUnavailable, "Message unavailable", std::move(request.id), response);
-    }
-    co_return serialize_json_rpc_value(**page, std::move(request.id), response);
 }

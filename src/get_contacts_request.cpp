@@ -1,4 +1,4 @@
-#include <algorithm>
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -8,10 +8,8 @@
 #include <simdjson.h>
 
 #include "chat_session.hpp"
-#include "database.hpp"
 #include "friendship_store.hpp"
 #include <chat/text.hpp>
-#include <sqlite3.h>
 
 boost::capy::task<simdjson::error_code> chat_session::handle_get_contacts(json_rpc_request& request, std::string& response)
 {
@@ -33,44 +31,47 @@ struct contact_settings_params
     std::optional<std::string> remark;
 };
 
-std::optional<std::string_view> contact_settings_sql(std::string_view method, contact_settings_params const& p)
+using contact_change = std::function<std::expected<bool, sqlite_error>(sqlite_database&, std::int64_t)>;
+
+std::optional<contact_change> parse_contact_change(std::string_view method, contact_settings_params const& p)
 {
     if (p.user && *p.user > 0 && !p.name)
     {
+        auto const contact = *p.user;
         if (method == "set_friend_remark" && p.remark && !p.group && chat::valid_label(*p.remark))
         {
-            return "UPDATE contacts SET remark=?3 WHERE owner_id=?1 AND contact_id=?2";
+            return [contact, remark = *p.remark](sqlite_database& db, std::int64_t owner) { return set_friend_remark(db, owner, contact, remark); };
         }
         if (method == "move_friend" && !p.remark && p.group)
         {
-            return "UPDATE contacts SET friend_group=nullif(?3,'') WHERE owner_id=?1 AND contact_id=?2";
+            return [contact, group = *p.group](sqlite_database& db, std::int64_t owner) { return move_friend(db, owner, contact, group); };
         }
     }
     if (p.user || p.remark)
     {
-        return {};
+        return std::nullopt;
     }
     if (p.name && !chat::valid_group_name(*p.name, chat::kDefaultFriendGroup))
     {
-        return {};
+        return std::nullopt;
     }
     if (method == "create_friend_group" && !p.group && p.name)
     {
-        return "INSERT INTO friend_groups(owner_id,name) VALUES(?1,?3)";
+        return [name = *p.name](sqlite_database& db, std::int64_t owner) { return create_friend_group(db, owner, name); };
     }
     if (!p.group || p.group->empty())
     {
-        return {};
+        return std::nullopt;
     }
     if (method == "rename_friend_group" && p.name)
     {
-        return "UPDATE friend_groups SET name=?3 WHERE owner_id=?1 AND name=?2";
+        return [group = *p.group, name = *p.name](sqlite_database& db, std::int64_t owner) { return rename_friend_group(db, owner, group, name); };
     }
     if (method == "delete_friend_group" && !p.name)
     {
-        return "DELETE FROM friend_groups WHERE owner_id=?1 AND name=?2";
+        return [group = *p.group](sqlite_database& db, std::int64_t owner) { return delete_friend_group(db, owner, group); };
     }
-    return {};
+    return std::nullopt;
 }
 }
 boost::capy::task<simdjson::error_code> chat_session::handle_contact_settings(json_rpc_request& request, std::string& response)
@@ -80,37 +81,12 @@ boost::capy::task<simdjson::error_code> chat_session::handle_contact_settings(js
     {
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
-    auto sql = contact_settings_sql(request.method, p);
-    if (!sql)
+    auto change = parse_contact_change(request.method, p);
+    if (!change)
     {
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
-    auto result = co_await run_db(
-        [&, owner = *user_id_](sqlite_database& db) -> std::expected<bool, sqlite_error>
-        {
-            sqlite_error error;
-            if (p.user)
-            {
-                error = db.exec(*sql, owner, *p.user, p.remark ? *p.remark : *p.group);
-            }
-            else if (p.name)
-            {
-                error = db.exec(*sql, owner, p.group.value_or(""), *p.name);
-            }
-            else
-            {
-                error = db.exec(*sql, owner, *p.group);
-            }
-            if (error)
-            {
-                if ((error.code & 255) == SQLITE_CONSTRAINT)
-                {
-                    return false;
-                }
-                return std::unexpected(error);
-            }
-            return db.changes() == 1;
-        });
+    auto result = co_await run_db([&, owner = *user_id_](sqlite_database& db) { return (*change)(db, owner); });
     if (!result)
     {
         co_return serialize_json_rpc_server_error(std::move(request.id), response);

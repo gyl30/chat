@@ -371,29 +371,17 @@ boost::capy::task<std::expected<std::optional<chat_session::sent_message>, sqlit
             {
                 return std::unexpected(std::move(snapshot.error()));
             }
-            auto query = db.prepare(R"SQL(
-            SELECT id,conversation_id,deleted,
-                EXISTS(SELECT 1 FROM message_attachments WHERE message_id=m.id),
-                EXISTS(SELECT 1 FROM conversation_members WHERE conversation_id=m.conversation_id AND user_id=?1)
-            FROM messages m WHERE sender_id=?1 AND client_id=?2
-        )SQL",
-                                    user,
-                                    client_id);
-            if (!query)
+            auto stored = find_client_message(db, user, client_id);
+            if (!stored)
             {
-                return std::unexpected(std::move(query.error()));
+                return std::unexpected(std::move(stored.error()));
             }
-            auto row = query->step();
-            if (!row)
-            {
-                return std::unexpected(std::move(row.error()));
-            }
-            if (!*row)
+            if (!*stored)
             {
                 return std::nullopt;
             }
-            sent_message result{query->column_int64(1), query->column_int64(2) != 0, query->column_int64(3) != 0, query->column_int64(4) != 0, {}};
-            auto current = read_message(db, user, result.conversation, query->column_int64(0));
+            sent_message result{(*stored)->conversation, (*stored)->deleted, (*stored)->attachment, (*stored)->member, {}};
+            auto current = read_message(db, user, result.conversation, (*stored)->id);
             if (!current)
             {
                 return std::unexpected(std::move(current.error()));
@@ -408,7 +396,7 @@ boost::capy::task<std::expected<std::optional<chat_session::sent_message>, sqlit
             }
             else if (result.member)
             {
-                hidden_receipt receipt{query->column_int64(0), result.conversation, user, client_id};
+                hidden_receipt receipt{(*stored)->id, result.conversation, user, client_id};
                 if (json_codec::to_string(receipt).get(result.json))
                 {
                     return std::unexpected(sqlite_error{SQLITE_ERROR, "cannot serialize stored receipt"});

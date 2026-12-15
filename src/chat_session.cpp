@@ -19,6 +19,7 @@
 #include "database.hpp"
 #include "diagnostic_log.hpp"
 #include "conversation_store.hpp"
+#include "upload_store.hpp"
 #include "user_store.hpp"
 #include "timestamp.hpp"
 
@@ -127,9 +128,8 @@ boost::capy::task<void> chat_session::publish_presence(bool online)
 boost::capy::task<chat_session::notification_result> chat_session::publish_conversation(
     std::int64_t conversation, std::string notification, bool require_sender_permission, std::int64_t message, quoted_notification const* quote)
 {
-    using audience = std::vector<std::pair<std::int64_t, bool>>;
     auto recipients = co_await database_.read(
-        [=, user = *user_id_, login = login_id_](sqlite_database& db) -> std::expected<std::optional<audience>, sqlite_error>
+        [=, user = *user_id_, login = login_id_](sqlite_database& db) -> std::expected<std::optional<conversation_audience>, sqlite_error>
         {
             auto snapshot = sqlite_transaction::begin_read(db);
             if (!snapshot)
@@ -157,38 +157,16 @@ boost::capy::task<chat_session::notification_result> chat_session::publish_conve
                     return std::nullopt;
                 }
             }
-            auto rows = db.prepare(R"SQL(
-            SELECT user_id, ?4>0 AND ?4<=visible_after FROM conversation_members
-            WHERE conversation_id=?1 AND (?2=0 OR user_id<>?2) AND (?3=0 OR ?3>visible_after)
-            ORDER BY user_id
-        )SQL",
-                                   conversation,
-                                   require_sender_permission ? user : 0,
-                                   message,
-                                   quote ? quote->id : 0);
-            if (!rows)
+            auto result = read_conversation_audience(db, conversation, require_sender_permission ? user : 0, message, quote ? quote->id : 0);
+            if (!result)
             {
-                return std::unexpected(std::move(rows.error()));
-            }
-            audience result;
-            for (;;)
-            {
-                auto row = rows->step();
-                if (!row)
-                {
-                    return std::unexpected(std::move(row.error()));
-                }
-                if (!*row)
-                {
-                    break;
-                }
-                result.emplace_back(rows->column_int64(0), rows->column_int64(1) != 0);
+                return std::unexpected(std::move(result.error()));
             }
             if (auto error = snapshot->commit(); error)
             {
                 return std::unexpected(std::move(error));
             }
-            return result;
+            return std::move(*result);
         });
     if (!recipients)
     {
@@ -233,19 +211,7 @@ boost::capy::task<void> chat_session::run()
         if (!device_.empty() &&
             std::ranges::none_of(users_.sessions(*user_id_), [this](auto* other) { return other != this && other->device_ == device_; }))
         {
-            auto paused = co_await database_.run(
-                [this](sqlite_database& db) -> std::expected<void, sqlite_error>
-                {
-                    if (auto err = db.exec("UPDATE attachment_uploads SET state='paused',touched=? WHERE user_id=? AND device=? AND state='active'",
-                                           epoch_milliseconds(),
-                                           *user_id_,
-                                           device_);
-                        err)
-                    {
-                        return std::unexpected(err);
-                    }
-                    return {};
-                });
+            auto paused = co_await database_.run([this](sqlite_database& db) { return pause_device_uploads(db, *user_id_, device_); });
             if (!paused)
             {
                 spdlog::warn("could not pause disconnected uploads (SQLite {})", paused.error().code);

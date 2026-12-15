@@ -143,7 +143,9 @@ add_executable(server
     src/message_history.cpp
     src/message_store.cpp
     src/bundle_store.cpp
+    src/bundle_request.cpp
     src/poll_request.cpp
+    src/poll_store.cpp
     src/archive_reader.cpp
     src/schema.cpp
     src/sqlite_mentions.cpp
@@ -169,7 +171,9 @@ add_executable(server
     src/update_message_request.cpp
     src/reaction_request.cpp
     src/conversation_folder_request.cpp
+    src/conversation_folder_store.cpp
     src/conversation_preference_request.cpp
+    src/member_preference_store.cpp
     src/typing_request.cpp
     src/get_contacts_request.cpp
     src/get_conversations_request.cpp

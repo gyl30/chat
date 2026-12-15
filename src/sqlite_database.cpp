@@ -431,3 +431,5 @@ void sqlite_transaction::rollback()
         spdlog::warn("SQLite rollback failed ({})", error.code);
     }
 }
+
+bool is_constraint_violation(sqlite_error const& error) noexcept { return (error.code & 0xff) == SQLITE_CONSTRAINT; }

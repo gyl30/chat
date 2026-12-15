@@ -3,6 +3,7 @@
 #include "attachment_io.hpp"
 #include "conversation_store.hpp"
 #include "database.hpp"
+#include "upload_store.hpp"
 #include "diagnostic_log.hpp"
 #include "s3_objects.hpp"
 #include "timestamp.hpp"
@@ -39,71 +40,6 @@ struct grant
     int number;
     std::string url;
 };
-template <class... TArgs>
-std::expected<bool, sqlite_error> write_one(sqlite_database& db, std::string_view sql, TArgs const&... args)
-{
-    if (auto e = db.exec(sql, args...); e)
-    {
-        return std::unexpected(e);
-    }
-    return db.changes() == 1;
-}
-std::expected<send_access, sqlite_error> active_upload(sqlite_database& db, multipart_upload const& upload, std::int64_t user)
-{
-    auto row = db.prepare("SELECT 1 FROM attachment_uploads WHERE id=? AND state='active' AND multipart=?", upload.id, upload.multipart);
-    if (!row)
-    {
-        return std::unexpected(row.error());
-    }
-    auto found = row->step();
-    if (!found)
-    {
-        return std::unexpected(found.error());
-    }
-    return *found ? can_send_to_conversation(db, upload.conversation, user) : std::expected<send_access, sqlite_error>(send_access::kUnavailable);
-}
-
-std::expected<send_access, sqlite_error> commit_part(
-    sqlite_database& db, multipart_upload const& upload, std::int64_t user, attachment_part const& part, std::string_view etag)
-{
-    auto tx = sqlite_transaction::begin_immediate(db);
-    if (!tx)
-    {
-        return std::unexpected(tx.error());
-    }
-    auto access = active_upload(db, upload, user);
-    if (!access || *access != send_access::kAllowed)
-    {
-        return access;
-    }
-    auto written = write_one(db,
-                             "UPDATE attachment_parts SET etag=?,confirmed_at=COALESCE(confirmed_at,?) "
-                             "WHERE upload=? AND number=? AND (etag IS NULL OR etag=?)",
-                             etag,
-                             epoch_milliseconds(),
-                             upload.id,
-                             part.number,
-                             etag);
-    if (!written)
-    {
-        return std::unexpected(written.error());
-    }
-    if (!*written)
-    {
-        return send_access::kUnavailable;
-    }
-    if (auto error = tx->commit(); error)
-    {
-        return std::unexpected(error);
-    }
-    chat::diagnostics::log("layer=server event=part_commit user={} client_id={} upload={} part={} bytes={}",
-                           user,
-                           upload.client_id,
-                           upload.id,
-                           part.number,
-                           part.length);
-    return send_access::kAllowed;
-}
 }
 
 boost::capy::task<simdjson::error_code> chat_session::download_attachment(simdjson::ondemand::document& doc,
@@ -273,15 +209,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
     bool const cancel = request.method == "cancel_attachment", pause = request.method == "pause_attachment";
     if (cancel || pause)
     {
-        auto saved = co_await run_db(
-            [&](sqlite_database& db)
-            {
-                return write_one(db,
-                                 "UPDATE attachment_uploads SET state=?,touched=? WHERE id=? AND state<>'discarding'",
-                                 cancel ? "discarding" : "paused",
-                                 epoch_milliseconds(),
-                                 t.id);
-            });
+        auto saved = co_await run_db([&](sqlite_database& db) { return halt_upload(db, t.id, cancel ? upload_halt::kCancel : upload_halt::kPause); });
         if (!saved)
         {
             co_return serialize_json_rpc_server_error(std::move(request.id), response);
@@ -350,10 +278,8 @@ boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
         return *access == send_access::kMuted ? fail(chat::rpc_error::kGroupSpeechMuted, "Group speech is muted")
                                               : fail(chat::rpc_error::kUploadUnavailable, "Upload unavailable");
     };
-    const auto touch_sql = request.method == "resume_attachment"
-                               ? "UPDATE attachment_uploads SET touched=?,state='active' WHERE id=? AND state IN ('active','paused')"
-                               : "UPDATE attachment_uploads SET touched=? WHERE id=? AND state='active'";
-    auto touch = co_await run_db([&](sqlite_database& db) { return write_one(db, touch_sql, epoch_milliseconds(), t.id); });
+    bool const resume = request.method == "resume_attachment";
+    auto touch = co_await run_db([&](sqlite_database& db) { return touch_upload(db, t.id, resume); });
     if (!touch)
     {
         co_return serialize_json_rpc_server_error(std::move(request.id), response);
@@ -369,22 +295,11 @@ boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
         {
             co_return fail(chat::rpc_error::kServerError, "Could not initiate multipart upload");
         }
-        auto saved = co_await run_db(
-            [&](sqlite_database& db)
-            { return write_one(db, "UPDATE attachment_uploads SET multipart=? WHERE id=? AND multipart='' AND state='active'", *id, t.id); });
+        auto saved = co_await run_db([&](sqlite_database& db) { return save_multipart_id(db, t.id, *id); });
         if (!saved || !*saved)
         {
-            auto discarded = co_await run_db(
-                [&](sqlite_database& db)
-                {
-                    auto current = db.prepare("SELECT 1 FROM attachment_uploads WHERE id=? AND state<>'discarding'", t.id);
-                    if (!current)
-                    {
-                        return std::expected<bool, sqlite_error>(std::unexpected(current.error()));
-                    }
-                    return current->step();
-                });
-            if (discarded && !*discarded)
+            auto discarding = co_await run_db([&](sqlite_database& db) { return upload_discarding(db, t.id); });
+            if (discarding && *discarding)
             {
                 co_await objects_.abort(t.key, *id);
             }
@@ -418,7 +333,7 @@ boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
         }
         if (matches)
         {
-            auto saved = co_await run_db([&](sqlite_database& db) { return commit_part(db, t, user, *part, (**stored).second); });
+            auto saved = co_await run_db([&](sqlite_database& db) { return commit_upload_part(db, t, user, *part, (**stored).second); });
             if (!saved || *saved != send_access::kAllowed)
             {
                 co_return refused(saved);

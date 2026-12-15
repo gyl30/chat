@@ -1,9 +1,11 @@
 #include "chat_session.hpp"
-#include "database.hpp"
+#include "conversation_folder_store.hpp"
+
+#include <functional>
+#include <optional>
 
 #include <chat/conversation.hpp>
 #include <chat/text.hpp>
-#include <sqlite3.h>
 
 namespace
 {
@@ -15,47 +17,45 @@ struct folder_params
     std::optional<bool> up;
 };
 
-std::string_view folder_sql(std::string_view method, folder_params const& p)
+using folder_change = std::function<std::expected<bool, sqlite_error>(sqlite_database&, std::int64_t)>;
+
+std::optional<folder_change> parse_folder_change(std::string_view method, folder_params const& p)
 {
     if (p.name && !chat::valid_group_name(*p.name, chat::kUngroupedFolder))
     {
-        return {};
+        return std::nullopt;
     }
     if (method == "create_conversation_folder" && p.name && !p.folder && !p.conversation && !p.up)
     {
-        return "INSERT INTO conversation_folders(owner_id,name,position) SELECT ?1,?3,coalesce(max(position),0)+1 FROM conversation_folders WHERE "
-               "owner_id=?1";
+        return [name = *p.name](sqlite_database& db, std::int64_t user) { return create_conversation_folder(db, user, name); };
     }
     if (!p.folder || *p.folder < 0)
     {
-        return {};
+        return std::nullopt;
     }
+    auto const folder = *p.folder;
     if (method == "move_conversation_to_folder" && p.conversation && *p.conversation > 0 && !p.name && !p.up)
     {
-        return "UPDATE conversation_members SET folder_id=nullif(?2,0) WHERE user_id=?1 AND conversation_id=?3";
+        return [folder, conversation = *p.conversation](sqlite_database& db, std::int64_t user)
+        { return move_conversation_to_folder(db, user, folder, conversation); };
     }
-    if (*p.folder == 0 || p.conversation)
+    if (folder == 0 || p.conversation)
     {
-        return {};
+        return std::nullopt;
     }
     if (method == "rename_conversation_folder" && p.name && !p.up)
     {
-        return "UPDATE conversation_folders SET name=?3 WHERE owner_id=?1 AND id=?2";
+        return [folder, name = *p.name](sqlite_database& db, std::int64_t user) { return rename_conversation_folder(db, user, folder, name); };
     }
     if (method == "delete_conversation_folder" && !p.name && !p.up)
     {
-        return "DELETE FROM conversation_folders WHERE owner_id=?1 AND id=?2";
+        return [folder](sqlite_database& db, std::int64_t user) { return delete_conversation_folder(db, user, folder); };
     }
     if (method == "reorder_conversation_folder" && p.up && !p.name)
     {
-        return R"SQL(WITH ordered AS MATERIALIZED (
-            SELECT id,position,CASE WHEN ?3 THEN lag(position) OVER w ELSE lead(position) OVER w END AS neighbor
-            FROM conversation_folders WHERE owner_id=?1 WINDOW w AS (ORDER BY position,id)
-        ), pair AS MATERIALIZED (SELECT position,neighbor FROM ordered WHERE id=?2 AND neighbor IS NOT NULL)
-        UPDATE conversation_folders SET position=CASE WHEN id=?2 THEN (SELECT neighbor FROM pair) ELSE (SELECT position FROM pair) END
-        WHERE owner_id=?1 AND position IN (SELECT position FROM pair UNION ALL SELECT neighbor FROM pair))SQL";
+        return [folder, up = *p.up](sqlite_database& db, std::int64_t user) { return reorder_conversation_folder(db, user, folder, up); };
     }
-    return {};
+    return std::nullopt;
 }
 }
 
@@ -66,41 +66,12 @@ boost::capy::task<simdjson::error_code> chat_session::handle_conversation_folder
     {
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
-    auto sql = folder_sql(request.method, p);
-    if (sql.empty())
+    auto change = parse_folder_change(request.method, p);
+    if (!change)
     {
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
-    auto changed = co_await run_db(
-        [&, user = *user_id_](sqlite_database& db) -> std::expected<bool, sqlite_error>
-        {
-            sqlite_error error;
-            if (p.name)
-            {
-                error = db.exec(sql, user, p.folder, *p.name);
-            }
-            else if (p.conversation)
-            {
-                error = db.exec(sql, user, p.folder, *p.conversation);
-            }
-            else if (p.up)
-            {
-                error = db.exec(sql, user, p.folder, static_cast<int>(*p.up));
-            }
-            else
-            {
-                error = db.exec(sql, user, p.folder);
-            }
-            if (error)
-            {
-                if ((error.code & 255) == SQLITE_CONSTRAINT)
-                {
-                    return false;
-                }
-                return std::unexpected(error);
-            }
-            return db.changes() > 0;
-        });
+    auto changed = co_await run_db([&, user = *user_id_](sqlite_database& db) { return (*change)(db, user); });
     if (!changed)
     {
         co_return serialize_json_rpc_server_error(std::move(request.id), response);

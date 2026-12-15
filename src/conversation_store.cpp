@@ -715,3 +715,35 @@ std::expected<std::variant<std::vector<std::int64_t>, group_member_rejection>, s
     }
     return recipients;
 }
+
+std::expected<conversation_audience, sqlite_error> read_conversation_audience(
+    sqlite_database& db, std::int64_t conversation, std::int64_t excluded_user, std::int64_t message, std::int64_t quoted_message)
+{
+    auto rows = db.prepare(R"SQL(
+            SELECT user_id, ?4>0 AND ?4<=visible_after FROM conversation_members
+            WHERE conversation_id=?1 AND (?2=0 OR user_id<>?2) AND (?3=0 OR ?3>visible_after)
+            ORDER BY user_id
+        )SQL",
+                           conversation,
+                           excluded_user,
+                           message,
+                           quoted_message);
+    if (!rows)
+    {
+        return std::unexpected(std::move(rows.error()));
+    }
+    conversation_audience result;
+    for (;;)
+    {
+        auto row = rows->step();
+        if (!row)
+        {
+            return std::unexpected(std::move(row.error()));
+        }
+        if (!*row)
+        {
+            return result;
+        }
+        result.emplace_back(rows->column_int64(0), rows->column_int64(1) != 0);
+    }
+}

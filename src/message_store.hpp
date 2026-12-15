@@ -50,4 +50,11 @@ std::expected<message_write_outcome, sqlite_error> insert_message(sqlite_databas
                                                                   message_to_write const& message,
                                                                   std::string_view object_key = {});
 
+struct client_message
+{
+    std::int64_t id = 0, conversation = 0;
+    bool deleted = false, attachment = false, member = false;
+};
+std::expected<std::optional<client_message>, sqlite_error> find_client_message(sqlite_database& db, std::int64_t user, std::int64_t client_id);
+
 #endif

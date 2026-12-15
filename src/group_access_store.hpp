@@ -1,6 +1,9 @@
 #ifndef CHAT_SRC_GROUP_ACCESS_STORE_HPP
 #define CHAT_SRC_GROUP_ACCESS_STORE_HPP
 
+#include <string_view>
+#include <vector>
+
 #include "conversation_store.hpp"
 
 enum class invite_action
@@ -37,5 +40,10 @@ std::expected<std::variant<chat::group_join_requests_result, group_member_reject
     sqlite_database& db, std::int64_t group, std::int64_t actor, std::optional<std::int64_t> before);
 std::expected<std::variant<bool, group_member_rejection>, sqlite_error> respond_to_group_join_request(
     sqlite_database& db, std::int64_t group, std::int64_t actor, std::int64_t applicant, bool accept);
+
+std::expected<std::vector<std::int64_t>, sqlite_error> read_join_request_audience(sqlite_database& db,
+                                                                                  std::int64_t conversation,
+                                                                                  std::int64_t user,
+                                                                                  std::string_view state);
 
 #endif

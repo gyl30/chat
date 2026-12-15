@@ -112,6 +112,16 @@ def documented():
     return problems
 
 
+def layering(path, code, text):
+    problems = []
+    handler = re.fullmatch(r"src/(\w+_request|chat_session\w*)\.cpp", path)
+    if handler and re.search(r"\b(prepare|exec)\(|R\"SQL\(", code):
+        problems.append(f"{path}: 接口层不直接访问 SQLite，查询放到对应的 *_store")
+    if re.fullmatch(r"src/\w+_store\.(cpp|hpp)", path) and re.search(r'#include "(chat_session|json_rpc)\.hpp"', text):
+        problems.append(f"{path}: 存储层不依赖会话与 JSON-RPC 层")
+    return problems
+
+
 def lint():
     problems = documented() + script_comments()
     sources = {path: (ROOT / path).read_text(encoding="utf-8") for path in files()}
@@ -130,6 +140,7 @@ def lint():
             problems.append(f"{path}: JSON-RPC 错误码只在 {RPC_ERRORS} 中定义，使用 chat::rpc_error")
         if path not in (TEXT_RULES, "src/schema.cpp") and any(name in code for name in RESERVED_NAMES):
             problems.append(f"{path}: 保留分组名只在 {TEXT_RULES} 中定义，使用 chat::kDefaultFriendGroup 或 chat::kUngroupedFolder")
+        problems += layering(path, code, text)
         if path.endswith((".hpp", ".h")):
             guard = "CHAT_" + re.sub(r"[^A-Za-z0-9]", "_", path).upper()
             if not re.match(rf"#ifndef {guard}\n#define {guard}\n", text) or not text.rstrip().endswith("#endif"):

@@ -141,6 +141,29 @@ sqlite_error sqlite_database::exec(std::string_view sql, TArgs const&... args)
     return done ? sqlite_error{} : std::move(done.error());
 }
 
+bool is_constraint_violation(sqlite_error const& error) noexcept;
+
+template <class... TArgs>
+std::expected<bool, sqlite_error> exec_changed(sqlite_database& db, std::string_view sql, TArgs const&... args)
+{
+    if (auto error = db.exec(sql, args...); error)
+    {
+        return std::unexpected(std::move(error));
+    }
+    return db.changes() > 0;
+}
+
+template <class... TArgs>
+std::expected<bool, sqlite_error> exec_changed_unless_conflict(sqlite_database& db, std::string_view sql, TArgs const&... args)
+{
+    auto changed = exec_changed(db, sql, args...);
+    if (!changed && is_constraint_violation(changed.error()))
+    {
+        return false;
+    }
+    return changed;
+}
+
 class sqlite_transaction
 {
    public:

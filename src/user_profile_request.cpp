@@ -1,9 +1,7 @@
 #include "chat_session.hpp"
-#include "database.hpp"
 #include "user_store.hpp"
 #include "json_codec.hpp"
 #include <chat/user.hpp>
-#include <sqlite3.h>
 
 namespace
 {
@@ -31,32 +29,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_user_profile(json_r
         {
             co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
         }
-        auto profile = co_await read_db(
-            [&, viewer = *user_id_](sqlite_database& db) -> std::expected<std::optional<chat::user_profile>, sqlite_error>
-            {
-                auto stmt = db.prepare(R"SQL(SELECT id,username,nickname,CASE WHEN id=?2 OR
-                EXISTS(SELECT 1 FROM contacts WHERE owner_id=?2 AND contact_id=?1) OR
-                EXISTS(SELECT 1 FROM conversation_members own JOIN conversation_members peer USING(conversation_id)
-                JOIN conversations c ON c.id=own.conversation_id WHERE own.user_id=?2 AND peer.user_id=?1 AND c.kind='group')
-                THEN signature ELSE '' END FROM users WHERE id=?1)SQL",
-                                       target.user,
-                                       viewer);
-                if (!stmt)
-                {
-                    return std::unexpected(stmt.error());
-                }
-                auto row = stmt->step();
-                if (!row)
-                {
-                    return std::unexpected(row.error());
-                }
-                if (!*row)
-                {
-                    return std::nullopt;
-                }
-                return chat::user_profile{
-                    stmt->column_int64(0), std::string(stmt->column_text(1)), std::string(stmt->column_text(2)), std::string(stmt->column_text(3))};
-            });
+        auto profile = co_await read_db([&, viewer = *user_id_](sqlite_database& db) { return read_user_profile(db, target.user, viewer); });
         if (!profile)
         {
             co_return serialize_json_rpc_server_error(std::move(request.id), response);
@@ -73,19 +46,8 @@ boost::capy::task<simdjson::error_code> chat_session::handle_user_profile(json_r
     {
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
-    auto result = co_await run_db(
-        [&, user = *user_id_](sqlite_database& db) -> std::expected<bool, sqlite_error>
-        {
-            if (auto err = db.exec("UPDATE users SET nickname=?2, signature=?3 WHERE id=?1", user, *edit.nickname, *edit.signature); err)
-            {
-                if ((err.code & 255) == SQLITE_CONSTRAINT)
-                {
-                    return false;
-                }
-                return std::unexpected(err);
-            }
-            return true;
-        });
+    auto result =
+        co_await run_db([&, user = *user_id_](sqlite_database& db) { return write_user_profile(db, user, *edit.nickname, *edit.signature); });
     if (!result)
     {
         co_return serialize_json_rpc_server_error(std::move(request.id), response);
