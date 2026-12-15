@@ -110,7 +110,7 @@ boost::capy::task<simdjson::error_code> chat_session::download_attachment(simdjs
                                                                           json_rpc_request& request,
                                                                           std::string& response)
 {
-    auto fail = [&](int code, std::string_view msg) { return serialize_json_rpc_error(code, msg, std::move(request.id), response); };
+    auto fail = [&](chat::rpc_error code, std::string_view msg) { return serialize_json_rpc_error(code, msg, std::move(request.id), response); };
     auto invalid = [&] { return serialize_json_rpc_invalid_params(std::move(request.id), response); };
     auto const user = *user_id_;
     get_params p;
@@ -131,7 +131,7 @@ boost::capy::task<simdjson::error_code> chat_session::download_attachment(simdjs
                                p.conversation,
                                p.message,
                                p.item.value_or(0));
-        co_return fail(-32007, "Attachment unavailable");
+        co_return fail(chat::rpc_error::kMessageUnavailable, "Attachment unavailable");
     }
     auto url = objects_.signed_url((**a).key);
     if (!url)
@@ -146,7 +146,7 @@ boost::capy::task<simdjson::error_code> chat_session::download_attachment(simdjs
     }
     if (!*still_available)
     {
-        co_return fail(-32007, "Attachment unavailable");
+        co_return fail(chat::rpc_error::kMessageUnavailable, "Attachment unavailable");
     }
     chat::diagnostics::log("layer=server event=attachment_access user={} conversation={} message_id={} item={} result=granted bytes={}",
                            user,
@@ -164,7 +164,7 @@ boost::capy::task<simdjson::error_code> chat_session::download_attachment(simdjs
 
 boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc_request& request, std::string& response)
 {
-    auto fail = [&](int code, std::string_view msg) { return serialize_json_rpc_error(code, msg, std::move(request.id), response); };
+    auto fail = [&](chat::rpc_error code, std::string_view msg) { return serialize_json_rpc_error(code, msg, std::move(request.id), response); };
     auto invalid = [&] { return serialize_json_rpc_invalid_params(std::move(request.id), response); };
     simdjson::ondemand::parser parser;
     simdjson::ondemand::document doc;
@@ -175,7 +175,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
     auto const user = *user_id_;
     if (device_.empty())
     {
-        co_return fail(-32008, "Device authentication required");
+        co_return fail(chat::rpc_error::kDeviceAuthenticationRequired, "Device authentication required");
     }
     upload_lookup task;
     confirm_params confirmation;
@@ -204,7 +204,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
             }
             if (!(**sent).member)
             {
-                co_return fail(-32006, "Conversation unavailable");
+                co_return fail(chat::rpc_error::kConversationUnavailable, "Conversation unavailable");
             }
             co_return serialize_json_rpc_success("{\"message\":" + (**sent).json + "}", std::move(request.id), response);
         }
@@ -215,8 +215,8 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
         }
         if (*access != send_access::kAllowed)
         {
-            co_return *access == send_access::kMuted ? fail(chat::kGroupSpeechMuted, "Group speech is muted")
-                                                     : fail(-32006, "Conversation unavailable");
+            co_return *access == send_access::kMuted ? fail(chat::rpc_error::kGroupSpeechMuted, "Group speech is muted")
+                                                     : fail(chat::rpc_error::kConversationUnavailable, "Conversation unavailable");
         }
         upload_description input{p.conversation, p.client_id, p.size, p.filename, p.media_type, p.checksum};
         task = co_await run_db([&](sqlite_database& db) { return begin_upload(db, user, device_, input); });
@@ -261,7 +261,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
     }
     if (!*task)
     {
-        co_return fail(-32008, "Upload unavailable");
+        co_return fail(chat::rpc_error::kUploadUnavailable, "Upload unavailable");
     }
     auto& t = **task;
     chat::diagnostics::log("layer=server event=attachment_task user={} conversation={} client_id={} upload={} method={}",
@@ -288,11 +288,11 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
         }
         if (!*saved)
         {
-            co_return fail(-32008, "Upload unavailable");
+            co_return fail(chat::rpc_error::kUploadUnavailable, "Upload unavailable");
         }
         if (cancel && !(co_await discard_upload(database_, objects_, t.id, t.key, t.multipart)))
         {
-            co_return fail(-32000, "Abort pending");
+            co_return fail(chat::rpc_error::kServerError, "Abort pending");
         }
         co_return serialize_json_rpc_success(cancel ? "{\"cancelled\":true}" : "{\"paused\":true}", std::move(request.id), response);
     }
@@ -303,7 +303,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
     }
     if (*allowed != send_access::kAllowed)
     {
-        co_return *allowed == send_access::kMuted ? fail(chat::kGroupSpeechMuted, "Group speech is muted") : fail(-32006, "Conversation unavailable");
+        co_return *allowed == send_access::kMuted ? fail(chat::rpc_error::kGroupSpeechMuted, "Group speech is muted") : fail(chat::rpc_error::kConversationUnavailable, "Conversation unavailable");
     }
     co_return co_await grant_attachment_part(t, confirmation.number, confirmation.etag, request, response);
 }
@@ -322,12 +322,12 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_attachment(json
 boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
     multipart_upload& t, int number, std::string_view etag, json_rpc_request& request, std::string& response)
 {
-    auto fail = [&](int code, std::string_view msg) { return serialize_json_rpc_error(code, msg, std::move(request.id), response); };
+    auto fail = [&](chat::rpc_error code, std::string_view msg) { return serialize_json_rpc_error(code, msg, std::move(request.id), response); };
     auto invalid = [&] { return serialize_json_rpc_invalid_params(std::move(request.id), response); };
     bool const confirm = number > 0;
     if (confirm && t.state != "active")
     {
-        co_return fail(-32008, "Upload paused");
+        co_return fail(chat::rpc_error::kUploadUnavailable, "Upload paused");
     }
     auto part = std::ranges::find(t.parts, std::string{}, &attachment_part::etag);
     if (request.method == "query_attachment")
@@ -346,7 +346,7 @@ boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
         {
             return serialize_json_rpc_server_error(std::move(request.id), response);
         }
-        return *access == send_access::kMuted ? fail(chat::kGroupSpeechMuted, "Group speech is muted") : fail(-32008, "Upload unavailable");
+        return *access == send_access::kMuted ? fail(chat::rpc_error::kGroupSpeechMuted, "Group speech is muted") : fail(chat::rpc_error::kUploadUnavailable, "Upload unavailable");
     };
     const auto touch_sql = request.method == "resume_attachment"
                                ? "UPDATE attachment_uploads SET touched=?,state='active' WHERE id=? AND state IN ('active','paused')"
@@ -358,14 +358,14 @@ boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
     }
     if (!*touch)
     {
-        co_return fail(-32008, "Upload unavailable");
+        co_return fail(chat::rpc_error::kUploadUnavailable, "Upload unavailable");
     }
     if (t.multipart.empty())
     {
         auto id = co_await objects_.initiate(t);
         if (!id)
         {
-            co_return fail(-32000, "Could not initiate multipart upload");
+            co_return fail(chat::rpc_error::kServerError, "Could not initiate multipart upload");
         }
         auto saved = co_await run_db(
             [&](sqlite_database& db)
@@ -407,12 +407,12 @@ boost::capy::task<simdjson::error_code> chat_session::grant_attachment_part(
                                    t.id,
                                    stored.error().status,
                                    stored.error().reason);
-            co_return fail(-32000, "Could not list multipart parts");
+            co_return fail(chat::rpc_error::kServerError, "Could not list multipart parts");
         }
         bool const matches = *stored && (**stored).first == part->length && !(**stored).second.empty();
         if (confirm && (!matches || etag != (**stored).second))
         {
-            co_return fail(-32008, "Part size or ETag mismatch");
+            co_return fail(chat::rpc_error::kUploadUnavailable, "Part size or ETag mismatch");
         }
         if (matches)
         {

@@ -530,7 +530,7 @@ boost::capy::task<simdjson::error_code> chat_session::dispatch_request(json_rpc_
     }
     if (!found->public_method && !user_id_)
     {
-        co_return serialize_json_rpc_error(-32001, "Authentication required", std::move(request.id), response);
+        co_return serialize_json_rpc_error(chat::rpc_error::kAuthenticationRequired, "Authentication required", std::move(request.id), response);
     }
     auto task = (this->*found->handle)(request, response);
     co_return co_await std::move(task);

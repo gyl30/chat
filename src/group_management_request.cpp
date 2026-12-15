@@ -31,7 +31,7 @@ struct group_change
 
 struct rejection_text
 {
-    int code;
+    chat::rpc_error code;
     std::string_view message;
 };
 
@@ -47,8 +47,8 @@ struct group_operation
     std::string_view method;
     bool (*parse)(simdjson::ondemand::document& document, std::int64_t actor, group_change& change);
     group_result (*apply)(sqlite_database& db, std::int64_t actor, group_change const& change);
-    rejection_text denied = {-32009, "Group permission denied"};
-    rejection_text invalid_target = {-32602, "Use leave_group to leave; ownership must be transferred to another administrator"};
+    rejection_text denied = {chat::rpc_error::kPermissionDenied, "Group permission denied"};
+    rejection_text invalid_target = {chat::rpc_error::kInvalidParams, "Use leave_group to leave; ownership must be transferred to another administrator"};
     departure leaves = departure::kNone;
 };
 
@@ -249,28 +249,28 @@ constexpr group_operation kOperations[] = {
      parse_admin,
      [](auto& db, auto actor, auto const& change)
      { return apply_member_action(db, actor, change, change.admin ? group_member_action::kPromote : group_member_action::kDemote); },
-     {-32009, "Group permission denied"},
-     {-32602, "The owner cannot be an administrator"}},
+     {chat::rpc_error::kPermissionDenied, "Group permission denied"},
+     {chat::rpc_error::kInvalidParams, "The owner cannot be an administrator"}},
     {"transfer_group_owner",
      parse_member,
      [](auto& db, auto actor, auto const& change) { return apply_member_action(db, actor, change, group_member_action::kTransfer); }},
     {"remove_group_member",
      parse_member,
      [](auto& db, auto actor, auto const& change) { return apply_member_action(db, actor, change, group_member_action::kRemove); },
-     {-32009, "Group permission denied"},
-     {-32602, "Use leave_group to leave; ownership must be transferred to another administrator"},
+     {chat::rpc_error::kPermissionDenied, "Group permission denied"},
+     {chat::rpc_error::kInvalidParams, "Use leave_group to leave; ownership must be transferred to another administrator"},
      departure::kTarget},
     {"leave_group",
      parse_conversation,
      [](auto& db, auto actor, auto const& change) { return apply_member_action(db, actor, change, group_member_action::kLeave); },
-     {-32009, "The owner cannot leave without transferring ownership"},
-     {-32602, "Use leave_group to leave; ownership must be transferred to another administrator"},
+     {chat::rpc_error::kPermissionDenied, "The owner cannot leave without transferring ownership"},
+     {chat::rpc_error::kInvalidParams, "Use leave_group to leave; ownership must be transferred to another administrator"},
      departure::kActor},
     {"pin_group_message",
      parse_pin,
      [](auto& db, auto actor, auto const& change) { return set_group_pin(db, change.conversation, actor, std::optional(change.pinned_message)); },
-     {-32009, "Group permission denied"},
-     {-32007, "Message unavailable"}},
+     {chat::rpc_error::kPermissionDenied, "Group permission denied"},
+     {chat::rpc_error::kMessageUnavailable, "Message unavailable"}},
     {"unpin_group_message",
      parse_conversation,
      [](auto& db, auto actor, auto const& change) { return set_group_pin(db, change.conversation, actor, std::nullopt); }},
@@ -292,11 +292,11 @@ simdjson::error_code serialize_group_rejection(group_member_rejection rejected,
                                                json_rpc_request& request,
                                                std::string& response)
 {
-    rejection_text text{-32000, "Server error"};
+    rejection_text text{chat::rpc_error::kServerError, "Server error"};
     switch (rejected)
     {
         case group_member_rejection::kUnavailable:
-            text = {-32006, "Group unavailable"};
+            text = {chat::rpc_error::kConversationUnavailable, "Group unavailable"};
             break;
         case group_member_rejection::kPermissionDenied:
             text = operation.denied;
@@ -305,13 +305,13 @@ simdjson::error_code serialize_group_rejection(group_member_rejection rejected,
             text = operation.invalid_target;
             break;
         case group_member_rejection::kMemberNotFound:
-            text = {-32005, "Member unavailable"};
+            text = {chat::rpc_error::kUserUnavailable, "Member unavailable"};
             break;
         case group_member_rejection::kContactRequired:
-            text = {-32005, "Invitees must be your contacts"};
+            text = {chat::rpc_error::kUserUnavailable, "Invitees must be your contacts"};
             break;
         case group_member_rejection::kAdminLimit:
-            text = {-32010, "At most three administrators are allowed"};
+            text = {chat::rpc_error::kAdministratorLimit, "At most three administrators are allowed"};
             break;
     }
     return serialize_json_rpc_error(text.code, text.message, std::move(request.id), response);

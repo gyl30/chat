@@ -56,7 +56,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_invite(json_r
     }
     if (joining && invite_attempts_.blocked(*user_id_))
     {
-        co_return serialize_json_rpc_error(-32019, "Too many invite attempts", std::move(request.id), response);
+        co_return serialize_json_rpc_error(chat::rpc_error::kTooManyInviteAttempts, "Too many invite attempts", std::move(request.id), response);
     }
     auto const user = *user_id_;
     auto const notification = [](std::int64_t id)
@@ -71,7 +71,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_invite(json_r
         if (!*joined)
         {
             invite_attempts_.record_failure(user);
-            co_return serialize_json_rpc_error(-32014, "Invite unavailable", std::move(request.id), response);
+            co_return serialize_json_rpc_error(chat::rpc_error::kInviteUnavailable, "Invite unavailable", std::move(request.id), response);
         }
         auto& group = **joined;
         bool const pending = group.result.state == chat::group_join_state::kPending;
@@ -110,7 +110,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_invite(json_r
     {
         bool const unavailable = *rejected == group_member_rejection::kUnavailable;
         co_return serialize_json_rpc_error(
-            unavailable ? -32006 : -32009, unavailable ? "Group unavailable" : "Group permission denied", std::move(request.id), response);
+            unavailable ? chat::rpc_error::kConversationUnavailable : chat::rpc_error::kPermissionDenied, unavailable ? "Group unavailable" : "Group permission denied", std::move(request.id), response);
     }
     auto& invite = std::get<group_invite_change>(*changed);
     if (invite.changed)

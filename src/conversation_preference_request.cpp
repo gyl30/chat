@@ -101,7 +101,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_conversation_prefer
         });
     if (!updated || !*updated)
     {
-        co_return updated ? serialize_json_rpc_error(-32006, "Conversation unavailable", std::move(request.id), response)
+        co_return updated ? serialize_json_rpc_error(chat::rpc_error::kConversationUnavailable, "Conversation unavailable", std::move(request.id), response)
                           : serialize_json_rpc_server_error(std::move(request.id), response);
     }
     if (notify)
@@ -170,7 +170,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_conversation_view(j
         });
     if (!floor || *floor < 0)
     {
-        co_return floor ? serialize_json_rpc_error(-32006, "Conversation unavailable", std::move(request.id), response)
+        co_return floor ? serialize_json_rpc_error(chat::rpc_error::kConversationUnavailable, "Conversation unavailable", std::move(request.id), response)
                         : serialize_json_rpc_server_error(std::move(request.id), response);
     }
     publish_personal_view({params.conversation, hide ? "hide" : "clear", hide ? std::nullopt : std::optional(*floor)});

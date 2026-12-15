@@ -89,7 +89,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_messages(json_r
     auto history = category || searching || params.around ? co_await database_.read(read) : co_await read_db(read);
     if (!history || !*history)
     {
-        co_return history ? serialize_json_rpc_error(-32006, "Conversation unavailable", std::move(request.id), response)
+        co_return history ? serialize_json_rpc_error(chat::rpc_error::kConversationUnavailable, "Conversation unavailable", std::move(request.id), response)
                           : serialize_json_rpc_server_error(std::move(request.id), response);
     }
     struct result
@@ -210,7 +210,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_message_bookmarks(j
     }
     if (!*changed)
     {
-        co_return serialize_json_rpc_error(-32007, "Message unavailable", std::move(request.id), response);
+        co_return serialize_json_rpc_error(chat::rpc_error::kMessageUnavailable, "Message unavailable", std::move(request.id), response);
     }
     if (**changed)
     {

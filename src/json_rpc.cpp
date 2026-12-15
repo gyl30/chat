@@ -166,11 +166,7 @@ namespace
 
 constexpr std::string_view kJsonRpcVersion = "2.0";
 
-constexpr int kParseError = -32700;
-constexpr int kInvalidRequest = -32600;
-constexpr int kMethodNotFound = -32601;
-constexpr int kInvalidParams = -32602;
-constexpr int kServerError = -32000;
+using enum chat::rpc_error;
 
 constexpr std::string_view kParseErrorMessage = "Parse error";
 constexpr std::string_view kInvalidRequestMessage = "Invalid Request";
@@ -208,7 +204,7 @@ json_rpc_id null_id()
     return id;
 }
 
-simdjson::error_code serialize_error(int code, std::string_view message, json_rpc_id id, std::string& response)
+simdjson::error_code serialize_error(chat::rpc_error code, std::string_view message, json_rpc_id id, std::string& response)
 {
     simdjson::builder::string_builder out;
     out.start_object();
@@ -217,7 +213,7 @@ simdjson::error_code serialize_error(int code, std::string_view message, json_rp
     out.escape_and_append_with_quotes("error");
     out.append_colon();
     out.start_object();
-    out.append_key_value("code", code);
+    out.append_key_value("code", std::to_underlying(code));
     out.append_comma();
     out.append_key_value("message", message);
     out.end_object();
@@ -309,7 +305,7 @@ simdjson::error_code serialize_json_rpc_success(std::string_view result_json, js
     return write_response(out, response);
 }
 
-simdjson::error_code serialize_json_rpc_error(int code, std::string_view message, json_rpc_id id, std::string& response)
+simdjson::error_code serialize_json_rpc_error(chat::rpc_error code, std::string_view message, json_rpc_id id, std::string& response)
 {
     return serialize_error(code, message, std::move(id), response);
 }

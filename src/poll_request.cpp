@@ -371,10 +371,10 @@ boost::capy::task<simdjson::error_code> chat_session::handle_poll(json_rpc_reque
         }
         if (*r == rejection::kUnavailable)
         {
-            co_return serialize_json_rpc_error(-32007, "Poll unavailable", std::move(request.id), response);
+            co_return serialize_json_rpc_error(chat::rpc_error::kMessageUnavailable, "Poll unavailable", std::move(request.id), response);
         }
         co_return serialize_json_rpc_error(
-            -32009, *r == rejection::kClosed ? "Poll closed" : "Group permission denied", std::move(request.id), response);
+            chat::rpc_error::kPermissionDenied, *r == rejection::kClosed ? "Poll closed" : "Group permission denied", std::move(request.id), response);
     }
     if (auto* page = std::get_if<chat::poll_voters>(&*result))
     {

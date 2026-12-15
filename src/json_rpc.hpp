@@ -6,6 +6,7 @@
 #include <utility>
 
 #include <simdjson.h>
+#include <chat/rpc_error.hpp>
 
 #include "json_codec.hpp"
 
@@ -39,7 +40,7 @@ simdjson::error_code parse_json_rpc_request(std::string& input, json_rpc_request
 
 simdjson::error_code serialize_json_rpc_success(std::string_view result_json, json_rpc_id id, std::string& response);
 
-simdjson::error_code serialize_json_rpc_error(int code, std::string_view message, json_rpc_id id, std::string& response);
+simdjson::error_code serialize_json_rpc_error(chat::rpc_error code, std::string_view message, json_rpc_id id, std::string& response);
 
 simdjson::error_code serialize_json_rpc_server_error(json_rpc_id id, std::string& response);
 

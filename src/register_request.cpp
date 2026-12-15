@@ -43,7 +43,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_register(json_rpc_r
     auto created = co_await database_.run([&](sqlite_database& db) { return register_account(db, params.username, *password_hash); });
     if (!created || !*created)
     {
-        co_return created ? serialize_json_rpc_error(-32002, "Username already exists", std::move(request.id), response)
+        co_return created ? serialize_json_rpc_error(chat::rpc_error::kUsernameTaken, "Username already exists", std::move(request.id), response)
                           : serialize_json_rpc_server_error(std::move(request.id), response);
     }
 

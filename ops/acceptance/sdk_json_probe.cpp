@@ -90,7 +90,7 @@ int main(int argc, char** argv)
         }
         else
         {
-            assert(!result && result.error().kind == chat::error_kind::kRpc && result.error().code == -32602);
+            assert(!result && result.error().is(chat::rpc_error::kInvalidParams));
         }
     }
     auto edited = request<chat::message>([&](auto cb) { sdk.edit_message(conv, mid, std::string(kSample), std::move(cb)); });

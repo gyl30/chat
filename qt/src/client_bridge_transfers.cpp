@@ -80,7 +80,7 @@ std::function<void(std::expected<chat::message, chat::error>)> client_bridge::se
                         if (!result)
                         {
                             auto const& error = result.error();
-                            status = error.kind == chat::error_kind::kRpc && error.code == chat::kConversationUnavailable ? send_status::kUnavailable
+                            status = error.is(chat::rpc_error::kConversationUnavailable) ? send_status::kUnavailable
                                                                                                                           : send_status::kFailed;
                         }
                         emit send_finished(

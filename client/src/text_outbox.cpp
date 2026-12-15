@@ -177,8 +177,8 @@ void text_outbox::send(pending_text item)
                                                    user,
                                                    item.conversation,
                                                    item.client_id,
-                                                   kConversationUnavailable,
-                                                   kGroupSpeechMuted))
+                                                   std::to_underlying(rpc_error::kConversationUnavailable),
+                                                   std::to_underlying(rpc_error::kGroupSpeechMuted)))
                                {
                                    diagnostics::log("layer=sdk event=outbox_rejected user={} conversation={} client_id={} code={}",
                                                     user,
@@ -282,7 +282,7 @@ void text_outbox::queue(pending_text item, std::int64_t draft_revision, result_h
     }
     if (item.conversation <= 0 || item.client_id <= 0 || item.reply_to < 0 || item.text.empty() || item.text.contains('\0'))
     {
-        handler(std::unexpected(make_error(error_kind::kRpc, "Invalid params", -32602)));
+        handler(std::unexpected(make_error(error_kind::kRpc, "Invalid params", std::to_underlying(rpc_error::kInvalidParams))));
         return;
     }
     auto payload = encode_request("send_message", text_params(item), std::numeric_limits<std::int64_t>::max());
@@ -330,7 +330,7 @@ void text_outbox::list(result_handler<std::vector<pending_text>> handler)
         return;
     }
     auto items = read_pending();
-    if (!items || !host_.remote_user() || std::ranges::none_of(*items, [](auto const& item) { return item.rejection == kGroupSpeechMuted; }))
+    if (!items || !host_.remote_user() || std::ranges::none_of(*items, [](auto const& item) { return item.rejection == std::to_underlying(rpc_error::kGroupSpeechMuted); }))
     {
         handler(std::move(items));
         return;
@@ -342,14 +342,14 @@ void text_outbox::list(result_handler<std::vector<pending_text>> handler)
             {
                 for (auto const& item : items)
                 {
-                    if (item.rejection == kGroupSpeechMuted &&
+                    if (item.rejection == std::to_underlying(rpc_error::kGroupSpeechMuted) &&
                         std::ranges::find(*scopes, item.conversation, &message_search_scope::id) == scopes->end())
                     {
                         if (auto e = journal().exec("UPDATE text_outbox SET rejection=?1,reply=NULL WHERE user=?2 AND client=?3 AND rejection=?4",
-                                                    kConversationUnavailable,
+                                                    std::to_underlying(rpc_error::kConversationUnavailable),
                                                     user,
                                                     item.client_id,
-                                                    kGroupSpeechMuted);
+                                                    std::to_underlying(rpc_error::kGroupSpeechMuted));
                             e)
                         {
                             handler(std::unexpected(local_storage_error("无法更新不可用会话的待发送消息")));
@@ -398,7 +398,7 @@ void text_outbox::conversation_unavailable(std::int64_t conversation)
         return;
     }
     if (auto e = journal().exec(
-            "UPDATE text_outbox SET rejection=?,reply=NULL WHERE user=? AND conversation=?", kConversationUnavailable, local_user_, conversation);
+            "UPDATE text_outbox SET rejection=?,reply=NULL WHERE user=? AND conversation=?", std::to_underlying(rpc_error::kConversationUnavailable), local_user_, conversation);
         e)
     {
         host_.report_error(local_storage_error("无法更新不可用会话的待发送消息"));

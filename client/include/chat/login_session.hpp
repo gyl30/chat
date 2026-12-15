@@ -6,10 +6,6 @@
 
 namespace chat
 {
-inline constexpr int kLoginSessionInvalid = -32016;
-inline constexpr int kCurrentPasswordIncorrect = -32017;
-inline constexpr int kPasswordServiceBusy = -32018;
-
 struct login_session
 {
     std::int64_t id = 0;

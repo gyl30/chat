@@ -566,7 +566,7 @@ struct client::impl final : detail::session_host
             }
             if (login_username != username || login_token.empty())
             {
-                handler(std::unexpected(make_error(error_kind::kRpc, "No saved login session", kLoginSessionInvalid)));
+                handler(std::unexpected(make_error(error_kind::kRpc, "No saved login session", std::to_underlying(rpc_error::kLoginSessionInvalid))));
                 co_return;
             }
             params.add("token", login_token);
@@ -590,7 +590,7 @@ struct client::impl final : detail::session_host
                      {
                          if (!response)
                          {
-                             if (resuming && response.error().kind == error_kind::kRpc && response.error().code == kLoginSessionInvalid)
+                             if (resuming && response.error().is(rpc_error::kLoginSessionInvalid))
                              {
                                  forget_login();
                              }

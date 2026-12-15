@@ -63,7 +63,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_avatar(json_rpc_req
         if (!avatar_upload_ || avatar_upload_->id != params.upload ||
             avatar_upload_->content.size() != static_cast<std::size_t>(avatar_upload_->size))
         {
-            co_return serialize_json_rpc_error(-32011, "Avatar upload unavailable or incomplete", std::move(request.id), response);
+            co_return serialize_json_rpc_error(chat::rpc_error::kAvatarUploadUnavailable, "Avatar upload unavailable or incomplete", std::move(request.id), response);
         }
         group = avatar_upload_->group;
         content = std::move(avatar_upload_->content);
@@ -81,7 +81,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_avatar(json_rpc_req
     }
     if (!*changed)
     {
-        co_return serialize_json_rpc_error(-32006, "Group unavailable", std::move(request.id), response);
+        co_return serialize_json_rpc_error(chat::rpc_error::kConversationUnavailable, "Group unavailable", std::move(request.id), response);
     }
     auto const& change = **changed;
     std::string state =
@@ -135,12 +135,12 @@ boost::capy::task<simdjson::error_code> chat_session::handle_begin_avatar_upload
         }
         if (!*role || **role == chat::member_role::kMember)
         {
-            co_return serialize_json_rpc_error(-32006, "Group unavailable", std::move(request.id), response);
+            co_return serialize_json_rpc_error(chat::rpc_error::kConversationUnavailable, "Group unavailable", std::move(request.id), response);
         }
     }
     if (avatar_upload_)
     {
-        co_return serialize_json_rpc_error(-32011, "Avatar upload in progress", std::move(request.id), response);
+        co_return serialize_json_rpc_error(chat::rpc_error::kAvatarUploadUnavailable, "Avatar upload in progress", std::move(request.id), response);
     }
     std::uint64_t random = 0;
     if (RAND_bytes(reinterpret_cast<unsigned char*>(&random), sizeof(random)) != 1)
@@ -189,7 +189,7 @@ boost::capy::task<simdjson::error_code> chat_session::get_avatar_chunk(simdjson:
     }
     if (!*image)
     {
-        co_return serialize_json_rpc_error(-32010, "Avatar unavailable", std::move(request.id), response);
+        co_return serialize_json_rpc_error(chat::rpc_error::kAvatarUnavailable, "Avatar unavailable", std::move(request.id), response);
     }
     struct avatar_result
     {
@@ -235,7 +235,7 @@ simdjson::error_code chat_session::update_avatar_upload(simdjson::ondemand::docu
         }
         if (!avatar_upload_ || avatar_upload_->id != params.upload)
         {
-            return serialize_json_rpc_error(-32011, "Avatar upload unavailable", std::move(request.id), response);
+            return serialize_json_rpc_error(chat::rpc_error::kAvatarUploadUnavailable, "Avatar upload unavailable", std::move(request.id), response);
         }
         auto bytes = chat::detail::decode_base64(params.data);
         if (!bytes || bytes->empty() || bytes->size() > chat::kAvatarChunkSize ||

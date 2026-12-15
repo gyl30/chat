@@ -73,7 +73,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_join_request(
     {
         bool const unavailable = reason == group_member_rejection::kUnavailable;
         return serialize_json_rpc_error(
-            unavailable ? -32006 : -32009, unavailable ? "Group unavailable" : "Group permission denied", std::move(request.id), response);
+            unavailable ? chat::rpc_error::kConversationUnavailable : chat::rpc_error::kPermissionDenied, unavailable ? "Group unavailable" : "Group permission denied", std::move(request.id), response);
     };
     if (!configuring && !responding)
     {

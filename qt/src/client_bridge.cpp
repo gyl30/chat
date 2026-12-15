@@ -667,8 +667,7 @@ void client_bridge::get_messages(qint64 conversation, history_page page, qint64 
                 {
                     return;
                 }
-                if (result.error().kind == chat::error_kind::kRpc && page != history_page::kAround &&
-                    result.error().code == chat::kConversationUnavailable)
+                if (page != history_page::kAround && result.error().is(chat::rpc_error::kConversationUnavailable))
                 {
                     emit conversation_changed(conversation, true);
                     return;
@@ -710,8 +709,7 @@ void client_bridge::create_poll(qint64 room, qint64 request, QString question, Q
                                  {
                                      emit message_received(to_message_data(*result, friend_remark_));
                                  }
-                                 const bool refused = !result && result.error().kind == chat::error_kind::kRpc &&
-                                                      (result.error().code == -32602 || result.error().code == chat::kGroupSpeechMuted);
+                                 const bool refused = !result && (result.error().is(chat::rpc_error::kInvalidParams) || result.error().is(chat::rpc_error::kGroupSpeechMuted));
                                  emit poll_created(request, error_text(result), refused);
                              }));
 }
@@ -924,7 +922,7 @@ void client_bridge::validate_draft_reply(qint64 conversation, qint64 anchor, qin
                           deliver(
                               [this, conversation, anchor, revision](auto result)
                               {
-                                  if (!result && result.error().code != chat::kConversationUnavailable)
+                                  if (!result && !result.error().is(chat::rpc_error::kConversationUnavailable))
                                   {
                                       return;
                                   }
@@ -949,8 +947,8 @@ void client_bridge::publish_pending_text(chat::pending_text const& item)
     QString rejection;
     if (item.state == chat::outbox_state::kFailed)
     {
-        rejection = item.rejection == chat::kConversationUnavailable ? QStringLiteral("会话不可用")
-                    : item.rejection == chat::kGroupSpeechMuted      ? QStringLiteral("群聊禁言，解除后可手动重试")
+        rejection = item.rejection == std::to_underlying(chat::rpc_error::kConversationUnavailable) ? QStringLiteral("会话不可用")
+                    : item.rejection == std::to_underlying(chat::rpc_error::kGroupSpeechMuted) ? QStringLiteral("群聊禁言，解除后可手动重试")
                                                                      : QStringLiteral("服务器拒绝了消息");
     }
     emit pending_text_changed(item.conversation,
@@ -960,7 +958,7 @@ void client_bridge::publish_pending_text(chat::pending_text const& item)
                               item.created,
                               item.state == chat::outbox_state::kSending,
                               std::move(rejection),
-                              item.rejection == chat::kConversationUnavailable,
+                              item.rejection == std::to_underlying(chat::rpc_error::kConversationUnavailable),
                               item.options);
 }
 
@@ -1169,7 +1167,7 @@ quint64 client_bridge::get_search_context(qint64 conversation, qint64 anchor)
                                                                result ? to_messages(result->messages, friend_remark_) : QList<message_data>{},
                                                                result ? to_read_positions(result->read_positions) : read_positions{},
                                                                error_text(result),
-                                                               !result && result.error().code == chat::kConversationUnavailable);
+                                                               !result && result.error().is(chat::rpc_error::kConversationUnavailable));
                               }));
     return request;
 }

@@ -63,18 +63,18 @@ simdjson::error_code chat_session::password_failure(std::error_code error, json_
 {
     if (error == std::errc::resource_unavailable_try_again)
     {
-        return serialize_json_rpc_error(chat::kPasswordServiceBusy, "Password service is busy", std::move(request.id), response);
+        return serialize_json_rpc_error(chat::rpc_error::kPasswordServiceBusy, "Password service is busy", std::move(request.id), response);
     }
     return serialize_json_rpc_server_error(std::move(request.id), response);
 }
 
 boost::capy::task<simdjson::error_code> chat_session::handle_authenticate(json_rpc_request& request, std::string& response)
 {
-    auto fail = [&](int code, std::string_view message) { return serialize_json_rpc_error(code, message, std::move(request.id), response); };
+    auto fail = [&](chat::rpc_error code, std::string_view message) { return serialize_json_rpc_error(code, message, std::move(request.id), response); };
     auto invalid = [&] { return serialize_json_rpc_invalid_params(std::move(request.id), response); };
     if (user_id_)
     {
-        co_return fail(-32003, "Already authenticated");
+        co_return fail(chat::rpc_error::kAlreadyAuthenticated, "Already authenticated");
     }
 
     std::expected<std::optional<active_login>, sqlite_error> login;
@@ -104,7 +104,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_authenticate(json_r
         auto account = co_await database_.read([&](sqlite_database& db) { return find_account(db, params.username); });
         if (!account)
         {
-            co_return fail(-32000, "Server error");
+            co_return fail(chat::rpc_error::kServerError, "Server error");
         }
         std::string_view const hash = *account ? std::string_view((*account)->password_hash) : kDummyPasswordHash;
         auto matches = co_await passwords_.run([&] { return check_password(params.password, hash); }, password_queue_error);
@@ -119,7 +119,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_authenticate(json_r
         auto generated = new_login_token();
         if (!generated)
         {
-            co_return fail(-32000, "Server error");
+            co_return fail(chat::rpc_error::kServerError, "Server error");
         }
         token = std::move(*generated);
         auto digest = login_digest(token);
@@ -140,13 +140,13 @@ boost::capy::task<simdjson::error_code> chat_session::handle_authenticate(json_r
 
     if (!login)
     {
-        co_return fail(-32000, "Server error");
+        co_return fail(chat::rpc_error::kServerError, "Server error");
     }
     if (!*login)
     {
         if (request.method == "resume_session")
         {
-            co_return fail(chat::kLoginSessionInvalid, "Login session no longer valid");
+            co_return fail(chat::rpc_error::kLoginSessionInvalid, "Login session no longer valid");
         }
         co_return serialize_json_rpc_value(authenticate_result{}, std::move(request.id), response);
     }
@@ -184,7 +184,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_authenticate(json_r
 
 boost::capy::task<simdjson::error_code> chat_session::handle_login_management(json_rpc_request& request, std::string& response)
 {
-    auto fail = [&](int code, std::string_view message) { return serialize_json_rpc_error(code, message, std::move(request.id), response); };
+    auto fail = [&](chat::rpc_error code, std::string_view message) { return serialize_json_rpc_error(code, message, std::move(request.id), response); };
 
     std::optional<std::int64_t> target;
     if (request.method == "revoke_login_session")
@@ -203,7 +203,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_login_management(js
     auto revoked = co_await run_db([&](sqlite_database& db) { return revoke_logins(db, *user_id_, login_id_, target, epoch_milliseconds()); });
     if (!revoked)
     {
-        co_return fail(-32000, "Server error");
+        co_return fail(chat::rpc_error::kServerError, "Server error");
     }
     if (!revoked->empty())
     {
@@ -214,7 +214,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_login_management(js
 
 boost::capy::task<simdjson::error_code> chat_session::handle_change_password(json_rpc_request& request, std::string& response)
 {
-    auto fail = [&](int code, std::string_view message) { return serialize_json_rpc_error(code, message, std::move(request.id), response); };
+    auto fail = [&](chat::rpc_error code, std::string_view message) { return serialize_json_rpc_error(code, message, std::move(request.id), response); };
     password_params params;
     if (!request.params.read(params) || !valid_password(params.current_password) || !valid_password(params.new_password))
     {
@@ -223,7 +223,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_change_password(jso
     auto account = co_await read_db([this](sqlite_database& db) { return find_account(db, username_); });
     if (!account || !*account)
     {
-        co_return fail(-32000, "Server error");
+        co_return fail(chat::rpc_error::kServerError, "Server error");
     }
     auto const& previous = (*account)->password_hash;
     auto matches = co_await passwords_.run([&] { return check_password(params.current_password, previous); }, password_queue_error);
@@ -233,7 +233,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_change_password(jso
     }
     if (!*matches)
     {
-        co_return fail(chat::kCurrentPasswordIncorrect, "Current password is incorrect");
+        co_return fail(chat::rpc_error::kCurrentPasswordIncorrect, "Current password is incorrect");
     }
     auto replacement = co_await passwords_.run([&] { return hash_password(params.new_password); }, password_queue_error);
     if (!replacement)
@@ -244,11 +244,11 @@ boost::capy::task<simdjson::error_code> chat_session::handle_change_password(jso
                                    { return change_login_password(db, *user_id_, login_id_, previous, *replacement, epoch_milliseconds()); });
     if (!changed)
     {
-        co_return fail(-32000, "Server error");
+        co_return fail(chat::rpc_error::kServerError, "Server error");
     }
     if (!*changed)
     {
-        co_return fail(chat::kCurrentPasswordIncorrect, "Current password is incorrect");
+        co_return fail(chat::rpc_error::kCurrentPasswordIncorrect, "Current password is incorrect");
     }
     publish_login_changes(**changed);
     co_return serialize_json_rpc_success("{\"changed\":true}", std::move(request.id), response);
@@ -256,11 +256,11 @@ boost::capy::task<simdjson::error_code> chat_session::handle_change_password(jso
 
 boost::capy::task<simdjson::error_code> chat_session::handle_list_login_sessions(json_rpc_request& request, std::string& response)
 {
-    auto fail = [&](int code, std::string_view message) { return serialize_json_rpc_error(code, message, std::move(request.id), response); };
+    auto fail = [&](chat::rpc_error code, std::string_view message) { return serialize_json_rpc_error(code, message, std::move(request.id), response); };
     auto sessions = co_await read_db([this](sqlite_database& db) { return list_logins(db, *user_id_, login_id_, epoch_milliseconds()); });
     if (!sessions)
     {
-        co_return fail(-32000, "Server error");
+        co_return fail(chat::rpc_error::kServerError, "Server error");
     }
     struct result
     {

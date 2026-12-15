@@ -137,7 +137,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_bundle(json_rpc_req
     }
     if (!*page)
     {
-        co_return serialize_json_rpc_error(-32006, "Message unavailable", std::move(request.id), response);
+        co_return serialize_json_rpc_error(chat::rpc_error::kConversationUnavailable, "Message unavailable", std::move(request.id), response);
     }
     co_return serialize_json_rpc_value(**page, std::move(request.id), response);
 }

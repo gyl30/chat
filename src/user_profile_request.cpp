@@ -63,7 +63,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_user_profile(json_r
         }
         if (!*profile)
         {
-            co_return serialize_json_rpc_error(-32006, "User unavailable", std::move(request.id), response);
+            co_return serialize_json_rpc_error(chat::rpc_error::kConversationUnavailable, "User unavailable", std::move(request.id), response);
         }
         co_return serialize_json_rpc_value(**profile, std::move(request.id), response);
     }

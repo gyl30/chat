@@ -182,7 +182,7 @@ void profile_media::request()
                                          current.head = *result;
                                          update_entries();
                                      }
-                                     else if (result.error().kind == chat::error_kind::kRpc && result.error().code == chat::kConversationUnavailable)
+                                     else if (result.error().is(chat::rpc_error::kConversationUnavailable))
                                      {
                                          set_conversation(0);
                                      }

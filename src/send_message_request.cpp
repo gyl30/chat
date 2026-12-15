@@ -281,7 +281,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_send_message(json_r
         }
         if (!*task || (**task).state != "active" || (**task).parts.empty() || (**task).parts.back().etag.empty())
         {
-            co_return serialize_json_rpc_error(-32008, "Attachment upload incomplete", std::move(request.id), response);
+            co_return serialize_json_rpc_error(chat::rpc_error::kUploadUnavailable, "Attachment upload incomplete", std::move(request.id), response);
         }
         auto const& t = **task;
         params.conversation = t.conversation;
@@ -303,7 +303,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_send_message(json_r
                                        t.id,
                                        completed.error().status,
                                        completed.error().reason);
-                co_return serialize_json_rpc_error(-32000, "Multipart completion failed", std::move(request.id), response);
+                co_return serialize_json_rpc_error(chat::rpc_error::kServerError, "Multipart completion failed", std::move(request.id), response);
             }
 
             chat::diagnostics::log("layer=server event=object_complete upload={} result=ok", t.id);
@@ -347,10 +347,10 @@ boost::capy::task<simdjson::error_code> chat_session::handle_send_message(json_r
             "layer=server event=message_rejected user={} conversation={} rejection={}", user, params.conversation, static_cast<int>(*rejected));
         if (*rejected == message_write_rejection::kMuted)
         {
-            co_return serialize_json_rpc_error(chat::kGroupSpeechMuted, "Group speech is muted", std::move(request.id), response);
+            co_return serialize_json_rpc_error(chat::rpc_error::kGroupSpeechMuted, "Group speech is muted", std::move(request.id), response);
         }
         co_return *rejected == message_write_rejection::kUnavailable
-            ? serialize_json_rpc_error(-32006, "Conversation unavailable", std::move(request.id), response)
+            ? serialize_json_rpc_error(chat::rpc_error::kConversationUnavailable, "Conversation unavailable", std::move(request.id), response)
             : serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
     auto& result = std::get<delivery>(*delivered);

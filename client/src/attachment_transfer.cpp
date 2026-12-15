@@ -421,7 +421,7 @@ boost::capy::task<> attachment_transfer::interrupt(std::int64_t id, bool cancel,
         make_params("upload", id),
         [this, id, cancel, handler = std::move(handler)](auto r)
         {
-            if (!r && !(r.error().kind == error_kind::kRpc && r.error().code == -32008))
+            if (!r && !r.error().is(rpc_error::kUploadUnavailable))
             {
                 handler(std::unexpected(r.error()));
                 return;

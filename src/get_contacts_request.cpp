@@ -122,7 +122,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_contact_settings(js
     }
     if (!*result)
     {
-        co_return serialize_json_rpc_error(-32006, "Contact or group unavailable", std::move(request.id), response);
+        co_return serialize_json_rpc_error(chat::rpc_error::kConversationUnavailable, "Contact or group unavailable", std::move(request.id), response);
     }
     publish_to_user(*user_id_, R"({"jsonrpc":"2.0","method":"contacts_changed","params":{}})");
     co_return serialize_json_rpc_success(R"({"changed":true})", std::move(request.id), response);

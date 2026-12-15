@@ -79,11 +79,11 @@ boost::capy::task<simdjson::error_code> chat_session::handle_message_reaction(js
     {
         if (*rejected == message_change_rejection::kMuted)
         {
-            co_return serialize_json_rpc_error(chat::kGroupSpeechMuted, "Group speech is muted", std::move(request.id), response);
+            co_return serialize_json_rpc_error(chat::rpc_error::kGroupSpeechMuted, "Group speech is muted", std::move(request.id), response);
         }
         bool const unavailable = *rejected == message_change_rejection::kUnavailable;
         co_return serialize_json_rpc_error(
-            unavailable ? -32007 : -32006, unavailable ? "Message unavailable" : "Communication not allowed", std::move(request.id), response);
+            unavailable ? chat::rpc_error::kMessageUnavailable : chat::rpc_error::kConversationUnavailable, unavailable ? "Message unavailable" : "Communication not allowed", std::move(request.id), response);
     }
     auto& result = std::get<reaction_result>(*reaction);
     if (!result.notification.empty())

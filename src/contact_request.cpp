@@ -71,7 +71,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_contact_change(json
                 message = "Incoming friend request not found";
                 break;
         }
-        co_return serialize_json_rpc_error(-32004, message, std::move(request.id), response);
+        co_return serialize_json_rpc_error(chat::rpc_error::kFriendshipRejected, message, std::move(request.id), response);
     }
     auto const& change = std::get<friendship_change>(*result);
     if (change.previous != change.result.state)
