@@ -29,7 +29,6 @@ class add_contact_dialog;
 class avatar_cache;
 class empty_state;
 class friend_list_model;
-class friend_requests_view;
 class sidebar_page_bar;
 class user_model;
 
@@ -55,7 +54,6 @@ class contacts_panel final : public QObject
     void refresh_theme();
     void show();
     void show_add_dialog();
-    void show_requests_page();
     void close();
     void request_action(qint64 user, QString const& username, friend_action action);
 
@@ -77,31 +75,23 @@ class contacts_panel final : public QObject
     void friend_group_delete_requested(QString group);
     void add_requested(qint64 user);
     void respond_requested(qint64 user, bool accept);
-    void cancel_requested(qint64 user);
 
     void changed();
     void contacts_updated();
     void contact_renamed(qint64 user, QString name);
     void contact_removed(qint64 user);
     void action_finished(qint64 user, QString error);
-    void request_resolved(qint64 user, friend_action action);
     void failed(QString message);
     void informed(QString message);
 
     void chat_requested(qint64 user, QString username);
     void user_details_requested(qint64 user, QString username);
 
-   protected:
-    bool eventFilter(QObject* object, QEvent* event) override;
-
    private:
     void setup_home();
     void setup_add_dialog();
-    void setup_requests();
     void group_menu(QPoint point, QString const& group);
     void friend_menu(QPoint point);
-    void show_home();
-    void show_requests();
     void filter(QString const& query);
     void update_status();
     void update_actions();
@@ -122,19 +112,11 @@ class contacts_panel final : public QObject
 
     QWidget* page_ = nullptr;
     sidebar_page_bar* bar_ = nullptr;
-    QStackedWidget* pages_ = nullptr;
     QLineEdit* search_ = nullptr;
     QToolButton* add_button_ = nullptr;
     QListView* view_ = nullptr;
     empty_state* empty_ = nullptr;
     QLabel* status_ = nullptr;
-    QPushButton* requests_button_ = nullptr;
-    QLabel* requests_icon_ = nullptr;
-    QLabel* requests_arrow_ = nullptr;
-    QLabel* requests_summary_ = nullptr;
-    QLabel* requests_badge_ = nullptr;
-
-    friend_requests_view* requests_view_ = nullptr;
 
     add_contact_dialog* add_dialog_ = nullptr;
 };

@@ -11,6 +11,7 @@
 #include <QShortcut>
 #include <QStackedWidget>
 #include <QStyledItemDelegate>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include "avatar.hpp"
@@ -26,7 +27,6 @@ namespace
 {
 constexpr int kDetailRole = Qt::UserRole + 1;
 constexpr int kRowHeight = 60;
-constexpr int kHeadingHeight = 34;
 constexpr int kAvatarSize = 42;
 
 class group_row_delegate final : public QStyledItemDelegate
@@ -34,10 +34,7 @@ class group_row_delegate final : public QStyledItemDelegate
    public:
     using QStyledItemDelegate::QStyledItemDelegate;
 
-    QSize sizeHint(QStyleOptionViewItem const&, QModelIndex const& index) const override
-    {
-        return {0, index.flags() == Qt::NoItemFlags ? kHeadingHeight : kRowHeight};
-    }
+    QSize sizeHint(QStyleOptionViewItem const&, QModelIndex const&) const override { return {0, kRowHeight}; }
 
     void paint(QPainter* painter, QStyleOptionViewItem const& option, QModelIndex const& index) const override
     {
@@ -45,15 +42,6 @@ class group_row_delegate final : public QStyledItemDelegate
         painter->setRenderHint(QPainter::Antialiasing);
         auto const rect = option.rect;
         auto font = option.font;
-        if (index.flags() == Qt::NoItemFlags)
-        {
-            font.setWeight(QFont::DemiBold);
-            painter->setFont(font);
-            painter->setPen(themed("text_secondary"));
-            painter->drawText(rect.adjusted(16, 10, -16, 0), Qt::AlignLeft | Qt::AlignVCenter, index.data().toString());
-            painter->restore();
-            return;
-        }
         if (option.state.testFlag(QStyle::State_Selected) || option.state.testFlag(QStyle::State_MouseOver))
         {
             painter->fillRect(rect, themed(option.state.testFlag(QStyle::State_Selected) ? "selected" : "canvas_hover"));
@@ -61,6 +49,7 @@ class group_row_delegate final : public QStyledItemDelegate
         QRect const avatar{rect.left() + 16, rect.center().y() - kAvatarSize / 2, kAvatarSize, kAvatarSize};
         painter->drawPixmap(avatar, index.data(Qt::DecorationRole).value<QIcon>().pixmap(kAvatarSize, kAvatarSize));
         auto const text = rect.adjusted(16 + kAvatarSize + 12, 0, -16, 0);
+        font.setPixelSize(15);
         font.setWeight(QFont::DemiBold);
         painter->setFont(font);
         painter->setPen(themed("text"));
@@ -69,7 +58,7 @@ class group_row_delegate final : public QStyledItemDelegate
                           Qt::AlignLeft | Qt::AlignVCenter,
                           name_metrics.elidedText(index.data().toString(), Qt::ElideRight, text.width()));
         auto small = option.font;
-        small.setPointSizeF(small.pointSizeF() * 0.9);
+        small.setPixelSize(13);
         painter->setFont(small);
         painter->setPen(themed("text_secondary"));
         QFontMetrics const detail_metrics(small);
@@ -120,6 +109,10 @@ groups_panel::groups_panel(QWidget& host, QStackedWidget& sidebar, avatar_cache&
     bar_ = new sidebar_page_bar(QStringLiteral("群聊"), page_);
     layout->addWidget(bar_);
     connect(bar_, &sidebar_page_bar::back_requested, this, &groups_panel::close);
+    create_button_ = make_action(QStringLiteral("创建群聊"), QStringLiteral("createGroupButton"));
+    join_button_ = make_action(QStringLiteral("加入群聊"), QStringLiteral("joinGroupButton"));
+    connect(create_button_, &QToolButton::clicked, this, &groups_panel::create_requested);
+    connect(join_button_, &QToolButton::clicked, this, &groups_panel::join_requested);
     auto* leave = new QShortcut(QKeySequence(Qt::Key_Escape), page_);
     leave->setContext(Qt::WidgetWithChildrenShortcut);
     connect(leave, &QShortcut::activated, this, &groups_panel::close);
@@ -134,13 +127,8 @@ groups_panel::groups_panel(QWidget& host, QStackedWidget& sidebar, avatar_cache&
     search_row->addWidget(search_, 1);
     layout->addLayout(search_row);
 
-    create_button_ = make_entry(QStringLiteral("创建群聊"), QStringLiteral("createGroupEntry"));
-    join_button_ = make_entry(QStringLiteral("加入群聊"), QStringLiteral("joinGroupEntry"));
     applications_button_ = make_entry(QStringLiteral("入群申请"), QStringLiteral("groupApplicationsButton"));
-    for (auto* entry : {create_button_, join_button_, applications_button_})
-    {
-        layout->addWidget(entry);
-    }
+    layout->addWidget(applications_button_);
 
     list_ = new QListWidget(page_);
     list_->setObjectName(QStringLiteral("joinedGroupsList"));
@@ -169,22 +157,6 @@ groups_panel::groups_panel(QWidget& host, QStackedWidget& sidebar, avatar_cache&
     connect(list_, &QListWidget::itemClicked, this, &groups_panel::open);
     connect(list_, &QListWidget::itemActivated, this, &groups_panel::open);
     connect(list_, &QWidget::customContextMenuRequested, this, &groups_panel::row_menu);
-    connect(create_button_,
-            &QPushButton::clicked,
-            this,
-            [this]
-            {
-                close();
-                emit create_requested();
-            });
-    connect(join_button_,
-            &QPushButton::clicked,
-            this,
-            [this]
-            {
-                close();
-                emit join_requested();
-            });
     setup_requests_page();
     refresh_theme();
     refresh();
@@ -265,6 +237,16 @@ void groups_panel::finish_join_response(qint64 conversation, qint64 user, bool a
     }
 }
 
+QToolButton* groups_panel::make_action(QString const& text, QString const& name)
+{
+    auto* button = new QToolButton(page_);
+    button->setObjectName(name);
+    button->setAccessibleName(text);
+    button->setToolTip(text);
+    bar_->add_action(button);
+    return button;
+}
+
 QPushButton* groups_panel::make_entry(QString const& text, QString const& name)
 {
     auto* entry = new QPushButton(text, page_);
@@ -309,14 +291,15 @@ void groups_panel::refresh_theme()
 {
     bar_->refresh_theme();
     requests_bar_->refresh_theme();
-    create_button_->setIcon(svg_icon(u"plus", themed("accent"), chat_theme::kActionIcon));
-    join_button_->setIcon(svg_icon(u"link", themed("accent"), chat_theme::kActionIcon));
+    create_button_->setIcon(svg_icon(u"plus", themed("text_secondary"), chat_theme::kActionIcon));
+    join_button_->setIcon(svg_icon(u"link", themed("text_secondary"), chat_theme::kActionIcon));
     applications_button_->setIcon(svg_icon(u"user-plus", themed("accent"), chat_theme::kActionIcon));
     list_->viewport()->update();
 }
 
 void groups_panel::refresh()
 {
+    auto const selected = list_->currentItem() ? list_->currentItem()->data(Qt::UserRole).toLongLong() : 0;
     list_->clear();
     qint64 requests = 0;
     for (auto const& room : rooms_.items())
@@ -330,42 +313,33 @@ void groups_panel::refresh()
         sync_request_groups();
     }
     auto const query = search_->text().trimmed();
-    for (bool manage : {true, false})
+    for (auto const& room : rooms_.items())
     {
-        QListWidgetItem* heading = nullptr;
-        for (auto const& room : rooms_.items())
+        if (!room.group || !room.username.contains(query, Qt::CaseInsensitive))
         {
-            bool const manager = room.speech_role == chat::member_role::kOwner || room.speech_role == chat::member_role::kAdmin;
-            if (!room.group || manager != manage || !room.username.contains(query, Qt::CaseInsensitive))
-            {
-                continue;
-            }
-            if (!heading)
-            {
-                heading = new QListWidgetItem(manage ? QStringLiteral("我管理的群聊") : QStringLiteral("我加入的群聊"), list_);
-                heading->setFlags(Qt::NoItemFlags);
-            }
-            auto const detail = room_detail(room);
-            auto* row =
-                new QListWidgetItem(avatar_icon(room.username, kAvatarSize, avatars_.image(room.avatar_key()), room.id), room.username, list_);
-            row->setData(Qt::UserRole, room.id);
-            row->setData(kDetailRole, detail);
-            row->setData(Qt::AccessibleDescriptionRole, detail);
-            row->setToolTip(room.username + QStringLiteral("\n") + detail);
+            continue;
+        }
+        auto const detail = room_detail(room);
+        auto* row = new QListWidgetItem(avatar_icon(room.username, kAvatarSize, avatars_.image(room.avatar_key()), room.id), room.username, list_);
+        row->setData(Qt::UserRole, room.id);
+        row->setData(kDetailRole, detail);
+        row->setData(Qt::AccessibleDescriptionRole, detail);
+        row->setToolTip(room.username + QStringLiteral("\n") + detail);
+        if (room.id == selected)
+        {
+            list_->setCurrentItem(row);
         }
     }
     empty_->set_message(list_->count()    ? QString{}
                         : query.isEmpty() ? QStringLiteral("暂无群聊")
                                           : QStringLiteral("未找到群聊"),
-                        query.isEmpty() ? u"groups" : u"search",
-                        list_->count() || !query.isEmpty() ? QString{} : QStringLiteral("创建一个群聊，或用邀请码加入"));
+                        query.isEmpty() ? u"groups" : u"search");
 }
 
 void groups_panel::open(QListWidgetItem* row)
 {
     if (auto room = find_room(row->data(Qt::UserRole).toLongLong()))
     {
-        close();
         emit conversation_requested(*room);
     }
 }
@@ -386,7 +360,6 @@ void groups_panel::row_menu(QPoint point)
     }
     if (auto room = find_room(id))
     {
-        close();
         emit members_requested(id, room->username, false);
     }
 }

@@ -22,7 +22,7 @@ class sidebar_header final : public QFrame
     QLineEdit& search() const { return *search_; }
     QList<QMenu*> menus() const;
     void set_account(QString const& username, QPixmap const& avatar, bool signed_in);
-    void set_pending(quint64 unread, qint64 friend_requests, qint64 join_requests);
+    void set_pending(quint64 unread, qint64 join_requests);
     void set_online(bool online);
     void refresh_theme();
 

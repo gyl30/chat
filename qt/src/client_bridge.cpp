@@ -1261,8 +1261,6 @@ void client_bridge::get_friend_requests()
 
 void client_bridge::respond_friend_request(qint64 user, bool accept) { client_->respond_friend_request(user, accept, friend_request_result(user)); }
 
-void client_bridge::cancel_friend_request(qint64 user) { client_->cancel_friend_request(user, friend_request_result(user)); }
-
 void client_bridge::remove_contact(qint64 user)
 {
     client_->remove_contact(user, deliver([this](auto result) { emit contact_removed(error_text(result)); }));

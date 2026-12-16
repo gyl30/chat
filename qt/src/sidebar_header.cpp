@@ -108,16 +108,15 @@ void sidebar_header::set_account(QString const& username, QPixmap const& avatar,
     profile_->setEnabled(signed_in);
 }
 
-void sidebar_header::set_pending(quint64 unread, qint64 friend_requests, qint64 join_requests)
+void sidebar_header::set_pending(quint64 unread, qint64 join_requests)
 {
-    contacts_->setText(friend_requests > 0 ? QStringLiteral("好友 · %1 个待处理申请").arg(friend_requests) : QStringLiteral("好友"));
     groups_->setText(join_requests > 0 ? QStringLiteral("群聊 · %1 个入群申请").arg(join_requests) : QStringLiteral("群聊"));
-    auto const requests = friend_requests + join_requests;
+    auto const requests = join_requests;
     badge_->setText(requests > 99 ? QStringLiteral("99+") : QString::number(requests));
     badge_->setVisible(requests > 0);
     auto const width = std::max(16, badge_->sizeHint().width());
     badge_->setGeometry(menu_button_->width() - width, 0, width, 16);
-    auto const description = QStringLiteral("主菜单 · %1 条未读消息 · %2 个待处理申请").arg(unread).arg(requests);
+    auto const description = QStringLiteral("主菜单 · %1 条未读消息 · %2 个入群申请").arg(unread).arg(requests);
     menu_button_->setToolTip(description);
     menu_button_->setAccessibleDescription(description);
 }

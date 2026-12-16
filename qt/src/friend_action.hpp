@@ -6,7 +6,6 @@ enum class friend_action
     kAdd,
     kAccept,
     kReject,
-    kCancel,
 };
 
 #endif

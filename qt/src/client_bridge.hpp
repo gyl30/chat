@@ -95,7 +95,6 @@ class client_bridge final : public QObject
     void delete_friend_group(QString group);
     void get_friend_requests();
     void respond_friend_request(qint64 user, bool accept);
-    void cancel_friend_request(qint64 user);
     std::function<QString(qint64)> friend_remark_ = [](qint64) { return QString{}; };
     void get_user_profile(qint64 user);
     void set_user_profile(QString nickname, QString signature);

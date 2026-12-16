@@ -1,5 +1,4 @@
 #include "icons.hpp"
-#include <chat/text.hpp>
 #include "theme_manager.hpp"
 #include <QPainter>
 #include <QMouseEvent>
@@ -67,8 +66,7 @@ QVariant friend_list_model::data(QModelIndex const& ix, int role) const
         case user_model::kFriendGroupRole:
             return group;
         case Qt::DisplayRole:
-            return group.isEmpty() ? QString::fromUtf8(chat::kDefaultFriendGroup.data(), static_cast<qsizetype>(chat::kDefaultFriendGroup.size()))
-                                   : group;
+            return group;
         case kCollapsedRole:
             return query_.isEmpty() && collapsed_.contains(group);
         case kCountRole:
@@ -94,12 +92,16 @@ void friend_list_model::rebuild()
     for (int g = 0; g < groups_.size(); ++g)
     {
         auto members = by_group.take(groups_[g]);
-        if (!query_.isEmpty() && members.isEmpty())
+        bool const grouped = !groups_[g].isEmpty();
+        if (grouped && (!query_.isEmpty() || users_.rowCount() == 0) && members.isEmpty())
         {
             continue;
         }
-        rows_.append({g, -1, int(members.size())});
-        if (query_.isEmpty() && collapsed_.contains(groups_[g]))
+        if (grouped)
+        {
+            rows_.append({g, -1, int(members.size())});
+        }
+        if (grouped && query_.isEmpty() && collapsed_.contains(groups_[g]))
         {
             continue;
         }
@@ -166,7 +168,8 @@ Qt::ItemFlags friend_list_model::flags(QModelIndex const& ix) const
     {
         return Qt::NoItemFlags;
     }
-    return QAbstractListModel::flags(ix) | (ix.data(kHeaderRole).toBool() ? Qt::ItemIsDropEnabled : Qt::ItemIsDragEnabled);
+    auto const flags = QAbstractListModel::flags(ix) | Qt::ItemIsDropEnabled;
+    return ix.data(kHeaderRole).toBool() ? flags : flags | Qt::ItemIsDragEnabled;
 }
 
 QStringList friend_list_model::mimeTypes() const { return {QStringLiteral("application/x-chat-friend")}; }
@@ -183,7 +186,7 @@ QMimeData* friend_list_model::mimeData(QModelIndexList const& indexes) const
 bool friend_list_model::canDropMimeData(QMimeData const* data, Qt::DropAction action, int row, int, QModelIndex const& parent) const
 {
     auto const* drag = dynamic_cast<dragged_friend const*>(data);
-    return action == Qt::CopyAction && row == -1 && parent.data(kHeaderRole).toBool() && drag && drag->source_.model() == this &&
+    return action == Qt::CopyAction && row == -1 && parent.isValid() && drag && drag->source_.model() == this &&
            drag->source_.data(user_model::kFriendGroupRole) != parent.data(user_model::kFriendGroupRole);
 }
 

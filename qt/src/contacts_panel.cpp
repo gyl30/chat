@@ -25,7 +25,6 @@
 #include "avatar.hpp"
 #include "empty_state.hpp"
 #include "friend_list_model.hpp"
-#include "friend_requests_view.hpp"
 #include "sidebar_page_bar.hpp"
 #include "icons.hpp"
 #include "theme.hpp"
@@ -38,8 +37,6 @@ contacts_panel::contacts_panel(QWidget& host, QStackedWidget& sidebar, avatar_ca
 {
     setup_home();
     setup_add_dialog();
-    setup_requests();
-    requests_button_->installEventFilter(this);
 }
 
 QWidget* contacts_panel::dialog_parent() const { return add_dialog_->isVisible() ? add_dialog_ : nullptr; }
@@ -71,7 +68,6 @@ void contacts_panel::set_connection_available(bool available)
     update_actions();
     add_button_->setEnabled(available);
     add_dialog_->set_connection_available(available);
-    requests_view_->set_connection_available(available);
     emit changed();
 }
 
@@ -79,8 +75,6 @@ void contacts_panel::refresh_theme()
 {
     add_button_->setIcon(svg_icon(u"user-plus", themed("text_secondary"), chat_theme::kActionIcon));
     bar_->refresh_theme();
-    requests_icon_->setPixmap(svg_icon(u"user-plus", themed("text_secondary"), QSize(22, 22)).pixmap(22, 22));
-    requests_arrow_->setPixmap(svg_icon(u"chevron-right", themed("text_secondary"), QSize(16, 16)).pixmap(16, 16));
     update_actions();
 }
 
@@ -91,31 +85,11 @@ void contacts_panel::close()
     {
         sidebar_.setCurrentIndex(0);
     }
-    show_home();
 }
 
 void contacts_panel::set_groups(QStringList const& groups) { friends_->set_groups(groups); }
 
 void contacts_panel::set_presence(qint64 user, bool online, qint64 last_seen) { model_->set_presence(user, online, last_seen); }
-
-bool contacts_panel::eventFilter(QObject* object, QEvent* event)
-{
-    if (event->type() != QEvent::KeyPress)
-    {
-        return QObject::eventFilter(object, event);
-    }
-    auto const* key = static_cast<QKeyEvent*>(event);
-    if (key->key() != Qt::Key_Return && key->key() != Qt::Key_Enter)
-    {
-        return QObject::eventFilter(object, event);
-    }
-    if (object == requests_button_)
-    {
-        requests_button_->click();
-        return true;
-    }
-    return QObject::eventFilter(object, event);
-}
 
 void contacts_panel::group_menu(QPoint point, QString const& group)
 {
@@ -130,11 +104,7 @@ void contacts_panel::group_menu(QPoint point, QString const& group)
     }
     if (action == remove)
     {
-        if (confirm_action(page_,
-                           QStringLiteral("删除分组"),
-                           QStringLiteral("该组好友将移回「%1」。")
-                               .arg(QString::fromUtf8(chat::kDefaultFriendGroup.data(), static_cast<qsizetype>(chat::kDefaultFriendGroup.size()))),
-                           QStringLiteral("删除")) &&
+        if (confirm_action(page_, QStringLiteral("删除分组"), QStringLiteral("该组好友将移出分组。"), QStringLiteral("删除")) &&
             connection_available_ && friends_->groups().contains(group))
         {
             emit friend_group_delete_requested(group);
@@ -182,10 +152,17 @@ void contacts_panel::friend_menu(QPoint point)
     auto* move = menu.addMenu(QStringLiteral("移动到分组"));
     for (auto const& name : friends_->groups())
     {
-        auto* group = move->addAction(
-            name.isEmpty() ? QString::fromUtf8(chat::kDefaultFriendGroup.data(), static_cast<qsizetype>(chat::kDefaultFriendGroup.size())) : name);
-        group->setData(name);
-        group->setEnabled(item->group != name);
+        if (!name.isEmpty())
+        {
+            auto* group = move->addAction(name);
+            group->setData(name);
+            group->setEnabled(item->group != name);
+        }
+    }
+    move->menuAction()->setVisible(!move->isEmpty());
+    if (!item->group.isEmpty())
+    {
+        menu.addAction(QStringLiteral("移出分组"))->setData(QString{});
     }
     auto* action = menu.exec(view_->viewport()->mapToGlobal(point));
     if (!action || !connection_available_ || !is_contact(user))
@@ -226,27 +203,8 @@ void contacts_panel::setup_home()
     contacts_layout->setSpacing(0);
     bar_ = new sidebar_page_bar(QStringLiteral("好友"), page_);
     contacts_layout->addWidget(bar_);
-    connect(bar_,
-            &sidebar_page_bar::back_requested,
-            this,
-            [this]
-            {
-                if (pages_->currentIndex() != 0)
-                {
-                    show_home();
-                    return;
-                }
-                close();
-            });
-    pages_ = new QStackedWidget(page_);
-    pages_->setObjectName(QStringLiteral("contactsPages"));
-    auto* contacts_home = new QWidget(pages_);
-    auto* contacts_home_layout = new QVBoxLayout(contacts_home);
-    contacts_home_layout->setContentsMargins(0, 0, 0, 0);
-    contacts_home_layout->setSpacing(0);
-    pages_->addWidget(contacts_home);
-    contacts_layout->addWidget(pages_, 1);
-    auto* leave = new QShortcut(QKeySequence(Qt::Key_Escape), contacts_home);
+    connect(bar_, &sidebar_page_bar::back_requested, this, &contacts_panel::close);
+    auto* leave = new QShortcut(QKeySequence(Qt::Key_Escape), page_);
     leave->setContext(Qt::WidgetWithChildrenShortcut);
     connect(leave, &QShortcut::activated, this, &contacts_panel::close);
     search_ = new QLineEdit(page_);
@@ -264,51 +222,11 @@ void contacts_panel::setup_home()
     add_button_->setIcon(svg_icon(u"user-plus", themed("text_secondary"), chat_theme::kActionIcon));
     bar_->add_action(add_button_);
     connect(add_button_, &QToolButton::clicked, this, [this] { show_add_dialog(); });
-    contacts_home_layout->addLayout(contact_search_layout);
+    contacts_layout->addLayout(contact_search_layout);
     auto* friends_layout = new QVBoxLayout;
     friends_layout->setContentsMargins(0, 0, 0, 0);
     friends_layout->setSpacing(0);
-    contacts_home_layout->addLayout(friends_layout, 1);
-    requests_button_ = new QPushButton(contacts_home);
-    requests_button_->setAutoDefault(false);
-    requests_button_->setObjectName(QStringLiteral("contactsRequestsButton"));
-    requests_button_->setAccessibleName(QStringLiteral("好友申请"));
-    requests_button_->setToolTip(QStringLiteral("查看收到和发出的好友申请"));
-    requests_button_->setFixedHeight(56);
-    requests_button_->setCursor(Qt::PointingHandCursor);
-    auto* requests_entry_layout = new QHBoxLayout(requests_button_);
-    requests_entry_layout->setContentsMargins(16, 4, 16, 4);
-    requests_entry_layout->setSpacing(12);
-    requests_icon_ = new QLabel(requests_button_);
-    requests_icon_->setObjectName(QStringLiteral("contactsRequestsIcon"));
-    requests_icon_->setFixedSize(40, 40);
-    requests_icon_->setAlignment(Qt::AlignCenter);
-    requests_icon_->setPixmap(svg_icon(u"user-plus", themed("text_secondary"), QSize(22, 22)).pixmap(22, 22));
-    requests_entry_layout->addWidget(requests_icon_);
-    auto* requests_entry_text = new QVBoxLayout;
-    requests_entry_text->setContentsMargins(0, 0, 0, 0);
-    requests_entry_text->setSpacing(3);
-    auto* requests_entry_title = new QLabel(QStringLiteral("好友申请"), requests_button_);
-    requests_entry_title->setObjectName(QStringLiteral("contactsRequestsTitle"));
-    requests_entry_text->addWidget(requests_entry_title);
-    requests_summary_ = new QLabel(requests_button_);
-    requests_summary_->setObjectName(QStringLiteral("contactsRequestsSummary"));
-    requests_entry_text->addWidget(requests_summary_);
-    requests_entry_layout->addLayout(requests_entry_text, 1);
-    requests_badge_ = new QLabel(requests_button_);
-    requests_badge_->setObjectName(QStringLiteral("contactsRequestsBadge"));
-    requests_badge_->setAlignment(Qt::AlignCenter);
-    requests_entry_layout->addWidget(requests_badge_);
-    requests_arrow_ = new QLabel(requests_button_);
-    requests_arrow_->setFixedSize(16, 16);
-    requests_arrow_->setPixmap(svg_icon(u"chevron-right", themed("text_secondary"), QSize(16, 16)).pixmap(16, 16));
-    requests_entry_layout->addWidget(requests_arrow_);
-    for (auto* label : requests_button_->findChildren<QLabel*>())
-    {
-        label->setAttribute(Qt::WA_TransparentForMouseEvents);
-    }
-    friends_layout->addWidget(requests_button_);
-    connect(requests_button_, &QPushButton::clicked, this, [this] { show_requests(); });
+    contacts_layout->addLayout(friends_layout, 1);
     status_ = new QLabel(QStringLiteral("暂无好友"), page_);
     status_->setObjectName(QStringLiteral("contactsStatus"));
     status_->setContentsMargins(18, 8, 14, 8);
@@ -400,29 +318,10 @@ QString contacts_panel::relation_note(qint64 user) const
         case chat::friendship_state::kIncomingPending:
             return QStringLiteral("对方向你发送了好友申请");
         case chat::friendship_state::kOutgoingPending:
-            return QStringLiteral("已发出申请，等待对方确认");
+            return QStringLiteral("已发出申请，等待对方同意");
         default:
             return QString{};
     }
-}
-
-void contacts_panel::setup_requests()
-{
-    requests_view_ = new friend_requests_view(avatars_, pages_);
-    pages_->addWidget(requests_view_);
-    auto* back = new QShortcut(QKeySequence(Qt::Key_Escape), requests_view_);
-    back->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(back, &QShortcut::activated, this, &contacts_panel::show_home);
-    connect(requests_view_, &friend_requests_view::action_requested, this, &contacts_panel::request_action);
-    connect(requests_view_, &friend_requests_view::details_requested, this, &contacts_panel::user_details_requested);
-    connect(requests_view_,
-            &friend_requests_view::chat_requested,
-            this,
-            [this](qint64 user, QString const& username)
-            {
-                close();
-                emit chat_requested(user, username);
-            });
 }
 
 void contacts_panel::set_contacts(QList<user_data> contacts)
@@ -482,7 +381,6 @@ void contacts_panel::finish_action(qint64 user, QString error)
 {
     auto const pending = pending_.take(user);
     emit action_finished(user, error);
-    requests_view_->set_busy(user, false);
     if (!error.isEmpty())
     {
         emit failed(error);
@@ -490,11 +388,6 @@ void contacts_panel::finish_action(qint64 user, QString error)
     else if (pending.first == friend_action::kAdd && !pending.second.isEmpty())
     {
         emit informed(QStringLiteral("已向 %1 发送好友申请，等待对方验证").arg(pending.second));
-    }
-    else if (!pending.second.isEmpty())
-    {
-        requests_view_->resolve(user, pending.first);
-        emit request_resolved(user, pending.first);
     }
     update_actions();
     emit changed();
@@ -504,28 +397,10 @@ void contacts_panel::set_requests(QList<pending_request> incoming, QList<pending
 {
     if (!error.isEmpty())
     {
-        requests_view_->set_error(error);
         return;
     }
     incoming_ = std::move(incoming);
     outgoing_ = std::move(outgoing);
-    requests_view_->set_requests(incoming_, outgoing_);
-    for (auto it = pending_.cbegin(); it != pending_.cend(); ++it)
-    {
-        requests_view_->set_busy(it.key(), true);
-    }
-    auto const incoming_count = incoming_.size();
-    auto const outgoing_count = outgoing_.size();
-    auto const has_requests = incoming_count > 0 || outgoing_count > 0;
-    requests_button_->setVisible(has_requests);
-    requests_badge_->setText(incoming_count > 99 ? QStringLiteral("99+") : QString::number(incoming_count));
-    requests_badge_->setVisible(incoming_count > 0);
-    requests_summary_->setText(incoming_count > 0   ? outgoing_count > 0
-                                                          ? QStringLiteral("%1 条待处理 · %2 条已发送").arg(incoming_count).arg(outgoing_count)
-                                                          : QStringLiteral("%1 条待处理").arg(incoming_count)
-                               : outgoing_count > 0 ? QStringLiteral("%1 条已发送，等待确认").arg(outgoing_count)
-                                                    : QStringLiteral("查看收到和已发送的申请"));
-    requests_button_->setAccessibleDescription(requests_summary_->text());
     update_actions();
     emit changed();
 }
@@ -553,36 +428,12 @@ chat::friendship_state contacts_panel::state(qint64 user) const
     return chat::friendship_state::kNone;
 }
 
-void contacts_panel::show_home()
-{
-    pages_->setCurrentIndex(0);
-    bar_->set_title(QStringLiteral("好友"));
-    if (page_->isVisible())
-    {
-        search_->setFocus();
-    }
-}
-
-void contacts_panel::show_requests()
-{
-    pages_->setCurrentIndex(1);
-    bar_->set_title(QStringLiteral("好友申请"));
-    requests_view_->setFocus(Qt::OtherFocusReason);
-}
-
-void contacts_panel::show_requests_page()
-{
-    show();
-    show_requests();
-}
-
 void contacts_panel::show()
 {
     if (sidebar_.currentWidget() == page_)
     {
         return;
     }
-    show_home();
     search_->clear();
     sidebar_.setCurrentWidget(page_);
     search_->setFocus();
@@ -627,10 +478,7 @@ void contacts_panel::select_friend(QModelIndex const& index)
     {
         return;
     }
-    auto const user = item->id;
-    auto const username = item->username;
-    close();
-    emit chat_requested(user, username);
+    emit chat_requested(item->id, item->username);
 }
 
 void contacts_panel::update_actions() { add_dialog_->refresh_notes(); }
@@ -641,15 +489,12 @@ void contacts_panel::request_action(qint64 user, QString const& username, friend
     {
         return;
     }
-    auto const required = action == friend_action::kAdd      ? chat::friendship_state::kNone
-                          : action == friend_action::kCancel ? chat::friendship_state::kOutgoingPending
-                                                             : chat::friendship_state::kIncomingPending;
+    auto const required = action == friend_action::kAdd ? chat::friendship_state::kNone : chat::friendship_state::kIncomingPending;
     if (state(user) != required)
     {
         return;
     }
     pending_.insert(user, {action, username});
-    requests_view_->set_busy(user, true);
     switch (action)
     {
         case friend_action::kAdd:
@@ -658,9 +503,6 @@ void contacts_panel::request_action(qint64 user, QString const& username, friend
         case friend_action::kAccept:
         case friend_action::kReject:
             emit respond_requested(user, action == friend_action::kAccept);
-            break;
-        case friend_action::kCancel:
-            emit cancel_requested(user);
             break;
     }
     update_actions();

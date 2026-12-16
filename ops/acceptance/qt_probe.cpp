@@ -378,15 +378,18 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         }
         if (cmd["requests"].toBool())
         {
-            chat->contacts_->requests_button_->click();
+            if (auto* entry = chat->request_banner_->findChild<QPushButton*>("friendRequestEntry"))
+            {
+                QTimer::singleShot(0, entry, &QPushButton::click);
+            }
         }
         if (cmd["accept"].toBool())
         {
-            button("friendRequestAcceptButton")->click();
+            button("acceptFriendRequestButton")->click();
         }
         if (cmd["reject"].toBool())
         {
-            button("friendRequestRejectButton")->click();
+            button("rejectFriendRequestButton")->click();
         }
         if (cmd["selfProfile"].toBool())
         {
@@ -498,7 +501,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         }
         out["names"] = contacts;
         out["groups"] = groups;
-        out["requestsEntry"] = !chat->contacts_->requests_button_->isHidden();
+        out["requestsEntry"] = static_cast<int>(chat->request_banner_->findChildren<QPushButton*>("friendRequestEntry").size());
         out["requests"] = chat->contacts_->incoming_count();
         out["requestBanner"] = !chat->request_banner_->isHidden();
         if (cmd["close"].toBool())

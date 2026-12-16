@@ -75,37 +75,12 @@ void request_row::set_request(pending_request request)
     set_avatar(image_);
 }
 
-void request_row::set_note(QString note)
-{
-    note_ = std::move(note);
-    setAccessibleDescription(note_);
-    update_detail();
-}
-
-void request_row::set_follow_up(int after, QString const& text, QString const& name)
-{
-    follow_up_after_ = after;
-    if (!follow_up_)
-    {
-        follow_up_ = make_button(text, name, true);
-        follow_up_->hide();
-        connect(follow_up_, &QPushButton::clicked, this, &request_row::follow_up_requested);
-        layout()->addWidget(follow_up_);
-    }
-    follow_up_->setText(text);
-    follow_up_->setObjectName(name);
-}
-
 void request_row::update_detail()
 {
     QStringList parts{QStringLiteral("@") + request_.user.username};
     if (auto const when = elapsed_text(request_.created_at); !when.isEmpty())
     {
         parts.push_back(when);
-    }
-    if (!resolved_ && !note_.isEmpty())
-    {
-        parts.push_back(note_);
     }
     detail_->setText(parts.join(QStringLiteral(" · ")));
 }
@@ -140,10 +115,6 @@ void request_row::resolve(int choice)
     auto const found = std::ranges::find(choices_, choice, &request_choice::id);
     outcome_->setText(found != choices_.end() ? found->outcome : QString{});
     outcome_->show();
-    if (follow_up_)
-    {
-        follow_up_->setVisible(choice == follow_up_after_);
-    }
     update_detail();
     update_buttons();
 }
@@ -153,10 +124,6 @@ void request_row::update_buttons()
     for (auto* button : actions_)
     {
         button->setEnabled(available_ && !busy_);
-    }
-    if (follow_up_)
-    {
-        follow_up_->setEnabled(available_);
     }
 }
 

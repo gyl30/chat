@@ -679,7 +679,6 @@ void main_window::connect_conversations_and_contacts()
                 client_->get_conversations();
             });
     connect(&contacts, &contacts_panel::respond_requested, client_.get(), &client_bridge::respond_friend_request);
-    connect(&contacts, &contacts_panel::cancel_requested, client_.get(), &client_bridge::cancel_friend_request);
     connect(&contacts, &contacts_panel::remark_requested, client_.get(), &client_bridge::set_friend_remark);
     connect(&contacts, &contacts_panel::friend_move_requested, client_.get(), &client_bridge::move_friend);
     connect(client_.get(), &client_bridge::friend_groups_received, &contacts, &contacts_panel::set_groups);

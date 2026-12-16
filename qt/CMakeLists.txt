@@ -57,10 +57,6 @@ add_executable(client
     src/contacts_panel.cpp
     src/contacts_panel.hpp
     src/friend_action.hpp
-    src/friend_request_row.cpp
-    src/friend_request_row.hpp
-    src/friend_requests_view.cpp
-    src/friend_requests_view.hpp
     src/groups_panel.cpp
     src/groups_panel.hpp
     src/sidebar_page_bar.cpp

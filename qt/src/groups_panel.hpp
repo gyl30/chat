@@ -17,6 +17,7 @@ class QMenu;
 class QPoint;
 class QPushButton;
 class QStackedWidget;
+class QToolButton;
 class QWidget;
 class avatar_cache;
 class conversation_model;
@@ -50,6 +51,7 @@ class groups_panel final : public QObject
     void failed(QString message);
 
    private:
+    QToolButton* make_action(QString const& text, QString const& name);
     QPushButton* make_entry(QString const& text, QString const& name);
     void refresh();
     void setup_requests_page();
@@ -65,8 +67,8 @@ class groups_panel final : public QObject
     QWidget* page_ = nullptr;
     sidebar_page_bar* bar_ = nullptr;
     QLineEdit* search_ = nullptr;
-    QPushButton* create_button_ = nullptr;
-    QPushButton* join_button_ = nullptr;
+    QToolButton* create_button_ = nullptr;
+    QToolButton* join_button_ = nullptr;
     QPushButton* applications_button_ = nullptr;
     QListWidget* list_ = nullptr;
     empty_state* empty_ = nullptr;

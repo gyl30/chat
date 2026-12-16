@@ -766,7 +766,7 @@ async def contacts_cases(ui, stack, url, a):
     await a.ok("move_friend", user=2, group="同事")
     await a.ok("set_friend_remark", user=2, remark="小北")
     await ui.wait("contacts", lambda r: r["names"] == ["小北"])
-    await ui.wait("contacts", lambda r: r["groups"] == {"我的好友": 0, "同事": 1})
+    await ui.wait("contacts", lambda r: r["groups"] == {"同事": 1})
     assert not (await ui.call("contacts", toggle="同事"))["names"]
     await ui.call("contacts", close=True)
     assert not (await ui.call("contacts", open=True))["names"]
@@ -775,23 +775,26 @@ async def contacts_cases(ui, stack, url, a):
     assert (await ui.call("contacts", filter="b"))["names"] == ["小北"]
     assert not (await ui.call("contacts", filter="无匹配"))["names"]
     restored = await ui.call("contacts", filter="")
-    assert not restored["names"] and restored["groups"] == {"同事": 1, "我的好友": 0}
+    assert not restored["names"] and restored["groups"] == {"同事": 1}
     await a.ok("rename_friend_group", group="同事", name="工作")
-    await ui.wait("contacts", lambda r: r["groups"] == {"我的好友": 0, "工作": 1} and r["names"] == ["小北"])
+    await ui.wait("contacts", lambda r: r["groups"] == {"工作": 1} and r["names"] == ["小北"])
     await ui.call("contacts", profile=True)
     await ui.wait("contacts", lambda r: r.get("profile") == "b" and r["friend"])
     await ui.call("contacts", closeProfile=True)
     await a.ok("delete_friend_group", group="工作")
-    await ui.wait("contacts", lambda r: r["groups"] == {"我的好友": 1} and r["names"] == ["小北"])
+    await ui.wait("contacts", lambda r: not r["groups"] and r["names"] == ["小北"])
 
     c = await login(stack, url, "c", "c", True)
     await c.ok("send_friend_request", user=1)
-    await ui.wait("contacts", lambda r: r["requests"] == 1 and r["requestsEntry"] and r["requestBanner"])
-    await ui.call("contacts", requests=True, reject=True)
+    await ui.wait("contacts", lambda r: r["requests"] == 1 and r["requestsEntry"] == 1 and r["requestBanner"])
+    await ui.call("contacts", requests=True)
+    await ui.wait("contacts", lambda r: r.get("profile") == "c" and not r["friend"])
+    await ui.call("contacts", reject=True)
     await ui.wait("contacts", lambda r: r["requests"] == 0 and not r["requestsEntry"] and not r["requestBanner"])
+    await ui.call("contacts", closeProfile=True)
     assert (await ui.call("contacts"))["names"] == ["小北"]
     await a.ok("send_friend_request", user=3)
-    await ui.wait("contacts", lambda r: not r["requests"] and r["requestsEntry"])
+    await ui.wait("contacts", lambda r: not r["requests"] and not r["requestsEntry"])
     await c.ok("respond_friend_request", user=1, accept=True)
     await ui.wait("contacts", lambda r: "c" in r["names"])
     await c.ok("remove_contact", user=1)
@@ -810,7 +813,7 @@ async def join_request_cases(ui, stack, url, a):
     token = (await a.ok("create_group_invite", conversation=group))["token"]
     applicant = await login(stack, url, "applicant", "f", True)
     await applicant.ok("join_group", token=token)
-    await ui.wait("join_requests", lambda r: r["banner"] == "1 个入群申请待处理")
+    await ui.wait("join_requests", lambda r: r["banner"] == "入群申请")
     await ui.call("join_requests", openBanner=True)
     rows = (await ui.wait("join_requests", lambda r: r["page"] and len(r["rows"]) == 1))["rows"]
     assert rows[0]["detail"].startswith("@applicant · "), rows

@@ -209,20 +209,12 @@ void chat_widget::connect_contacts()
                 update_main_menu();
                 composer_->update_state();
                 request_banner_->set_requests(contacts_->incoming_requests());
-                for (auto const& request : contacts_->incoming_requests())
-                {
-                    request_banner_->set_busy(request.user.id, contacts_->action_pending(request.user.id));
-                }
             });
-    connect(contacts_, &contacts_panel::request_resolved, request_banner_, &request_banner::resolve);
-    connect(request_banner_, &request_banner::action_requested, contacts_, &contacts_panel::request_action);
-    connect(request_banner_, &request_banner::chat_requested, this, &chat_widget::open_chat);
-    connect(request_banner_, &request_banner::open_requested, contacts_, &contacts_panel::show_requests_page);
-    connect(request_banner_, &request_banner::join_requests_requested, groups_, &groups_panel::show_requests);
     connect(request_banner_,
             &request_banner::details_requested,
             this,
             [this](qint64 user, QString const& username) { show_user_details(user, username); });
+    connect(request_banner_, &request_banner::join_requests_requested, groups_, &groups_panel::show_requests);
     connect(contacts_,
             &contacts_panel::contacts_updated,
             this,
@@ -1137,7 +1129,6 @@ void chat_widget::set_connection_available(bool available)
     update_pinned_message();
     contacts_->set_connection_available(available);
     groups_->set_connection_available(available);
-    request_banner_->set_connection_available(available);
 }
 
 void chat_widget::set_connection_status(QString text, bool retry_enabled)
@@ -1562,7 +1553,6 @@ void chat_widget::set_folders(conversation_folder_list folders) { conversations_
 void chat_widget::update_main_menu()
 {
     quint64 total = 0;
-    qint64 const friend_requests = contacts_->incoming_count();
     qint64 join_requests = 0;
     for (int row = 0; row < conversations_->rowCount(); ++row)
     {
@@ -1583,7 +1573,7 @@ void chat_widget::update_main_menu()
         }
     }
     conversation_list_->watch_mute_expiry();
-    header_bar_->set_pending(total, friend_requests, join_requests);
+    header_bar_->set_pending(total, join_requests);
     request_banner_->set_join_requests(join_requests);
 }
 
@@ -1597,7 +1587,6 @@ void chat_widget::open_chat(qint64 user, QString username)
 {
     if (connection_available_ && contacts_->is_contact(user))
     {
-        contacts_->close();
         emit direct_conversation_requested(user, std::move(username));
     }
 }

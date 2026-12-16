@@ -29,8 +29,6 @@ class request_row final : public QFrame
     QString const& username() const { return request_.user.username; }
     bool resolved() const { return resolved_; }
     void set_request(pending_request request);
-    void set_note(QString note);
-    void set_follow_up(int after, QString const& text, QString const& name);
     void set_avatar(QPixmap const& image);
     void set_busy(bool busy);
     void set_available(bool available);
@@ -39,7 +37,6 @@ class request_row final : public QFrame
    signals:
     void chosen(int choice);
     void details_requested();
-    void follow_up_requested();
 
    protected:
     void mouseReleaseEvent(QMouseEvent* event) override;
@@ -51,9 +48,7 @@ class request_row final : public QFrame
 
     pending_request request_;
     QList<request_choice> choices_;
-    QString note_;
     QPixmap image_;
-    int follow_up_after_ = -1;
     bool busy_ = false;
     bool available_ = true;
     bool resolved_ = false;
@@ -62,7 +57,6 @@ class request_row final : public QFrame
     QLabel* detail_ = nullptr;
     QLabel* outcome_ = nullptr;
     QList<QPushButton*> actions_;
-    QPushButton* follow_up_ = nullptr;
 };
 
 #endif
