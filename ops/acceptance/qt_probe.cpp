@@ -45,6 +45,7 @@
 #include "login_page.hpp"
 #include "reconnect_controller.hpp"
 #include "chat_widget.hpp"
+#include "sidebar_search.hpp"
 #include "contacts_panel.hpp"
 #include "request_banner.hpp"
 #include "list_dialog.hpp"
@@ -1952,203 +1953,94 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
     }
     else if (op == "searchui")
     {
+        auto* panel = chat->sidebar_search_;
+        auto* input = window.findChild<QLineEdit*>("conversationSearchEdit");
         if (cmd["open"].toBool())
         {
             auto* search = window.findChild<QAction*>(cmd["inConversation"].toBool() ? "messageSearchAction" : "globalSearchAction");
-            QTimer::singleShot(0, search, &QAction::trigger);
+            search->trigger();
         }
-        auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
-        if (d && cmd["inConversation"].toBool())
+        if (cmd.contains("conversation"))
         {
-            auto* input = d->findChild<QLineEdit*>("messageSearchEdit");
-            auto* results = d->findChild<QListView*>("messageSearchResults");
-            if (input && results)
+            auto const id = cmd["conversation"].toInteger();
+            if (id)
             {
-                out["open"] = true;
-                if (cmd.contains("query"))
+                auto const room = chat->conversation(id);
+                panel->search_in(id, room ? room->username : QString{});
+            }
+            else
+            {
+                panel->clear_scope();
+            }
+        }
+        if (cmd.contains("query"))
+        {
+            input->setText(cmd["query"].toString());
+        }
+        if (cmd["submit"].toBool())
+        {
+            panel->restart();
+        }
+        if (cmd["more"].toBool())
+        {
+            panel->load_more();
+        }
+        if (auto const key = cmd["key"].toString(); key == "escape")
+        {
+            QKeyEvent press(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QApplication::sendEvent(input, &press);
+        }
+        else if (key == "f3" || key == "shift+f3")
+        {
+            panel->step(key == "f3" ? 1 : -1);
+        }
+        auto* list = panel->results_;
+        QList<QListWidgetItem*> hits;
+        for (int i = 0; i < list->count(); ++i)
+        {
+            if (list->item(i)->data(preview_role::kMessage).toLongLong())
+            {
+                hits.append(list->item(i));
+            }
+        }
+        if (cmd.contains("row"))
+        {
+            if (auto const i = cmd["row"].toInt(); i < hits.size())
+            {
+                list->scrollToItem(hits[i]);
+                list->setCurrentItem(hits[i]);
+                if (cmd["enter"].toBool())
                 {
-                    input->setText(cmd["query"].toString());
-                    d->findChild<QPushButton*>("searchMessagesButton")->click();
-                }
-                QJsonArray ids;
-                for (int i = 0; i < results->model()->rowCount(); ++i)
-                {
-                    const auto row = results->model()->index(i, 0);
-                    const auto id = row.data(message_model::kIdRole).toLongLong();
-                    ids.append(id);
-                    if (id == cmd["inspect"].toInteger())
-                    {
-                        out["read"] = row.data(message_model::kReadRole).toBool();
-                    }
-                }
-                out["ids"] = ids;
-                auto* status = d->findChild<QLabel*>("messageSearchStatus");
-                out["status"] = status->text();
-                out["statusVisible"] = status->isVisible();
-                if (cmd["close"].toBool())
-                {
-                    d->reject();
+                    emit list->itemClicked(hits[i]);
                 }
             }
         }
-        else if (d)
+        QJsonArray ids;
+        QJsonArray snips;
+        for (auto const* hit : hits)
         {
-            auto* l = d->findChild<QListWidget*>("globalSearchResults");
-            auto* q = d->findChild<QLineEdit*>("globalSearchQuery");
-            if (l && q)
-            {
-                auto* mentions = d->findChild<QCheckBox*>("searchMentionsMe");
-                if (cmd["filters"].toBool() && !mentions->isVisible())
-                {
-                    d->findChild<QPushButton*>("toggleSearchFilters")->click();
-                }
-                if (cmd.contains("mentions"))
-                {
-                    mentions->setChecked(cmd["mentions"].toBool());
-                }
-                if (cmd.contains("dates"))
-                {
-                    auto mode = cmd["dates"].toString();
-                    if (mode == "valid")
-                    {
-                        d->findChild<QComboBox*>("searchPeriod")->setCurrentIndex(3);
-                    }
-                    auto* dates = d->findChild<QComboBox*>("searchPeriod")->parentWidget();
-                    for (auto* check : dates->findChildren<QCheckBox*>())
-                    {
-                        if (check->text() == "起始日" || check->text() == "结束日")
-                        {
-                            check->setChecked(true);
-                        }
-                    }
-                    auto edits = dates->findChildren<QDateEdit*>();
-                    if (mode == "valid")
-                    {
-                        edits[0]->setDate(QDate::currentDate().addDays(-3));
-                        edits[1]->setDate(QDate::currentDate());
-                    }
-                    else
-                    {
-                        edits[1]->setDate(QDate::currentDate().addDays(-7));
-                    }
-                }
-                out["filterError"] = d->findChild<QLabel*>("globalSearchFilterError")->text();
-                auto* sender = d->findChild<QComboBox*>("searchSender");
-                if (cmd.contains("sender"))
-                {
-                    int index = cmd["sender"].toInteger() == 0 ? 0 : sender->findData(cmd["sender"].toInteger());
-                    if (index >= 0)
-                    {
-                        sender->setCurrentIndex(index);
-                        emit sender->activated(index);
-                    }
-                }
-                if (cmd.contains("findSender"))
-                {
-                    auto const term = cmd["findSender"].toString();
-                    QTimer::singleShot(0,
-                                       sender,
-                                       [sender, term]
-                                       {
-                                           QTimer::singleShot(100,
-                                                              sender,
-                                                              [term]
-                                                              {
-                                                                  if (auto* prompt = qobject_cast<QInputDialog*>(QApplication::activeModalWidget()))
-                                                                  {
-                                                                      prompt->setTextValue(term);
-                                                                      prompt->accept();
-                                                                  }
-                                                              });
-                                           auto index = sender->findData(qint64(-1));
-                                           sender->setCurrentIndex(index);
-                                           emit sender->activated(index);
-                                       });
-                }
-                out["sender"] = sender->currentData().toLongLong();
-                out["mentions"] = mentions->isChecked();
-                out["open"] = true;
-                out["status"] = d->findChild<QLabel*>("globalSearchStatus")->text();
-                for (auto* b : d->findChildren<QPushButton*>())
-                {
-                    if (b->text() == "加载更多")
-                    {
-                        out["more"] = b->isVisible();
-                    }
-                }
-                if (cmd.contains("category"))
-                {
-                    d->findChild<QComboBox*>("searchCategory")->setCurrentIndex(cmd["category"].toInt());
-                }
-                auto* scopes = d->findChild<QComboBox*>("searchConversation");
-                if (cmd.contains("conversation"))
-                {
-                    auto const id = cmd["conversation"].toInteger();
-                    auto const index = id ? scopes->findData(id) : 0;
-                    if (index >= 0)
-                    {
-                        scopes->setCurrentIndex(index);
-                        out["scope"] = true;
-                    }
-                }
-                QJsonArray scope_ids;
-                for (int i = 0; i < scopes->count(); ++i)
-                {
-                    scope_ids << scopes->itemData(i).toLongLong();
-                }
-                out["scopes"] = scope_ids;
-                out["selected_scope"] = scopes->currentData().toLongLong();
-                if (cmd.contains("query"))
-                {
-                    q->setText(cmd["query"].toString());
-                }
-                if ((cmd.contains("query") && !cmd["type_only"].toBool()) || cmd["submit"].toBool())
-                {
-                    QMetaObject::invokeMethod(q, "returnPressed");
-                }
-                if (cmd["more"].toBool())
-                {
-                    for (auto* b : d->findChildren<QPushButton*>())
-                    {
-                        if (b->isVisible() && b->text() == "加载更多")
-                        {
-                            b->click();
-                        }
-                    }
-                }
-                if (cmd.contains("row"))
-                {
-                    int i = cmd["row"].toInt();
-                    if (i < l->count())
-                    {
-                        auto* it = l->item(i);
-                        l->scrollToItem(it);
-                        l->setCurrentItem(it);
-                        if (cmd["enter"].toBool())
-                        {
-                            emit l->itemClicked(it);
-                        }
-                    }
-                }
-                QJsonArray ids, snips, heights;
-                for (int i = 0; i < l->count(); ++i)
-                {
-                    ids << l->item(i)->data(preview_role::kMessage).toLongLong();
-                    snips << l->item(i)->text();
-                    heights << l->sizeHintForRow(i);
-                }
-                out["ids"] = ids;
-                out["snips"] = snips;
-                out["heights"] = heights;
-                out["scroll"] = l->verticalScrollBar()->value();
-                out["row"] = l->row(l->currentItem());
-                out["focus"] = d->focusWidget() ? d->focusWidget()->objectName() : QString{};
-                out["selected"] = l->currentItem() ? l->currentItem()->data(preview_role::kMessage).toLongLong() : 0;
-                if (cmd["close"].toBool())
-                {
-                    d->reject();
-                }
-            }
+            ids.append(hit->data(preview_role::kMessage).toLongLong());
+            snips.append(hit->text());
+        }
+        auto const* empty = list->findChild<QWidget*>("sidebarSearchEmpty");
+        auto const status = empty && empty->isVisible() ? empty->accessibleName() : panel->status_->isVisible() ? panel->status_->text() : QString{};
+        out["open"] = panel->isVisible();
+        out["ids"] = ids;
+        out["snips"] = snips;
+        out["status"] = status;
+        out["statusVisible"] = !status.isEmpty();
+        out["more"] = panel->next_before_ != 0;
+        out["scope"] = panel->scope_;
+        out["scopeLabel"] = panel->scope_bar_->isVisible() ? panel->scope_label_->text() : QString{};
+        out["query"] = input->text();
+        out["selected"] = list->currentItem() ? list->currentItem()->data(preview_role::kMessage).toLongLong() : 0;
+        out["row"] = list->currentItem() ? static_cast<int>(hits.indexOf(list->currentItem())) : -1;
+        out["scroll"] = list->verticalScrollBar()->value();
+        out["focus"] = window.focusWidget() ? window.focusWidget()->objectName() : QString{};
+        if (cmd["close"].toBool())
+        {
+            input->clear();
+            panel->clear_scope();
         }
     }
     else if (op == "sidebar_action")
@@ -2230,24 +2122,16 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         }
         auto* results = window.findChild<QListWidget*>("sidebarSearchResults");
         QJsonArray ids;
-        bool more = false;
+        QJsonArray snips;
         if (results->isVisible())
         {
             for (int row = 0; row < results->count(); ++row)
             {
                 auto* item = results->item(row);
-                auto const id = item->data(preview_role::kMessage).toLongLong();
-                if (id)
+                if (auto const id = item->data(preview_role::kMessage).toLongLong())
                 {
                     ids.append(id);
-                }
-                if (item->data(preview_role::kMore).toBool())
-                {
-                    more = true;
-                    if (cmd["open"].toBool())
-                    {
-                        QTimer::singleShot(0, results, [results, row] { emit results->itemActivated(results->item(row)); });
-                    }
+                    snips.append(item->text());
                 }
             }
         }
@@ -2258,7 +2142,8 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                                                                       : QString{};
         out["rows"] = results->count();
         out["ids"] = ids;
-        out["more"] = more;
+        out["snips"] = snips;
+        out["more"] = chat->sidebar_search_->next_before_ != 0;
         out["rooms"] = conv->isVisible();
         out["query"] = input->text();
         out["resultsFocused"] = results->window()->focusWidget() == results;

@@ -190,22 +190,8 @@ async def main(root, probe, baseline):
                         assert not any(
                             p["method"] == "mark_read" for p in gate.messages
                         )
-                        await ui.call("searchui", open=True)
-                        await ui.wait("searchui", lambda r: r.get("open"))
-                        gate.messages.clear()
-                        await ui.wait(
-                            "searchui", lambda r: r.get("scope"), conversation=conv
-                        )
-                        await ui.call("searchui", category=3)
-                        state = await ui.call("searchui")
-                        assert not state["status"] and not state["ids"]
-                        assert not any(
-                            p["method"] == "search_all_messages" for p in gate.messages
-                        )
-                        await ui.call("searchui", submit=True)
-                        await ui.wait("searchui", lambda r: r.get("ids") == [archived])
                         print(
-                            "PASS sparse history, archived categories, reversed pages, and one around; Qt filter-only submit",
+                            "PASS sparse history, archived categories, reversed pages, and one around",
                             flush=True,
                         )
                     finally:

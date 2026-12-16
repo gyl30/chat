@@ -396,74 +396,28 @@ async def run(
                     flush=True,
                 )
 
-                await ui.call("searchui", open=True)
-                await ui.wait("searchui", lambda state: state.get("open"))
-                await ui.call("searchui", filters=True, mentions=True, submit=True)
-                result = await ui.wait(
-                    "searchui", lambda r: len(r.get("ids", [])) == 50
-                )
-                assert result["mentions"] and result["ids"] == ids[::-1][:50]
-                selected = (await ui.call("searchui", row=20))["selected"]
-                before_edit = await ui.call("searchui")
                 await b.ok(
                     "edit_message", conversation=group, message=later, text="无关编辑"
                 )
-                barrier = await ui.call("searchui")
-                assert (
-                    barrier["selected"] == selected
-                    and barrier["scroll"] == before_edit["scroll"]
-                )
-
-                tail = result["ids"][-1]
                 await b.ok(
-                    "edit_message", conversation=group, message=tail, text="移除提及"
+                    "edit_message",
+                    conversation=group,
+                    message=ids[::-1][49],
+                    text="移除提及",
                 )
-                await ui.wait(
-                    "searchui", lambda r: len(r["ids"]) == 49 and tail not in r["ids"]
-                )
-                await ui.call("searchui", more=True)
-                await ui.wait("searchui", lambda r: len(r["ids"]) == 99)
-                assert requested("search_all_messages")[-1]["before"] == tail
-                await ui.call("searchui", more=True)
-                await ui.wait(
-                    "searchui", lambda r: len(r["ids"]) == 103 and not r["more"]
-                )
-
                 await b.ok(
                     "edit_message",
                     conversation=group,
                     message=editable,
                     text="@a 追加提及",
                 )
-                await ui.wait("searchui", lambda r: r["ids"][0] == editable)
                 await b.ok("delete_message", conversation=group, message=editable)
-                await ui.wait("searchui", lambda r: editable not in r["ids"])
                 assert all(r["id"] != old for r in (await mentions())["messages"])
-
-                gate.hold.add("search_all_messages")
-                await ui.call("searchui", mentions=True, query="导航")
-                await gate.caught("search_all_messages")
-                await ui.call("searchui", mentions=False, query="完全没有结果")
-                await gate.release("search_all_messages")
-                await ui.wait(
-                    "searchui",
-                    lambda r: not r["ids"] and r["status"] == "未找到相关消息",
-                )
-                await ui.call("searchui", mentions=True, query="")
-                await ui.wait("searchui", lambda r: len(r["ids"]) == 50)
                 await a.ok("clear_history", conversation=group, through=later)
-                await ui.wait("searchui", lambda r: not r["ids"])
-                fresh = await send(b, "@a 清空水位之后")
-                await ui.call("searchui", submit=True)
-                await ui.wait("searchui", lambda r: r["ids"] == [fresh])
+                await send(b, "@a 清空水位之后")
                 await b.ok("remove_group_member", conversation=group, user=1)
-                await ui.wait(
-                    "searchui", lambda r: not r["ids"] and group not in r["scopes"]
-                )
                 await b.ok("invite_group_members", conversation=group, members=[1])
-                await ui.wait("searchui", lambda r: group in r["scopes"])
                 assert not (await mentions(conversation=group))["messages"]
-                await ui.call("searchui", close=True)
 
                 await select(other)
                 assert not (await ui.call("reading"))["unread"]

@@ -134,23 +134,15 @@ async def run(root, probe, case):
                     current = {"inConversation": True}
                     await ui.call("searchui", open=True, **current)
                     await ui.wait("searchui", lambda r: r.get("open"), **current)
-                    gate.hold.add("get_members")
                     await ui.call("searchui", query="回执", **current)
-                    pending = await ui.wait("searchui", lambda r: latest in r["ids"], inspect=latest, **current)
-                    assert not pending["read"]
-                    await gate.caught("get_members")
-                    await gate.release("get_members")
-                    await ui.wait("searchui", lambda r: r["read"], inspect=latest, **current)
-                    assert not (await ui.call("searchui", inspect=new, **current))["read"]
-                    await b2.ok("mark_read", conversation=room, message=marker)
-                    await ui.wait("searchui", lambda r: r["read"], inspect=marker, **current)
+                    found = await ui.wait("searchui", lambda r: marker in r["ids"] and latest in r["ids"], **current)
+                    assert found["ids"] == sorted(found["ids"], reverse=True), found
                     await ui.call("searchui", close=True, **current)
-                    print("PASS in-conversation search uses join boundaries and live receipts", flush=True)
+                    print("PASS in-conversation search lists hits newest first like global search", flush=True)
 
                     fresh = await send(room, 105)
                     await a.ok("hide_conversation", conversation=room)
                     await ui.call("searchui", open=True)
-                    await ui.wait("searchui", lambda r: r.get("open"))
                     await ui.call("searchui", query="回执 104")
                     await ui.wait("searchui", lambda r: r["ids"] == [marker])
                     gate.hold.add("get_members")

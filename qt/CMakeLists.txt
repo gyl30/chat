@@ -17,7 +17,6 @@ add_executable(client
     src/download_tasks.hpp
     src/attachment_dialog.hpp
     src/avatar.hpp
-    src/global_search_dialog.cpp
     src/message_preview.cpp
     src/bookmarks_dialog.cpp
     src/chat_history_dialog.cpp
@@ -134,8 +133,6 @@ add_executable(client
     src/message_notifications.hpp
     src/message_images.cpp
     src/message_images.hpp
-    src/message_search_dialog.cpp
-    src/message_search_dialog.hpp
     src/presence.hpp
     src/presence_data.hpp
     src/screenshot_dialog.cpp

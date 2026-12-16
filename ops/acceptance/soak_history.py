@@ -31,7 +31,7 @@ class HistoryFault:
                 async for packet in downstream:
                     request = json.loads(packet)
                     params = request.get("params", {})
-                    if (self.target and request.get("method") == "search_messages" and
+                    if (self.target and request.get("method") == "search_all_messages" and
                             self.target == (params.get("conversation"), params.get("query"))):
                         pending.add(request["id"])
                     await server.send(packet)
@@ -73,7 +73,7 @@ async def history_slot(ui, fault, conversation, message, name, record, deadline)
         return
     if not (await ui.call("select", conv=conversation)).get("ok"):
         return
-    await ui.call("searchui", open=True, inConversation=True)
+    await ui.call("searchui", conversation=conversation)
     try:
         async def opened():
             return (await ui.call("searchui", inConversation=True)).get("open")
@@ -91,7 +91,7 @@ async def history_slot(ui, fault, conversation, message, name, record, deadline)
         if not await observe(failed, deadline):
             return
         record("transfer_history_error", conversation=conversation, message=message, injected_replies=fault.injections)
-        await ui.call("searchui", inConversation=True, query=name)
+        await ui.call("searchui", inConversation=True, submit=True)
 
         async def found():
             state = await ui.call("searchui", inConversation=True)
@@ -104,7 +104,7 @@ async def history_slot(ui, fault, conversation, message, name, record, deadline)
 
         async def empty():
             state = await ui.call("searchui", inConversation=True)
-            return state.get("ids") == [] and state.get("status") == "未找到相关消息"
+            return state.get("ids") == [] and state.get("status") == "未找到相关结果"
 
         if await observe(empty, deadline):
             record("transfer_history_empty", conversation=conversation, message=message)

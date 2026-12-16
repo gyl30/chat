@@ -52,7 +52,6 @@
 
 #include "avatar.hpp"
 #include "chat_history_dialog.hpp"
-#include "global_search_dialog.hpp"
 #include "bookmarks_dialog.hpp"
 #include "download_tasks.hpp"
 #include "chat_widget.hpp"
@@ -65,7 +64,6 @@
 #include "create_poll_dialog.hpp"
 #include "group_dialog.hpp"
 #include "client_bridge.hpp"
-#include "message_search_dialog.hpp"
 #include "theme.hpp"
 #include "title_bar.hpp"
 #include "window_frame.hpp"
@@ -735,22 +733,6 @@ void main_window::connect_group_actions()
             [this](QString title, QList<qint64> members) { client_->create_group(std::move(title), std::move(members)); });
     connect(chat_page_, &chat_widget::group_join_requested, this, [this](QString token) { client_->join_group(std::move(token)); });
     connect(chat_page_, &chat_widget::members_requested, dialogs_, &conversation_dialogs::show_group_details);
-    connect(chat_page_, &chat_widget::message_search_requested, dialogs_, &conversation_dialogs::show_message_search);
-    connect(chat_page_,
-            &chat_widget::global_search_requested,
-            this,
-            [this](QString const& query, bool submit)
-            {
-                if (connected_ && !reconnect_->active())
-                {
-                    global_search_dialog dialog(*client_, *chat_page_, this, session_username_, false, query, submit);
-                    if (dialog.exec() == QDialog::Accepted)
-                    {
-                        auto const [conversation, message] = dialog.chosen();
-                        chat_page_->locate_message(conversation, message);
-                    }
-                }
-            });
     connect(chat_page_,
             &chat_widget::profile_bookmarks_requested,
             this,

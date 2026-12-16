@@ -14,7 +14,6 @@
 #include "client_bridge.hpp"
 #include "download_tasks.hpp"
 #include "group_dialog.hpp"
-#include "message_search_dialog.hpp"
 #include "reading_navigator.hpp"
 
 namespace
@@ -177,66 +176,6 @@ void conversation_dialogs::show_group_details(qint64 conversation, qint64 self_u
     client_.get_friend_requests();
     client_.get_members(conversation);
     dialog.exec();
-}
-
-void conversation_dialogs::show_message_search(qint64 conversation, qint64 self_user, bool group, QString const& title, QString const& query)
-{
-    message_search_dialog dialog(conversation, self_user, group, title, query, &host_, &chat_.avatars());
-    connect(&chat_,
-            &chat_widget::history_discarded,
-            &dialog,
-            [&dialog, conversation](qint64 id)
-            {
-                if (id == conversation)
-                {
-                    dialog.reject();
-                }
-            });
-    connect(&client_, &client_bridge::disconnected, &dialog, &QDialog::reject);
-    connect(&dialog,
-            &message_search_dialog::search_requested,
-            &dialog,
-            [this, conversation, group](QString query, qint64 before)
-            {
-                if (group && before == 0)
-                {
-                    client_.get_members(conversation);
-                }
-                client_.search_messages(conversation, std::move(query), before);
-            });
-    connect(&client_, &client_bridge::message_search_received, &dialog, &message_search_dialog::set_results, Qt::AutoConnection);
-    connect(&client_, &client_bridge::members_received, &dialog, &message_search_dialog::set_members);
-    connect(&client_, &client_bridge::messages_read, &dialog, &message_search_dialog::set_read_message);
-    connect(&client_, &client_bridge::poll_changed, &dialog, &message_search_dialog::update_poll);
-    connect(&client_, &client_bridge::reaction_changed, &dialog, &message_search_dialog::set_reactions, Qt::AutoConnection);
-    connect(&client_, &client_bridge::message_updated, &dialog, &message_search_dialog::update_message, Qt::AutoConnection);
-    connect(&client_,
-            &client_bridge::conversation_changed,
-            &dialog,
-            [&dialog, conversation](qint64 id, bool removed)
-            {
-                if (removed && id == conversation)
-                {
-                    dialog.reject();
-                }
-                else if (id == conversation)
-                {
-                    dialog.set_members(id, {}, {});
-                }
-            });
-    qint64 located = 0;
-    connect(&dialog,
-            &message_search_dialog::message_activated,
-            &dialog,
-            [&dialog, &located](qint64 message)
-            {
-                located = message;
-                dialog.accept();
-            });
-    if (dialog.exec() == QDialog::Accepted && located > 0)
-    {
-        chat_.locate_message(conversation, located);
-    }
 }
 
 void conversation_dialogs::show_attachment(qint64 conversation, qint64 message, QString filename, bool preview, QWidget* parent)

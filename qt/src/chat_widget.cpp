@@ -293,7 +293,18 @@ QWidget* chat_widget::create_sidebar()
     auto* search_messages = new QAction(QStringLiteral("全局消息搜索"), this);
     search_messages->setObjectName(QStringLiteral("globalSearchAction"));
     search_messages->setEnabled(connection_available_);
-    connect(search_messages, &QAction::triggered, this, [this] { emit global_search_requested(header_bar_->search().text(), false); });
+    connect(search_messages,
+            &QAction::triggered,
+            this,
+            [this]
+            {
+                if (sidebar_search_)
+                {
+                    sidebar_search_->clear_scope();
+                }
+                header_bar_->search().setFocus(Qt::ShortcutFocusReason);
+                header_bar_->search().selectAll();
+            });
     search_messages->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F));
     search_messages->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     addAction(search_messages);
@@ -381,15 +392,14 @@ void chat_widget::bind_client(client_bridge& client)
     auto* rooms = findChild<QWidget*>(QStringLiteral("sidebarRooms"));
     auto* layout = qobject_cast<QVBoxLayout*>(rooms->parentWidget()->layout());
     auto* panel = new sidebar_search(client, *this, header_bar_->search(), contacts_->model(), *conversations_, avatars_, rooms->parentWidget());
+    sidebar_search_ = panel;
     layout->addWidget(panel);
-    connect(panel, &sidebar_search::more_requested, this, [this](QString query) { emit global_search_requested(std::move(query), true); });
-    auto update = [this, rooms, panel]
+    auto update = [rooms, panel]
     {
-        auto const empty = header_bar_->search().text().trimmed().isEmpty();
-        rooms->setVisible(empty);
-        panel->setVisible(!empty);
+        rooms->setVisible(!panel->active());
+        panel->setVisible(panel->active());
     };
-    connect(&header_bar_->search(), &QLineEdit::textChanged, panel, update);
+    connect(panel, &sidebar_search::active_changed, panel, update);
     update();
     connect(panel,
             &sidebar_search::contact_requested,
@@ -491,7 +501,13 @@ void chat_widget::setup_chat_header(QVBoxLayout* chat_layout)
     connect(message_search_action_,
             &QAction::triggered,
             this,
-            [this] { emit message_search_requested(active_conversation_, self_user_, active_group_, active_username_, {}); });
+            [this]
+            {
+                if (sidebar_search_ && active_conversation_ > 0)
+                {
+                    sidebar_search_->search_in(active_conversation_, active_username_);
+                }
+            });
     chat_headers_ = new QStackedWidget(chat_panel);
     chat_headers_->addWidget(header_);
     chat_headers_->setFixedHeight(header_->sizeHint().height());
@@ -933,6 +949,10 @@ void chat_widget::set_user(QString const& username, qint64 user, QString const& 
     avatars_.clear();
     images_.clear();
     avatar_updating_ = false;
+    if (sidebar_search_)
+    {
+        sidebar_search_->clear_scope();
+    }
     self_username_ = username;
     self_user_ = user;
     self_nickname_.clear();

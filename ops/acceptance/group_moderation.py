@@ -528,19 +528,12 @@ async def qt_search_rejoin(root, probe, url, owner, member):
         await ui.start(probe, root / "rejoining", address, user="c", user_id=3)
         try:
             await ui.call("searchui", open=True)
-            await ui.wait(
-                "searchui", lambda r: {group, other} <= set(r.get("scopes", []))
-            )
             await ui.call("searchui", query="重入筛选")
             await ui.wait(
                 "searchui", lambda r: set(r["ids"]) == {old, old_other, displayed}
             )
             await owner.ok("remove_group_member", conversation=visible, user=3)
-            await ui.wait(
-                "searchui",
-                lambda r: set(r["ids"]) == {old, old_other}
-                and visible not in r["scopes"],
-            )
+            await ui.wait("searchui", lambda r: set(r["ids"]) == {old, old_other})
             gate.hold.add("search_all_messages")
             await ui.call("searchui", submit=True)
             await gate.caught("search_all_messages")
@@ -548,52 +541,32 @@ async def qt_search_rejoin(root, probe, url, owner, member):
             assert set(matches(held["result"])) == {old, old_other}
             await owner.ok("remove_group_member", conversation=group, user=3)
             await owner.ok("remove_group_member", conversation=other, user=3)
-            await ui.wait(
-                "searchui",
-                lambda r: group not in r["scopes"] and other not in r["scopes"],
+            await until(
+                lambda: sum(k == "search_all_messages" for k, _ in gate.held) >= 2,
+                "search restarted after losing conversations",
             )
             await member.ok("join_group", token=token)
             new = (await send(owner, group, 987, "重入筛选 新消息"))["id"]
             assert matches(
                 await member.ok("search_all_messages", query="重入筛选")
             ) == [new]
-            await ui.wait("searchui", lambda r: r["scopes"].count(group) == 1)
+            gate.hold.discard("search_all_messages")
             await gate.release("search_all_messages")
             await ui.wait("searchui", lambda r: r["status"] != "正在搜索…")
             assert not (await ui.call("searchui"))["ids"]
             await ui.call("searchui", submit=True)
-            await ui.wait(
-                "searchui", lambda r: r["ids"] == [new] and other not in r["scopes"]
-            )
-            await ui.call("searchui", conversation=group, submit=True)
-            assert (await ui.wait("searchui", lambda r: r["ids"] == [new]))[
-                "selected_scope"
-            ] == group
-            spare = (await owner.ok("create_group", title="独立范围", members=[3]))[
-                "conversation"
-            ]
-            state = await ui.wait("searchui", lambda r: spare in r["scopes"])
-            assert (
-                state["selected_scope"] == group and state["scopes"].count(group) == 1
-            )
-
-            await ui.call("searchui", conversation=0)
-            gate.hold.add("search_all_messages")
-            await ui.call("searchui", submit=True)
-            await gate.caught("search_all_messages")
-            assert matches(gate.held[-1][1]["result"]) == [new]
+            await ui.wait("searchui", lambda r: r["ids"] == [new])
+            await ui.call("searchui", conversation=group)
+            await ui.call("searchui", query="重入筛选")
+            scoped = await ui.wait("searchui", lambda r: r["ids"] == [new])
+            assert scoped["scope"] == group, scoped
             await owner.ok("remove_group_member", conversation=group, user=3)
-            await ui.wait("searchui", lambda r: group not in r["scopes"])
+            await ui.wait("searchui", lambda r: not r["scope"])
             await member.ok("join_group", token=token)
             newest = (await send(owner, group, 989, "重入筛选 再加入"))["id"]
-            await ui.wait("searchui", lambda r: r["scopes"].count(group) == 1)
-            gate.hold.discard("search_all_messages")
-            await ui.call("searchui", submit=True)
+            await ui.call("searchui", query="重入筛选")
             await ui.wait("searchui", lambda r: r["ids"] == [newest])
-            await gate.release("search_all_messages")
-            await owner.ok("remove_group_member", conversation=spare, user=3)
-            state = await ui.wait("searchui", lambda r: spare not in r["scopes"])
-            assert state["ids"] == [newest] and other not in state["scopes"]
+            await ui.call("searchui", close=True)
             print(
                 "PASS Qt prunes displayed lost hits, restores only the rejoined scope, and rejects old replies before and after a newer search",
                 flush=True,
@@ -988,10 +961,8 @@ async def qt_scenarios(root, probe, url, owner, member, db):
             gate.hold.add("get_messages")
             await ui.call("history", open=True, conv=conv)
             await gate.caught("get_messages")
-            await searching.call("searchui", open=True)
-            await searching.wait(
-                "searchui", lambda r: r.get("scope"), conversation=conv
-            )
+            await searching.call("searchui", conversation=conv)
+            await searching.wait("searchui", lambda r: r["scope"] == conv)
             search_gate.hold.add("search_all_messages")
             await searching.call("searchui", query="可保留回复")
             await search_gate.caught("search_all_messages")
@@ -1004,13 +975,12 @@ async def qt_scenarios(root, probe, url, owner, member, db):
             await ui.wait("state", lambda r: r["conv"] != conv)
             assert "count" not in await ui.call("history")
             await gate.release("get_messages")
-            await searching.wait(
-                "searchui", lambda r: r.get("status") == "原会话不可用"
-            )
+            await searching.wait("searchui", lambda r: not r["scope"])
+            search_gate.hold.discard("search_all_messages")
             await search_gate.release("search_all_messages")
-            state = await searching.call("searchui", conversation=conv)
-            assert not state.get("scope") and state["selected_scope"] == 0
-            assert not (await searching.call("searchui"))["ids"]
+            await searching.wait(
+                "searchui", lambda r: not r["ids"] and r["status"] == "未找到相关结果"
+            )
             assert not (await ui.call("select", conv=conv))["ok"]
             key = "草稿 · 解散后可复制的正文"
             await ui.wait("recover_local", lambda r: key in r["rows"])

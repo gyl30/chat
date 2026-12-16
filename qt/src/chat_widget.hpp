@@ -42,6 +42,7 @@ class conversation_list;
 class message_composer;
 class chat_header;
 class sidebar_header;
+class sidebar_search;
 class message_selection_bar;
 class pinned_message_bar;
 class outgoing_queue;
@@ -169,11 +170,9 @@ class chat_widget final : public QWidget
     void group_create_requested(QString title, QList<qint64> members);
     void group_join_requested(QString token);
     void members_requested(qint64 conversation, qint64 self_user, QString title, bool requests = false);
-    void message_search_requested(qint64 conversation, qint64 self_user, bool group, QString title, QString query);
     void profile_bookmarks_requested(QWidget* parent);
     void bookmark_menu_requested(qint64 message, QAction* action);
     void bookmark_requested(qint64 message, bool bookmarked);
-    void global_search_requested(QString query, bool submit);
     void chat_history_requested(qint64 conversation, QString title, int category);
     void group_message_pin_requested(qint64 conversation, std::optional<qint64> message);
     void poll_write_requested(qint64 room, qint64 message, qint64 choice);
@@ -255,6 +254,7 @@ class chat_widget final : public QWidget
     bool avatar_updating_ = false;
     QAction* message_search_action_ = nullptr;
     QAction* global_search_action_ = nullptr;
+    sidebar_search* sidebar_search_ = nullptr;
     sidebar_header* header_bar_ = nullptr;
     navigation_drawer* drawer_ = nullptr;
     QLabel* file_drop_hint_ = nullptr;

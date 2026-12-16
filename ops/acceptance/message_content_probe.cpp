@@ -12,7 +12,6 @@
 #include <QAbstractTextDocumentLayout>
 #include <QTextBlock>
 #include "message_model.hpp"
-#include "message_search_dialog.hpp"
 #include "theme_manager.hpp"
 #include "theme.hpp"
 #include <QApplication>
@@ -69,39 +68,6 @@ static void check_sidebar_status(chat_widget& chat, conversation_data item)
     chat.set_conversations({item});
     description = list->model()->index(0, 0).data(Qt::AccessibleTextRole).toString();
     assert(description.contains("已标记未读") && !description.contains("条未读消息"));
-}
-
-static void check_search_menu_copy()
-{
-    message_search_dialog dialog(7, 1, true, "群聊", {}, nullptr);
-    message_data message;
-    message.id = 12;
-    message.conversation = 7;
-    message.text = "original";
-    dialog.set_results(7, {}, 0, {message}, {}, false, {});
-    dialog.show();
-    QApplication::processEvents();
-    auto* view = dialog.findChild<QListView*>();
-    for (bool withdrawn : {false, true})
-    {
-        QApplication::clipboard()->setText("untouched");
-        QTimer::singleShot(0,
-                           &dialog,
-                           [&]
-                           {
-                               auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
-                               assert(menu);
-                               message.text = "edited";
-                               message.edited_at = 1;
-                               message.deleted = withdrawn;
-                               dialog.update_message(7, message, {});
-                               menu->setActiveAction(menu->actions().first());
-                               QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
-                               QApplication::sendEvent(menu, &enter);
-                           });
-        emit view->customContextMenuRequested(view->visualRect(view->model()->index(0, 0)).center());
-        assert(QApplication::clipboard()->text() == (withdrawn ? "untouched" : "edited"));
-    }
 }
 
 static void check_history_merge_notifications()
@@ -523,7 +489,6 @@ int main(int argc, char** argv)
     check_display_roles();
     check_history_merge_notifications();
     check_download_notification_scope();
-    check_search_menu_copy();
     QCoreApplication::setOrganizationName("acceptance");
     QCoreApplication::setApplicationName("message-content");
     theme_manager::instance().load_settings();
@@ -550,24 +515,14 @@ int main(int argc, char** argv)
     chat.activateWindow();
     app.processEvents();
     check_editor_reflow(chat);
-    int global = 0, local = 0;
-    chat.findChild<QLineEdit*>("conversationSearchEdit")->setText("needle");
-    QObject::connect(&chat,
-                     &chat_widget::global_search_requested,
-                     [&](QString const& query)
-                     {
-                         assert(query == "needle");
-                         ++global;
-                     });
-    QObject::connect(&chat, &chat_widget::message_search_requested, [&] { ++local; });
+    auto* search = chat.findChild<QLineEdit*>("conversationSearchEdit");
+    search->setText("needle");
     auto* editor = chat.findChild<QPlainTextEdit*>("messageEdit");
-    for (auto modifiers : {Qt::KeyboardModifiers(Qt::ControlModifier), Qt::ControlModifier | Qt::ShiftModifier})
-    {
-        QKeyEvent key(QEvent::KeyPress, Qt::Key_F, modifiers);
-        QApplication::sendEvent(editor, &key);
-    }
-    assert(local == 1 && global == 1);
-    chat.findChild<QLineEdit*>("conversationSearchEdit")->clear();
+    editor->setFocus();
+    QKeyEvent global_search(QEvent::KeyPress, Qt::Key_F, Qt::ControlModifier | Qt::ShiftModifier);
+    QApplication::sendEvent(editor, &global_search);
+    assert(chat.focusWidget() == search && search->selectedText() == "needle");
+    search->clear();
     chat.composer().set_control_enter_send(true);
     assert(editor->accessibleDescription().contains("Ctrl+Enter") && editor->toolTip().isEmpty());
     chat.composer().set_control_enter_send(false);

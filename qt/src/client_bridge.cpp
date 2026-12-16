@@ -1078,33 +1078,6 @@ void client_bridge::search_users(QString query, quint64 request)
                               }));
 }
 
-void client_bridge::search_messages(qint64 conversation, QString query, qint64 before)
-{
-    auto request_query = to_utf8(query);
-    client_->get_messages(
-        {
-            .conversation = conversation,
-            .before = before > 0 ? std::optional<std::int64_t>{before} : std::nullopt,
-            .query = std::move(request_query),
-        },
-        deliver_latest(search_generation_,
-                       [this, conversation, query = std::move(query), before](auto result)
-                       {
-                           if (!result)
-                           {
-                               emit message_search_received(conversation, query, before, {}, {}, false, display_error(result.error()));
-                               return;
-                           }
-                           emit message_search_received(conversation,
-                                                        query,
-                                                        before,
-                                                        to_messages(result->messages, friend_remark_),
-                                                        to_read_positions(result->read_positions),
-                                                        result->has_more,
-                                                        {});
-                       }));
-}
-
 quint64 client_bridge::get_message_bookmark(qint64 message)
 {
     auto const request = ++bookmark_request_;
@@ -1147,24 +1120,6 @@ quint64 client_bridge::search_all_messages(chat::message_search_filter const& fi
                                              emit global_search_received(request, {}, display_error(result.error()));
                                          }
                                      }));
-    return request;
-}
-
-quint64 client_bridge::get_message_search_scopes()
-{
-    auto const request = ++global_search_request_;
-    client_->get_message_search_scopes(deliver(
-        [this, request](auto result) mutable
-        {
-            emit message_search_scopes_received(request, result ? std::move(*result) : std::vector<chat::message_search_scope>{}, error_text(result));
-        }));
-    return request;
-}
-
-quint64 client_bridge::find_search_senders(QString query)
-{
-    auto const request = ++global_search_request_;
-    search_users(std::move(query), request);
     return request;
 }
 

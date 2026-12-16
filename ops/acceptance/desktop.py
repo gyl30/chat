@@ -186,22 +186,17 @@ async def sidebar_search_cases(ui, gate, reader, sender, conversation):
     for query, ids in buckets.items():
         start = len(gate.messages)
         await ui.call("sidebar_search", query=query)
-        state = await ui.wait("sidebar_search", lambda r: r["ids"] == ids[:5])
-        assert state["more"] == (len(ids) > 5), state
-        assert not state["rooms"], state
+        state = await ui.wait("sidebar_search", lambda r: r["ids"] == ids)
+        assert not state["more"] and not state["rooms"], state
         assert sum(
             request["method"] == "search_all_messages"
             for request in gate.messages[start:]
         ) == 1
 
     query = "侧栏6条"
-    await ui.call("sidebar_search", open=True)
-    preview = await ui.wait("searchui", lambda r: r.get("ids") == buckets[query])
-    assert preview["heights"] == [70] * 6, preview["heights"]
-    assert preview["snips"][-1].count(query) == 2 and "\n" not in preview["snips"][-1], preview["snips"][-1]
-    await ui.call("searchui", close=True)
     state = await ui.call("sidebar_search")
-    assert state["query"] == query and state["ids"] == buckets[query][:5], state
+    assert state["query"] == query and state["ids"] == buckets[query], state
+    assert state["snips"][-1].count(query) == 2 and "\n" not in state["snips"][-1], state["snips"][-1]
 
     gate.hold.add("search_all_messages")
     try:
@@ -231,7 +226,7 @@ async def sidebar_search_cases(ui, gate, reader, sender, conversation):
     await ui.wait("sidebar_search", lambda r: r["status"] == "未找到相关结果")
     await ui.call("sidebar_search", query="")
     print("PASS sidebar loading, real empty state and live friend refresh remain outside the result model")
-    print("PASS sidebar preview limits, newest-first IDs, automatic full search and late-response isolation")
+    print("PASS sidebar lists every hit newest first, automatic search and late-response isolation")
 
     await ui.call("sidebar_search", query="侧栏4条")
     await ui.wait("sidebar_search", lambda r: r["ids"] == buckets["侧栏4条"])
@@ -254,7 +249,7 @@ async def sidebar_search_cases(ui, gate, reader, sender, conversation):
     print("PASS sidebar search keyboard: Down focuses results, Enter opens the first hit, Escape returns to chats")
 
     await ui.call("sidebar_search", query="侧栏6条")
-    await ui.wait("sidebar_search", lambda state: state["ids"] == buckets["侧栏6条"][:5] and state["more"])
+    await ui.wait("sidebar_search", lambda state: state["ids"] == buckets["侧栏6条"])
     gate.hold.add("resume_session")
     start = len(gate.messages)
     await gate.down.close()
@@ -286,30 +281,15 @@ async def search_cases(ui, gate, a, b, g):
     for n in range(102):
         ids.append((await b.ok("send_message", conversation=g, text=f"事务回归 {n}", client_id=100 + n))["id"])
 
-    async def show(query):
-        await ui.call("searchui", query=query)
-
-    async def rows(count):
-        return await ui.wait("searchui", lambda r: len(r.get("ids", [])) == count)
-
-    await ui.call("searchui", open=True)
-    await ui.wait("searchui", lambda r: r.get("open"))
+    async def rows(count, **params):
+        return await ui.wait("searchui", lambda r: len(r.get("ids", [])) == count, **params)
 
     unrelated = (await b.ok("create_group", title="跨设备清空", members=[1]))["conversation"]
-    marker = (await b.ok("send_message", conversation=unrelated, text="测试清空", client_id=999))["id"]
-    await ui.call("searchui", query="必定没有匹配", type_only=True)
-    start = len(gate.messages)
-    await a.ok("clear_history", conversation=unrelated, through=marker)
-    await until(lambda: any(m["method"] == "get_conversations" for m in gate.messages[start:]), "clear event")
-    state = await ui.call("searchui")
-    assert not state["status"] and not state["ids"], state
-    assert not any(m["method"] == "search_all_messages" for m in gate.messages[start:])
-    await ui.call("searchui", submit=True)
-    await ui.wait("searchui", lambda r: r["status"] == "未找到相关消息" and not r["ids"])
     source = (await b.ok("send_message", conversation=unrelated, text="引用源", client_id=3100))["id"]
     anchor = (await a.ok("send_message", conversation=unrelated, text="上下文定位", client_id=3101, reply_to=source))["id"]
     peer = (await b.ok("send_message", conversation=unrelated, text="邻近初稿", client_id=3102))["id"]
-    await show("上下文定位")
+    await ui.call("searchui", open=True)
+    await ui.call("searchui", query="上下文定位")
     await rows(1)
     gate.messages.clear()
     await ui.call("searchui", row=0, enter=True)
@@ -317,13 +297,14 @@ async def search_cases(ui, gate, a, b, g):
         lambda: any(m["method"] == "get_messages" and m["params"].get("around") == anchor for m in gate.messages),
         "anchored chat page",
     )
-    located = await ui.wait("state", lambda r: r["conv"] == unrelated and {anchor, peer} <= {m["id"] for m in r["rows"]})
-    assert source in {m["id"] for m in located["rows"]}, located
-    await ui.call("searchui", open=True)
-    await ui.wait("searchui", lambda r: r.get("open"))
-    print("PASS global search result closes the dialog and opens the chat around the anchor", flush=True)
-    await show("事务回归")
-    await rows(50)
+    await ui.wait("state", lambda r: r["conv"] == unrelated and {source, anchor, peer} <= {m["id"] for m in r["rows"]})
+    kept = await ui.call("searchui")
+    assert kept["open"] and kept["ids"] == [anchor] and kept["query"] == "上下文定位", kept
+    print("PASS sidebar search result opens the chat around the anchor and keeps the results", flush=True)
+
+    await ui.call("searchui", query="事务回归")
+    first = await rows(50)
+    assert first["more"] and first["ids"] == ids[:-51:-1], first
     await ui.call("searchui", more=True)
     await rows(100)
     await ui.call("searchui", row=50)
@@ -339,65 +320,60 @@ async def search_cases(ui, gate, a, b, g):
         if r["method"] == "search_all_messages" and "before" in r["params"]
     ][-1] == ids[2]
     for revoke in (False, True):
-        await show("事务回归 101" if revoke else "事务回归 100")
+        await ui.call("searchui", query="事务回归 101" if revoke else "事务回归 100")
         state = await rows(1)
         params = dict(conversation=g, message=state["ids"][0])
         if revoke:
             await b.ok("delete_message", **params)
         else:
             await b.ok("edit_message", **params, text="改后正文")
-        state = await rows(0)
-        assert state["status"] == "未找到相关消息", state
-    await show("事务回归")
+        state = await ui.wait("searchui", lambda r: r["status"] == "未找到相关结果")
+        assert not state["ids"], state
+    await ui.call("searchui", query="事务回归")
     first = await rows(50)
-    assert first["more"]
     gate.hold.add("search_all_messages")
     await ui.call("searchui", more=True)
     await gate.caught("search_all_messages")
-    for mid in first["ids"][:-1]:
-        await b.ok("delete_message", conversation=g, message=mid)
-    state = await rows(1)
-    assert "搜索" in state["status"]
     await gate.release("search_all_messages", error=True)
-    state = await ui.wait("searchui", lambda r: r["more"])
-    error = state["status"]
-    assert error and error != "未找到相关消息"
-    await b.ok("delete_message", conversation=g, message=first["ids"][-1])
-    state = await rows(0)
-    assert state["more"] and state["status"] == error
+    failed = await ui.wait("searchui", lambda r: "QA search failure" in r["status"])
+    assert failed["more"] and failed["ids"] == first["ids"], failed
     await ui.call("searchui", more=True)
-    target_row = (await rows(49))["ids"][0]
-    await ui.call("searchui", row=0, enter=True)
-    await ui.wait("state", lambda r: r["conv"] == g and target_row in {m["id"] for m in r["rows"]})
-    await ui.call("searchui", open=True)
-    await ui.wait("searchui", lambda r: r.get("open"))
-    await ui.call("searchui", dates="valid")
-    target = (await b.ok("send_message", conversation=unrelated, text="日期回包验证", client_id=3103))["id"]
-    gate.hold.add("search_all_messages")
-    await ui.call("searchui", query="日期回包验证")
-    await gate.caught("search_all_messages")
-    page = next(reply for method, reply in gate.held if method == "search_all_messages")
-    assert any(row["id"] == target for row in page["result"]["messages"]), page
-    invalid = await ui.call("searchui", dates="invalid")
-    assert invalid["filterError"] == "结束日不能早于起始日" and not invalid["ids"], invalid
-    count = (await ui.call("deliveries")).get("globalSearch", 0)
-    await gate.release("search_all_messages")
-    await ui.wait("deliveries", lambda counts: counts.get("globalSearch", 0) > count)
-    invalid = await ui.call("searchui")
-    assert invalid["filterError"] == "结束日不能早于起始日" and not invalid["ids"], invalid
-    print("PASS invalid date filter discards an earlier live search reply", flush=True)
+    await rows(99)
+    print("PASS sidebar search pages, live edit/withdrawal removal, error and retry keep loaded rows", flush=True)
 
-    gate.hold.add("search_users")
-    await ui.call("searchui", dates="valid", filters=True, findSender="b")
-    await gate.caught("search_users")
-    assert (await ui.call("searchui", sender=1))["sender"] == 1
-    count = (await ui.call("deliveries")).get("userSearch", 0)
-    await gate.release("search_users")
-    await ui.wait("deliveries", lambda counts: counts.get("userSearch", 0) > count)
-    assert (await ui.call("searchui"))["sender"] == 1
-    print("PASS explicit sender selection supersedes a pending sender lookup", flush=True)
+    await ui.wait("select", lambda r: r["ok"], conv=g)
     await ui.call("searchui", close=True)
-    print("PASS Qt search: empty on edit/retract, pending/error/continuation, three pages, late around", flush=True)
+    await ui.call("searchui", open=True, inConversation=True)
+    scoped = await ui.wait("searchui", lambda r: r["scope"] == g)
+    assert scoped["open"] and "跨设备清空" not in scoped["scopeLabel"] and scoped["scopeLabel"], scoped
+    assert scoped["status"] == "输入关键词搜索这个会话的消息", scoped
+    await ui.call("searchui", query="上下文定位")
+    await ui.wait("searchui", lambda r: r["status"] == "未找到相关结果")
+    await ui.call("searchui", query="事务回归 9")
+    scoped = await ui.wait("searchui", lambda r: len(r["ids"]) == 11)
+    assert scoped["ids"] == sorted(scoped["ids"], reverse=True), scoped
+    gate.messages.clear()
+    await ui.call("searchui", key="f3")
+    await ui.wait("searchui", lambda r: r["selected"] == scoped["ids"][0])
+    await ui.call("searchui", key="f3")
+    await ui.wait("searchui", lambda r: r["selected"] == scoped["ids"][1])
+    await ui.wait("state", lambda r: r["conv"] == g and scoped["ids"][1] in {m["id"] for m in r["rows"]})
+    await ui.call("searchui", key="shift+f3")
+    await ui.wait("searchui", lambda r: r["selected"] == scoped["ids"][0])
+    await ui.call("searchui", key="escape")
+    cleared = await ui.wait("searchui", lambda r: r["query"] == "")
+    assert cleared["open"] and cleared["scope"] == g, cleared
+    await ui.call("searchui", key="escape")
+    await ui.wait("searchui", lambda r: not r["open"] and not r["scope"])
+    print("PASS in-chat search lives in the sidebar: scoped hits, F3/Shift+F3 jump, Escape clears then leaves", flush=True)
+
+    await ui.call("searchui", open=True, inConversation=True)
+    await ui.call("searchui", query="事务回归")
+    await rows(50)
+    await b.ok("remove_group_member", conversation=g, user=1)
+    await ui.wait("searchui", lambda r: not r["scope"] and not r["ids"])
+    await ui.call("searchui", close=True)
+    print("PASS losing the searched conversation leaves the in-chat search", flush=True)
 
 
 async def pin_cases(ui, gate, a, b, g):
@@ -566,7 +542,7 @@ async def file_search(ui, gate, b):
     await ui.call("searchui", inConversation=True, query="RÉSUMÉ%_")
     await ui.wait("searchui", lambda r: r.get("ids") == [first_id], inConversation=True)
     await ui.call("searchui", inConversation=True, query="RÉ")
-    await ui.wait("searchui", lambda r: r.get("ids") == [first_id, second_id], inConversation=True)
+    await ui.wait("searchui", lambda r: r.get("ids") == [second_id, first_id], inConversation=True)
     await ui.call("searchui", inConversation=True, close=True)
 
     method = "get_messages"

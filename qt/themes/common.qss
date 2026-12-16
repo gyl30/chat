@@ -99,7 +99,7 @@ QMainWindow {
         }
         QLabel#groupOverviewCount, QLabel#groupOverviewInvite,
         QLabel#groupJoinRequestsStatus, QLabel#groupStatus,
-        QLabel#messageSearchStatus, QLabel#messageSearchCount, QLabel#attachmentStatus {
+        QLabel#sidebarSearchScopeLabel, QLabel#attachmentStatus {
             font-size: 13px;
             color: ${text_secondary};
         }
@@ -476,7 +476,7 @@ QMainWindow {
             background: ${canvas_hover};
             border: 0;
         }
-        QListView#conversationList, QListView#userList, QListView#messageList, QListView#searchContextMessages, QListView#messageSearchResults {
+        QListView#conversationList, QListView#userList, QListView#messageList {
             border: 0;
             outline: 0;
             background: transparent;
@@ -484,7 +484,7 @@ QMainWindow {
         QListView#conversationList, QListView#userList {
             padding: 0;
         }
-        QListView#messageList, QListView#searchContextMessages, QListView#messageSearchResults {
+        QListView#messageList {
             margin: 0;
             padding: 0;
             font-size: 18px;
@@ -496,9 +496,6 @@ QMainWindow {
             padding: 6px 14px;
             font-size: 16px;
             font-weight: bold;
-        }
-        QListView#searchContextMessages {
-            background: ${canvas};
         }
         QScrollBar:vertical {
             width: 6px;
@@ -895,5 +892,4 @@ QToolButton[profileAction="true"][danger="true"]:enabled { color: ${danger}; }
 QToolButton[profileAction="true"]:disabled { color: ${text_muted}; }
 QLabel#profileFieldCaption { color: ${text_secondary}; font-size: 13px; }
 
-QLabel#globalSearchFilterError { color: ${danger}; }
 QLabel#groupMembersTitle { font-size: 14px; font-weight: 600; color: ${text}; }

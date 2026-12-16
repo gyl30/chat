@@ -124,22 +124,15 @@ async def search_pages(ui, plan, record, deadline):
     group, query = plan["group"], plan["query"]
     record("unread_search_intent", conversation=group, sha256=text_digest(query))
     try:
-        await ui.call("searchui", open=True)
-
-        async def opened():
-            return (await ui.call("searchui")).get("open")
-
         ids = []
 
         async def page(count, has_more):
             result = await ui.call("searchui")
-            if result.get("selected_scope") == group and len(result.get("ids", [])) == count and result.get("more", False) == has_more:
+            if result.get("scope") == group and len(result.get("ids", [])) == count and result.get("more", False) == has_more:
                 ids[:] = result["ids"]
                 return True
             return False
 
-        if not await observe(opened, deadline):
-            return
         await ui.call("searchui", conversation=group, query=query)
         if await observe(lambda: page(50, True), deadline):
             record("unread_search_first", conversation=group, ids=ids.copy())
