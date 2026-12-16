@@ -206,7 +206,7 @@ void chat_widget::connect_contacts()
             this,
             [this]
             {
-                update_main_menu();
+                update_request_banner();
                 composer_->update_state();
                 request_banner_->set_requests(contacts_->incoming_requests());
             });
@@ -352,7 +352,7 @@ QWidget* chat_widget::create_sidebar()
             this,
             [this]
             {
-                update_main_menu();
+                update_request_banner();
                 emit notification_expired();
             });
     return conversation_panel;
@@ -808,7 +808,7 @@ void chat_widget::connect_chat_controls()
             [this]
             {
                 conversation_list_->refresh_filter();
-                update_main_menu();
+                update_request_banner();
             });
     connect(conversations_,
             &QAbstractItemModel::dataChanged,
@@ -820,7 +820,7 @@ void chat_widget::connect_chat_controls()
                 {
                     conversation_list_->refresh_filter();
                 }
-                update_main_menu();
+                update_request_banner();
             });
     connect(&avatars_,
             &avatar_cache::changed,
@@ -883,7 +883,7 @@ void chat_widget::set_user(QString const& username, qint64 user, QString const& 
     contacts_->reset(folder_settings_key, user);
     groups_->close();
     sidebar_pages_->setCurrentIndex(0);
-    update_main_menu();
+    update_request_banner();
     header_bar_->search().setFocus();
     update_chat_header({});
     set_message_status({});
@@ -1549,30 +1549,14 @@ void chat_widget::refresh_theme()
 }
 
 void chat_widget::set_folders(conversation_folder_list folders) { conversations_->set_folders(std::move(folders)); }
-void chat_widget::update_main_menu()
+void chat_widget::update_request_banner()
 {
-    quint64 total = 0;
     qint64 join_requests = 0;
-    for (int row = 0; row < conversations_->rowCount(); ++row)
+    for (auto const& item : conversations_->items())
     {
-        auto const index = conversations_->index(row, 0);
-        auto const* item = conversations_->conversation_at(index);
-        if (!item)
-        {
-            continue;
-        }
-        join_requests += item->join_requests;
-        if (item->hidden)
-        {
-            continue;
-        }
-        if (!item->muted())
-        {
-            total += item->unread;
-        }
+        join_requests += item.join_requests;
     }
     conversation_list_->watch_mute_expiry();
-    header_bar_->set_pending(total, join_requests);
     request_banner_->set_join_requests(join_requests);
 }
 
@@ -1723,7 +1707,7 @@ void chat_widget::leave_conversation(qint64 conversation)
         conversation_list_->set_status(QStringLiteral("暂无会话"));
     }
     conversation_list_->refresh_filter();
-    update_main_menu();
+    update_request_banner();
     if (conversation != active_conversation_)
     {
         images_.remove(conversation);

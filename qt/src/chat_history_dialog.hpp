@@ -13,6 +13,7 @@ class avatar_cache;
 class message_images;
 class download_tasks;
 class QLabel;
+class empty_state;
 class QListWidget;
 class QListWidgetItem;
 class QPushButton;
@@ -45,6 +46,7 @@ class chat_history_dialog final : public QDialog
     void restart_search(QString query);
     void request_more();
     void update_status();
+    void update_empty();
     bool matches(message_data const& message) const;
     void add_messages(QList<message_data> messages, bool has_more);
     void show_menu(QPoint position);
@@ -61,6 +63,7 @@ class chat_history_dialog final : public QDialog
     QListWidget* list_ = nullptr;
     QLabel* status_ = nullptr;
     QPushButton* more_ = nullptr;
+    empty_state* empty_ = nullptr;
     QString query_;
     qint64 before_ = 0;
     QHash<qint64, message_data> page_updates_;

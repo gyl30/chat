@@ -15,7 +15,6 @@ class QListWidget;
 class QListWidgetItem;
 class QMenu;
 class QPoint;
-class QPushButton;
 class QStackedWidget;
 class QToolButton;
 class QWidget;
@@ -52,7 +51,6 @@ class groups_panel final : public QObject
 
    private:
     QToolButton* make_action(QString const& text, QString const& name);
-    QPushButton* make_entry(QString const& text, QString const& name);
     void refresh();
     void setup_requests_page();
     void sync_request_groups();
@@ -69,7 +67,6 @@ class groups_panel final : public QObject
     QLineEdit* search_ = nullptr;
     QToolButton* create_button_ = nullptr;
     QToolButton* join_button_ = nullptr;
-    QPushButton* applications_button_ = nullptr;
     QListWidget* list_ = nullptr;
     empty_state* empty_ = nullptr;
     QWidget* requests_page_ = nullptr;

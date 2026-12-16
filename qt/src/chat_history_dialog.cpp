@@ -31,6 +31,7 @@
 #include "theme.hpp"
 #include "theme_manager.hpp"
 #include "icons.hpp"
+#include "empty_state.hpp"
 
 namespace
 {
@@ -262,6 +263,7 @@ chat_history_dialog::chat_history_dialog(
     connect(&theme_manager::instance(), &theme_manager::changed, this, [this] { list_->viewport()->update(); });
     list_->setContextMenuPolicy(Qt::CustomContextMenu);
     layout->addWidget(list_, 1);
+    empty_ = new empty_state(*list_->viewport(), QStringLiteral("historyEmpty"));
     more_ = new QPushButton(QStringLiteral("加载更早的记录"), this);
     more_->setObjectName(QStringLiteral("historyMoreButton"));
     more_->hide();
@@ -467,6 +469,7 @@ void chat_history_dialog::set_history(qint64 conversation, QList<message_data> m
         status_->show();
         more_->setText(QStringLiteral("重新加载"));
         more_->show();
+        update_empty();
         return;
     }
     add_messages(std::move(messages), has_more);
@@ -591,6 +594,7 @@ void chat_history_dialog::update_message(qint64 conversation, message_data messa
         {
             update_status();
         }
+        update_empty();
     }
 }
 
@@ -600,6 +604,36 @@ void chat_history_dialog::update_status()
     status_->setText(loading ? QStringLiteral("正在加载…") : QString{});
     status_->setVisible(loading);
     more_->setVisible(has_more_ && !loading_);
+    update_empty();
+}
+
+void chat_history_dialog::update_empty()
+{
+    if (loading_ || !messages_.isEmpty() || status_->isVisible())
+    {
+        empty_->set_message();
+        return;
+    }
+    if (!query_.isEmpty())
+    {
+        empty_->set_message(QStringLiteral("未找到相关记录"), u"search", QStringLiteral("试试其他关键词"));
+        return;
+    }
+    switch (static_cast<category>(tabs_->currentIndex()))
+    {
+        case category::kImages:
+            empty_->set_message(QStringLiteral("暂无图片"), u"image");
+            break;
+        case category::kFiles:
+            empty_->set_message(QStringLiteral("暂无文件"), u"file");
+            break;
+        case category::kLinks:
+            empty_->set_message(QStringLiteral("暂无链接"), u"link");
+            break;
+        default:
+            empty_->set_message(QStringLiteral("暂无聊天记录"), u"chat");
+            break;
+    }
 }
 
 QListWidgetItem* chat_history_dialog::item_for_message(qint64 id) const

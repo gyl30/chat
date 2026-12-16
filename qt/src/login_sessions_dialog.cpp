@@ -30,17 +30,36 @@ enum device_role
     kClientRole,
     kCreatedRole,
     kActiveRole,
+    kPlaceholderRole,
 };
+
+constexpr int kPlaceholderHeight = 140;
 
 class device_delegate final : public QStyledItemDelegate
 {
    public:
     using QStyledItemDelegate::QStyledItemDelegate;
 
-    QSize sizeHint(QStyleOptionViewItem const&, QModelIndex const& index) const override { return {0, index.data(kIdRole).isValid() ? 58 : 34}; }
+    QSize sizeHint(QStyleOptionViewItem const&, QModelIndex const& index) const override
+    {
+        return {0, index.data(kIdRole).isValid() ? 58 : index.data(kPlaceholderRole).toBool() ? kPlaceholderHeight : 34};
+    }
 
     void paint(QPainter* painter, QStyleOptionViewItem const& option, QModelIndex const& index) const override
     {
+        if (index.data(kPlaceholderRole).toBool())
+        {
+            painter->save();
+            auto const icon = QRect(option.rect.center().x() - 16, option.rect.center().y() - 30, 32, 32);
+            svg_icon(u"monitor", themed("text_muted"), icon.size()).paint(painter, icon);
+            auto font = option.font;
+            font.setPixelSize(14);
+            painter->setFont(font);
+            painter->setPen(themed("text_secondary"));
+            painter->drawText(QRect(option.rect.left(), icon.bottom() + 10, option.rect.width(), 22), Qt::AlignCenter, index.data().toString());
+            painter->restore();
+            return;
+        }
         if (!index.data(kIdRole).isValid())
         {
             painter->save();
@@ -277,8 +296,11 @@ void login_sessions_dialog::show_sessions(quint64 request, std::vector<chat::log
     }
     if (std::ranges::none_of(sessions, [](auto const& session) { return !session.current; }))
     {
-        auto* hint = new QListWidgetItem(QStringLiteral("暂无其他设备"), sessions_);
+        auto* heading = new QListWidgetItem(QStringLiteral("其他设备"), sessions_);
+        heading->setFlags(Qt::NoItemFlags);
+        auto* hint = new QListWidgetItem(QStringLiteral("没有其他已登录的设备"), sessions_);
         hint->setFlags(Qt::NoItemFlags);
+        hint->setData(kPlaceholderRole, true);
     }
     update_actions();
 }

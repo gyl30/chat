@@ -7,7 +7,6 @@
 #include <QString>
 
 class QAction;
-class QLabel;
 class QLineEdit;
 class QMenu;
 class QToolButton;
@@ -21,7 +20,6 @@ class sidebar_header final : public QFrame
 
     QLineEdit& search() const { return *search_; }
     QList<QMenu*> menus() const;
-    void set_pending(quint64 unread, qint64 join_requests);
     void set_online(bool online);
     void refresh_theme();
 
@@ -39,7 +37,6 @@ class sidebar_header final : public QFrame
    private:
     QToolButton* menu_button_ = nullptr;
     QToolButton* add_button_ = nullptr;
-    QLabel* badge_ = nullptr;
     QLineEdit* search_ = nullptr;
     QAction* contacts_ = nullptr;
     QAction* groups_ = nullptr;

@@ -219,7 +219,7 @@ class chat_widget final : public QWidget
     download_tasks* downloads_ = nullptr;
 
     void update_author(qint64 user, QString const& name);
-    void update_main_menu();
+    void update_request_banner();
     void show_loading_status();
     void open_chat(qint64 user, QString username);
     bool can_send() const;

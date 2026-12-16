@@ -7,7 +7,6 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QPainter>
-#include <QPushButton>
 #include <QShortcut>
 #include <QStackedWidget>
 #include <QStyledItemDelegate>
@@ -127,9 +126,6 @@ groups_panel::groups_panel(QWidget& host, QStackedWidget& sidebar, avatar_cache&
     search_row->addWidget(search_, 1);
     layout->addLayout(search_row);
 
-    applications_button_ = make_entry(QStringLiteral("入群申请"), QStringLiteral("groupApplicationsButton"));
-    layout->addWidget(applications_button_);
-
     list_ = new QListWidget(page_);
     list_->setObjectName(QStringLiteral("joinedGroupsList"));
     list_->setAccessibleName(QStringLiteral("群聊列表"));
@@ -141,7 +137,6 @@ groups_panel::groups_panel(QWidget& host, QStackedWidget& sidebar, avatar_cache&
     layout->addWidget(list_, 1);
     empty_ = new empty_state(*list_->viewport(), QStringLiteral("groupsEmpty"));
 
-    connect(applications_button_, &QPushButton::clicked, this, &groups_panel::show_requests);
     connect(search_, &QLineEdit::textChanged, this, &groups_panel::refresh);
     connect(&rooms_, &QAbstractItemModel::modelReset, this, &groups_panel::refresh);
     connect(&avatars_,
@@ -247,19 +242,6 @@ QToolButton* groups_panel::make_action(QString const& text, QString const& name)
     return button;
 }
 
-QPushButton* groups_panel::make_entry(QString const& text, QString const& name)
-{
-    auto* entry = new QPushButton(text, page_);
-    entry->setObjectName(name);
-    entry->setProperty("sidebarEntry", true);
-    entry->setAccessibleName(text);
-    entry->setAutoDefault(false);
-    entry->setCursor(Qt::PointingHandCursor);
-    entry->setFixedHeight(48);
-    entry->setIconSize(chat_theme::kActionIcon);
-    return entry;
-}
-
 void groups_panel::show()
 {
     if (sidebar_.currentWidget() == page_)
@@ -293,7 +275,6 @@ void groups_panel::refresh_theme()
     requests_bar_->refresh_theme();
     create_button_->setIcon(svg_icon(u"plus", themed("text_secondary"), chat_theme::kActionIcon));
     join_button_->setIcon(svg_icon(u"link", themed("text_secondary"), chat_theme::kActionIcon));
-    applications_button_->setIcon(svg_icon(u"user-plus", themed("accent"), chat_theme::kActionIcon));
     list_->viewport()->update();
 }
 
@@ -301,13 +282,6 @@ void groups_panel::refresh()
 {
     auto const selected = list_->currentItem() ? list_->currentItem()->data(Qt::UserRole).toLongLong() : 0;
     list_->clear();
-    qint64 requests = 0;
-    for (auto const& room : rooms_.items())
-    {
-        requests += room.join_requests;
-    }
-    applications_button_->setVisible(requests > 0);
-    applications_button_->setText(QStringLiteral("入群申请 · %1").arg(requests));
     if (sidebar_.currentWidget() == requests_page_)
     {
         sync_request_groups();

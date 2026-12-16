@@ -418,6 +418,7 @@ void profile_dialog::setup_friendship(
         {
             button->setEnabled(false);
         }
+        close_on_success_ = action == friend_action::kReject;
         contacts_->request_action(user, username, action);
     };
     connect(reject_request, &QPushButton::clicked, this, [respond] { respond(friend_action::kReject); });
@@ -431,13 +432,13 @@ void profile_dialog::setup_friendship(
                 {
                     return;
                 }
-                auto const adding = std::exchange(adding_, false);
+                auto const close = std::exchange(close_on_success_, false);
                 if (!error.isEmpty())
                 {
                     toast_->show_message(error, toast_kind::kError);
                     update_contact();
                 }
-                else if (adding)
+                else if (close)
                 {
                     accept();
                 }
@@ -459,7 +460,7 @@ void profile_dialog::setup_friendship(
                 else if (contacts_->state(user) == chat::friendship_state::kNone)
                 {
                     message_button->setEnabled(false);
-                    adding_ = true;
+                    close_on_success_ = true;
                     contacts_->request_action(user, username, friend_action::kAdd);
                 }
             });

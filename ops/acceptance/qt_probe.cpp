@@ -1181,6 +1181,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             auto* tabs = dialog->findChild<QTabBar*>("historyTabs");
             auto* list = dialog->findChild<QListWidget*>("historyList");
             auto* more = dialog->findChild<QPushButton*>("historyMoreButton");
+            auto* empty = dialog->findChild<QWidget*>("historyEmpty");
             if (cmd.contains("tab"))
             {
                 tabs->setCurrentIndex(cmd["tab"].toInt());
@@ -1258,6 +1259,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             out["status"] = status->text();
             out["statusVisible"] = status->isVisible();
             out["widgetRows"] = list->count();
+            out["empty"] = empty->isVisible() ? empty->accessibleName() : QString{};
             out["count"] = rows.size();
             out["more"] = more->isVisible();
             if (cmd["activate"].toBool())

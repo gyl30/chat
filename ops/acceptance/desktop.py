@@ -594,10 +594,12 @@ async def file_search(ui, gate, b):
     await ui.call("history", query="不存在的文件")
     await ui.wait(
         "history",
-        lambda r: r.get("widgetRows") == 0 and r.get("status") == "" and not r["statusVisible"] and not r["more"],
+        lambda r: r.get("widgetRows") == 0 and r.get("status") == "" and not r["statusVisible"] and not r["more"] and r["empty"] == "未找到相关记录",
     )
     await ui.call("history", tab=1)
     await ui.wait("history", lambda r: r.get("widgetRows") == 0 and r.get("status") == "" and not r["more"])
+    await ui.call("history", query="")
+    await ui.wait("history", lambda r: r.get("widgetRows") == 0 and r["empty"] == "暂无图片")
     await ui.call("history", tab=2)
 
     pages = [await publish(client, f"分页{index}.txt") for index, client in enumerate(range(9100, 9151))]
@@ -791,7 +793,7 @@ async def contacts_cases(ui, stack, url, a):
     await ui.wait("contacts", lambda r: r.get("profile") == "c" and not r["friend"])
     await ui.call("contacts", reject=True)
     await ui.wait("contacts", lambda r: r["requests"] == 0 and not r["requestsEntry"] and not r["requestBanner"])
-    await ui.call("contacts", closeProfile=True)
+    await ui.wait("windows", lambda r: "profileDialog" not in r["visible"])
     assert (await ui.call("contacts"))["names"] == ["小北"]
     await ui.call("add_contact", open=True)
     initial = await ui.wait("add_contact", lambda r: r["open"])

@@ -6,7 +6,6 @@
 #include <QEvent>
 #include <QHBoxLayout>
 #include <QKeyEvent>
-#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QToolButton>
@@ -64,11 +63,6 @@ sidebar_header::sidebar_header(QWidget* parent) : QFrame(parent)
     settings_ = add_action(*main_menu, QStringLiteral("设置"), QStringLiteral("showSettingsAction"), this, &sidebar_header::settings_requested);
     settings_->setToolTip(QStringLiteral("设置"));
     menu_button_->setMenu(main_menu);
-    badge_ = new QLabel(menu_button_);
-    badge_->setObjectName(QStringLiteral("mainMenuBadge"));
-    badge_->setAlignment(Qt::AlignCenter);
-    badge_->setAttribute(Qt::WA_TransparentForMouseEvents);
-    badge_->hide();
     layout->addWidget(menu_button_);
 
     search_ = new QLineEdit(this);
@@ -99,19 +93,6 @@ sidebar_header::sidebar_header(QWidget* parent) : QFrame(parent)
 }
 
 QList<QMenu*> sidebar_header::menus() const { return {menu_button_->menu(), add_button_->menu()}; }
-
-void sidebar_header::set_pending(quint64 unread, qint64 join_requests)
-{
-    groups_->setText(join_requests > 0 ? QStringLiteral("群聊 · %1 个入群申请").arg(join_requests) : QStringLiteral("群聊"));
-    auto const requests = join_requests;
-    badge_->setText(requests > 99 ? QStringLiteral("99+") : QString::number(requests));
-    badge_->setVisible(requests > 0);
-    auto const width = std::max(16, badge_->sizeHint().width());
-    badge_->setGeometry(menu_button_->width() - width, 0, width, 16);
-    auto const description = QStringLiteral("主菜单 · %1 条未读消息 · %2 个入群申请").arg(unread).arg(requests);
-    menu_button_->setToolTip(description);
-    menu_button_->setAccessibleDescription(description);
-}
 
 void sidebar_header::set_online(bool online)
 {
