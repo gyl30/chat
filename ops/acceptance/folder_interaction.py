@@ -97,8 +97,7 @@ async def run(probe):
                 await gui.call(
                     "sidebar_action",
                     conversation=g,
-                    action="移动到分组",
-                    destination="未分组",
+                    action="移出分组",
                 )
 
                 async def ungrouped():

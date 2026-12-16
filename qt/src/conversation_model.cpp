@@ -56,7 +56,7 @@ QVariant conversation_model::data(QModelIndex const& index, int role) const
         {
             return true;
         }
-        auto id = folder < folders_.size() ? folders_[folder].first : qint64(0);
+        auto const id = folders_[folder].first;
         if (role == kUnreadRole)
         {
             quint64 count = 0;
@@ -79,8 +79,7 @@ QVariant conversation_model::data(QModelIndex const& index, int role) const
         }
         if (role == Qt::DisplayRole)
         {
-            return folder < folders_.size() ? folders_[folder].second
-                                            : QString::fromUtf8(chat::kUngroupedFolder.data(), static_cast<qsizetype>(chat::kUngroupedFolder.size()));
+            return folders_[folder].second;
         }
         return {};
     }
@@ -185,7 +184,6 @@ void conversation_model::build_rows()
         rows_.append(-i - 1);
         rows_.append(groups.take(folders_[i].first));
     }
-    rows_.append(-static_cast<int>(folders_.size()) - 1);
     for (int i = 0; i < conversations_.size(); ++i)
     {
         if (groups.contains(conversations_[i].folder))

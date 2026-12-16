@@ -374,29 +374,21 @@ void conversation_list::show_folder_menu(QPoint point, QModelIndex const& index)
     menu.addAction(QStringLiteral("本分组标为已读"), this, [this, id] { emit mark_read_scope(0, id); });
     menu.addSeparator();
     add_list_actions(*menu.addMenu(QStringLiteral("会话列表")));
-    if (id)
-    {
-        menu.addAction(QStringLiteral("重命名"), this, [this, id, name] { edit_folder_name(id, name); });
-        menu.addAction(QStringLiteral("上移"), this, [this, id] { emit reorder_conversation_folder(id, true); })
-            ->setEnabled(model_.folders().front().first != id);
-        menu.addAction(QStringLiteral("下移"), this, [this, id] { emit reorder_conversation_folder(id, false); })
-            ->setEnabled(model_.folders().back().first != id);
-        menu.addSeparator();
-        menu.addAction(
-            QStringLiteral("删除分组"),
-            this,
-            [this, id]
-            {
-                if (confirm_action(this,
-                                   QStringLiteral("删除分组"),
-                                   QStringLiteral("分组内的会话将移回「%1」。")
-                                       .arg(QString::fromUtf8(chat::kUngroupedFolder.data(), static_cast<qsizetype>(chat::kUngroupedFolder.size()))),
-                                   QStringLiteral("删除")))
-                {
-                    emit delete_conversation_folder(id);
-                }
-            });
-    }
+    menu.addAction(QStringLiteral("重命名"), this, [this, id, name] { edit_folder_name(id, name); });
+    menu.addAction(QStringLiteral("上移"), this, [this, id] { emit reorder_conversation_folder(id, true); })
+        ->setEnabled(model_.folders().front().first != id);
+    menu.addAction(QStringLiteral("下移"), this, [this, id] { emit reorder_conversation_folder(id, false); })
+        ->setEnabled(model_.folders().back().first != id);
+    menu.addSeparator();
+    menu.addAction(QStringLiteral("删除分组"),
+                   this,
+                   [this, id]
+                   {
+                       if (confirm_action(this, QStringLiteral("删除分组"), QStringLiteral("分组内的会话将移出分组。"), QStringLiteral("删除")))
+                       {
+                           emit delete_conversation_folder(id);
+                       }
+                   });
     menu.exec(view_->viewport()->mapToGlobal(point));
 }
 
@@ -430,7 +422,11 @@ void conversation_list::show_room_menu(QPoint point, conversation_data const& ro
         {
             add(id, name);
         }
-        add(0, QString::fromUtf8(chat::kUngroupedFolder.data(), static_cast<qsizetype>(chat::kUngroupedFolder.size())));
+        if (room.folder != 0)
+        {
+            menu.addAction(
+                menu_icon(u"close"), QStringLiteral("移出分组"), this, [this, conversation] { emit move_conversation_to_folder(conversation, 0); });
+        }
     }
     menu.addSeparator();
     add_list_actions(*menu.addMenu(menu_icon(u"list"), QStringLiteral("会话列表")));

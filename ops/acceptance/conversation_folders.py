@@ -32,7 +32,7 @@ async def main(probe):
                 )
                 await gui.wait(
                     "filter",
-                    lambda r: r["names"] == ["工作", "研发讨论", "朋友", "b", "未分组"],
+                    lambda r: r["names"] == ["工作", "研发讨论", "朋友", "b"],
                 )
                 for method, params in [
                     ("delete_conversation_folder", {"folder": work}),
@@ -47,7 +47,7 @@ async def main(probe):
                 await a.ok("rename_conversation_folder", folder=work, name="项目")
                 await gui.wait(
                     "filter",
-                    lambda r: r["names"] == ["朋友", "b", "项目", "研发讨论", "未分组"],
+                    lambda r: r["names"] == ["朋友", "b", "项目", "研发讨论"],
                 )
                 await gui.call("toggle_folder", folder=work)
                 await gui.wait("filter", lambda r: "研发讨论" not in r["names"])
@@ -68,7 +68,7 @@ async def main(probe):
                 await a.ok("delete_conversation_folder", folder=work)
                 await gui.wait(
                     "filter",
-                    lambda r: r["names"] == ["朋友", "b", "未分组", "研发讨论"],
+                    lambda r: r["names"] == ["朋友", "b", "研发讨论"],
                 )
                 another = (await b.ok("create_group", title="成员变更", members=[1]))[
                     "conversation"
@@ -124,13 +124,13 @@ async def main(probe):
                 )
                 await gui.wait(
                     "filter",
-                    lambda r: len(r["names"]) == 55
-                    and r["names"][:3] == ["朋友", "b", "未分组"],
+                    lambda r: len(r["names"]) == 54
+                    and r["names"][:2] == ["朋友", "b"],
                 )
                 await b.ok(
                     "send_message", conversation=room, text="跨页更新", client_id=813
                 )
-                await gui.wait("filter", lambda r: r["names"][3:4] == ["研发讨论"])
+                await gui.wait("filter", lambda r: r["names"][2:3] == ["研发讨论"])
                 messages = (await a.ok("get_messages", conversation=room))["messages"]
                 assert [m["text"] for m in messages] == ["重现", "跨页更新"]
             finally:
