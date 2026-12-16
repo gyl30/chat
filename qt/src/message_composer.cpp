@@ -36,7 +36,10 @@
 #include <QVBoxLayout>
 #include <QtMath>
 
+#include <chat/text.hpp>
+
 #include "clipboard_image.hpp"
+#include "compose_images.hpp"
 #include "contacts_panel.hpp"
 #include "conversation_model.hpp"
 #include "emoji_panel.hpp"
@@ -237,6 +240,23 @@ message_composer::message_composer(QWidget* parent,
     speech_notice_->setObjectName(QStringLiteral("groupSpeechNotice"));
     speech_notice_->hide();
     layout->addWidget(speech_notice_);
+    image_strip_ = new compose_images(this);
+    layout->addWidget(image_strip_);
+    connect(image_strip_,
+            &compose_images::changed,
+            this,
+            [this]
+            {
+                if (image_strip_->images().isEmpty())
+                {
+                    images_.remove(conversation_);
+                }
+                else
+                {
+                    images_.insert(conversation_, image_strip_->images());
+                }
+                update_state();
+            });
     speech_expiry_ = new QTimer(this);
     speech_expiry_->setSingleShot(true);
     connect(speech_expiry_, &QTimer::timeout, this, &message_composer::update_state);
@@ -563,11 +583,13 @@ void message_composer::reset(qint64 self_user)
     self_user_ = self_user;
     draft_timer_->stop();
     drafts_.clear();
+    images_.clear();
     saving_text_.reset();
     conversation_ = 0;
     group_ = false;
     reset_reply();
     editor_->clear();
+    show_images();
     update_state();
 }
 
@@ -576,6 +598,7 @@ void message_composer::open(qint64 conversation, bool group)
     conversation_ = conversation;
     group_ = group;
     apply_draft();
+    show_images();
 }
 
 void message_composer::leave()
@@ -584,6 +607,7 @@ void message_composer::leave()
     group_ = false;
     reset_reply();
     editor_->clear();
+    show_images();
     update_state();
 }
 
@@ -602,6 +626,7 @@ void message_composer::refresh_theme()
     send_button_->setIcon(send_icon());
     attachment_button_->setIcon(svg_icon(u"attach", themed("text"), chat_theme::kToolbarIcon));
     screenshot_button_->setIcon(svg_icon(u"screenshot", themed("text"), chat_theme::kToolbarIcon));
+    image_strip_->refresh_theme();
     emoji_button_->setIcon(svg_icon(u"emoji", themed("text"), chat_theme::kToolbarIcon));
 }
 
@@ -627,7 +652,9 @@ void message_composer::update_state()
         }
     }
     speech_notice_->setVisible(blocked);
-    send_button_->setEnabled(item && !blocked && !saving_text_ && !editor_->toPlainText().isEmpty() && (!reply_to_ || !reply_bar_->isHidden()));
+    auto const has_images = images_.contains(conversation_);
+    send_button_->setEnabled(item && !blocked && !saving_text_ && (has_images || !editor_->toPlainText().isEmpty()) &&
+                             (!reply_to_ || !reply_bar_->isHidden()));
     attachment_button_->setEnabled(allowed);
     screenshot_button_->setEnabled(allowed);
     auto const attachment_label = group_ ? QStringLiteral("附件") : QStringLiteral("选择文件");
@@ -687,8 +714,60 @@ void message_composer::set_control_enter_send(bool enabled)
                                               : QStringLiteral("Enter 发送；Shift+Enter 换行"));
 }
 
+void message_composer::add_image(QImage image)
+{
+    if (conversation_ <= 0 || image.isNull())
+    {
+        return;
+    }
+    auto& images = images_[conversation_];
+    if (images.size() >= compose_images::kMaxImages)
+    {
+        emit status(QStringLiteral("一次最多发送 %1 张图片").arg(compose_images::kMaxImages));
+        return;
+    }
+    images.push_back(std::move(image));
+    show_images();
+    update_state();
+    focus_editor();
+}
+
+void message_composer::show_images() { image_strip_->set_images(images_.value(conversation_)); }
+
+bool message_composer::send_images()
+{
+    auto const images = images_.value(conversation_);
+    if (images.isEmpty())
+    {
+        return false;
+    }
+    if (!can_send())
+    {
+        emit status(QStringLiteral("当前会话暂时无法发送图片"));
+        return true;
+    }
+    auto const text = editor_->toPlainText();
+    auto const caption =
+        !text.isEmpty() && !markdown_button_->isChecked() && !mention_all_button_->isChecked() && chat::valid_caption(text.toStdString());
+    images_.remove(conversation_);
+    show_images();
+    emit images_send_requested(conversation_, images, caption ? text : QString{});
+    if (caption)
+    {
+        editor_->clear();
+        update_state();
+        return true;
+    }
+    return text.isEmpty();
+}
+
 void message_composer::send_current_message()
 {
+    if (saving_text_ || (reply_to_ && reply_bar_->isHidden()) || send_images())
+    {
+        update_state();
+        return;
+    }
     auto text = editor_->toPlainText();
     if (!can_queue_text() || saving_text_ || text.isEmpty() || (reply_to_ && reply_bar_->isHidden()))
     {
@@ -1014,7 +1093,7 @@ bool message_composer::paste_image()
     {
         return false;
     }
-    if (!can_send())
+    if (!can_queue_text())
     {
         emit status(QStringLiteral("当前会话暂时无法发送图片"));
         return true;
@@ -1039,7 +1118,7 @@ bool message_composer::paste_image()
         emit status(QStringLiteral("无法读取剪贴板图片"));
         return true;
     }
-    emit image_pasted(image);
+    add_image(std::move(image));
     return true;
 }
 

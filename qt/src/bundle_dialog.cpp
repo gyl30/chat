@@ -216,6 +216,15 @@ void append_entry(QVBoxLayout& stream, chat::forwarded_item const& item, QDialog
                                  downloads.save(source, name, &dialog);
                              }
                          });
+        if (!item.caption.empty())
+        {
+            auto* caption = new QLabel(QString::fromStdString(item.caption), entry);
+            caption->setObjectName(QStringLiteral("snapshotCaption"));
+            caption->setTextFormat(Qt::PlainText);
+            caption->setWordWrap(true);
+            caption->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            layout->addWidget(caption);
+        }
     }
     else
     {

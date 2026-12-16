@@ -329,6 +329,7 @@ message_layout calculate_layout(QStyleOptionViewItem const& option, QModelIndex 
                                : action == file_action::kDownload || action == file_action::kResume ? QStringLiteral("↓ ")
                                                                                                     : QString{};
             result.chip = glyph + result.file_details;
+            result.text = index.data(message_model::kCaptionRole).toString();
         }
         else
         {
@@ -757,7 +758,9 @@ QString message_delegate::selected_text(QModelIndex const& index, QAbstractItemV
     const int length = std::abs(cursor_ - anchor_);
     if (!index.data(message_model::kMarkdownRole).toBool())
     {
-        return index.data(message_model::kTextRole).toString().mid(start, length);
+        auto const role =
+            index.data(message_model::kAttachmentNameRole).toString().isEmpty() ? message_model::kTextRole : message_model::kCaptionRole;
+        return index.data(role).toString().mid(start, length);
     }
     QStyleOptionViewItem option;
     option.initFrom(&view);

@@ -32,7 +32,7 @@ constexpr std::string_view kMessageColumns = R"SQL(
     SELECT m.id,m.sender_id,u.username,u.avatar_revision,avatar.user_id IS NOT NULL,
            m.body,m.created_at,m.edited_at,m.deleted,m.reaction_revision,m.client_id,
            r.id,r.sender_id,author.username,substr(r.body,1,160),r.edited_at,r.deleted,
-           a.filename,a.media_type,a.size,a.object_key,coalesce(nullif(origin.nickname,''),origin.username),u.nickname,author.nickname,origin.id,m.markdown,m.mention_all,m.content
+           a.filename,a.media_type,a.size,a.object_key,coalesce(nullif(origin.nickname,''),origin.username),u.nickname,author.nickname,origin.id,m.markdown,m.mention_all,m.content,m.caption
     FROM readable_messages m JOIN users u ON u.id=m.sender_id
     JOIN conversation_members own ON own.conversation_id=m.conversation_id AND own.user_id=?1 AND m.id>own.visible_after
     LEFT JOIN users origin ON origin.id=m.original_sender AND m.deleted=0
@@ -42,6 +42,31 @@ constexpr std::string_view kMessageColumns = R"SQL(
     LEFT JOIN message_attachments ref ON ref.message_id=m.id AND m.deleted=0
     LEFT JOIN files a ON a.object_key=ref.object_key
 )SQL";
+
+std::string contains(std::string_view column, std::string_view parameter)
+{
+    auto const query = std::string("chat_lower(?") + std::string(parameter) + ")";
+    return "chat_search_contains(" + std::string(column) + "," + query + ",chat_search_literal(" + query + "))";
+}
+
+std::string matches(std::string_view parameter)
+{
+    return "(" + contains("m.body", parameter) + " OR " + contains("coalesce(m.caption,'')", parameter) + ")";
+}
+
+std::string excerpt(std::string_view column, std::string_view parameter)
+{
+    auto const p = std::string(parameter);
+    auto const c = std::string(column);
+    return "substr(" + c + ",max(1,instr(chat_lower(" + c + "),chat_lower(?" + p + "))-32),160)";
+}
+
+std::string snippet(std::string_view parameter)
+{
+    auto const p = std::string(parameter);
+    return "CASE WHEN m.caption IS NOT NULL AND ?" + p + "<>'' AND instr(chat_lower(m.body),chat_lower(?" + p + "))=0 THEN " +
+           excerpt("m.caption", parameter) + " ELSE " + excerpt("m.body", parameter) + " END";
+}
 
 std::optional<std::int64_t> optional_integer(sqlite_statement const& row, int column)
 {
@@ -167,6 +192,7 @@ chat::message read_message_row(sqlite_statement const& row, std::int64_t user, s
     {
         message.attachment = chat::attachment_info{
             std::string(row.column_text(17)), std::string(row.column_text(18)), row.column_int64(19), std::string(row.column_text(20))};
+        message.caption = row.column_text(28);
     }
     return message;
 }
@@ -256,9 +282,7 @@ std::expected<std::optional<chat::messages_result>, sqlite_error> read_message_h
     auto read_page = [&](std::string_view range, std::int64_t cursor, std::size_t limit) -> std::expected<bool, sqlite_error>
     {
         std::string query(kMessageColumns);
-        query +=
-            "WHERE m.conversation_id=?2 AND (?5='' OR (m.deleted=0 AND "
-            "chat_search_contains(m.body,chat_lower(?5),chat_search_literal(chat_lower(?5)))))";
+        query += "WHERE m.conversation_id=?2 AND (?5='' OR (m.deleted=0 AND " + matches("5") + "))";
         if (category)
         {
             query += " AND m.deleted=0";
@@ -485,13 +509,15 @@ std::expected<chat::message_search_page, sqlite_error> search_all_messages(sqlit
     }
     if (!filter.query.empty())
     {
-        sql += " AND chat_search_contains(m.body,chat_lower(?2),chat_search_literal(chat_lower(?2)))";
+        sql += " AND " + matches("2");
     }
     sql += category_predicate(filter.category);
     sql += filter.mentions_me ? " ORDER BY mention.message_id DESC LIMIT ?4)" : " ORDER BY m.id DESC LIMIT ?4)";
     sql += R"SQL(
         SELECT c.id,m.id,m.sender_id,m.created_at,coalesce(c.title,nullif((SELECT remark FROM contacts WHERE owner_id=?1 AND contact_id=peer.id),''),nullif(peer.nickname,''),peer.username),coalesce(nullif((SELECT remark FROM contacts WHERE owner_id=?1 AND contact_id=u.id),''),nullif(u.nickname,''),u.username),
-               substr(m.body,max(1,instr(chat_lower(m.body),chat_lower(?2))-32),160)
+               )SQL";
+    sql += snippet("2");
+    sql += R"SQL(
         FROM hits JOIN readable_messages m ON m.id=hits.id JOIN conversations c ON c.id=m.conversation_id
         JOIN users u ON u.id=m.sender_id LEFT JOIN users peer ON peer.id=CASE WHEN c.direct_user_low=?1 THEN c.direct_user_high ELSE c.direct_user_low END
         ORDER BY m.id DESC
@@ -605,9 +631,10 @@ std::expected<chat::bookmark_page, sqlite_error> read_message_bookmarks(sqlite_d
                                                                         std::string_view query,
                                                                         std::optional<std::int64_t> before)
 {
-    auto page = db.prepare(R"SQL(
+    auto const sql = R"SQL(
         SELECT b.id,b.message_id,b.created_at,c.id,m.sender_id,m.created_at,coalesce(c.title,nullif((SELECT remark FROM contacts WHERE owner_id=?1 AND contact_id=peer.id),''),nullif(peer.nickname,''),peer.username),coalesce(nullif((SELECT remark FROM contacts WHERE owner_id=?1 AND contact_id=u.id),''),nullif(u.nickname,''),u.username),
-               CASE WHEN m.id IS NOT NULL THEN substr(m.body,max(1,instr(chat_lower(m.body),chat_lower(?2))-32),160) END,
+               CASE WHEN m.id IS NOT NULL THEN )SQL" +
+                     snippet("2") + R"SQL( END,
                a.media_type
         FROM message_bookmarks b
         LEFT JOIN messages hot ON hot.id=b.message_id AND hot.deleted=0
@@ -619,13 +646,11 @@ std::expected<chat::bookmark_page, sqlite_error> read_message_bookmarks(sqlite_d
         LEFT JOIN message_attachments ref ON ref.message_id=m.id
         LEFT JOIN files a ON a.object_key=ref.object_key
         WHERE b.user_id=?1 AND b.id<=coalesce(?3-1,9223372036854775807)
-          AND (?2='' OR (m.id IS NOT NULL AND chat_search_contains(m.body,chat_lower(?2),chat_search_literal(chat_lower(?2)))))
+          AND (?2='' OR (m.id IS NOT NULL AND )SQL" +
+                     matches("2") + R"SQL())
         ORDER BY b.id DESC LIMIT ?4
-    )SQL",
-                           user,
-                           query,
-                           before,
-                           static_cast<std::int64_t>(kPageSize + 1));
+    )SQL";
+    auto page = db.prepare(sql, user, query, before, static_cast<std::int64_t>(kPageSize + 1));
     if (!page)
     {
         return std::unexpected(std::move(page.error()));

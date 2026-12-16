@@ -24,6 +24,7 @@ class QPlainTextEdit;
 class QTimer;
 class QToolButton;
 class attachment_menu;
+class compose_images;
 class contacts_panel;
 class conversation_model;
 class message_model;
@@ -71,6 +72,7 @@ class message_composer final : public QWidget
     quoted_message_data quote(qint64 message) const;
     void update_author(qint64 user, QString const& name);
     void update_message(message_data const& message);
+    void add_image(QImage image);
 
    signals:
     void send_message_requested(qint64 conversation, QString text, qint64 reply_to, qint64 client_id, qint64 revision, chat::text_options options);
@@ -81,7 +83,7 @@ class message_composer final : public QWidget
     void poll_requested(qint64 room);
     void attachment_requested(qint64 conversation);
     void files_pasted(QStringList paths);
-    void image_pasted(QImage image);
+    void images_send_requested(qint64 conversation, QList<QImage> images, QString caption);
     void screenshot_requested();
     void text_saved(qint64 conversation);
     void notice(QString message);
@@ -115,6 +117,8 @@ class message_composer final : public QWidget
     void text_changed();
     void show_emoji_picker();
     bool paste_image();
+    void show_images();
+    bool send_images();
     void send_current_message();
     void draft_edited();
     void save_active_draft();
@@ -136,6 +140,7 @@ class message_composer final : public QWidget
     bool control_enter_send_ = false;
 
     QHash<qint64, draft> drafts_;
+    QHash<qint64, QList<QImage>> images_;
     std::optional<text_save> saving_text_;
     qint64 reply_to_ = 0;
     quoted_message_data reply_snapshot_;
@@ -149,6 +154,7 @@ class message_composer final : public QWidget
     QLabel* reply_preview_ = nullptr;
     QToolButton* cancel_reply_button_ = nullptr;
     QLabel* speech_notice_ = nullptr;
+    compose_images* image_strip_ = nullptr;
     QWidget* input_bar_ = nullptr;
     QPlainTextEdit* editor_ = nullptr;
     QToolButton* attachment_button_ = nullptr;

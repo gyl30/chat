@@ -73,6 +73,7 @@ struct message_data
     bool deleted = false;
     quoted_message_data reply;
     std::optional<attachment_data> attachment;
+    QString caption;
     chat::avatar_state avatar;
     qint64 reaction_revision = 0;
     QList<reaction_data> reactions;

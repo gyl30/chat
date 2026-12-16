@@ -131,7 +131,7 @@ class chat_widget final : public QWidget
                              chat::text_options options);
     void discard_pending_text(qint64 client_id);
     void reconcile_pending_texts(QList<qint64> client_ids);
-    void restore_attachment(qint64 conversation, qint64 id, QString path, qint64 size, qint64 reply, qint64 confirmed);
+    void restore_attachment(qint64 conversation, qint64 id, QString path, QString caption, qint64 size, qint64 reply, qint64 confirmed);
     void attachment_progress(qint64 id, qint64 bytes, qint64 total);
     void attachment_cancelled(qint64 id);
     void set_message_error(qint64 user, QString message);
@@ -181,7 +181,7 @@ class chat_widget final : public QWidget
     void bundle_requested(qint64 target, QList<qint64> messages);
     void forward_to_contact_requested(qint64 peer, QList<qint64> messages, bool bundle);
     void forward_requested(qint64 target, QList<qint64> messages);
-    void attachment_send_requested(qint64 conversation, QString path, qint64 reply_to, qint64 client_id);
+    void attachment_send_requested(qint64 conversation, QString path, QString caption, qint64 reply_to, qint64 client_id);
     void attachment_interrupt_requested(qint64 id, bool cancel, QString path);
     void attachment_open_requested(qint64 conversation, qint64 message, QString filename, bool preview);
     void read_requested(qint64 conversation, qint64 message);
@@ -226,9 +226,9 @@ class chat_widget final : public QWidget
     void create_group();
     void join_group();
     bool handle_file_drop(QEvent* event);
-    void send_image(QImage const& image);
+    void send_images(qint64 conversation, QList<QImage> const& images, QString const& caption);
     void choose_attachment(qint64 target);
-    void send_files(qint64 target, QStringList const& paths, qint64 clipboard_id = 0);
+    void send_files(qint64 target, QStringList const& paths, qint64 clipboard_id = 0, QString const& caption = {});
     void queue_outgoing(outgoing_item item);
     void submit(outgoing_item const& item);
     void show_outgoing();

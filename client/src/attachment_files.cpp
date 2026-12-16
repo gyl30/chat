@@ -171,7 +171,7 @@ file_result<sqlite_database> open_transfer_journal(std::string const& directory,
     if (db->exec(R"SQL(CREATE TABLE IF NOT EXISTS login_credentials(username TEXT PRIMARY KEY,token TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS installation(id INTEGER PRIMARY KEY CHECK(id=1),secret TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS tasks(user INTEGER NOT NULL,client INTEGER NOT NULL,conversation INTEGER NOT NULL,path TEXT NOT NULL,
-        size INTEGER NOT NULL,stamp INTEGER NOT NULL,reply INTEGER NOT NULL,checksum TEXT NOT NULL,part_size INTEGER NOT NULL DEFAULT 0,
+        size INTEGER NOT NULL,stamp INTEGER NOT NULL,reply INTEGER NOT NULL,caption TEXT NOT NULL DEFAULT '',checksum TEXT NOT NULL,part_size INTEGER NOT NULL DEFAULT 0,
         count INTEGER NOT NULL DEFAULT 0,number INTEGER NOT NULL DEFAULT 0,confirmed INTEGER NOT NULL DEFAULT 0,length INTEGER NOT NULL DEFAULT 0,
         touched INTEGER NOT NULL DEFAULT (CAST(strftime('%s','now') AS INTEGER)), PRIMARY KEY(user,client));
     CREATE TABLE IF NOT EXISTS text_outbox(

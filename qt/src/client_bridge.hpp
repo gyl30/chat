@@ -131,7 +131,7 @@ class client_bridge final : public QObject
                           std::function<void(std::expected<qint64, chat::error>)> callback);
     void add_contact(qint64 user);
     void remove_contact(qint64 user);
-    void send_attachment(qint64 conversation, QString path, qint64 reply_to, qint64 client_id);
+    void send_attachment(qint64 conversation, QString path, QString caption, qint64 reply_to, qint64 client_id);
     void get_attachment(qint64 conversation, qint64 message, QString filename, QString target, qint64 item = 0, bool open = false);
     void start_download(qint64 id,
                         quint64 attempt,
@@ -222,7 +222,7 @@ class client_bridge final : public QObject
     void friend_request_finished(qint64 user, QString error_message);
     void contact_removed(QString error_message);
     void attachment_progress(qint64 id, qint64 bytes, qint64 total);
-    void attachment_restored(qint64 conversation, qint64 id, QString path, qint64 size, qint64 reply, qint64 confirmed);
+    void attachment_restored(qint64 conversation, qint64 id, QString path, QString caption, qint64 size, qint64 reply, qint64 confirmed);
     void poll_created(qint64 request, QString error, bool refused);
     void poll_changed(chat::poll_update update);
     void poll_write_finished(qint64 room, qint64 message, QString error);

@@ -39,6 +39,10 @@ inline bool valid_short_text(std::string_view text, std::size_t max_code_points)
     return !text.contains('\0') && !text_is_blank(text) && code_point_count(text) <= max_code_points;
 }
 
+inline constexpr std::size_t kMaxCaptionLength = 1024;
+
+inline bool valid_caption(std::string_view caption) { return valid_short_text(caption, kMaxCaptionLength); }
+
 inline constexpr std::size_t kMaxPasswordBytes = 72;
 
 inline bool valid_password(std::string_view password)

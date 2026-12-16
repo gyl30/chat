@@ -130,6 +130,7 @@ struct forwarded_item
     bool markdown;
     std::string filename, media_type;
     std::optional<std::int64_t> size;
+    std::string caption{};
 };
 struct forwarded_page
 {
@@ -158,6 +159,7 @@ struct message
     bool deleted = false;
     std::optional<quoted_message> reply;
     std::optional<attachment_info> attachment;
+    std::string caption;
     avatar_state avatar;
     std::int64_t reaction_revision = 0;
     std::vector<reaction> reactions;

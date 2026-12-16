@@ -123,7 +123,7 @@ void outgoing_queue::keep_texts(QList<qint64> const& client_ids)
     }
 }
 
-void outgoing_queue::restore_attachment(qint64 conversation, qint64 id, QString path, qint64 size, qint64 reply, qint64 confirmed)
+void outgoing_queue::restore_attachment(qint64 conversation, qint64 id, QString path, QString caption, qint64 size, qint64 reply, qint64 confirmed)
 {
     if (find(id))
     {
@@ -134,6 +134,7 @@ void outgoing_queue::restore_attachment(qint64 conversation, qint64 id, QString 
     item.conversation = conversation;
     item.filename = QFileInfo(path).fileName();
     item.path = std::move(path);
+    item.caption = std::move(caption);
     item.size = size;
     item.reply.id = reply;
     item.failed = true;

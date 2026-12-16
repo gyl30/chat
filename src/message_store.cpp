@@ -107,6 +107,7 @@ std::expected<std::optional<std::int64_t>, sqlite_error> visible_reply(sqlite_da
 struct message_content
 {
     std::string body;
+    std::string caption;
     std::string source_key;
     std::optional<std::int64_t> original_sender;
     bool markdown = false;
@@ -115,7 +116,7 @@ struct message_content
 std::expected<std::optional<message_content>, sqlite_error> load_forward_source(sqlite_database& db, message_to_write const& message)
 {
     auto source = db.prepare(R"SQL(
-        SELECT m.body,coalesce(m.original_sender,m.sender_id),ref.object_key,m.markdown FROM readable_messages m
+        SELECT m.body,coalesce(m.original_sender,m.sender_id),ref.object_key,m.markdown,m.caption FROM readable_messages m
         JOIN conversation_members own ON own.conversation_id=m.conversation_id AND own.user_id=?2
         LEFT JOIN message_attachments ref ON ref.message_id=m.id
         WHERE m.id=?1 AND m.id>own.visible_after AND NOT m.deleted AND m.content='message'
@@ -135,8 +136,11 @@ std::expected<std::optional<message_content>, sqlite_error> load_forward_source(
     {
         return std::nullopt;
     }
-    return message_content{
-        std::string(source->column_text(0)), std::string(source->column_text(2)), source->column_int64(1), source->column_int64(3) != 0};
+    return message_content{std::string(source->column_text(0)),
+                           std::string(source->column_text(4)),
+                           std::string(source->column_text(2)),
+                           source->column_int64(1),
+                           source->column_int64(3) != 0};
 }
 
 std::expected<std::optional<std::string>, sqlite_error> load_attachment_name(sqlite_database& db,
@@ -227,6 +231,7 @@ std::expected<message_write_outcome, sqlite_error> insert_message(sqlite_databas
             return message_write_outcome{message_write_rejection::kUnavailable};
         }
         content.body = std::move(**name);
+        content.caption = message.caption;
     }
     auto reply = visible_reply(db, message);
     if (!reply)
@@ -235,8 +240,8 @@ std::expected<message_write_outcome, sqlite_error> insert_message(sqlite_databas
     }
     auto const now = epoch_milliseconds();
     if (auto error = db.exec(R"SQL(
-        INSERT INTO messages(sender_id,conversation_id,client_id,body,reply_to_id,created_at,forward_source,original_sender,markdown,mention_all,content)
-        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
+        INSERT INTO messages(sender_id,conversation_id,client_id,body,reply_to_id,created_at,forward_source,original_sender,markdown,mention_all,content,caption)
+        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,nullif(?12,''))
     )SQL",
                              message.sender,
                              message.conversation,
@@ -248,7 +253,8 @@ std::expected<message_write_outcome, sqlite_error> insert_message(sqlite_databas
                              content.original_sender,
                              int(content.markdown),
                              int(message.mention_all),
-                             message.content());
+                             message.content(),
+                             std::string_view(content.caption));
         error)
     {
         return std::unexpected(std::move(error));

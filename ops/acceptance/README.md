@@ -37,6 +37,7 @@ ops/with-sqlite-runtime.sh "$SQLITE_PREFIX" ops/acceptance/linux.sh /tmp/chat-re
 | `recovery.py` | 停止隔离 Chat 与 Silo，分别备份数据库、月档及整个对象卷；启动独立恢复实例，用原 Qt 安装的任务日志从第 2 片继续，再检查消息权限与对象引用 |
 | `ops_faults.py` | 错桶与端口冲突、未发布对象校验、WAL 在线备份、归档及备份发布中断、对象完成后进程被杀。另有独立挂载中的 `disk_full`、`readonly_silo`，以及 `outbox --probe 路径`、`upgrade --previous-server 路径` |
 | `wal.py` | 验证静态服务端与私有 Python 的 SQLite 身份、WAL 并发 checkpoint 和搜索分页 |
+| `captions.py` | 图片说明：校验与幂等重试、会话内与全局搜索及摘要、图片分类、会话列表、转发与合并记录、不可编辑、撤回清除 |
 | `history.py` | 真实 Qt 覆盖 3,100 条较新消息后的分类和 around；`--baseline` 可用旧服务端、旧版 Qt 测试驱动复现自动补页上限 |
 | `reading_navigation.py` | 真实 RPC 与 Qt：同快照未读锚点、跨月只读定位、滚动和重连补页、提及组合/分页、编辑及失权、迟到回包 |
 | `read_receipts.py <probe>` | 完整历史翻页的 Model 通知及锚点、群成员入群与重入边界、乱序成员列表、实时已读、清空记录与私聊 |
@@ -133,7 +134,7 @@ python3 ops/acceptance/sdk_json.py "$work/sdk-qa"
 - `bookmarks.py --probe <probe>`：在已加载两页并选中末行时，未收藏消息的编辑不重置列表；未加载的收藏编辑后仍可新命中。
 - `desktop.py <probe> contacts`：好友申请、拒绝、接受、移除、备注与账户名搜索、资料和分组在第二设备变化时同步。单独使用新账号夹具，不与默认文件任务场景共享。
 - `desktop.py <probe> file-search` 或 `desktop.py <probe> outbox`：独立重跑共享文件搜索或待发调度，场景也纳入 `linux.sh`。
-- `desktop.py <probe> capture`：从输入框截图按钮进入截图，框选并加矩形标注后完成，另一设备下载到的 PNG 尺寸与选区一致；Esc 取消不发送；截图期间失去会话时不发送，结果留在剪贴板并提示。
+- `desktop.py <probe> capture`：从输入框截图按钮进入截图，框选并加矩形标注后完成，图片留在输入框，输入说明后发送，另一设备下载到的 PNG 尺寸与选区一致且带说明；Esc 取消；粘贴多张图片可逐张移除、切换会话后保留，说明只附在最后一张，Markdown 文字分开发送；截图期间失去会话时结果留在剪贴板并提示。
 - `downloads.py <probe>`：在共享文件的保存窗口打开时撤回所选消息，验证列表项移除、迟到的保存被服务端拒绝且不会产生文件。另用 `--stalls` 验证 TCP 取消和共享工作器。
 - `CHAT_DIAGNOSTICS=1 python3 ops/acceptance/downloads.py <probe> --diagnostics`：两个同尺寸文件并发下载，核对成功、失败各自的 HTTP 尝试、传输 ID、实际字节数及校验结果。
 

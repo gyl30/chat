@@ -192,7 +192,8 @@ Linux 的端点专属本地任务目录和数据库分别使用 `0700` 和 `0600
 ## 大文件附件
 
 单个附件上限为 **4 GiB（4,294,967,296 字节）**。Qt 可多选文件、将本地文件拖入消息区或输入区，也可在输入框按 Ctrl+V 粘贴图片。
-输入栏的截图按钮支持预览整个桌面或拖动选区，点击「发送截图」后走相同的 PNG 上传与清理流程。Linux 在 X11 中读取桌面，在 Wayland 会话中由 XDG Desktop Portal 授权取图。设置中的浅色、深色和跟随系统可在聊天过程中直接切换。
+粘贴的图片和完成的截图先以缩略图留在输入框上方，每个会话各自保留，最多 9 张，可逐张移除。可继续输入文字，发送时文字作为最后一张图片的说明，与图片合为一条消息；开启 Markdown、@所有人或文字超过 1024 个字符时，图片和文字分开发送。
+输入栏的截图按钮支持全屏框选与标注，完成后图片进入输入框，发送时走相同的 PNG 上传与清理流程。Linux 在 X11 中读取桌面，在 Wayland 会话中由 XDG Desktop Portal 授权取图。设置中的浅色、深色和跟随系统可在聊天过程中直接切换。
 每个文件单独显示上传进度，同一批附件沿用当前回复目标。剪贴板图片以 PNG 保存在应用数据目录中，暂停和重启后可继续上传，发送成功或取消后清理。
 右键消息气泡可暂停、继续或取消上传。断线和退出会暂停上传。
 用原安装目录、同一服务器地址及同一账号登录后，可继续未完成的任务。恢复时 SDK 会检查原文件路径、大小、
@@ -212,7 +213,7 @@ Linux 的端点专属本地任务目录和数据库分别使用 `0700` 和 `0600
 | `confirm_attachment` | 提交 upload、number 和去除外层引号的 ETag。服务端用 ListParts 核对长度与 ETag，再记录确认时间，返回下一片。 |
 | `query_attachment` / `pause_attachment` / `resume_attachment` | 查询进度、暂停或恢复。恢复时核对第一个未确认分片，补认已经 PUT 成功的分片，按需签发新地址。 |
 | `cancel_attachment` | 放弃任务，Abort Multipart Upload 后清理记录。清理中断时由现有回收流程继续。 |
-| `finish_attachment` | 所有分片确认后执行 `CompleteMultipartUpload`，核对完成对象的大小和 SHA-256 元数据。随后提交消息事务，按 `client_id` 去重并发送通知。 |
+| `finish_attachment` | 所有分片确认后执行 `CompleteMultipartUpload`，核对完成对象的大小和 SHA-256 元数据。随后提交消息事务，按 `client_id` 去重并发送通知。可选 `caption` 为纯文本说明，不能为空白，最多 1024 个字符，随消息以 `caption` 字段返回，可被搜索，撤回时一并清除，附件消息仍不可编辑。 |
 | `get_attachment` | 根据 conversation 和 message 校验历史访问权限，返回短期下载 URL、大小和 SHA-256。 |
 
 协议字段 `upload` 沿用发送者的客户端操作 ID `client_id`。数据库用内部上传记录 ID `attachment_uploads.id` 关联分片记录。S3 的 multipart ID 标识对象存储中的分片会话。

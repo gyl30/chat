@@ -19,7 +19,7 @@ QString conversation_preview(chat::message const& last)
     if (last.attachment)
     {
         return (last.attachment->media_type.starts_with("image/") ? QStringLiteral("[图片] ") : QStringLiteral("[文件] ")) +
-               from_utf8(last.attachment->filename);
+               from_utf8(last.caption.empty() ? last.attachment->filename : last.caption);
     }
     auto text = from_utf8(last.text);
     return last.content == "poll" ? QStringLiteral("[投票] ") + text : text;
@@ -148,6 +148,7 @@ message_data to_message_data(chat::message const& value, remark_lookup const& re
     if (value.attachment)
     {
         message.attachment = attachment_data{from_utf8(value.attachment->filename), from_utf8(value.attachment->media_type), value.attachment->size};
+        message.caption = from_utf8(value.caption);
     }
     return message;
 }

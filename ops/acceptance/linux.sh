@@ -26,6 +26,7 @@ python3 ops/acceptance/search_filters.py
 python3 ops/acceptance/reading_navigation.py "$work/probe"
 python3 ops/acceptance/read_receipts.py "$work/probe"
 python3 ops/acceptance/history.py "$work/probe"
+python3 ops/acceptance/captions.py
 python3 ops/acceptance/live_history.py "$work/probe"
 python3 ops/acceptance/drafts.py "$work/probe"
 python3 ops/acceptance/deep_reply.py "$work/probe"

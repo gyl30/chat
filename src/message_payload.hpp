@@ -31,6 +31,7 @@ struct message_payload
     bool markdown = false;
     bool mention_all = false;
     std::optional<chat::attachment_info> attachment;
+    std::optional<std::string> caption;
     std::int64_t avatar_revision = 0;
     bool has_avatar = false;
     std::int64_t reaction_revision = 0;
@@ -59,6 +60,10 @@ inline message_payload make_message_payload(chat::message const& message, bool i
     value.edited_at = message.edited_at;
     value.deleted = message.deleted;
     value.attachment = message.attachment;
+    if (!message.caption.empty())
+    {
+        value.caption = message.caption;
+    }
     value.avatar_revision = message.avatar.revision;
     value.has_avatar = message.avatar.present;
     value.reaction_revision = message.reaction_revision;

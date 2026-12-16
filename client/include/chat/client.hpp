@@ -33,6 +33,7 @@ struct pending_attachment
 {
     std::int64_t client_id, conversation, size, reply_to, confirmed;
     std::string path, filename;
+    std::string caption{};
 };
 
 enum class outbox_state : std::uint8_t
@@ -116,6 +117,7 @@ struct outgoing_file
     std::string path{};
     std::int64_t reply_to = 0;
     std::int64_t client_id = 0;
+    std::string caption{};
     std::function<void(std::int64_t, std::int64_t)> progress{};
 };
 

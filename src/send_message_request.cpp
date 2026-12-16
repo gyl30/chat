@@ -41,6 +41,7 @@ struct send_message_params
     bool mention_all = false;
     std::optional<std::int64_t> upload;
     std::optional<std::int64_t> client_id;
+    std::optional<std::string> caption;
 };
 
 bool read_send_params(json_rpc_params& params, send_message_params& value, bool attaching)
@@ -51,17 +52,20 @@ bool read_send_params(json_rpc_params& params, send_message_params& value, bool 
         {
             std::int64_t upload = 0;
             std::optional<std::int64_t> reply_to;
+            std::optional<std::string> caption;
         };
         finish_params finish;
-        if (!params.read(finish) || finish.upload <= 0 || (finish.reply_to && *finish.reply_to <= 0))
+        if (!params.read(finish) || finish.upload <= 0 || (finish.reply_to && *finish.reply_to <= 0) ||
+            (finish.caption && !chat::valid_caption(*finish.caption)))
         {
             return false;
         }
         value.upload = finish.upload;
         value.reply_to = finish.reply_to;
+        value.caption = std::move(finish.caption);
         return true;
     }
-    if (!params.read(value) || value.upload || value.conversation <= 0 || !value.client_id || *value.client_id <= 0 ||
+    if (!params.read(value) || value.upload || value.caption || value.conversation <= 0 || !value.client_id || *value.client_id <= 0 ||
         (value.reply_to && *value.reply_to <= 0))
     {
         return false;
@@ -283,7 +287,8 @@ boost::capy::task<simdjson::error_code> chat_session::handle_send_message(json_r
         }
         auto const& t = **task;
         params.conversation = t.conversation;
-        message_to_write const message{user, t.conversation, t.client_id, t.filename, params.reply_to};
+        message_to_write message{user, t.conversation, t.client_id, t.filename, params.reply_to};
+        message.caption = params.caption ? std::string_view(*params.caption) : std::string_view{};
         auto preflight = co_await read_db([&](sqlite_database& db) { return check_attachment_delivery(db, message, request.id); });
         if (!preflight)
         {

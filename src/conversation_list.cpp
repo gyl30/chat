@@ -64,7 +64,8 @@ std::expected<std::string, sqlite_error> read_conversation_list(sqlite_database&
                         'id',r.id,'from',r.sender_id,'username',ra.username,'nickname',ra.nickname,'text',substr(r.body,1,160),'edited_at',r.edited_at,
                         'deleted',json(CASE WHEN r.deleted THEN 'true' ELSE 'false' END)) END,
                     'attachment',CASE WHEN ref.message_id IS NULL THEN NULL ELSE json_object(
-                        'filename',a.filename,'media_type',a.media_type,'size',a.size,'object_key',a.object_key) END)
+                        'filename',a.filename,'media_type',a.media_type,'size',a.size,'object_key',a.object_key) END,
+                    'caption',CASE WHEN ref.message_id IS NULL THEN NULL ELSE m.caption END)
                     FROM readable_messages m JOIN users author ON author.id=m.sender_id
                     LEFT JOIN readable_messages r ON r.id=m.reply_to_id AND r.id>c.visible_after
                     LEFT JOIN users ra ON ra.id=r.sender_id

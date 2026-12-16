@@ -192,6 +192,7 @@ CREATE TABLE IF NOT EXISTS messages (
     deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1)),
     reaction_revision INTEGER NOT NULL DEFAULT 0 CHECK (reaction_revision >= 0),
     client_id INTEGER CHECK (client_id IS NULL OR client_id > 0),
+    caption TEXT CHECK (caption IS NULL OR (deleted=0 AND length(caption) > 0)),
     CHECK ((forward_source IS NULL) = (original_sender IS NULL)),
     CHECK ((archive_key IS NOT NULL AND body IS NULL AND deleted=0) OR
            (archive_key IS NULL AND body IS NOT NULL AND ((deleted=1 AND body='') OR (deleted=0 AND length(body)>0))))
@@ -199,7 +200,7 @@ CREATE TABLE IF NOT EXISTS messages (
 
 CREATE VIEW IF NOT EXISTS readable_messages AS
     SELECT id,conversation_id,sender_id,coalesce(body,chat_archive_body(archive_key,id)) AS body,
-           created_at,reply_to_id,edited_at,deleted,reaction_revision,client_id,forward_source,original_sender,markdown,mention_all,content FROM messages;
+           created_at,reply_to_id,edited_at,deleted,reaction_revision,client_id,forward_source,original_sender,markdown,mention_all,content,caption FROM messages;
 
 CREATE INDEX IF NOT EXISTS messages_conversation_idx ON messages (conversation_id, id DESC);
 CREATE INDEX IF NOT EXISTS messages_mention_all ON messages(id) WHERE mention_all AND deleted=0;
@@ -288,6 +289,7 @@ CREATE TABLE IF NOT EXISTS bundle_items (
     body TEXT NOT NULL,
     markdown INTEGER NOT NULL,
     object_key TEXT REFERENCES files(object_key),
+    caption TEXT CHECK (caption IS NULL OR (object_key IS NOT NULL AND length(caption) > 0)),
     PRIMARY KEY(parent,position)
 );
 CREATE INDEX IF NOT EXISTS bundle_files ON bundle_items(object_key) WHERE object_key IS NOT NULL;

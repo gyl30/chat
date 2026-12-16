@@ -156,7 +156,7 @@ void chat_widget::connect_composer()
     }
     connect(composer_, &message_composer::attachment_requested, this, &chat_widget::choose_attachment);
     connect(composer_, &message_composer::files_pasted, this, [this](QStringList const& paths) { send_files(active_conversation_, paths); });
-    connect(composer_, &message_composer::image_pasted, this, &chat_widget::send_image);
+    connect(composer_, &message_composer::images_send_requested, this, &chat_widget::send_images);
     connect(composer_, &message_composer::status, this, &chat_widget::set_message_status);
     connect(composer_, &message_composer::notice, this, &chat_widget::show_error);
     connect(composer_, &message_composer::screenshot_requested, this, &chat_widget::take_screenshot);
@@ -188,13 +188,13 @@ void chat_widget::take_screenshot()
             this,
             [this, visit](QImage const& image)
             {
-                if (visit == conversation_visit_ && can_send())
+                if (visit == conversation_visit_ && active_conversation_ > 0)
                 {
-                    send_image(image);
+                    composer_->add_image(image);
                     return;
                 }
                 QGuiApplication::clipboard()->setImage(image);
-                show_info(QStringLiteral("会话已变化，截图未发送，已复制到剪贴板"));
+                show_info(QStringLiteral("会话已变化，截图已复制到剪贴板"));
             });
     connect(
         capture, &screen_capture::failed, this, [this] { show_error(QStringLiteral("当前桌面未能提供截图，可使用系统截图后在输入框中粘贴图片")); });
@@ -1026,16 +1026,24 @@ bool chat_widget::handle_file_drop(QEvent* event)
     return true;
 }
 
-void chat_widget::send_image(QImage const& image)
+void chat_widget::send_images(qint64 conversation, QList<QImage> const& images, QString const& caption)
 {
-    auto const id = chat::client::new_client_id();
-    auto path = save_clipboard_image(image, id);
-    if (!path)
+    QList<std::pair<qint64, QString>> saved;
+    for (auto const& image : images)
     {
-        set_message_status(path.error());
-        return;
+        auto const id = chat::client::new_client_id();
+        auto path = save_clipboard_image(image, id);
+        if (!path)
+        {
+            set_message_status(path.error());
+            continue;
+        }
+        saved.push_back({id, std::move(*path)});
     }
-    send_files(active_conversation_, {*path}, id);
+    for (qsizetype i = 0; i < saved.size(); ++i)
+    {
+        send_files(conversation, {saved[i].second}, saved[i].first, i + 1 == saved.size() ? caption : QString{});
+    }
 }
 
 bool chat_widget::eventFilter(QObject* object, QEvent* event)
@@ -1612,9 +1620,9 @@ void chat_widget::finish_send(qint64 conversation, qint64 client_id, message_dat
     outgoing_->fail(conversation, client_id, error);
 }
 
-void chat_widget::restore_attachment(qint64 conversation, qint64 id, QString path, qint64 size, qint64 reply, qint64 confirmed)
+void chat_widget::restore_attachment(qint64 conversation, qint64 id, QString path, QString caption, qint64 size, qint64 reply, qint64 confirmed)
 {
-    outgoing_->restore_attachment(conversation, id, std::move(path), size, reply, confirmed);
+    outgoing_->restore_attachment(conversation, id, std::move(path), std::move(caption), size, reply, confirmed);
 }
 void chat_widget::attachment_progress(qint64 id, qint64 bytes, qint64) { outgoing_->progress(id, bytes); }
 void chat_widget::attachment_cancelled(qint64 id) { outgoing_->cancel(id); }
@@ -2053,7 +2061,7 @@ void chat_widget::choose_attachment(qint64 target)
     }
 }
 
-void chat_widget::send_files(qint64 target, QStringList const& paths, qint64 clipboard_id)
+void chat_widget::send_files(qint64 target, QStringList const& paths, qint64 clipboard_id, QString const& caption)
 {
     auto const room = conversation(target);
     if (!connection_available_ || !room || room->speech_blocked())
@@ -2091,6 +2099,7 @@ void chat_widget::send_files(qint64 target, QStringList const& paths, qint64 cli
         item.conversation = target;
         item.filename = file.fileName();
         item.path = file.absoluteFilePath();
+        item.caption = caption;
         item.size = file.size();
         item.error = QStringLiteral("正在校验文件…");
         item.reply = reply;
@@ -2121,7 +2130,10 @@ void chat_widget::queue_outgoing(outgoing_item item)
     submit(queued);
 }
 
-void chat_widget::submit(outgoing_item const& item) { emit attachment_send_requested(item.conversation, item.path, item.reply.id, item.client_id); }
+void chat_widget::submit(outgoing_item const& item)
+{
+    emit attachment_send_requested(item.conversation, item.path, item.caption, item.reply.id, item.client_id);
+}
 
 void chat_widget::show_outgoing()
 {
@@ -2155,6 +2167,7 @@ void chat_widget::show_outgoing()
         {
             message.attachment = attachment_data{
                 item.filename, item.thumbnail.isNull() ? QStringLiteral("application/octet-stream") : QStringLiteral("image/preview"), item.size};
+            message.caption = item.caption;
         }
         pending.push_back({
             .message = std::move(message),

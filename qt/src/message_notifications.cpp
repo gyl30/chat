@@ -63,7 +63,7 @@ void message_notifications::notify(message_data const& message)
     if (message.attachment)
     {
         summary = (message.attachment->media_type.startsWith(QStringLiteral("image/")) ? QStringLiteral("图片：") : QStringLiteral("文件：")) +
-                  message.attachment->filename;
+                  (message.caption.isEmpty() ? message.attachment->filename : message.caption.simplified());
     }
     notifier_.show(title, grapheme_prefix(summary, 120));
 }

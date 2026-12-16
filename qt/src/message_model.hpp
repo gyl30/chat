@@ -49,6 +49,7 @@ class message_model final : public QAbstractListModel
         kTransferRole,
         kDownloadStatusRole,
         kAttachmentTypeRole,
+        kCaptionRole,
         kReactionsRole,
         kOwnReactionRole,
         kReactionNamesRole,

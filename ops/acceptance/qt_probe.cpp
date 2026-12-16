@@ -55,6 +55,7 @@
 #include "navigation_drawer.hpp"
 #include "request_row.hpp"
 #include "groups_panel.hpp"
+#include "compose_images.hpp"
 #include "message_composer.hpp"
 #include "message_selection_bar.hpp"
 #include "reading_navigator.hpp"
@@ -2379,6 +2380,28 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         out["annotations"] = overlay ? static_cast<int>(overlay->annotations_.size()) : 0;
         auto const copied = QApplication::clipboard()->image();
         out["clipboard"] = QJsonArray{copied.width(), copied.height()};
+    }
+    else if (op == "compose_images")
+    {
+        if (cmd.contains("paste"))
+        {
+            auto const size = cmd["paste"].toArray();
+            QImage image(size[0].toInt(), size[1].toInt(), QImage::Format_RGB32);
+            image.fill(Qt::darkCyan);
+            QApplication::clipboard()->setImage(image);
+            edit->setFocus();
+            QKeyEvent press(QEvent::KeyPress, Qt::Key_V, Qt::ControlModifier);
+            QApplication::sendEvent(edit, &press);
+        }
+        auto* strip = chat->composer_->image_strip_;
+        if (cmd.contains("remove"))
+        {
+            strip->findChildren<QToolButton*>("removeComposeImage")[cmd["remove"].toInt()]->click();
+        }
+        out["count"] = static_cast<int>(strip->images().size());
+        out["visible"] = strip->isVisible();
+        out["text"] = edit->toPlainText();
+        out["send"] = button("sendButton")->isEnabled();
     }
     else if (op == "draft")
     {

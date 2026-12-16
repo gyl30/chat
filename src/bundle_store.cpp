@@ -7,8 +7,9 @@ std::expected<bool, sqlite_error> store_bundle(sqlite_database& db, std::int64_t
     for (auto source : sources)
     {
         auto err = db.exec(R"SQL(
-            INSERT INTO bundle_items(parent,position,author,created,body,markdown,object_key)
-            SELECT ?1,?2,coalesce(nullif(u.nickname,''),u.username),m.created_at,m.body,m.markdown,ref.object_key
+            INSERT INTO bundle_items(parent,position,author,created,body,markdown,object_key,caption)
+            SELECT ?1,?2,coalesce(nullif(u.nickname,''),u.username),m.created_at,m.body,m.markdown,ref.object_key,
+                   CASE WHEN ref.object_key IS NULL THEN NULL ELSE m.caption END
             FROM readable_messages m JOIN conversation_members own ON own.conversation_id=m.conversation_id
             JOIN users u ON u.id=coalesce(m.original_sender,m.sender_id)
             LEFT JOIN message_attachments ref ON ref.message_id=m.id
@@ -31,7 +32,7 @@ std::expected<bool, sqlite_error> store_bundle(sqlite_database& db, std::int64_t
     }
     auto e = db.exec(R"SQL(
         UPDATE messages SET body='聊天记录'||char(10)||(SELECT group_concat(line,char(10)) FROM
-            (SELECT author||'：'||CASE WHEN object_key IS NULL THEN '' ELSE '[文件] ' END||substr(body,1,64) AS line
+            (SELECT author||'：'||CASE WHEN object_key IS NULL THEN '' ELSE '[文件] ' END||substr(coalesce(caption,body),1,64) AS line
              FROM bundle_items WHERE parent=?1 ORDER BY position LIMIT 3))||char(10)||'共 '||?2||' 条聊天记录' WHERE id=?1
     )SQL",
                      parent,
@@ -68,10 +69,11 @@ std::expected<std::optional<chat::forwarded_page>, sqlite_error> read_bundle(sql
     {
         return std::nullopt;
     }
-    auto q = db.prepare(R"SQL(SELECT b.position,b.created,b.author,b.body,b.markdown,coalesce(f.filename,''),coalesce(f.media_type,''),f.size
+    auto q = db.prepare(
+        R"SQL(SELECT b.position,b.created,b.author,b.body,b.markdown,coalesce(f.filename,''),coalesce(f.media_type,''),f.size,coalesce(b.caption,'')
        FROM bundle_items b LEFT JOIN files f ON f.object_key=b.object_key WHERE b.parent=? AND b.position>? ORDER BY b.position LIMIT 11)SQL",
-                        p.message,
-                        p.after.value_or(0));
+        p.message,
+        p.after.value_or(0));
     if (!q)
     {
         return std::unexpected(q.error());
@@ -96,7 +98,8 @@ std::expected<std::optional<chat::forwarded_page>, sqlite_error> read_bundle(sql
                                   q->column_int64(4) != 0,
                                   std::string(q->column_text(5)),
                                   std::string(q->column_text(6)),
-                                  q->column_is_null(7) ? std::nullopt : std::optional(q->column_int64(7))};
+                                  q->column_is_null(7) ? std::nullopt : std::optional(q->column_int64(7)),
+                                  std::string(q->column_text(8))};
         std::string encoded;
         if (json_codec::to_string(item).get(encoded))
         {

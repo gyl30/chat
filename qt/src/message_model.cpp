@@ -327,10 +327,11 @@ QVariant message_model::data(QModelIndex const& index, int role) const
             if (message.attachment)
             {
                 auto const& file = *message.attachment;
-                return QStringLiteral("%1：%2\n%3 KiB")
-                    .arg(file.media_type.startsWith(QStringLiteral("image/")) ? QStringLiteral("图片") : QStringLiteral("文件"),
-                         file.filename,
-                         QString::number(file.size / 1024.0, 'f', 1));
+                auto text = QStringLiteral("%1：%2\n%3 KiB")
+                                .arg(file.media_type.startsWith(QStringLiteral("image/")) ? QStringLiteral("图片") : QStringLiteral("文件"),
+                                     file.filename,
+                                     QString::number(file.size / 1024.0, 'f', 1));
+                return message.caption.isEmpty() ? text : text + u'\n' + message.caption;
             }
             return message.text;
         case kDownloadStatusRole:
@@ -344,6 +345,8 @@ QVariant message_model::data(QModelIndex const& index, int role) const
             return !message.deleted && message.attachment ? message.attachment->filename : QString{};
         case kAttachmentTypeRole:
             return !message.deleted && message.attachment ? message.attachment->media_type : QString{};
+        case kCaptionRole:
+            return !message.deleted && message.attachment ? message.caption : QString{};
         case kImageRole:
             return images_ && !message.deleted ? QVariant::fromValue(images_->image(message.id)) : QVariant{};
         case kImageStatusRole:

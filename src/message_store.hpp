@@ -24,6 +24,7 @@ struct message_to_write
     std::span<std::int64_t const> bundle{};
     std::span<std::string const> poll_options{};
     chat::poll_settings settings{};
+    std::string_view caption{};
     std::string_view content() const { return !bundle.empty() ? "bundle" : !poll_options.empty() ? "poll" : "message"; }
 };
 

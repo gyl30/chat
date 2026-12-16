@@ -182,7 +182,8 @@ QString content_text(message_data const& message)
     {
         auto const image = message.attachment->media_type.startsWith(QStringLiteral("image/"));
         return (image ? QStringLiteral("[图片] ") : QStringLiteral("[文件] ")) + message.attachment->filename +
-               (image ? QString{} : QStringLiteral(" · ") + file_size(message.attachment->size));
+               (image ? QString{} : QStringLiteral(" · ") + file_size(message.attachment->size)) +
+               (message.caption.isEmpty() ? QString{} : QStringLiteral(" · ") + message.caption.simplified());
     }
     return message.text.simplified();
 }

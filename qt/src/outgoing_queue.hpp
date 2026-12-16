@@ -19,6 +19,7 @@ struct outgoing_item
     chat::text_options options{};
     QString filename;
     QString path;
+    QString caption;
     qint64 size = 0;
     quoted_message_data reply;
     qint64 created = 0;
@@ -57,7 +58,7 @@ class outgoing_queue final : public QObject
                   chat::text_options options);
     void discard_text(qint64 client_id);
     void keep_texts(QList<qint64> const& client_ids);
-    void restore_attachment(qint64 conversation, qint64 id, QString path, qint64 size, qint64 reply, qint64 confirmed);
+    void restore_attachment(qint64 conversation, qint64 id, QString path, QString caption, qint64 size, qint64 reply, qint64 confirmed);
     void progress(qint64 id, qint64 bytes);
     void cancel(qint64 id);
     void fail(qint64 conversation, qint64 client_id, QString const& error);

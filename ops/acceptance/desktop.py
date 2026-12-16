@@ -575,11 +575,16 @@ async def file_search(ui, gate, b):
 
 async def capture_cases(ui, b):
     group = (await b.ok("create_group", title="截图发送", members=[1]))["conversation"]
+    other = (await b.ok("create_group", title="图片草稿", members=[1]))["conversation"]
     await ui.wait("select", lambda r: r["ok"], conv=group)
 
-    async def images():
-        page = await b.ok("get_messages", conversation=group)
+    async def images(conversation=group):
+        page = await b.ok("get_messages", conversation=conversation)
         return [m for m in page["messages"] if m.get("attachment")]
+
+    async def texts(conversation=group):
+        page = await b.ok("get_messages", conversation=conversation)
+        return [m["text"] for m in page["messages"] if not m.get("attachment") and m["content"] == "message"]
 
     await ui.call("capture", start=True)
     ratio = (await ui.wait("capture", lambda r: r.get("open")))["ratio"]
@@ -588,17 +593,58 @@ async def capture_cases(ui, b):
     assert (await ui.call("capture"))["annotations"] == 1
     await ui.call("capture", key="return")
     await ui.wait("capture", lambda r: not r["exists"])
+    pending = await ui.call("compose_images")
+    assert pending["count"] == 1 and pending["visible"] and pending["send"], pending
+    assert not await images()
+    await ui.call("draft", text="截图说明")
+    await ui.call("send")
     (message,) = await until(images, "screenshot message")
     assert message["attachment"]["media_type"] == "image/png", message
+    assert message["caption"] == "截图说明", message
     auth = await b.ok("get_attachment", conversation=group, message=message["id"])
     with urllib.request.urlopen(auth["url"]) as response:
         data = response.read()
     assert struct.unpack(">II", data[16:24]) == (round(200 * ratio), round(100 * ratio))
+    cleared = await ui.wait("compose_images", lambda r: r["count"] == 0)
+    assert not cleared["visible"] and cleared["text"] == "" and not cleared["send"], cleared
+    assert not await texts()
 
     await ui.call("capture", start=True)
     await ui.wait("capture", lambda r: r.get("open"))
     await ui.call("capture", key="escape")
     await ui.wait("capture", lambda r: not r["exists"])
+    assert (await ui.call("compose_images"))["count"] == 0
+    print("PASS screenshot: the annotated selection waits in the composer and is sent with its caption, Escape cancels", flush=True)
+
+    await ui.call("compose_images", paste=[40, 30])
+    await ui.call("compose_images", paste=[50, 20])
+    assert (await ui.call("compose_images", paste=[60, 10]))["count"] == 3
+    assert (await ui.call("compose_images", remove=1))["count"] == 2
+    await ui.call("draft", text="未发送的说明")
+    await ui.wait("select", lambda r: r["ok"], conv=other)
+    assert (await ui.call("compose_images"))["count"] == 0
+    await ui.wait("select", lambda r: r["ok"], conv=group)
+    kept = await ui.call("compose_images")
+    assert kept["count"] == 2 and kept["text"] == "未发送的说明", kept
+    await ui.call("send")
+    sent = await until(lambda: images_after(images, 3), "two pasted images")
+    sizes = []
+    for item in sent[1:]:
+        auth = await b.ok("get_attachment", conversation=group, message=item["id"])
+        with urllib.request.urlopen(auth["url"]) as response:
+            sizes.append(struct.unpack(">II", response.read()[16:24]))
+    assert sizes == [(40, 30), (60, 10)], sizes
+    assert [m["caption"] for m in sent[1:]] == [None, "未发送的说明"], sent
+    await ui.wait("compose_images", lambda r: r["count"] == 0 and r["text"] == "")
+
+    await ui.call("compose_images", paste=[20, 20])
+    await ui.call("draft", text="**粗体**", markdown=True)
+    await ui.call("send")
+    sent = await until(lambda: images_after(images, 4), "markdown image")
+    assert sent[-1]["caption"] is None, sent[-1]
+    assert await until(texts, "markdown text") == ["**粗体**"]
+    await ui.call("draft", text="", markdown=False)
+    print("PASS pasted images: removable thumbnails per conversation, caption on the last image, Markdown text sent separately", flush=True)
 
     await ui.call("capture", start=True)
     await ui.wait("capture", lambda r: r.get("open"))
@@ -608,9 +654,14 @@ async def capture_cases(ui, b):
     await ui.call("capture", key="return")
     copied = [round(80 * ratio), round(40 * ratio)]
     await ui.wait("capture", lambda r: not r["exists"] and r["clipboard"] == copied)
-    await ui.wait("state", lambda r: "截图未发送" in r.get("notice", ""))
-    assert len(await images()) == 1
-    print("PASS screenshot: annotated selection is sent as PNG, Escape cancels, a lost conversation keeps it on the clipboard", flush=True)
+    await ui.wait("state", lambda r: "截图已复制到剪贴板" in r.get("notice", ""))
+    assert (await ui.call("compose_images"))["count"] == 0
+    print("PASS screenshot: a lost conversation keeps it on the clipboard", flush=True)
+
+
+async def images_after(images, count):
+    found = await images()
+    return found if len(found) >= count else None
 
 
 async def transfers(ui, gate, a, b, g, d, root, db, binary, entry, server):

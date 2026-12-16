@@ -182,6 +182,10 @@ void attachment_transfer::on_grant(job_ptr const& job, std::expected<dom::elemen
     {
         params.add("reply_to", job->task.reply_to);
     }
+    if (!job->task.caption.empty())
+    {
+        params.add("caption", job->task.caption);
+    }
     host_.send_request("finish_attachment",
                        std::move(params),
                        [this, job](auto r)
@@ -202,14 +206,15 @@ std::expected<attachment_transfer::upload_record, char const*> attachment_transf
                                                                                                           std::int64_t size,
                                                                                                           std::int64_t stamp)
 {
-    if (journal().exec("INSERT OR IGNORE INTO tasks(user,client,conversation,path,size,stamp,reply,checksum) VALUES(?,?,?,?,?,?,?,'')",
+    if (journal().exec("INSERT OR IGNORE INTO tasks(user,client,conversation,path,size,stamp,reply,caption,checksum) VALUES(?,?,?,?,?,?,?,?,'')",
                        host_.remote_user(),
                        task.client_id,
                        task.conversation,
                        task.path,
                        size,
                        stamp,
-                       task.reply_to))
+                       task.reply_to,
+                       task.caption))
     {
         return std::unexpected("无法保存上传任务");
     }
@@ -289,8 +294,12 @@ boost::capy::task<> attachment_transfer::upload(pending_attachment task,
         co_return;
     }
     job->file = std::move(*file);
-    if (journal().exec(
-            "UPDATE tasks SET checksum=?,reply=? WHERE user=? AND client=?", job->file.checksum, t.reply_to, host_.remote_user(), t.client_id))
+    if (journal().exec("UPDATE tasks SET checksum=?,reply=?,caption=? WHERE user=? AND client=?",
+                       job->file.checksum,
+                       t.reply_to,
+                       t.caption,
+                       host_.remote_user(),
+                       t.client_id))
     {
         fail("无法保存文件校验信息");
         co_return;
@@ -337,7 +346,8 @@ boost::capy::task<> attachment_transfer::restore(result_handler<std::vector<pend
         co_return;
     }
     auto q = journal().prepare(
-        "SELECT client,conversation,path,size,reply,confirmed,part_size>0 AND number=0 AND confirmed=size FROM tasks WHERE user=? ORDER BY client",
+        "SELECT client,conversation,path,size,reply,confirmed,part_size>0 AND number=0 AND confirmed=size,caption FROM tasks WHERE user=? ORDER BY "
+        "client",
         host_.remote_user());
     if (!q)
     {
@@ -362,8 +372,14 @@ boost::capy::task<> attachment_transfer::restore(result_handler<std::vector<pend
         {
             awaiting_receipts.push_back(records.size());
         }
-        records.push_back(
-            {q->column_int64(0), q->column_int64(1), q->column_int64(3), q->column_int64(4), q->column_int64(5), std::move(path), std::move(name)});
+        records.push_back({q->column_int64(0),
+                           q->column_int64(1),
+                           q->column_int64(3),
+                           q->column_int64(4),
+                           q->column_int64(5),
+                           std::move(path),
+                           std::move(name),
+                           std::string(q->column_text(7))});
     }
     if (awaiting_receipts.empty())
     {

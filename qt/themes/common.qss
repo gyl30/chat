@@ -519,7 +519,7 @@ QMainWindow {
             background: transparent;
         }
         QScrollBar::handle:horizontal { min-width: 32px; }
-        QFrame#inputBar, QWidget#replyBar, QLabel#groupSpeechNotice {
+        QFrame#inputBar, QWidget#replyBar, QWidget#composeImages, QLabel#groupSpeechNotice {
             background: ${panel};
             border-top: 1px solid ${border};
         }
@@ -533,6 +533,18 @@ QMainWindow {
             background: transparent;
             border: 0;
             border-radius: 0;
+        }
+        QLabel#composeImage {
+            border: 1px solid ${border};
+            border-radius: 6px;
+        }
+        QToolButton#removeComposeImage {
+            border: 0;
+            border-radius: 11px;
+            background: rgba(${surface.rgb}, 0.85);
+        }
+        QToolButton#removeComposeImage:hover, QToolButton#removeComposeImage:focus {
+            background: ${surface};
         }
         QToolButton#cancelReplyButton {
             border: 1px solid transparent;

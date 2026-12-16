@@ -9,7 +9,7 @@
 #include <QMetaObject>
 #include <QTemporaryDir>
 
-void client_bridge::send_attachment(qint64 conversation, QString path, qint64 reply_to, qint64 client_id)
+void client_bridge::send_attachment(qint64 conversation, QString path, QString caption, qint64 reply_to, qint64 client_id)
 {
     auto progress = [this, client_id, g = connection_generation_.load()](auto bytes, auto total)
     { post_result(g, [this, client_id, bytes, total] { emit attachment_progress(client_id, bytes, total); }); };
@@ -19,6 +19,7 @@ void client_bridge::send_attachment(qint64 conversation, QString path, qint64 re
             .path = path.toStdString(),
             .reply_to = reply_to,
             .client_id = client_id,
+            .caption = caption.toStdString(),
             .progress = std::move(progress),
         },
         send_result(conversation, client_id, path));
@@ -35,7 +36,8 @@ void client_bridge::restore_attachments()
             }
             for (auto const& t : *result)
             {
-                emit attachment_restored(t.conversation, t.client_id, QString::fromStdString(t.path), t.size, t.reply_to, t.confirmed);
+                emit attachment_restored(
+                    t.conversation, t.client_id, QString::fromStdString(t.path), QString::fromStdString(t.caption), t.size, t.reply_to, t.confirmed);
             }
         }));
 }
@@ -80,8 +82,7 @@ std::function<void(std::expected<chat::message, chat::error>)> client_bridge::se
                         if (!result)
                         {
                             auto const& error = result.error();
-                            status = error.is(chat::rpc_error::kConversationUnavailable) ? send_status::kUnavailable
-                                                                                                                          : send_status::kFailed;
+                            status = error.is(chat::rpc_error::kConversationUnavailable) ? send_status::kUnavailable : send_status::kFailed;
                         }
                         emit send_finished(
                             conversation, client_id, result ? to_message_data(*result, friend_remark_) : message_data{}, error_text(result), status);
