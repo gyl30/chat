@@ -393,20 +393,8 @@ QWidget* message_composer::create_input_bar()
     input_layout->addWidget(markdown_button_, 0, Qt::AlignVCenter);
     connect(markdown_button_, &QToolButton::toggled, this, &message_composer::draft_edited);
     emoji_button_ = make_button(QStringLiteral("emojiButton"), u"emoji", QStringLiteral("表情"));
-    history_button_ = make_button(QStringLiteral("chatHistoryButton"), u"history", QStringLiteral("聊天记录"));
     input_layout->addWidget(emoji_button_, 0, Qt::AlignVCenter);
-    input_layout->addWidget(history_button_, 0, Qt::AlignVCenter);
     connect(emoji_button_, &QToolButton::clicked, this, &message_composer::show_emoji_picker);
-    connect(history_button_,
-            &QToolButton::clicked,
-            this,
-            [this]
-            {
-                if (conversation_ > 0 && connection_available_)
-                {
-                    emit history_requested();
-                }
-            });
     send_button_ = new QToolButton(input_bar);
     send_button_->setObjectName(QStringLiteral("sendButton"));
     send_button_->setIcon(send_icon());
@@ -615,7 +603,6 @@ void message_composer::refresh_theme()
     attachment_button_->setIcon(svg_icon(u"attach", themed("text"), chat_theme::kToolbarIcon));
     screenshot_button_->setIcon(svg_icon(u"screenshot", themed("text"), chat_theme::kToolbarIcon));
     emoji_button_->setIcon(svg_icon(u"emoji", themed("text"), chat_theme::kToolbarIcon));
-    history_button_->setIcon(svg_icon(u"history", themed("text"), chat_theme::kToolbarIcon));
 }
 
 void message_composer::update_state()
@@ -643,7 +630,6 @@ void message_composer::update_state()
     send_button_->setEnabled(item && !blocked && !saving_text_ && !editor_->toPlainText().isEmpty() && (!reply_to_ || !reply_bar_->isHidden()));
     attachment_button_->setEnabled(allowed);
     screenshot_button_->setEnabled(allowed);
-    history_button_->setEnabled(connection_available_ && conversation_ > 0);
     auto const attachment_label = group_ ? QStringLiteral("附件") : QStringLiteral("选择文件");
     attachment_button_->setAccessibleName(attachment_label);
     if (!group_ || !allowed)

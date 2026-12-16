@@ -569,52 +569,38 @@ async def file_search(ui, gate, b):
 
     first_id, second_id = [await publish(client, name) for client, name in enumerate(names, 9001)]
     await ui.wait("select", lambda r: r["ok"], conv=group)
-    await ui.call("history", open=True, conv=group)
-    await ui.wait("history", lambda r: r.get("count") == 2)
-    await ui.call("history", tab=2)
-    await ui.wait("history", lambda r: r.get("count") == 2)
-    method = "get_messages"
-    gate.hold.add(method)
-    await ui.call("history", query="RÉ")
-    await gate.caught(method)
-    await ui.call("history", query="RÉSUMÉ%_")
-    await until(lambda: len(gate.held) == 2, "two file search replies")
-    gate.held.reverse()
-    await gate.release(method)
-    await ui.wait("history", lambda r: [v["id"] for v in r["rows"]] == [first_id])
+    await ui.call("searchui", open=True, inConversation=True)
+    await ui.wait("searchui", lambda r: r.get("open"), inConversation=True)
+    await ui.call("searchui", inConversation=True, query="RÉSUMÉ%_")
+    await ui.wait("searchui", lambda r: r.get("ids") == [first_id], inConversation=True)
+    await ui.call("searchui", inConversation=True, query="RÉ")
+    await ui.wait("searchui", lambda r: r.get("ids") == [first_id, second_id], inConversation=True)
+    await ui.call("searchui", inConversation=True, close=True)
 
+    method = "get_messages"
+    await ui.call("history", open=True, conv=group, category=2)
+    await ui.wait("history", lambda r: [v["id"] for v in r["rows"]] == [second_id, first_id])
     gate.hold.add(method)
-    await ui.call("history", query="查询失败样例")
+    await ui.call("history", tab=1)
     await gate.caught(method)
     await gate.release(method, error=True)
-    await ui.wait(
-        "history", lambda r: r.get("statusVisible") and "QA search failure" in r.get("status", ""),
-    )
-
-    await ui.call("history", query="不存在的文件")
-    await ui.wait(
-        "history",
-        lambda r: r.get("widgetRows") == 0 and r.get("status") == "" and not r["statusVisible"] and not r["more"] and r["empty"] == "未找到相关记录",
-    )
+    await ui.wait("history", lambda r: r.get("statusVisible") and "QA search failure" in r.get("status", ""))
+    await ui.call("history", tab=3)
+    await ui.wait("history", lambda r: r.get("widgetRows") == 0 and r["empty"] == "暂无链接" and not r["more"])
     await ui.call("history", tab=1)
-    await ui.wait("history", lambda r: r.get("widgetRows") == 0 and r.get("status") == "" and not r["more"])
-    await ui.call("history", query="")
-    await ui.wait("history", lambda r: r.get("widgetRows") == 0 and r["empty"] == "暂无图片")
-    await ui.call("history", tab=2)
+    await ui.wait("history", lambda r: r.get("widgetRows") == 0 and r["empty"] == "暂无图片" and not r["statusVisible"])
 
     pages = [await publish(client, f"分页{index}.txt") for index, client in enumerate(range(9100, 9151))]
-    await ui.call("history", query="分页")
+    await ui.call("history", tab=2)
     first = (await ui.wait("history", lambda r: r.get("count") == 50 and r["more"]))["rows"]
     assert [v["id"] for v in first] == pages[:0:-1]
     await ui.call("history", more=True)
-    rows = (await ui.wait("history", lambda r: r.get("count") == 51 and not r["more"]))["rows"]
-    assert [v["id"] for v in rows] == pages[::-1]
-    await ui.call("history", query="RÉ")
-    await ui.wait("history", lambda r: [v["id"] for v in r["rows"]] == [second_id, first_id])
+    rows = (await ui.wait("history", lambda r: r.get("count") == 53 and not r["more"]))["rows"]
+    assert [v["id"] for v in rows] == pages[::-1] + [second_id, first_id]
     assert (await b.ok("remove_group_member", conversation=group, user=1))["changed"]
     await ui.wait("state", lambda r: r["conv"] != group)
     await ui.wait("history", lambda r: not r["open"])
-    print("PASS shared files: Unicode literal names, delayed replies, empty tabs, 50/51 pages and membership loss", flush=True)
+    print("PASS shared files: Unicode filename search, tab errors, empty tabs, 50/53 pages and membership loss", flush=True)
 
 
 async def transfers(ui, gate, a, b, g, d, root, db, binary, entry, server):

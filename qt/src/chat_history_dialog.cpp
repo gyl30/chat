@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <utility>
-#include <utf8proc.h>
 
 #include <QAction>
 #include <QDateTime>
@@ -14,7 +13,6 @@
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
 #include <QPushButton>
@@ -64,12 +62,12 @@ int tile_side(int width)
 class history_media_delegate final : public QStyledItemDelegate
 {
    public:
-    history_media_delegate(QListWidget& list, QAbstractItemDelegate& previews, message_images* images, download_tasks* downloads)
-        : QStyledItemDelegate(&list), list_(list), previews_(previews), images_(images), downloads_(downloads)
+    history_media_delegate(QListWidget& list, message_images* images, download_tasks* downloads)
+        : QStyledItemDelegate(&list), list_(list), images_(images), downloads_(downloads)
     {
     }
 
-    QSize sizeHint(QStyleOptionViewItem const& option, QModelIndex const& index) const override
+    QSize sizeHint(QStyleOptionViewItem const&, QModelIndex const& index) const override
     {
         switch (index.data(kCategoryRole).toInt())
         {
@@ -81,22 +79,14 @@ class history_media_delegate final : public QStyledItemDelegate
             }
             case int(chat::message_category::kFiles):
                 return {0, kFileRowHeight + 8};
-            case int(chat::message_category::kLinks):
-                return {0, 72};
             default:
-                return previews_.sizeHint(option, index);
+                return {0, 72};
         }
     }
 
     void paint(QPainter* painter, QStyleOptionViewItem const& option, QModelIndex const& index) const override
     {
         auto const category = static_cast<chat::message_category>(index.data(kCategoryRole).toInt());
-        if (category == chat::message_category::kAll)
-        {
-            previews_.paint(painter, option, index);
-            return;
-        }
-
         painter->save();
         auto const selected = option.state & QStyle::State_Selected;
         if (selected || option.state & QStyle::State_MouseOver)
@@ -182,7 +172,6 @@ class history_media_delegate final : public QStyledItemDelegate
 
    private:
     QListWidget& list_;
-    QAbstractItemDelegate& previews_;
     message_images* images_;
     download_tasks* downloads_;
 };
@@ -203,27 +192,21 @@ bool supersedes(message_data const& change, message_data const& old) { return !o
 }
 
 chat_history_dialog::chat_history_dialog(
-    qint64 conversation, QString const& title, QWidget* parent, avatar_cache* avatars, message_images* images, download_tasks* downloads)
+    qint64 conversation, QString const& title, QWidget* parent, message_images* images, download_tasks* downloads)
     : QDialog(parent), conversation_(conversation), images_(images), downloads_(downloads)
 {
     setObjectName(QStringLiteral("chatHistoryDialog"));
-    setWindowTitle(QStringLiteral("聊天记录 · %1").arg(title));
+    setWindowTitle(QStringLiteral("共享内容 · %1").arg(title));
     resize(560, 640);
     auto* layout = new QVBoxLayout(this);
     frame_dialog(*this);
     layout->setContentsMargins(chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding);
     layout->setSpacing(chat_theme::kDialogSpacing);
-    auto* search = new QLineEdit(this);
-    search->setObjectName(QStringLiteral("historySearchEdit"));
-    style_search_field(*search);
-    search->setPlaceholderText(QStringLiteral("搜索聊天记录"));
-    search->setAccessibleName(QStringLiteral("搜索聊天记录"));
-    layout->addWidget(search);
     tabs_ = new QTabBar(this);
     tabs_->setObjectName(QStringLiteral("historyTabs"));
     tabs_->setDrawBase(false);
     tabs_->setExpanding(false);
-    for (auto const* name : {"全部", "图片", "文件", "链接"})
+    for (auto const* name : {"图片", "文件", "链接"})
     {
         tabs_->addTab(QString::fromUtf8(name));
     }
@@ -235,10 +218,10 @@ chat_history_dialog::chat_history_dialog(
     layout->addWidget(status_);
     list_ = new QListWidget(this);
     list_->setObjectName(QStringLiteral("historyList"));
-    list_->setAccessibleName(QStringLiteral("聊天记录"));
-    style_message_previews(*list_, *search, avatars);
-    auto* previews = list_->itemDelegate();
-    list_->setItemDelegate(new history_media_delegate(*list_, *previews, images_, downloads_));
+    list_->setAccessibleName(QStringLiteral("共享内容"));
+    list_->setItemDelegate(new history_media_delegate(*list_, images_, downloads_));
+    list_->setMouseTracking(true);
+    list_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     list_->viewport()->installEventFilter(this);
     if (images_)
@@ -269,18 +252,7 @@ chat_history_dialog::chat_history_dialog(
     more_->hide();
     layout->addWidget(more_, 0, Qt::AlignHCenter);
 
-    connect(search, &QLineEdit::returnPressed, this, [this, search] { restart_search(search->text().trimmed()); });
-    connect(search,
-            &QLineEdit::textChanged,
-            this,
-            [this](QString const& text)
-            {
-                if (text.trimmed().isEmpty() && !query_.isEmpty())
-                {
-                    restart_search({});
-                }
-            });
-    connect(tabs_, &QTabBar::currentChanged, this, [this] { restart_search(query_); });
+    connect(tabs_, &QTabBar::currentChanged, this, [this] { reload(); });
     connect(more_, &QPushButton::clicked, this, [this] { request_more(); });
     connect(list_->verticalScrollBar(),
             &QScrollBar::valueChanged,
@@ -294,31 +266,34 @@ chat_history_dialog::chat_history_dialog(
                 }
             });
     connect(list_, &QListWidget::itemActivated, this, [this](QListWidgetItem* item) { activate(*item); });
-    connect(list_,
-            &QListWidget::itemClicked,
-            this,
-            [this](QListWidgetItem* item)
+    connect(
+        list_,
+        &QListWidget::itemClicked,
+        this,
+        [this](QListWidgetItem* item)
+        {
+            if (current_category() == category::kImages && !list_->style()->styleHint(QStyle::SH_ItemView_ActivateItemOnSingleClick, nullptr, list_))
             {
-                if (tabs_->currentIndex() == int(category::kImages) &&
-                    !list_->style()->styleHint(QStyle::SH_ItemView_ActivateItemOnSingleClick, nullptr, list_))
-                {
-                    activate(*item);
-                }
-            });
+                activate(*item);
+            }
+        });
     connect(list_, &QListWidget::customContextMenuRequested, this, [this](QPoint position) { show_menu(position); });
-    search->setFocus(Qt::OtherFocusReason);
+    tabs_->setFocus(Qt::OtherFocusReason);
     update_status();
 }
 
+chat_history_dialog::category chat_history_dialog::current_category() const { return static_cast<category>(tabs_->currentIndex() + 1); }
+
 void chat_history_dialog::start(category initial)
 {
-    if (int(initial) == tabs_->currentIndex())
+    auto const index = std::max(0, int(initial) - 1);
+    if (index == tabs_->currentIndex())
     {
-        request_more();
+        reload();
     }
     else
     {
-        tabs_->setCurrentIndex(int(initial));
+        tabs_->setCurrentIndex(index);
     }
 }
 
@@ -330,7 +305,7 @@ bool chat_history_dialog::eventFilter(QObject* watched, QEvent* event)
                            this,
                            [this]
                            {
-                               if (tabs_->currentIndex() == int(category::kImages))
+                               if (current_category() == category::kImages)
                                {
                                    list_->doItemsLayout();
                                    observe_visible_images();
@@ -342,7 +317,7 @@ bool chat_history_dialog::eventFilter(QObject* watched, QEvent* event)
 
 void chat_history_dialog::observe_visible_images()
 {
-    if (!images_ || tabs_->currentIndex() != int(category::kImages) || !list_->isVisible())
+    if (!images_ || current_category() != category::kImages || !list_->isVisible())
     {
         return;
     }
@@ -359,8 +334,8 @@ void chat_history_dialog::observe_visible_images()
 void chat_history_dialog::set_row(QListWidgetItem& item, message_data const& message)
 {
     chat::message_search_hit const hit{message.conversation, message.id, message.from, message.timestamp, {}, message.username.toStdString(), {}};
-    set_message_preview(item, hit, message.attachment ? content_text(message) : matched_message_excerpt(message.text, query_));
-    auto const kind = static_cast<category>(tabs_->currentIndex());
+    set_message_preview(item, hit, content_text(message));
+    auto const kind = current_category();
     item.setData(kCategoryRole, int(kind));
     if (message.attachment)
     {
@@ -423,15 +398,14 @@ void chat_history_dialog::interrupt_loading()
     more_->setVisible(has_more_);
 }
 
-void chat_history_dialog::restart_search(QString query)
+void chat_history_dialog::reload()
 {
-    query_ = std::move(query);
     messages_.clear();
     before_ = 0;
     has_more_ = true;
     loading_ = false;
     list_->clear();
-    bool const images = tabs_->currentIndex() == int(category::kImages);
+    bool const images = current_category() == category::kImages;
     list_->setViewMode(images ? QListView::IconMode : QListView::ListMode);
     list_->setMovement(QListView::Static);
     list_->setResizeMode(QListView::Adjust);
@@ -452,7 +426,7 @@ void chat_history_dialog::request_more()
     page_updates_.clear();
     more_->setText(QStringLiteral("加载更早的记录"));
     update_status();
-    emit history_requested(static_cast<category>(tabs_->currentIndex()), query_, before_);
+    emit history_requested(current_category(), before_);
 }
 
 void chat_history_dialog::set_history(qint64 conversation, QList<message_data> messages, bool has_more, QString const& error)
@@ -499,7 +473,7 @@ void chat_history_dialog::add_messages(QList<message_data> messages, bool has_mo
             }
             message = *edited;
         }
-        if (tabs_->currentIndex() == int(category::kImages) && (messages_.isEmpty() || sent_date(messages_.last()) != sent_date(message)))
+        if (current_category() == category::kImages && (messages_.isEmpty() || sent_date(messages_.last()) != sent_date(message)))
         {
             auto* heading = new QListWidgetItem(list_);
             heading->setFlags(Qt::NoItemFlags);
@@ -523,27 +497,14 @@ bool chat_history_dialog::matches(message_data const& message) const
     {
         return false;
     }
-    auto const kind = static_cast<category>(tabs_->currentIndex());
+    auto const kind = current_category();
     auto const image = message.attachment && message.attachment->media_type.startsWith(QStringLiteral("image/"));
     if ((kind == category::kImages && !image) || (kind == category::kFiles && (!message.attachment || image)) ||
         (kind == category::kLinks && !message.text.contains(QStringLiteral("http://")) && !message.text.contains(QStringLiteral("https://"))))
     {
         return false;
     }
-    if (query_.isEmpty())
-    {
-        return true;
-    }
-    auto const lower = [](QString const& input)
-    {
-        auto points = input.toStdU32String();
-        for (auto& point : points)
-        {
-            point = utf8proc_tolower(point);
-        }
-        return points;
-    };
-    return lower(message.text).contains(lower(query_));
+    return true;
 }
 
 void chat_history_dialog::update_message(qint64 conversation, message_data message, QString const& error)
@@ -614,12 +575,7 @@ void chat_history_dialog::update_empty()
         empty_->set_message();
         return;
     }
-    if (!query_.isEmpty())
-    {
-        empty_->set_message(QStringLiteral("未找到相关记录"), u"search", QStringLiteral("试试其他关键词"));
-        return;
-    }
-    switch (static_cast<category>(tabs_->currentIndex()))
+    switch (current_category())
     {
         case category::kImages:
             empty_->set_message(QStringLiteral("暂无图片"), u"image");
@@ -627,11 +583,8 @@ void chat_history_dialog::update_empty()
         case category::kFiles:
             empty_->set_message(QStringLiteral("暂无文件"), u"file");
             break;
-        case category::kLinks:
-            empty_->set_message(QStringLiteral("暂无链接"), u"link");
-            break;
         default:
-            empty_->set_message(QStringLiteral("暂无聊天记录"), u"chat");
+            empty_->set_message(QStringLiteral("暂无链接"), u"link");
             break;
     }
 }

@@ -160,7 +160,6 @@ void chat_widget::connect_composer()
     connect(composer_, &message_composer::status, this, &chat_widget::set_message_status);
     connect(composer_, &message_composer::notice, this, &chat_widget::show_error);
     connect(composer_, &message_composer::screenshot_requested, this, &chat_widget::take_screenshot);
-    connect(composer_, &message_composer::history_requested, this, [this] { emit chat_history_requested(active_conversation_, active_username_); });
     connect(composer_,
             &message_composer::text_saved,
             this,

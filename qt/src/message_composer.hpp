@@ -83,7 +83,6 @@ class message_composer final : public QWidget
     void files_pasted(QStringList paths);
     void image_pasted(QImage image);
     void screenshot_requested();
-    void history_requested();
     void text_saved(qint64 conversation);
     void notice(QString message);
     void status(QString message);
@@ -159,7 +158,6 @@ class message_composer final : public QWidget
     QToolButton* mention_all_button_ = nullptr;
     QToolButton* markdown_button_ = nullptr;
     QToolButton* emoji_button_ = nullptr;
-    QToolButton* history_button_ = nullptr;
     QToolButton* send_button_ = nullptr;
 };
 

@@ -31,7 +31,7 @@ class HistoryFault:
                 async for packet in downstream:
                     request = json.loads(packet)
                     params = request.get("params", {})
-                    if (self.target and request.get("method") == "get_messages" and params.get("category") == "files" and
+                    if (self.target and request.get("method") == "search_messages" and
                             self.target == (params.get("conversation"), params.get("query"))):
                         pending.add(request["id"])
                     await server.send(packet)
@@ -71,41 +71,42 @@ class HistoryFault:
 async def history_slot(ui, fault, conversation, message, name, record, deadline):
     if not message:
         return
-    await ui.call("history", open=True, conv=conversation)
+    if not (await ui.call("select", conv=conversation)).get("ok"):
+        return
+    await ui.call("searchui", open=True, inConversation=True)
     try:
         async def opened():
-            return (await ui.call("history"))["open"]
+            return (await ui.call("searchui", inConversation=True)).get("open")
 
         if not await observe(opened, deadline):
             return
-        await ui.call("history", tab=2)
         record("transfer_history_search_intent", conversation=conversation, message=message, query_sha256=text_digest(name))
         fault.arm(conversation, name)
-        await ui.call("history", query=name)
+        await ui.call("searchui", inConversation=True, query=name)
 
         async def failed():
-            state = await ui.call("history")
+            state = await ui.call("searchui", inConversation=True)
             return fault.injections == 1 and state.get("statusVisible") and HISTORY_ERROR in state.get("status", "")
 
         if not await observe(failed, deadline):
             return
         record("transfer_history_error", conversation=conversation, message=message, injected_replies=fault.injections)
-        await ui.call("history", query=name)
+        await ui.call("searchui", inConversation=True, query=name)
 
         async def found():
-            state = await ui.call("history")
-            return [r["id"] for r in state.get("rows", [])] == [message] and not state["statusVisible"] and not state["more"]
+            state = await ui.call("searchui", inConversation=True)
+            return state.get("ids") == [message] and not state["statusVisible"]
 
         if not await observe(found, deadline):
             return
         record("transfer_history_retried", conversation=conversation, message=message)
-        await ui.call("history", query=name + "-no-such-file")
+        await ui.call("searchui", inConversation=True, query=name + "-no-such-file")
 
         async def empty():
-            state = await ui.call("history")
-            return state.get("widgetRows") == 0 and state.get("status") == "" and not state["statusVisible"] and not state["more"]
+            state = await ui.call("searchui", inConversation=True)
+            return state.get("ids") == [] and state.get("status") == "未找到相关消息"
 
         if await observe(empty, deadline):
             record("transfer_history_empty", conversation=conversation, message=message)
     finally:
-        await ui.call("history", close=True)
+        await ui.call("searchui", inConversation=True, close=True)

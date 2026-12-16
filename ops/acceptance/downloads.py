@@ -170,9 +170,7 @@ async def run(root, probe, stalls=False, baseline=False, diagnostics=False):
                                 assert (root / "a.bin").read_bytes() == payload and not (root / "b.bin").exists()
                                 check_diagnostics(trace, ((direct, originals[0]), (group, originals[1])), len(payload))
                                 return
-                            await ui.call("history", open=True, conv=group)
-                            await ui.wait("history", lambda r: r.get("count") == 1)
-                            await ui.call("history", tab=2)
+                            await ui.call("history", open=True, conv=group, category=2)
                             await ui.wait("history", lambda r: r.get("count") == 1)
                             await ui.call("history", save=0)
                             await ui.wait("history", lambda r: r.get("choosing"))
@@ -373,9 +371,7 @@ async def run(root, probe, stalls=False, baseline=False, diagnostics=False):
                                 flush=True,
                             )
 
-                            await ui.call("history", open=True, conv=group)
-                            await ui.wait("history", lambda r: r.get("count") == 1)
-                            await ui.call("history", tab=2)
+                            await ui.call("history", open=True, conv=group, category=2)
                             await ui.wait("history", lambda r: r.get("count") == 1)
                             await ui.call("history", save=0)
                             await ui.wait("history", lambda r: r.get("choosing"))

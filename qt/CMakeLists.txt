@@ -203,7 +203,6 @@ qt_add_resources(client chat_icons
         resources/icons/copy.svg
         resources/icons/emoji.svg
         resources/icons/groups.svg
-        resources/icons/history.svg
         resources/icons/menu.svg
         resources/icons/more.svg
         resources/icons/pin.svg

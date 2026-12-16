@@ -47,7 +47,7 @@ async def run(root, probe, baseline):
 
             try:
                 await ui.wait("select", lambda r: r["ok"], conv=conv)
-                await ui.call("history", open=True, conv=conv)
+                await ui.call("history", open=True, conv=conv, category=3)
                 await rows(50)
                 await edit(ids[-1], "命中 https://example.test/新正文")
                 state = await ui.call("history", copy=0)
@@ -61,23 +61,17 @@ async def run(root, probe, baseline):
                     return
                 assert state["rows"][0]["text"].endswith("新正文"), state
                 assert state["copied"].endswith("新正文"), state
-                await ui.call("history", tab=3)
-                await rows(50)
                 await edit(ids[-1], "命中但没有网址")
-                await rows(49)
-                await ui.call("history", query="命中")
-                await rows(50)
-                await edit(ids[-2], "https://example.test/不再匹配")
                 await rows(49)
                 await ui.call("history", close=True)
                 gate.hold.add("get_messages")
-                await ui.call("history", open=True, conv=conv)
+                await ui.call("history", open=True, conv=conv, category=3)
                 await gate.caught("get_messages")
                 page = next(
                     reply for name, reply in gate.held if name == "get_messages"
                 )
                 raw_ids = [r["id"] for r in page["result"]["messages"]]
-                await edit(raw_ids[-1], "在途编辑")
+                await edit(raw_ids[-1], "在途编辑 https://example.test/在途")
                 await peer.ok("delete_message", conversation=conv, message=raw_ids[0])
                 await until(
                     lambda: sum(
@@ -88,7 +82,7 @@ async def run(root, probe, baseline):
                 )
                 await gate.release("get_messages")
                 first = await rows(49)
-                assert first[0]["text"] == "在途编辑"
+                assert first[0]["text"] == "在途编辑 https://example.test/在途"
                 assert raw_ids[0] not in {r["id"] for r in first}
                 before = await ui.call("history", select=5, scroll=120)
                 other = (await peer.ok("create_group", title="无关", members=[1]))[
@@ -120,15 +114,15 @@ async def run(root, probe, baseline):
                     )
                     == raw_ids[0]
                 )
-                final = await rows(53)
+                final = await rows(52)
                 assert [r["id"] for r in final] == list(
-                    reversed([i for i in ids if i != raw_ids[0]])
+                    reversed([i for i in ids[:-1] if i != raw_ids[0]])
                 )
                 visible_recall = final[0]["id"]
                 await peer.ok(
                     "delete_message", conversation=conv, message=visible_recall
                 )
-                after_recall = await rows(52)
+                after_recall = await rows(51)
                 assert all(r["id"] != visible_recall for r in after_recall)
                 assert (await ui.call("history", copy=0))["copied"] == after_recall[0][
                     "text"
@@ -139,12 +133,14 @@ async def run(root, probe, baseline):
                             "send_message",
                             conversation=conv,
                             client_id=5000 + i,
-                            text=f"稀疏-验收 {i}",
+                            text=f"稀疏-验收 https://example.test/s{i}",
                         )
                     )["id"]
                     for i in range(51)
                 ]
-                await ui.call("history", query="稀疏-验收")
+                await ui.call("history", tab=2)
+                await rows(0)
+                await ui.call("history", tab=3)
                 visible = await rows(50)
                 assert [r["id"] for r in visible] == list(reversed(sparse[1:]))
                 for mid in sparse[1:]:
@@ -158,7 +154,7 @@ async def run(root, probe, baseline):
                 assert empty["more"], empty
                 gate.messages.clear()
                 await ui.call("history", more=True)
-                tail = await rows(1)
+                tail = await rows(50)
                 assert tail[0]["id"] == sparse[0]
                 assert (
                     next(
@@ -169,7 +165,7 @@ async def run(root, probe, baseline):
                     == sparse[1]
                 )
                 print(
-                    "PASS Qt history display/clipboard, category/keyword removal, stale edit/recall, selection/scroll and original cursor even after all matches disappeared",
+                    "PASS Qt shared links display/clipboard, category removal, stale edit/recall, selection/scroll and original cursor even after all matches disappeared",
                     flush=True,
                 )
             finally:

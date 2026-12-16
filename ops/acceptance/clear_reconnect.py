@@ -30,7 +30,7 @@ async def run(root, probe):
 
                 async def post(number):
                     return (await b.ok("send_message", conversation=conv, client_id=1000 + number,
-                                       text=f"分页边界 {number:03}"))["id"]
+                                       text=f"分页边界 https://example.test/{number:03}"))["id"]
 
                 def clear_floor():
                     with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
@@ -79,7 +79,7 @@ async def run(root, probe):
                     state = await ui.wait("state", lambda row: row["floor"] == old[-1] and row["rows"])
                     assert all(msg["id"] in newer for msg in state["rows"])
                     assert state["draft"] == "清空跨重启保留的草稿"
-                    await ui.call("history", open=True, conv=conv)
+                    await ui.call("history", open=True, conv=conv, category=3)
                     first = await ui.wait("history", lambda page: page.get("count") == 50 and page["more"])
                     assert [msg["id"] for msg in first["rows"]] == newer[-50:][::-1]
                     await ui.call("history", more=True)

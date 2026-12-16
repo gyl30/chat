@@ -301,12 +301,8 @@ void conversation_dialogs::show_attachment(qint64 conversation, qint64 message, 
 
 void conversation_dialogs::show_chat_history(qint64 conversation, QString const& title, int category)
 {
-    chat_history_dialog dialog(conversation,
-                               title,
-                               QApplication::activeModalWidget() ? QApplication::activeModalWidget() : &host_,
-                               &chat_.avatars(),
-                               &chat_.images(),
-                               &client_.downloads());
+    chat_history_dialog dialog(
+        conversation, title, QApplication::activeModalWidget() ? QApplication::activeModalWidget() : &host_, &chat_.images(), &client_.downloads());
     connect(&chat_,
             &chat_widget::history_discarded,
             &dialog,
@@ -321,11 +317,11 @@ void conversation_dialogs::show_chat_history(qint64 conversation, QString const&
     connect(&dialog,
             &chat_history_dialog::history_requested,
             &dialog,
-            [this, conversation, &dialog](chat::message_category category, QString query, qint64 before)
+            [this, conversation, &dialog](chat::message_category category, qint64 before)
             {
                 if (online_())
                 {
-                    client_.get_history(conversation, category, std::move(query), before);
+                    client_.get_history(conversation, category, {}, before);
                 }
                 else
                 {

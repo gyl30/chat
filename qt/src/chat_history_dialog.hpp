@@ -9,7 +9,6 @@
 
 #include "message_data.hpp"
 
-class avatar_cache;
 class message_images;
 class download_tasks;
 class QLabel;
@@ -26,24 +25,21 @@ class chat_history_dialog final : public QDialog
    public:
     using category = chat::message_category;
 
-    chat_history_dialog(qint64 conversation,
-                        QString const& title,
-                        QWidget* parent,
-                        avatar_cache* avatars = nullptr,
-                        message_images* images = nullptr,
-                        download_tasks* downloads = nullptr);
+    chat_history_dialog(
+        qint64 conversation, QString const& title, QWidget* parent, message_images* images = nullptr, download_tasks* downloads = nullptr);
     void set_history(qint64 conversation, QList<message_data> messages, bool has_more, QString const& error);
-    void start(category initial = category::kAll);
+    void start(category initial = category::kImages);
     void update_message(qint64 conversation, message_data message, QString const& error);
     void interrupt_loading();
 
    signals:
-    void history_requested(chat::message_category category, QString query, qint64 before);
+    void history_requested(chat::message_category category, qint64 before);
     void message_activated(qint64 message);
     void image_requested(qint64 message, QString filename);
 
    private:
-    void restart_search(QString query);
+    void reload();
+    category current_category() const;
     void request_more();
     void update_status();
     void update_empty();
@@ -64,7 +60,6 @@ class chat_history_dialog final : public QDialog
     QLabel* status_ = nullptr;
     QPushButton* more_ = nullptr;
     empty_state* empty_ = nullptr;
-    QString query_;
     qint64 before_ = 0;
     QHash<qint64, message_data> page_updates_;
     QList<message_data> messages_;

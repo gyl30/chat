@@ -121,7 +121,7 @@ async def main(root, probe, baseline):
                     await ui.start(probe, root, entry)
                     try:
                         await ui.wait("select", lambda r: r["ok"], conv=conv)
-                        await ui.call("history", open=True, conv=conv)
+                        await ui.call("history", open=True, conv=conv, category=2)
                         await ui.wait("history", lambda r: r.get("count", 0) > 0)
                         gate.messages.clear()
                         await ui.call("history", tab=1)

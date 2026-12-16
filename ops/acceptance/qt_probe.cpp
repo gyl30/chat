@@ -1266,7 +1266,8 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         if (!dialog && cmd["open"].toBool())
         {
             auto const conversation = cmd["conv"].toInteger();
-            QTimer::singleShot(0, chat, [chat, conversation] { emit chat->chat_history_requested(conversation, "QA"); });
+            auto const category = cmd["category"].toInt(1);
+            QTimer::singleShot(0, chat, [chat, conversation, category] { emit chat->chat_history_requested(conversation, "QA", category); });
         }
         if (dialog)
         {
@@ -1276,17 +1277,11 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             auto* empty = dialog->findChild<QWidget*>("historyEmpty");
             if (cmd.contains("tab"))
             {
-                tabs->setCurrentIndex(cmd["tab"].toInt());
+                tabs->setCurrentIndex(cmd["tab"].toInt() - 1);
             }
             if (cmd["more"].toBool())
             {
                 more->click();
-            }
-            if (cmd.contains("query"))
-            {
-                auto* query = dialog->findChild<QLineEdit*>("historySearchEdit");
-                query->setText(cmd["query"].toString());
-                emit query->returnPressed();
             }
             if (cmd.contains("select"))
             {
@@ -1987,6 +1982,9 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                     }
                 }
                 out["ids"] = ids;
+                auto* status = d->findChild<QLabel*>("messageSearchStatus");
+                out["status"] = status->text();
+                out["statusVisible"] = status->isVisible();
                 if (cmd["close"].toBool())
                 {
                     d->reject();
