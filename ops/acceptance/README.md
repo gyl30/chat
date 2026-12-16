@@ -14,6 +14,7 @@ ops/with-sqlite-runtime.sh "$SQLITE_PREFIX" ops/acceptance/linux.sh /tmp/chat-re
 | 入口 | 观察的结果 |
 |---|---|
 | `message_content_probe.cpp` | 明暗主题下气泡换行命中、菜单复制、隔离浏览器请求、Markdown 资源限制与相邻代码块复制 |
+| `screen_capture_probe.cpp` | 截图模块：1x/2x 选区与导出像素、单击整屏与双击完成、拉边移动与边界约束、矩形/椭圆/箭头/画笔/马赛克/文字标注与撤销、多屏锁定、右键与 Esc、复制与保存，以及真实抓屏 |
 | `message_content.py <probe>` | 真 Qt 草稿、进程终止后 Outbox 恢复、格式与全员标记持久化、降级拒绝和原标识重试 |
 | `mention_all.py` | 发言和角色授权、幂等、撤回、清空与再入群；`desktop.py` 同时检验三档通知的九种组合 |
 | `bundles.py <probe>` | 合并快照、分页、Qt 下载及最后文件引用回收、两个归档月份和独立 Silo 恢复 |
@@ -32,7 +33,7 @@ ops/with-sqlite-runtime.sh "$SQLITE_PREFIX" ops/acceptance/linux.sh /tmp/chat-re
 | `login_sessions.py [Qt 驱动]` | 真实登录凭证及安装绑定、同会话多连接、并发改密、服务端重启和已撤销 token 拒绝；真实 Silo 完成回包被扣住时撤销，拒绝后续数据库发布；Qt 设备列表与确认、无密码重连、撤销通知／确认延迟、草稿保存窗口、Outbox 对账和原安装续传 |
 | `group_moderation.py [Qt 驱动]` | 禁言角色、水位、时钟、幂等确认，真实 Silo 完成与 Chat 发布之间的竞态；解散的原成员通知、归档隔离、重启回收和共享对象；传入驱动时验证 Qt 多端、隐藏会话手动重试、禁言拒绝、失权任务不可恢复、原设备续传，以及重新入群前后的搜索迟到回包 |
 | `retire_group_files.py` | 旧 SQL 结构拒绝启动，离线移除独立引用和上传任务，普通消息及本地记录保留，过时 RPC 与对象键授权被拒绝 |
-| `desktop.py` | 真实 RPC 代理延迟或丢弃指定回包，验证 Qt 草稿、Outbox 双会话队首和去重、通知、三页搜索游标与迟到上下文；验证共享文件搜索的乱序回包、50/51 页边界、Unicode 文件名、空结果及失权；覆盖图片和保存子窗口、群资料置顶、多个上传目标、隐藏会话上传恢复和真实 SDK 下载 |
+| `desktop.py` | 真实 RPC 代理延迟或丢弃指定回包，验证 Qt 草稿、Outbox 双会话队首和去重、通知、三页搜索游标与迟到上下文；验证共享文件搜索的乱序回包、50/51 页边界、Unicode 文件名、空结果及失权；覆盖截图标注发送、图片和保存子窗口、群资料置顶、多个上传目标、隐藏会话上传恢复和真实 SDK 下载 |
 | `recovery.py` | 停止隔离 Chat 与 Silo，分别备份数据库、月档及整个对象卷；启动独立恢复实例，用原 Qt 安装的任务日志从第 2 片继续，再检查消息权限与对象引用 |
 | `ops_faults.py` | 错桶与端口冲突、未发布对象校验、WAL 在线备份、归档及备份发布中断、对象完成后进程被杀。另有独立挂载中的 `disk_full`、`readonly_silo`，以及 `outbox --probe 路径`、`upgrade --previous-server 路径` |
 | `wal.py` | 验证静态服务端与私有 Python 的 SQLite 身份、WAL 并发 checkpoint 和搜索分页 |
@@ -132,6 +133,7 @@ python3 ops/acceptance/sdk_json.py "$work/sdk-qa"
 - `bookmarks.py --probe <probe>`：在已加载两页并选中末行时，未收藏消息的编辑不重置列表；未加载的收藏编辑后仍可新命中。
 - `desktop.py <probe> contacts`：好友申请、拒绝、接受、移除、备注与账户名搜索、资料和分组在第二设备变化时同步。单独使用新账号夹具，不与默认文件任务场景共享。
 - `desktop.py <probe> file-search` 或 `desktop.py <probe> outbox`：独立重跑共享文件搜索或待发调度，场景也纳入 `linux.sh`。
+- `desktop.py <probe> capture`：从输入框截图按钮进入截图，框选并加矩形标注后完成，另一设备下载到的 PNG 尺寸与选区一致；Esc 取消不发送；截图期间失去会话时不发送，结果留在剪贴板并提示。
 - `downloads.py <probe>`：在共享文件的保存窗口打开时撤回所选消息，验证列表项移除、迟到的保存被服务端拒绝且不会产生文件。另用 `--stalls` 验证 TCP 取消和共享工作器。
 - `CHAT_DIAGNOSTICS=1 python3 ops/acceptance/downloads.py <probe> --diagnostics`：两个同尺寸文件并发下载，核对成功、失败各自的 HTTP 尝试、传输 ID、实际字节数及校验结果。
 

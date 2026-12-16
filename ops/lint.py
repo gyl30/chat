@@ -11,7 +11,7 @@ sys.dont_write_bytecode = True
 from lint_naming import naming, overrides
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCES = ("common", "src", "client/src", "client/include", "qt/src", "ops/acceptance")
+SOURCES = ("common", "src", "client/src", "client/include", "qt/src", "qt/screenshot", "ops/acceptance")
 RPC_ERRORS = "client/include/chat/rpc_error.hpp"
 TEXT_RULES = "client/include/chat/text.hpp"
 RESERVED_NAMES = ("我的好友", "未分组")
@@ -115,10 +115,11 @@ def documented():
 COMPONENTS = (
     ("common/", ("common",), False),
     ("client/", ("client/src", "client/include", "client/include/chat", "common"), True),
-    ("qt/src/", ("qt/src", "common"), True),
+    ("qt/screenshot/", ("qt/screenshot",), False),
+    ("qt/src/", ("qt/src", "qt/screenshot", "common"), True),
     ("src/", ("src", "common"), True),
 )
-QUOTED_ROOTS = ("common", "src", "client/src", "client/include", "client/include/chat", "qt/src")
+QUOTED_ROOTS = ("common", "src", "client/src", "client/include", "client/include/chat", "qt/src", "qt/screenshot")
 
 
 def dependencies(path, text):

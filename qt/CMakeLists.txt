@@ -2,6 +2,7 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS Svg Widgets)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(Qt6 6.5 OPTIONAL_COMPONENTS DBus)
 endif()
+add_subdirectory(screenshot)
 add_subdirectory("${PROJECT_SOURCE_DIR}/third/emoji-segmenter" "${PROJECT_BINARY_DIR}/third/emoji-segmenter" EXCLUDE_FROM_ALL)
 
 add_executable(client
@@ -135,7 +136,6 @@ add_executable(client
     src/message_images.hpp
     src/presence.hpp
     src/presence_data.hpp
-    src/screenshot_dialog.cpp
     src/settings_dialog.cpp
     src/settings_dialog.hpp
     src/login_sessions_dialog.cpp
@@ -223,6 +223,7 @@ target_link_libraries(client
     PRIVATE
         sdk
         chat_common
+        chat_screenshot
         Qt6::Svg
         Qt6::Widgets
         spdlog::spdlog_header_only

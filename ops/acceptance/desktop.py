@@ -4,10 +4,12 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
@@ -571,6 +573,46 @@ async def file_search(ui, gate, b):
     print("PASS shared files: Unicode filename search, tab errors, empty tabs, 50/53 pages and membership loss", flush=True)
 
 
+async def capture_cases(ui, b):
+    group = (await b.ok("create_group", title="截图发送", members=[1]))["conversation"]
+    await ui.wait("select", lambda r: r["ok"], conv=group)
+
+    async def images():
+        page = await b.ok("get_messages", conversation=group)
+        return [m for m in page["messages"] if m.get("attachment")]
+
+    await ui.call("capture", start=True)
+    ratio = (await ui.wait("capture", lambda r: r.get("open")))["ratio"]
+    await ui.call("capture", drag=[100, 100, 299, 199])
+    await ui.call("capture", tool="captureRectangle", drag=[120, 120, 200, 180])
+    assert (await ui.call("capture"))["annotations"] == 1
+    await ui.call("capture", key="return")
+    await ui.wait("capture", lambda r: not r["exists"])
+    (message,) = await until(images, "screenshot message")
+    assert message["attachment"]["media_type"] == "image/png", message
+    auth = await b.ok("get_attachment", conversation=group, message=message["id"])
+    with urllib.request.urlopen(auth["url"]) as response:
+        data = response.read()
+    assert struct.unpack(">II", data[16:24]) == (round(200 * ratio), round(100 * ratio))
+
+    await ui.call("capture", start=True)
+    await ui.wait("capture", lambda r: r.get("open"))
+    await ui.call("capture", key="escape")
+    await ui.wait("capture", lambda r: not r["exists"])
+
+    await ui.call("capture", start=True)
+    await ui.wait("capture", lambda r: r.get("open"))
+    await ui.call("capture", drag=[50, 50, 129, 89])
+    assert (await b.ok("remove_group_member", conversation=group, user=1))["changed"]
+    await ui.wait("state", lambda r: r["conv"] != group)
+    await ui.call("capture", key="return")
+    copied = [round(80 * ratio), round(40 * ratio)]
+    await ui.wait("capture", lambda r: not r["exists"] and r["clipboard"] == copied)
+    await ui.wait("state", lambda r: "截图未发送" in r.get("notice", ""))
+    assert len(await images()) == 1
+    print("PASS screenshot: annotated selection is sent as PNG, Escape cancels, a lost conversation keeps it on the clipboard", flush=True)
+
+
 async def transfers(ui, gate, a, b, g, d, root, db, binary, entry, server):
     async with AsyncExitStack() as stack:
         c = await login(stack, server, "c", "c", True)
@@ -883,6 +925,9 @@ async def main(root, binary):
                         if sys.argv[2:] == ["file-search"]:
                             await file_search(ui, gate, b)
                             return
+                        if sys.argv[2:] == ["capture"]:
+                            await capture_cases(ui, b)
+                            return
                         if sys.argv[2:] == ["other-views"]:
                             await other_views(ui, gate, a, b, g, d)
                             return
@@ -892,6 +937,7 @@ async def main(root, binary):
                         await outbox(ui, gate, a, b, d, root, db, binary, entry)
                         await outbox_queue(ui, gate, d, g, root, db, binary, entry)
                         await file_search(ui, gate, b)
+                        await capture_cases(ui, b)
                         await transfers(ui, gate, a, b, g, d, root, db, binary, entry, url)
                         await pin_cases(ui, gate, a, b, g)
                         await join_request_cases(ui, stack, url, a)

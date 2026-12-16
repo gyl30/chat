@@ -46,6 +46,9 @@
 #include "reconnect_controller.hpp"
 #include "chat_widget.hpp"
 #include "sidebar_search.hpp"
+#include "capture_overlay.hpp"
+#include "capture_session.hpp"
+#include "screen_capture.hpp"
 #include "contacts_panel.hpp"
 #include "request_banner.hpp"
 #include "list_dialog.hpp"
@@ -2338,6 +2341,45 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         }
         out["checked"] = tag->isChecked();
     }
+    else if (op == "capture")
+    {
+        if (cmd["start"].toBool())
+        {
+            button("screenshotButton")->click();
+        }
+        auto* capture = chat->findChild<screen_capture*>(QString(), Qt::FindDirectChildrenOnly);
+        auto* overlay = capture && capture->session_ ? capture->session_->overlays_.front().get() : nullptr;
+        auto mouse = [overlay](QEvent::Type type, QPoint point)
+        {
+            auto const buttons = type == QEvent::MouseButtonRelease ? Qt::MouseButtons{} : Qt::MouseButtons(Qt::LeftButton);
+            QMouseEvent event(type, QPointF(point), QPointF(overlay->mapToGlobal(point)), Qt::LeftButton, buttons, Qt::NoModifier);
+            QApplication::sendEvent(overlay, &event);
+        };
+        if (overlay && cmd.contains("tool"))
+        {
+            overlay->findChild<QToolButton*>(cmd["tool"].toString())->click();
+        }
+        if (overlay && cmd.contains("drag"))
+        {
+            auto const points = cmd["drag"].toArray();
+            QPoint const from(points[0].toInt(), points[1].toInt());
+            QPoint const to(points[2].toInt(), points[3].toInt());
+            mouse(QEvent::MouseButtonPress, from);
+            mouse(QEvent::MouseMove, to);
+            mouse(QEvent::MouseButtonRelease, to);
+        }
+        if (overlay && cmd.contains("key"))
+        {
+            QKeyEvent press(QEvent::KeyPress, cmd["key"].toString() == "escape" ? Qt::Key_Escape : Qt::Key_Return, Qt::NoModifier);
+            QApplication::sendEvent(overlay, &press);
+        }
+        out["exists"] = capture != nullptr;
+        out["open"] = overlay && overlay->isVisible();
+        out["ratio"] = overlay ? overlay->ratio() : 0.0;
+        out["annotations"] = overlay ? static_cast<int>(overlay->annotations_.size()) : 0;
+        auto const copied = QApplication::clipboard()->image();
+        out["clipboard"] = QJsonArray{copied.width(), copied.height()};
+    }
     else if (op == "draft")
     {
         if (cmd["focus"].toBool())
@@ -2378,18 +2420,6 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             out["saveAttachment"] = geometry(modal->findChild<QWidget*>("saveAttachmentButton"));
             out["editMessage"] = geometry(modal->findChild<QWidget*>("editMessageText"));
             out["saveEdit"] = geometry(modal->findChild<QWidget*>("editMessageButton"));
-            out["screenshotPreview"] = geometry(modal->findChild<QWidget*>("screenshotPreview"));
-            if (auto* preview = modal->findChild<QLabel*>("screenshotPreview"); preview && !preview->pixmap().isNull())
-            {
-                out["previewSize"] = QJsonArray{preview->pixmap().width(), preview->pixmap().height()};
-            }
-            for (auto* button : modal->findChildren<QPushButton*>())
-            {
-                if (button->text() == "发送截图")
-                {
-                    out["confirmCapture"] = geometry(button);
-                }
-            }
         }
         if (auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget()))
         {

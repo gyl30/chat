@@ -86,7 +86,7 @@
 #include <chat/reaction.hpp>
 
 #include "clipboard_image.hpp"
-#include "screenshot_dialog.hpp"
+#include "screen_capture.hpp"
 #include "avatar.hpp"
 #include "conversation_delegate.hpp"
 #include "conversation_model.hpp"
@@ -177,34 +177,29 @@ bool chat_widget::can_send() const { return composer_->can_send(); }
 
 void chat_widget::take_screenshot()
 {
-    if (findChild<screenshot_dialog*>(QString(), Qt::FindDirectChildrenOnly))
+    if (findChild<screen_capture*>(QString(), Qt::FindDirectChildrenOnly))
     {
         return;
     }
-    auto* dialog = new screenshot_dialog(this);
+    auto* capture = new screen_capture(this);
     auto const visit = conversation_visit_;
-    connect(messages_,
-            &QAbstractItemModel::modelReset,
-            dialog,
-            [this, dialog, visit]
-            {
-                if (conversation_visit_ != visit)
-                {
-                    dialog->reject();
-                }
-            });
-    connect(dialog,
-            &QDialog::accepted,
+    connect(capture,
+            &screen_capture::captured,
             this,
-            [this, dialog, visit]
+            [this, visit](QImage const& image)
             {
                 if (visit == conversation_visit_ && can_send())
                 {
-                    send_image(dialog->selected_image());
+                    send_image(image);
+                    return;
                 }
+                QGuiApplication::clipboard()->setImage(image);
+                show_info(QStringLiteral("会话已变化，截图未发送，已复制到剪贴板"));
             });
-    connect(dialog, &QDialog::finished, dialog, &QObject::deleteLater);
-    dialog->request_screenshot();
+    connect(
+        capture, &screen_capture::failed, this, [this] { show_error(QStringLiteral("当前桌面未能提供截图，可使用系统截图后在输入框中粘贴图片")); });
+    connect(capture, &screen_capture::closed, capture, &QObject::deleteLater);
+    capture->start();
 }
 
 void chat_widget::connect_contacts()
