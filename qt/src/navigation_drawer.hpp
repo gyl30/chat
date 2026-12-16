@@ -18,7 +18,7 @@ class navigation_drawer final : public QWidget
     Q_OBJECT
 
    public:
-    explicit navigation_drawer(QWidget& panel);
+    explicit navigation_drawer(QWidget& host);
 
     void open();
     void close();
@@ -39,6 +39,7 @@ class navigation_drawer final : public QWidget
     void mousePressEvent(QMouseEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
+    bool focusNextPrevChild(bool next) override;
 
    private:
     QPushButton* add_item(QString const& text, QString const& name, QString const& icon, void (navigation_drawer::*signal)());

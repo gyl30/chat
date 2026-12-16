@@ -32,6 +32,7 @@ list_dialog::list_dialog(QString const& title, QString const& name, QWidget& hos
     footer_ = new QHBoxLayout(footer);
     footer_->setContentsMargins(12, 8, 12, 0);
     footer_->setSpacing(4);
+    footer->hide();
     layout->addWidget(footer);
 }
 
@@ -46,6 +47,7 @@ QPushButton* list_dialog::add_button(QString const& text, QString const& name)
     button->setAutoDefault(false);
     button->setCursor(Qt::PointingHandCursor);
     auto const first = footer_->isEmpty();
+    footer_->parentWidget()->show();
     footer_->addWidget(button);
     if (first)
     {

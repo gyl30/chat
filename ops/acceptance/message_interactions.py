@@ -408,6 +408,7 @@ async def run(root, probe, screenshots=None):
 
             async def keyboard_cases():
                 keys = Keyboard()
+                await peer.ok("create_group", title="键盘相邻", members=[1])
                 group = (await peer.ok("create_group", title="键盘验证", members=[1]))["conversation"]
                 for n in range(40):
                     await peer.ok("send_message", conversation=group, client_id=90500 + n, text=f"键盘 {n}")
@@ -451,6 +452,59 @@ async def run(root, probe, screenshots=None):
                 env = await ui.wait("desktop_environment", lambda env: "modalId" not in env)
                 assert env["windowFocus"] == "messageEdit", env
                 print("PASS header and latest-message buttons leave typing focus in the composer", flush=True)
+
+                await other.ok("send_message", conversation=group, client_id=90600, text="我最后发的一条")
+                await ui.wait("state", lambda state: state["rows"][-1]["text"] == "我最后发的一条")
+                await ui.call("draft", text="")
+                keys.click(center(await ui.call("desktop_environment"), "editor"))
+                await ui.wait("desktop_environment", lambda env: env["focus"] == "messageEdit")
+                keys.press("Up")
+                edit = await ui.wait("edit_message_dialog", lambda dialog: dialog["open"])
+                assert edit["text"] == "我最后发的一条", edit
+                await ui.call("edit_message_dialog", close=True)
+                await ui.wait("edit_message_dialog", lambda dialog: not dialog["open"])
+                print("PASS Up in an empty composer edits the latest own message", flush=True)
+
+                env = await ui.wait("desktop_environment", lambda env: len(env.get("message", [])) == 4)
+                x, y, w, h = env["message"]
+                row = next(r for r in (await ui.call("state"))["rows"] if r["id"] == env["messageId"])
+                blank = (x + w * 3 // 4, y + h // 2) if row["text"].startswith("键盘") else (x + w // 4, y + h // 2)
+                keys.click(blank)
+                await asyncio.sleep(0.1)
+                keys.click(blank)
+                await ui.wait("state", lambda state: state["reply"])
+                print("PASS double-clicking a message starts a reply", flush=True)
+
+                await ui.wait("desktop_environment", lambda env: env["focus"] == "messageEdit")
+                keys.press("Escape")
+                await ui.wait("state", lambda state: not state["reply"] and state["conv"] == group)
+                keys.press("Escape")
+                await ui.wait("state", lambda state: state["conv"] == 0)
+                print("PASS Esc first cancels the reply, then closes the conversation", flush=True)
+
+                await select(group)
+
+                async def switched():
+                    for _ in range(15):
+                        await asyncio.sleep(0.2)
+                        conv = (await ui.call("state"))["conv"]
+                        if conv not in (0, group):
+                            return conv
+                    return None
+
+                keys.press("Control_L", "Tab")
+                forward = True
+                moved = await switched()
+                if moved is None:
+                    forward = False
+                    keys.press("Control_L", "Shift_L", "Tab")
+                    moved = await switched()
+                assert moved, "adjacent conversation"
+                keys.press(*(("Control_L", "Shift_L", "Tab") if forward else ("Control_L", "Tab")))
+                await ui.wait("state", lambda state: state["conv"] == group)
+                keys.press("Alt_L", "Down" if forward else "Up")
+                await ui.wait("state", lambda state: state["conv"] == moved)
+                print("PASS Ctrl+Tab / Ctrl+Shift+Tab and Alt+arrows switch to adjacent conversations", flush=True)
 
             await menu_cases()
             await edit_cases()

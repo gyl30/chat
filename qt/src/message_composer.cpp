@@ -1102,6 +1102,11 @@ bool message_composer::eventFilter(QObject* object, QEvent* event)
         clear_reply();
         return true;
     }
+    if (key->modifiers() == Qt::NoModifier && key->key() == Qt::Key_Up && !reply_to_ && editor_->document()->isEmpty())
+    {
+        emit edit_last_requested();
+        return true;
+    }
     if (key->modifiers() == Qt::NoModifier && (key->key() == Qt::Key_PageUp || key->key() == Qt::Key_PageDown) && scroll_target_)
     {
         return QCoreApplication::sendEvent(scroll_target_, key);

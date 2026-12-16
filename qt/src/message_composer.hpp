@@ -88,6 +88,7 @@ class message_composer final : public QWidget
     void notice(QString message);
     void status(QString message);
     void popup_closed();
+    void edit_last_requested();
 
    protected:
     bool eventFilter(QObject* object, QEvent* event) override;

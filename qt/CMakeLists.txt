@@ -59,8 +59,6 @@ add_executable(client
     src/friend_action.hpp
     src/groups_panel.cpp
     src/groups_panel.hpp
-    src/sidebar_page_bar.cpp
-    src/sidebar_page_bar.hpp
     src/toast.cpp
     src/toast.hpp
     src/conversation_dialogs.cpp
@@ -91,8 +89,12 @@ add_executable(client
     src/join_requests_view.cpp
     src/join_requests_view.hpp
     src/pending_request.hpp
+    src/friend_action.cpp
+    src/friend_action.hpp
     src/list_dialog.cpp
     src/list_dialog.hpp
+    src/list_search.cpp
+    src/list_search.hpp
     src/navigation_drawer.cpp
     src/navigation_drawer.hpp
     src/request_banner.cpp

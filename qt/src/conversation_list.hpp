@@ -8,9 +8,11 @@
 
 #include "conversation_data.hpp"
 
+class conversation_delegate;
 class QLabel;
 class QListView;
 class QMenu;
+class QPushButton;
 class QModelIndex;
 class QTimer;
 class conversation_model;
@@ -30,6 +32,7 @@ class conversation_list final : public QWidget
     void restore_folders(QString const& settings_key);
     void select(qint64 conversation);
     void clear_selection();
+    void choose_adjacent(qint64 conversation, int step);
     void watch_mute_expiry();
 
    signals:
@@ -49,6 +52,8 @@ class conversation_list final : public QWidget
     void delete_conversation_folder(qint64 folder);
     void reorder_conversation_folder(qint64 folder, bool up);
     void move_conversation_to_folder(qint64 conversation, qint64 folder);
+    void add_friend_requested();
+    void create_group_requested();
 
    private:
     void toggle_folder(qint64 folder);
@@ -61,7 +66,10 @@ class conversation_list final : public QWidget
 
     conversation_model& model_;
     QListView* view_ = nullptr;
+    conversation_delegate* delegate_ = nullptr;
     empty_state* empty_ = nullptr;
+    QPushButton* add_friend_ = nullptr;
+    QPushButton* create_group_ = nullptr;
     QLabel* status_ = nullptr;
     QTimer* expiry_timer_ = nullptr;
     QString query_;

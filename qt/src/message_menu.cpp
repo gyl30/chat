@@ -149,6 +149,10 @@ void chat_widget::message_menu::add_reply_and_copy()
     {
         reply_ = menu_action(menu_, u"reply", QStringLiteral("回复"));
     }
+    if (owner_.can_edit(target_))
+    {
+        edit_ = menu_action(menu_, u"edit", QStringLiteral("编辑"));
+    }
     if (!target_.data(message_model::kTextRole).toString().isEmpty())
     {
         copy_ = menu_action(menu_, u"copy", QStringLiteral("复制"));
@@ -290,12 +294,7 @@ void chat_widget::message_menu::add_management_actions()
         readers_ = menu_action(menu_, u"contacts", QStringLiteral("已读成员"));
     }
     menu_.addSeparator();
-    auto const own = target_.data(message_model::kOutgoingRole).toBool();
-    if (ordinary_ && owner_.can_send() && filename_.isEmpty() && target_.data(message_model::kForwardedFromRole).toString().isEmpty() && own)
-    {
-        edit_ = menu_action(menu_, u"edit", QStringLiteral("编辑"));
-    }
-    if (own)
+    if (target_.data(message_model::kOutgoingRole).toBool())
     {
         remove_ = menu_action(menu_, u"trash", QStringLiteral("撤回消息"), "danger");
     }

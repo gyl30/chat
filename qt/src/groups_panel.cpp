@@ -7,8 +7,6 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QPainter>
-#include <QShortcut>
-#include <QStackedWidget>
 #include <QStyledItemDelegate>
 #include <QPushButton>
 #include <QVBoxLayout>
@@ -19,7 +17,7 @@
 #include "icons.hpp"
 #include "join_requests_view.hpp"
 #include "list_dialog.hpp"
-#include "sidebar_page_bar.hpp"
+#include "list_search.hpp"
 #include "theme.hpp"
 #include "theme_manager.hpp"
 
@@ -96,8 +94,7 @@ QString room_detail(conversation_data const& room)
 }
 }
 
-groups_panel::groups_panel(QWidget& host, QStackedWidget& sidebar, avatar_cache& avatars, conversation_model const& rooms)
-    : QObject(&host), sidebar_(sidebar), avatars_(avatars), rooms_(rooms)
+groups_panel::groups_panel(QWidget& host, avatar_cache& avatars, conversation_model const& rooms) : QObject(&host), avatars_(avatars), rooms_(rooms)
 {
     dialog_ = new list_dialog(QStringLiteral("群聊"), QStringLiteral("groupsDialog"), host);
     page_ = new QWidget(dialog_);
@@ -144,32 +141,30 @@ groups_panel::groups_panel(QWidget& host, QStackedWidget& sidebar, avatar_cache&
                     refresh();
                 }
             });
+    new list_search(
+        *search_,
+        *list_,
+        [this] { return list_->count() ? list_->model()->index(0, 0) : QModelIndex{}; },
+        [this](QModelIndex const& index) { open(list_->item(index.row())); });
     connect(list_, &QListWidget::itemClicked, this, &groups_panel::open);
     connect(list_, &QListWidget::itemActivated, this, &groups_panel::open);
     connect(list_, &QWidget::customContextMenuRequested, this, &groups_panel::row_menu);
-    setup_requests_page();
+    setup_requests_page(host);
     refresh_theme();
     refresh();
 }
 
-void groups_panel::setup_requests_page()
+void groups_panel::setup_requests_page(QWidget& host)
 {
-    requests_page_ = new QWidget(&sidebar_);
-    requests_page_->setObjectName(QStringLiteral("joinRequestsPage"));
-    requests_page_->setAccessibleName(QStringLiteral("入群申请"));
-    sidebar_.addWidget(requests_page_);
-    auto* layout = new QVBoxLayout(requests_page_);
+    requests_dialog_ = new list_dialog(QStringLiteral("入群申请"), QStringLiteral("joinRequestsDialog"), host);
+    auto* page = new QWidget(requests_dialog_);
+    page->setObjectName(QStringLiteral("joinRequestsPage"));
+    requests_dialog_->set_content(*page);
+    auto* layout = new QVBoxLayout(page);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-    requests_bar_ = new sidebar_page_bar(QStringLiteral("入群申请"), requests_page_);
-    layout->addWidget(requests_bar_);
-    requests_ = new join_requests_view(avatars_, true, requests_page_);
+    requests_ = new join_requests_view(avatars_, true, page);
     layout->addWidget(requests_, 1);
-    auto back = [this] { sidebar_.setCurrentIndex(0); };
-    connect(requests_bar_, &sidebar_page_bar::back_requested, this, back);
-    auto* leave = new QShortcut(QKeySequence(Qt::Key_Escape), requests_page_);
-    leave->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(leave, &QShortcut::activated, this, back);
     connect(requests_, &join_requests_view::response_requested, this, &groups_panel::join_response_requested);
     connect(requests_, &join_requests_view::more_requested, this, &groups_panel::join_requests_needed);
     connect(requests_, &join_requests_view::user_requested, this, &groups_panel::user_requested);
@@ -179,7 +174,7 @@ void groups_panel::show_requests()
 {
     requested_counts_.clear();
     sync_request_groups();
-    sidebar_.setCurrentWidget(requests_page_);
+    requests_dialog_->present();
     requests_->setFocus();
 }
 
@@ -221,7 +216,7 @@ void groups_panel::finish_join_response(qint64 conversation, qint64 user, bool a
         return;
     }
     requests_->finish_response(conversation, user, accept, error.isEmpty());
-    if (!error.isEmpty() && sidebar_.currentWidget() == requests_page_)
+    if (!error.isEmpty() && requests_dialog_->isVisible())
     {
         emit failed(error);
     }
@@ -241,10 +236,7 @@ void groups_panel::show()
 void groups_panel::close()
 {
     dialog_->reject();
-    if (sidebar_.currentWidget() == requests_page_)
-    {
-        sidebar_.setCurrentIndex(0);
-    }
+    requests_dialog_->reject();
 }
 
 void groups_panel::set_connection_available(bool available)
@@ -254,17 +246,13 @@ void groups_panel::set_connection_available(bool available)
     requests_->set_connection_available(available);
 }
 
-void groups_panel::refresh_theme()
-{
-    requests_bar_->refresh_theme();
-    list_->viewport()->update();
-}
+void groups_panel::refresh_theme() { list_->viewport()->update(); }
 
 void groups_panel::refresh()
 {
     auto const selected = list_->currentItem() ? list_->currentItem()->data(Qt::UserRole).toLongLong() : 0;
     list_->clear();
-    if (sidebar_.currentWidget() == requests_page_)
+    if (requests_dialog_->isVisible())
     {
         sync_request_groups();
     }
@@ -310,8 +298,15 @@ void groups_panel::row_menu(QPoint point)
         return;
     }
     QMenu menu(list_);
+    auto* chat = menu.addAction(QStringLiteral("发消息"));
     auto* info = menu.addAction(QStringLiteral("群资料"));
-    if (menu.exec(list_->viewport()->mapToGlobal(point)) != info)
+    auto* chosen = menu.exec(list_->viewport()->mapToGlobal(point));
+    if (chosen == chat)
+    {
+        open(row);
+        return;
+    }
+    if (chosen != info)
     {
         return;
     }

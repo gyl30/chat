@@ -15,7 +15,6 @@ class QListWidget;
 class QListWidgetItem;
 class QMenu;
 class QPoint;
-class QStackedWidget;
 class QPushButton;
 class QWidget;
 class avatar_cache;
@@ -23,14 +22,13 @@ class conversation_model;
 class empty_state;
 class join_requests_view;
 class list_dialog;
-class sidebar_page_bar;
 
 class groups_panel final : public QObject
 {
     Q_OBJECT
 
    public:
-    groups_panel(QWidget& host, QStackedWidget& sidebar, avatar_cache& avatars, conversation_model const& rooms);
+    groups_panel(QWidget& host, avatar_cache& avatars, conversation_model const& rooms);
 
     void show();
     void show_requests();
@@ -52,13 +50,12 @@ class groups_panel final : public QObject
 
    private:
     void refresh();
-    void setup_requests_page();
+    void setup_requests_page(QWidget& host);
     void sync_request_groups();
     void open(QListWidgetItem* row);
     void row_menu(QPoint point);
     std::optional<conversation_data> find_room(qint64 id) const;
 
-    QStackedWidget& sidebar_;
     avatar_cache& avatars_;
     conversation_model const& rooms_;
 
@@ -69,8 +66,7 @@ class groups_panel final : public QObject
     QPushButton* join_button_ = nullptr;
     QListWidget* list_ = nullptr;
     empty_state* empty_ = nullptr;
-    QWidget* requests_page_ = nullptr;
-    sidebar_page_bar* requests_bar_ = nullptr;
+    list_dialog* requests_dialog_ = nullptr;
     join_requests_view* requests_ = nullptr;
     QHash<qint64, qint64> requested_counts_;
 };

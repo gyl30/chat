@@ -224,6 +224,7 @@ class chat_widget final : public QWidget
     void show_loading_status();
     void open_chat(qint64 user, QString username);
     bool can_send() const;
+    void keyPressEvent(QKeyEvent* event) override;
     void create_group();
     void join_group();
     bool handle_file_drop(QEvent* event);
@@ -236,6 +237,10 @@ class chat_widget final : public QWidget
     void settle(message_data const& message);
     void leave_conversation(qint64 conversation);
     void edit_message(qint64 conversation, QPersistentModelIndex const& target);
+    bool can_edit(QModelIndex const& index) const;
+    void edit_last_message();
+    void reply_on_double_click(QModelIndex const& index);
+    void deactivate_conversation();
     void show_outgoing_menu(QModelIndex const& index, QPoint position);
     void show_read_details(qint64 conversation, qint64 message);
     void update_chat_header(QString const& username);
@@ -277,7 +282,6 @@ class chat_widget final : public QWidget
     contacts_panel* contacts_ = nullptr;
     groups_panel* groups_ = nullptr;
     request_banner* request_banner_ = nullptr;
-    QStackedWidget* sidebar_pages_ = nullptr;
     message_composer* composer_ = nullptr;
     reading_navigator* reading_ = nullptr;
     conversation_list* conversation_list_ = nullptr;

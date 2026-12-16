@@ -59,13 +59,13 @@ class toggle_switch final : public QAbstractButton
 };
 }
 
-navigation_drawer::navigation_drawer(QWidget& panel) : QWidget(&panel)
+navigation_drawer::navigation_drawer(QWidget& host) : QWidget(&host)
 {
     setObjectName(QStringLiteral("navigationDrawerScrim"));
     setAttribute(Qt::WA_NoSystemBackground);
     setFocusPolicy(Qt::StrongFocus);
     hide();
-    panel.installEventFilter(this);
+    host.installEventFilter(this);
 
     sheet_ = new QFrame(this);
     sheet_->setObjectName(QStringLiteral("navigationDrawer"));
@@ -302,7 +302,34 @@ void navigation_drawer::keyPressEvent(QKeyEvent* event)
         event->accept();
         return;
     }
+    if (event->key() == Qt::Key_Down || event->key() == Qt::Key_Up)
+    {
+        focusNextPrevChild(event->key() == Qt::Key_Down);
+        event->accept();
+        return;
+    }
     QWidget::keyPressEvent(event);
+}
+
+bool navigation_drawer::focusNextPrevChild(bool next)
+{
+    QList<QWidget*> chain;
+    for (auto* widget : sheet_->findChildren<QWidget*>())
+    {
+        if (widget->isVisible() && widget->isEnabled() && (widget->focusPolicy() & Qt::TabFocus))
+        {
+            chain.push_back(widget);
+        }
+    }
+    if (chain.isEmpty())
+    {
+        return true;
+    }
+    auto const current = chain.indexOf(focusWidget());
+    auto const count = static_cast<int>(chain.size());
+    auto const target = current < 0 ? (next ? 0 : count - 1) : (current + (next ? 1 : count - 1)) % count;
+    chain[target]->setFocus(next ? Qt::TabFocusReason : Qt::BacktabFocusReason);
+    return true;
 }
 
 void navigation_drawer::paintEvent(QPaintEvent*)

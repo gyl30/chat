@@ -125,7 +125,8 @@ async def main(probe):
                 await gui.wait(
                     "filter",
                     lambda r: len(r["names"]) == 54
-                    and r["names"][:2] == ["朋友", "b"],
+                    and r["names"][:2] == ["朋友", "b"]
+                    and r["section"] == 2,
                 )
                 await b.ok(
                     "send_message", conversation=room, text="跨页更新", client_id=813

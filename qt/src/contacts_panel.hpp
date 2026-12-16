@@ -73,6 +73,7 @@ class contacts_panel final : public QObject
     void friend_group_delete_requested(QString group);
     void add_requested(qint64 user);
     void respond_requested(qint64 user, bool accept);
+    void remove_requested(qint64 user);
 
     void changed();
     void contacts_updated();

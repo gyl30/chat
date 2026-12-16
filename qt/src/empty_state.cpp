@@ -3,7 +3,9 @@
 #include "theme_manager.hpp"
 
 #include <QEvent>
+#include <QHBoxLayout>
 #include <QLabel>
+#include <QPushButton>
 #include <QVBoxLayout>
 
 empty_state::empty_state(QWidget& viewport, QString name) : QWidget(&viewport)
@@ -28,14 +30,51 @@ empty_state::empty_state(QWidget& viewport, QString name) : QWidget(&viewport)
         label->setAlignment(Qt::AlignCenter);
         layout->addWidget(label);
     }
+    slot_ = new QWidget(this);
+    slot_->hide();
+    layout->addSpacing(8);
+    layout->addWidget(slot_);
     layout->addStretch(3);
+    actions_ = new QWidget(&viewport);
+    actions_->setObjectName(QStringLiteral("emptyStateActions"));
+    action_row_ = new QHBoxLayout(actions_);
+    action_row_->setContentsMargins(0, 0, 0, 0);
+    action_row_->setSpacing(8);
+    actions_->hide();
     viewport.installEventFilter(this);
     setGeometry(viewport.rect());
     hide();
     connect(&theme_manager::instance(), &theme_manager::changed, this, &empty_state::refresh_icon);
 }
 
-void empty_state::set_message(QString const& text, QStringView icon, QString const& hint)
+QPushButton* empty_state::add_action(QString const& text, QString const& name)
+{
+    auto* button = new QPushButton(text, actions_);
+    button->setObjectName(name);
+    button->setProperty("dialogFooterButton", true);
+    button->setAccessibleName(text);
+    button->setAutoDefault(false);
+    button->setCursor(Qt::PointingHandCursor);
+    action_row_->addWidget(button);
+    actions_->adjustSize();
+    slot_->setFixedHeight(actions_->sizeHint().height());
+    return button;
+}
+
+void empty_state::place_actions()
+{
+    if (actions_->isHidden())
+    {
+        return;
+    }
+    layout()->activate();
+    auto const size = actions_->sizeHint();
+    auto const top = geometry().top() + slot_->geometry().top();
+    actions_->setGeometry((parentWidget()->width() - size.width()) / 2, top, size.width(), size.height());
+    actions_->raise();
+}
+
+void empty_state::set_message(QString const& text, QStringView icon, QString const& hint, bool actions)
 {
     text_->setText(text);
     setAccessibleName(text);
@@ -48,9 +87,13 @@ void empty_state::set_message(QString const& text, QStringView icon, QString con
     }
     icon_->setVisible(!glyph_.isEmpty());
     setVisible(!text.isEmpty());
+    auto const show_actions = actions && !text.isEmpty() && !action_row_->isEmpty();
+    slot_->setVisible(show_actions);
+    actions_->setVisible(show_actions);
     if (!text.isEmpty())
     {
         raise();
+        place_actions();
     }
 }
 
@@ -67,6 +110,7 @@ bool empty_state::eventFilter(QObject* watched, QEvent* event)
     if (watched == parentWidget() && event->type() == QEvent::Resize)
     {
         setGeometry(parentWidget()->rect());
+        place_actions();
     }
     return QWidget::eventFilter(watched, event);
 }

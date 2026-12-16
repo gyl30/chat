@@ -16,6 +16,7 @@
 #include <QLabel>
 #include <QListView>
 #include <QMenu>
+#include <QPushButton>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QScrollBar>
@@ -130,7 +131,12 @@ conversation_list::conversation_list(conversation_model& model, QWidget* parent)
     view_->setAccessibleName(QStringLiteral("会话列表"));
     view_->setModel(&model_);
     empty_ = new empty_state(*view_->viewport(), QStringLiteral("conversationsEmpty"));
+    add_friend_ = empty_->add_action(QStringLiteral("添加好友"), QStringLiteral("emptyAddFriendButton"));
+    create_group_ = empty_->add_action(QStringLiteral("创建群聊"), QStringLiteral("emptyCreateGroupButton"));
+    connect(add_friend_, &QPushButton::clicked, this, &conversation_list::add_friend_requested);
+    connect(create_group_, &QPushButton::clicked, this, &conversation_list::create_group_requested);
     auto* delegate = new conversation_delegate(view_);
+    delegate_ = delegate;
     view_->setItemDelegate(delegate);
     view_->setSelectionMode(QAbstractItemView::SingleSelection);
     view_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
@@ -191,7 +197,12 @@ conversation_list::conversation_list(conversation_model& model, QWidget* parent)
             });
 }
 
-void conversation_list::set_connection_available(bool available) { connection_available_ = available; }
+void conversation_list::set_connection_available(bool available)
+{
+    connection_available_ = available;
+    add_friend_->setEnabled(available);
+    create_group_->setEnabled(available);
+}
 
 void conversation_list::choose(QModelIndex const& index)
 {
@@ -204,7 +215,8 @@ void conversation_list::choose(QModelIndex const& index)
 void conversation_list::set_status(QString text)
 {
     const bool empty = model_.items().empty() && !text.isEmpty();
-    empty_->set_message(empty ? text : QString{}, text == QStringLiteral("暂无会话") ? u"chat" : QStringView{});
+    auto const settled = text == QStringLiteral("暂无会话");
+    empty_->set_message(empty ? text : QString{}, settled ? u"chat" : QStringView{}, {}, settled);
     status_->setText(text);
     status_->setVisible(!text.isEmpty() && !empty);
 }
@@ -225,6 +237,23 @@ void conversation_list::select(qint64 conversation)
     else
     {
         clear_selection();
+    }
+}
+
+void conversation_list::choose_adjacent(qint64 conversation, int step)
+{
+    auto const current = model_.index_for_conversation(conversation);
+    for (int row = current.isValid() ? current.row() + step : (step > 0 ? 0 : model_.rowCount() - 1); row >= 0 && row < model_.rowCount();
+         row += step)
+    {
+        auto const index = model_.index(row, 0);
+        if (!view_->isRowHidden(row) && model_.conversation_at(index))
+        {
+            view_->setCurrentIndex(index);
+            view_->scrollTo(index);
+            choose(index);
+            return;
+        }
     }
 }
 
@@ -315,6 +344,7 @@ void conversation_list::edit_folder_name(qint64 folder, QString current)
 void conversation_list::refresh_filter()
 {
     int shown = 0;
+    int section = -1;
     for (int row = 0; row < model_.rowCount(); ++row)
     {
         auto const index = model_.index(row, 0);
@@ -331,6 +361,15 @@ void conversation_list::refresh_filter()
         auto const visible = matched && !model_.conversation_at(index)->hidden;
         view_->setRowHidden(row, !visible);
         shown += visible;
+        if (visible && section < 0 && query_.isEmpty() && !model_.folders().isEmpty() &&
+            index.data(conversation_model::kFolderRole).toLongLong() == 0)
+        {
+            section = row;
+        }
+    }
+    if (delegate_->set_section_row(section))
+    {
+        view_->doItemsLayout();
     }
     if (model_.rowCount() > 0)
     {

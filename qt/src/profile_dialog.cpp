@@ -23,6 +23,7 @@
 #include "presence.hpp"
 #include "profile_controls.hpp"
 #include "profile_media.hpp"
+#include "friend_action.hpp"
 #include "theme.hpp"
 #include "theme_manager.hpp"
 #include "toast.hpp"
@@ -322,10 +323,7 @@ void profile_dialog::setup_friendship(
                 this,
                 [this, user, username]
                 {
-                    if (!confirm_action(this,
-                                        QStringLiteral("删除好友"),
-                                        QStringLiteral("删除与 %1 的好友关系？双方将无法继续发送新消息，聊天记录和群成员资格会保留。").arg(username),
-                                        QStringLiteral("删除好友")))
+                    if (!confirm_contact_removal(this, username))
                     {
                         return;
                     }

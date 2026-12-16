@@ -22,6 +22,7 @@
 #include "empty_state.hpp"
 #include "friend_list_model.hpp"
 #include "list_dialog.hpp"
+#include "list_search.hpp"
 #include "icons.hpp"
 #include "theme.hpp"
 #include "theme_manager.hpp"
@@ -140,8 +141,16 @@ void contacts_panel::friend_menu(QPoint point)
         return;
     }
     auto const user = item->id;
+    auto const username = item->username;
+    auto const display = item->display_name();
     auto const current_remark = item->remark;
     QMenu menu(page_);
+    style_menu_icons(menu, chat_theme::kMenuIconSize);
+    auto* chat =
+        menu.addAction(svg_icon(u"chat", themed("text_secondary"), {chat_theme::kMenuIconSize, chat_theme::kMenuIconSize}), QStringLiteral("发消息"));
+    auto* profile = menu.addAction(svg_icon(u"contacts", themed("text_secondary"), {chat_theme::kMenuIconSize, chat_theme::kMenuIconSize}),
+                                   QStringLiteral("查看资料"));
+    menu.addSeparator();
     auto* remark = menu.addAction(QStringLiteral("编辑备注"));
     auto* move = menu.addMenu(QStringLiteral("移动到分组"));
     for (auto const& name : friends_->groups())
@@ -158,9 +167,31 @@ void contacts_panel::friend_menu(QPoint point)
     {
         menu.addAction(QStringLiteral("移出分组"))->setData(QString{});
     }
+    menu.addSeparator();
+    auto* remove =
+        menu.addAction(svg_icon(u"user-minus", themed("danger"), {chat_theme::kMenuIconSize, chat_theme::kMenuIconSize}), QStringLiteral("删除好友"));
     auto* action = menu.exec(view_->viewport()->mapToGlobal(point));
     if (!action || !connection_available_ || !is_contact(user))
     {
+        return;
+    }
+    if (action == chat)
+    {
+        dialog_->accept();
+        emit chat_requested(user, username);
+        return;
+    }
+    if (action == profile)
+    {
+        emit user_details_requested(user, username);
+        return;
+    }
+    if (action == remove)
+    {
+        if (confirm_contact_removal(page_, display) && connection_available_ && is_contact(user))
+        {
+            emit remove_requested(user);
+        }
         return;
     }
     if (action != remark)
@@ -248,23 +279,21 @@ void contacts_panel::setup_home()
     empty_ = new empty_state(*view_->viewport(), QStringLiteral("friendsEmpty"));
     update_status();
     status_->setAlignment(Qt::AlignCenter);
-    connect(search_,
-            &QLineEdit::returnPressed,
-            this,
-            [this]
+    new list_search(
+        *search_,
+        *view_,
+        [this]
+        {
+            for (int row = 0; row < friends_->rowCount(); ++row)
             {
-                if (!view_->isVisible() || friends_->rowCount() == 0)
+                if (auto const index = friends_->index(row, 0); !index.data(friend_list_model::kHeaderRole).toBool())
                 {
-                    return;
+                    return index;
                 }
-                auto index = view_->currentIndex();
-                if (!index.isValid())
-                {
-                    index = friends_->index(friends_->rowCount() > 1 && !search_->text().isEmpty() ? 1 : 0, 0);
-                }
-                view_->setCurrentIndex(index);
-                view_->setFocus();
-            });
+            }
+            return QModelIndex{};
+        },
+        [this](QModelIndex const& index) { select_friend(index); });
     connect(search_, &QLineEdit::textChanged, this, [this](QString const& query) { filter(query); });
     connect(contacts_delegate, &user_delegate::body_clicked, this, [this](QModelIndex const& index) { select_friend(index); });
     connect(view_, &QListView::activated, this, &contacts_panel::select_friend);

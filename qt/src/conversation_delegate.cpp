@@ -20,6 +20,7 @@
 
 namespace
 {
+constexpr int kSectionGap = 9;
 
 QString timestamp_text(qint64 timestamp)
 {
@@ -61,7 +62,37 @@ conversation_delegate::conversation_delegate(QObject* parent) : QStyledItemDeleg
     connect(&theme_manager::instance(), &theme_manager::changed, this, update_icons);
 }
 
+bool conversation_delegate::set_section_row(int row)
+{
+    if (section_row_ == row)
+    {
+        return false;
+    }
+    section_row_ = row;
+    return true;
+}
+
+QStyleOptionViewItem conversation_delegate::row_option(QStyleOptionViewItem const& option, QModelIndex const& index) const
+{
+    auto shifted = option;
+    if (index.row() == section_row_)
+    {
+        shifted.rect.setTop(option.rect.top() + kSectionGap);
+    }
+    return shifted;
+}
+
 void conversation_delegate::paint(QPainter* painter, QStyleOptionViewItem const& option, QModelIndex const& index) const
+{
+    if (index.row() == section_row_)
+    {
+        auto const y = option.rect.top() + kSectionGap / 2;
+        painter->fillRect(QRect(option.rect.left(), y, option.rect.width(), 1), themed("border"));
+    }
+    paint_row(painter, row_option(option, index), index);
+}
+
+void conversation_delegate::paint_row(QPainter* painter, QStyleOptionViewItem const& option, QModelIndex const& index) const
 {
     if (index.data(conversation_model::kFolderHeaderRole).toBool())
     {
@@ -231,7 +262,7 @@ QSize conversation_delegate::sizeHint(QStyleOptionViewItem const& option, QModel
     {
         return {314, 42};
     }
-    return {314, chat_theme::kDialogRowHeight};
+    return {314, chat_theme::kDialogRowHeight + (index.row() == section_row_ ? kSectionGap : 0)};
 }
 
 bool conversation_delegate::editorEvent(QEvent* event, QAbstractItemModel* model, QStyleOptionViewItem const& option, QModelIndex const& index)
@@ -248,10 +279,13 @@ bool conversation_delegate::editorEvent(QEvent* event, QAbstractItemModel* model
         return false;
     }
 
-    QRect avatar_rect(option.rect.left() + chat_theme::kDialogLeft,
-                      option.rect.top() + chat_theme::kDialogAvatarTop,
-                      chat_theme::kDialogAvatarSize,
-                      chat_theme::kDialogAvatarSize);
+    auto const row = row_option(option, index).rect;
+    if (row.top() > mouse->position().toPoint().y())
+    {
+        return true;
+    }
+    QRect avatar_rect(
+        row.left() + chat_theme::kDialogLeft, row.top() + chat_theme::kDialogAvatarTop, chat_theme::kDialogAvatarSize, chat_theme::kDialogAvatarSize);
     if (!index.data(conversation_model::kFolderHeaderRole).toBool() && avatar_rect.contains(mouse->position().toPoint()))
     {
         emit avatar_clicked(index);

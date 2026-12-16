@@ -760,10 +760,17 @@ async def notifications(ui, gate, a, b, group, root):
     print("PASS Qt notification events with reversed, delayed list snapshots", flush=True)
 
 
-async def contacts_cases(ui, stack, url, a):
+async def contacts_cases(ui, stack, url, a, binary, root):
     await ui.call("drawer", open=True)
     drawer = await ui.wait("drawer", lambda r: r["open"] and r["visible"] and r["name"] == "a")
+    assert drawer["coversChat"], drawer
+    trail = (await ui.call("drawer", tabs=8))["tabs"]
+    assert "outside" not in trail and "drawerNightMode" in trail and "drawerAccount" in trail, trail
     await ui.call("drawer", escape=True)
+    await ui.wait("drawer", lambda r: not r["open"] and not r["visible"])
+    await ui.call("drawer", open=True)
+    await ui.wait("drawer", lambda r: r["visible"])
+    await ui.call("drawer", tapOutside=True)
     await ui.wait("drawer", lambda r: not r["open"] and not r["visible"])
     await ui.call("drawer", open=True)
     toggled = await ui.call("drawer", night=True)
@@ -797,6 +804,14 @@ async def contacts_cases(ui, stack, url, a):
     await ui.call("contacts", closeProfile=True)
     await a.ok("delete_friend_group", group="工作")
     await ui.wait("contacts", lambda r: not r["groups"] and r["names"] == ["小北"])
+    await ui.call("contacts", filter="小北")
+    assert (await ui.call("contacts", searchKey="down"))["focus"] == "userList"
+    await ui.call("contacts", searchKey="enter")
+    await ui.wait("contacts", lambda r: not r["dialog"] and r["activePeer"] == 2)
+    await ui.call("contacts", open=True)
+    await ui.call("contacts", menuOn="小北", menu="发消息")
+    await ui.wait("contacts", lambda r: not r["dialog"] and r["activePeer"] == 2)
+    await ui.call("contacts", open=True)
 
     c = await login(stack, url, "c", "c", True)
     await c.ok("send_friend_request", user=1)
@@ -826,11 +841,22 @@ async def contacts_cases(ui, stack, url, a):
     assert not (await a.ok("remove_contact", user=3))["removed"]
     await ui.wait("contacts", lambda r: not r["requests"] and not r["requestsEntry"])
     await c.ok("respond_friend_request", user=1, accept=True)
+    await ui.call("contacts", open=True)
     await ui.wait("contacts", lambda r: "c" in r["names"])
-    await c.ok("remove_contact", user=1)
+    await ui.call("contacts", menuOn="c", menu="删除好友")
+    await ui.wait("confirm", lambda r: r["open"], accept=False)
+    await ui.call("confirm", accept=True)
     await ui.wait("contacts", lambda r: r["names"] == ["小北"])
     await ui.call("contacts", close=True)
     await a.ok("set_friend_remark", user=2, remark="")
+    await login(stack, url, "fresh", "e", True)
+    fresh = Desktop()
+    stack.push_async_callback(fresh.stop)
+    await fresh.start(binary, root / "fresh", url, user="fresh", user_id=4)
+    await fresh.wait("filter", lambda r: r["emptyActions"] and not r["names"])
+    await fresh.call("filter", emptyAddFriend=True)
+    await fresh.wait("windows", lambda r: "addContactDialog" in r["visible"])
+    await fresh.stop()
     print(
         "PASS real contact sync: request and refusal, acceptance/removal, alias search, profile, move/rename/delete group",
         flush=True,
@@ -882,7 +908,7 @@ async def main(root, binary):
                     await ui.start(binary, root, entry)
                     try:
                         if sys.argv[2:] == ["contacts"]:
-                            await contacts_cases(ui, stack, url, a)
+                            await contacts_cases(ui, stack, url, a, binary, root)
                             return
                         if sys.argv[2:] == ["join-requests"]:
                             await join_request_cases(ui, stack, url, a)

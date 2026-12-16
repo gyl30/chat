@@ -269,13 +269,16 @@ QMainWindow {
         QFrame#conversationPanel {
             background: ${chat_sidebar};
         }
-        QFrame#conversationHeader, QFrame#sidebarPageBar {
+        QFrame#conversationHeader {
             background: ${chat_sidebar};
             border-bottom: 1px solid ${border};
         }
-        QStackedWidget#sidebarPages, QWidget#sidebarHome, QWidget#joinRequestsPage,
-        QWidget#joinRequestsPage QScrollArea#joinRequestsView, QWidget#joinRequestsPage QWidget#joinRequestsContent {
+        QWidget#sidebarHome {
             background: ${chat_sidebar};
+            border: 0;
+        }
+        QWidget#joinRequestsPage, QWidget#joinRequestsPage QScrollArea#joinRequestsView, QWidget#joinRequestsPage QWidget#joinRequestsContent {
+            background: transparent;
             border: 0;
         }
         QFrame#toast {
@@ -290,8 +293,7 @@ QMainWindow {
             background: transparent;
             font-size: 14px;
         }
-        QLabel#sidebarPageTitle {
-            color: ${text};
+
             font-size: 16px;
             font-weight: 600;
         }

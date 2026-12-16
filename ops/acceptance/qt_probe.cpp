@@ -515,6 +515,46 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         }
         out["names"] = contacts;
         out["groups"] = groups;
+        if (auto const key = cmd["searchKey"].toString(); !key.isEmpty())
+        {
+            QKeyEvent press(QEvent::KeyPress, key == "down" ? Qt::Key_Down : Qt::Key_Return, Qt::NoModifier);
+            QApplication::sendEvent(chat->contacts_->search_, &press);
+        }
+        if (auto const name = cmd["menu"].toString(); !name.isEmpty())
+        {
+            QTimer::singleShot(100,
+                               chat,
+                               [name]
+                               {
+                                   if (auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget()))
+                                   {
+                                       for (auto* action : menu->actions())
+                                       {
+                                           if (action->text() == name)
+                                           {
+                                               menu->setActiveAction(action);
+                                               QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+                                               QApplication::sendEvent(menu, &enter);
+                                               return;
+                                           }
+                                       }
+                                       menu->close();
+                                   }
+                               });
+            auto* view = chat->contacts_->view_;
+            for (int row = 0; row < friends->rowCount(); ++row)
+            {
+                if (auto const ix = friends->index(row, 0); ix.data().toString() == cmd["menuOn"].toString())
+                {
+                    QTimer::singleShot(0, chat, [chat, point = view->visualRect(ix).center()] { chat->contacts_->friend_menu(point); });
+                    break;
+                }
+            }
+        }
+        out["dialog"] = chat->contacts_->dialog_->isVisible();
+        auto* contacts_focus = chat->contacts_->dialog_->focusWidget();
+        out["focus"] = contacts_focus ? contacts_focus->objectName() : QString{};
+        out["activePeer"] = chat->active_peer_;
         out["requestsEntry"] = static_cast<int>(chat->request_banner_->findChildren<QPushButton*>("friendRequestEntry").size());
         out["requests"] = chat->contacts_->incoming_count();
         out["requestBanner"] = !chat->request_banner_->isHidden();
@@ -552,6 +592,26 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         {
             night->click();
         }
+        if (cmd["tapOutside"].toBool())
+        {
+            QPointF const point(drawer->width() - 20, drawer->height() / 2.0);
+            QMouseEvent press(QEvent::MouseButtonPress, point, drawer->mapToGlobal(point), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(drawer, &press);
+        }
+        if (auto const tabs = cmd["tabs"].toInt(); tabs > 0)
+        {
+            QJsonArray trail;
+            for (int i = 0; i < tabs; ++i)
+            {
+                auto* focused = QApplication::focusWidget();
+                QKeyEvent tab(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier);
+                QApplication::sendEvent(focused ? focused : drawer, &tab);
+                auto* now = QApplication::focusWidget();
+                trail.append(now && drawer->isAncestorOf(now) ? now->objectName() : QStringLiteral("outside"));
+            }
+            out["tabs"] = trail;
+        }
+        out["coversChat"] = drawer->geometry() == chat->rect();
         out["open"] = drawer->is_open();
         out["visible"] = drawer->isVisible();
         out["name"] = drawer->findChild<QLabel*>("drawerAccountName")->text();
@@ -2268,6 +2328,24 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             }
         }
         out["names"] = names;
+        auto const section = chat->conversation_list_->delegate_->section_row_;
+        int position = -1;
+        for (int i = 0, shown = 0; section >= 0 && i < conv->model()->rowCount(); ++i)
+        {
+            if (i == section)
+            {
+                position = shown;
+                break;
+            }
+            shown += !conv->isRowHidden(i);
+        }
+        out["section"] = position;
+        auto* add_friend = conv->findChild<QPushButton*>("emptyAddFriendButton");
+        out["emptyActions"] = add_friend && add_friend->isVisible();
+        if (cmd["emptyAddFriend"].toBool() && add_friend && add_friend->isVisible())
+        {
+            add_friend->click();
+        }
     }
     else if (op == "download_barrier")
     {

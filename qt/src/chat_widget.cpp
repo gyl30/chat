@@ -73,6 +73,7 @@
 #include <QSize>
 #include <QSizePolicy>
 #include <QSignalBlocker>
+#include <QShortcut>
 #include <QStackedWidget>
 #include <QTabWidget>
 #include <QStyle>
@@ -138,6 +139,16 @@ chat_widget::chat_widget(QWidget* parent) : QWidget(parent), avatars_(this)
 void chat_widget::connect_composer()
 {
     composer_->set_scroll_target(*messages_view_);
+    connect(composer_, &message_composer::edit_last_requested, this, &chat_widget::edit_last_message);
+    auto adjacent = [this](QList<QKeySequence> const& keys, int step)
+    {
+        auto* shortcut = new QShortcut(this);
+        shortcut->setKeys(keys);
+        shortcut->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(shortcut, &QShortcut::activated, this, [this, step] { conversation_list_->choose_adjacent(active_conversation_, step); });
+    };
+    adjacent({QKeySequence(Qt::CTRL | Qt::Key_Tab), QKeySequence(Qt::ALT | Qt::Key_Down)}, 1);
+    adjacent({QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab), QKeySequence(Qt::ALT | Qt::Key_Up)}, -1);
     composer_->set_focus_proxy_for(reading_->button());
     for (auto* target : composer_->drop_targets())
     {
@@ -239,6 +250,7 @@ void chat_widget::connect_contacts()
     connect(contacts_, &contacts_panel::failed, this, &chat_widget::show_error);
     connect(contacts_, &contacts_panel::informed, this, &chat_widget::show_info);
     connect(contacts_, &contacts_panel::chat_requested, this, &chat_widget::open_chat);
+    connect(contacts_, &contacts_panel::remove_requested, this, &chat_widget::contact_remove_requested);
     connect(groups_, &groups_panel::conversation_requested, this, &chat_widget::open_conversation);
     connect(groups_,
             &groups_panel::members_requested,
@@ -269,12 +281,9 @@ QWidget* chat_widget::create_sidebar()
     auto* panel_layout = new QVBoxLayout(conversation_panel);
     panel_layout->setContentsMargins(0, 0, 0, 0);
     panel_layout->setSpacing(0);
-    sidebar_pages_ = new QStackedWidget(conversation_panel);
-    sidebar_pages_->setObjectName(QStringLiteral("sidebarPages"));
-    panel_layout->addWidget(sidebar_pages_);
-    auto* home = new QWidget(sidebar_pages_);
+    auto* home = new QWidget(conversation_panel);
     home->setObjectName(QStringLiteral("sidebarHome"));
-    sidebar_pages_->addWidget(home);
+    panel_layout->addWidget(home);
     auto* conversation_layout = new QVBoxLayout(home);
     conversation_layout->setContentsMargins(0, 0, 0, 0);
     conversation_layout->setSpacing(0);
@@ -300,7 +309,7 @@ QWidget* chat_widget::create_sidebar()
     conversations_ = new conversation_model(this, &avatars_);
     conversation_list_ = new conversation_list(*conversations_, home);
     contacts_ = new contacts_panel(*this, avatars_);
-    groups_ = new groups_panel(*this, *sidebar_pages_, avatars_, *conversations_);
+    groups_ = new groups_panel(*this, avatars_, *conversations_);
     toast_ = new toast(*this);
     loading_status_timer_ = new QTimer(this);
     loading_status_timer_->setSingleShot(true);
@@ -321,7 +330,7 @@ QWidget* chat_widget::create_sidebar()
     connect(header, &sidebar_header::create_group_requested, this, [this] { this->create_group(); });
     connect(header, &sidebar_header::add_friend_requested, this, [this] { contacts_->show_add_dialog(); });
     connect(header, &sidebar_header::join_group_requested, this, &chat_widget::join_group);
-    drawer_ = new navigation_drawer(*sidebar_pages_->parentWidget());
+    drawer_ = new navigation_drawer(*this);
     connect(header, &sidebar_header::menu_requested, drawer_, &navigation_drawer::open);
     connect(drawer_, &navigation_drawer::account_requested, this, [this] { show_user_details(self_user_, self_username_); });
     connect(drawer_, &navigation_drawer::contacts_requested, this, [this] { contacts_->show(); });
@@ -329,6 +338,8 @@ QWidget* chat_widget::create_sidebar()
     connect(drawer_, &navigation_drawer::bookmarks_requested, this, [this] { emit profile_bookmarks_requested(this); });
     connect(drawer_, &navigation_drawer::settings_requested, this, &chat_widget::settings_requested);
     connect(conversation_list_, &conversation_list::conversation_chosen, this, &chat_widget::open_conversation);
+    connect(conversation_list_, &conversation_list::add_friend_requested, this, [this] { contacts_->show_add_dialog(); });
+    connect(conversation_list_, &conversation_list::create_group_requested, this, [this] { create_group(); });
     connect(conversation_list_,
             &conversation_list::avatar_clicked,
             this,
@@ -755,6 +766,59 @@ void chat_widget::retract_messages(QList<QPersistentModelIndex> const& rows)
     selection_->set_selecting(false);
 }
 
+bool chat_widget::can_edit(QModelIndex const& index) const
+{
+    return can_send() && index.data(message_model::kOutgoingRole).toBool() && !index.data(message_model::kDeletedRole).toBool() &&
+           index.data(message_model::kContentRole).toString() == QStringLiteral("message") &&
+           index.data(message_model::kAttachmentNameRole).toString().isEmpty() && index.data(message_model::kForwardedFromRole).toString().isEmpty();
+}
+
+void chat_widget::edit_last_message()
+{
+    if (active_conversation_ <= 0 || !can_send())
+    {
+        return;
+    }
+    for (int row = messages_->rowCount() - 1; row >= 0; --row)
+    {
+        auto const index = messages_->index(row, 0);
+        auto const id = index.data(message_model::kIdRole).toLongLong();
+        if (id <= history_floor(active_conversation_) || !index.data(message_model::kOutgoingRole).toBool() ||
+            index.data(message_model::kDeletedRole).toBool())
+        {
+            continue;
+        }
+        if (can_edit(index))
+        {
+            edit_message(active_conversation_, QPersistentModelIndex(index));
+        }
+        return;
+    }
+}
+
+void chat_widget::reply_on_double_click(QModelIndex const& index)
+{
+    if (selection_->selecting() || !can_send() || !index.isValid() || index.data(message_model::kIdRole).toLongLong() <= 0 ||
+        index.data(message_model::kDeletedRole).toBool() || index.data(message_model::kContentRole).toString() != QStringLiteral("message") ||
+        index.data(message_model::kAttachmentTypeRole).toString().startsWith(QStringLiteral("image/")))
+    {
+        return;
+    }
+    composer_->reply_to(index.data(message_model::kIdRole).toLongLong());
+}
+
+void chat_widget::keyPressEvent(QKeyEvent* event)
+{
+    if (event->key() == Qt::Key_Escape && event->modifiers() == Qt::NoModifier && active_conversation_ > 0)
+    {
+        deactivate_conversation();
+        header_bar_->search().setFocus();
+        event->accept();
+        return;
+    }
+    QWidget::keyPressEvent(event);
+}
+
 void chat_widget::edit_message(qint64 conversation, QPersistentModelIndex const& target)
 {
     auto const message_id = target.data(message_model::kIdRole).toLongLong();
@@ -896,7 +960,6 @@ void chat_widget::set_user(QString const& username, qint64 user, QString const& 
     messages_->reset(0);
     contacts_->reset(folder_settings_key, user);
     groups_->close();
-    sidebar_pages_->setCurrentIndex(0);
     update_request_banner();
     header_bar_->search().setFocus();
     update_chat_header({});
@@ -988,6 +1051,12 @@ bool chat_widget::eventFilter(QObject* object, QEvent* event)
                 return true;
             }
         }
+    }
+    if (messages_view_ && object == messages_view_->viewport() && event->type() == QEvent::MouseButtonDblClick &&
+        messages_view_->selectionMode() == QAbstractItemView::NoSelection && static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton)
+    {
+        reply_on_double_click(messages_view_->indexAt(static_cast<QMouseEvent*>(event)->position().toPoint()));
+        return true;
     }
     auto const type = event->type();
     auto const dragging = type == QEvent::DragEnter || type == QEvent::DragMove || type == QEvent::DragLeave || type == QEvent::Drop;
@@ -1738,6 +1807,12 @@ void chat_widget::leave_conversation(qint64 conversation)
         images_.remove(conversation);
         return;
     }
+    deactivate_conversation();
+    images_.remove(conversation);
+}
+
+void chat_widget::deactivate_conversation()
+{
     close_poll_results();
     composer_->flush_draft();
     composer_->stop_typing();
@@ -1753,7 +1828,6 @@ void chat_widget::leave_conversation(qint64 conversation)
     active_username_.clear();
     selection_->set_selecting(false);
     messages_->reset(0);
-    images_.remove(conversation);
     conversation_list_->clear_selection();
     update_chat_header({});
     message_search_action_->setEnabled(false);
