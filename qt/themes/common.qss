@@ -293,10 +293,6 @@ QMainWindow {
             background: transparent;
             font-size: 14px;
         }
-
-            font-size: 16px;
-            font-weight: 600;
-        }
         QFrame#chatPanel {
             background: ${canvas};
         }

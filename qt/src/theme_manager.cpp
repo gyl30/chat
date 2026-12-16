@@ -17,6 +17,22 @@
 
 namespace
 {
+QtMessageHandler style_warning_fallback = nullptr;
+bool style_sheet_rejected = false;
+
+void watch_style_warnings(QtMsgType type, QMessageLogContext const& context, QString const& message)
+{
+    if (message.startsWith(QStringLiteral("Could not parse stylesheet")))
+    {
+        style_sheet_rejected = true;
+        return;
+    }
+    if (style_warning_fallback)
+    {
+        style_warning_fallback(type, context, message);
+    }
+}
+
 struct theme_data
 {
     QHash<QString, QColor> colors;
@@ -189,9 +205,12 @@ bool load(QString const& key, bool overrides, theme_data& data, QString& error)
     }
     QWidget probe;
     probe.setObjectName(QStringLiteral("themeValidationProbe"));
+    style_sheet_rejected = false;
+    style_warning_fallback = qInstallMessageHandler(watch_style_warnings);
     probe.setStyleSheet(data.sheet + QStringLiteral("\nQWidget#themeValidationProbe { qproperty-windowTitle: \"chat_theme_valid\"; }"));
     probe.ensurePolished();
-    if (probe.windowTitle() != QStringLiteral("chat_theme_valid"))
+    qInstallMessageHandler(style_warning_fallback);
+    if (style_sheet_rejected || probe.windowTitle() != QStringLiteral("chat_theme_valid"))
     {
         error = QStringLiteral("主题样式语法无效：%1（共享样式：%2）")
                     .arg(path(key + QStringLiteral(".qss")), packaged.filePath(QStringLiteral("common.qss")));
