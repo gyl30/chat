@@ -901,8 +901,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                         auto const* item = entries->item(row);
                         rows.append(QJsonObject{{"id", item->data(Qt::UserRole).toLongLong()},
                                                 {"status", item->statusTip()},
-                                                {"accessible", item->data(Qt::AccessibleTextRole).toString()},
-                                                {"tooltip", item->toolTip()}});
+                                                {"accessible", item->data(Qt::AccessibleTextRole).toString()}});
                     }
                     return rows;
                 };

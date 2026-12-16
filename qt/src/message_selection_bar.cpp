@@ -31,8 +31,6 @@ message_selection_bar::message_selection_bar(message_list_view& view, message_mo
     copy_ = add_button(QStringLiteral("copySelection"), QStringLiteral("复制所选消息"), QStringLiteral("copy"));
     forward_ = add_button(QStringLiteral("forwardSelection"), QStringLiteral("转发所选消息"), QStringLiteral("send"));
     retract_ = add_button(QStringLiteral("retractSelection"), QStringLiteral("撤回所选消息"), QStringLiteral("trash"), true);
-    copy_->setToolTip(QStringLiteral("复制选中消息（Ctrl+C）"));
-    cancel->setToolTip(QStringLiteral("退出多选（Esc）"));
 
     connect(cancel, &QToolButton::clicked, this, [this] { set_selecting(false); });
     connect(copy_, &QToolButton::clicked, this, &message_selection_bar::copy_selected);
@@ -61,7 +59,6 @@ QToolButton* message_selection_bar::add_button(QString const& name, QString cons
     auto* button = new QToolButton(this);
     button->setObjectName(name);
     button->setText(text);
-    button->setToolTip(text);
     button->setAccessibleName(text);
     button->setProperty("navigationTool", true);
     button->setFixedSize(38, 38);

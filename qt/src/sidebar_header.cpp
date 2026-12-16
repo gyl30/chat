@@ -40,7 +40,6 @@ sidebar_header::sidebar_header(QWidget* parent) : QFrame(parent)
     menu_button_->setObjectName(QStringLiteral("mainMenuButton"));
     menu_button_->setProperty("navigationTool", true);
     menu_button_->setAccessibleName(QStringLiteral("主菜单"));
-    menu_button_->setToolTip(QStringLiteral("主菜单"));
     menu_button_->setIconSize(chat_theme::kToolbarIcon);
     menu_button_->setFixedSize(40, 40);
     menu_button_->setCursor(Qt::PointingHandCursor);
@@ -59,7 +58,6 @@ sidebar_header::sidebar_header(QWidget* parent) : QFrame(parent)
     add_button_->setObjectName(QStringLiteral("sidebarAddButton"));
     add_button_->setProperty("navigationTool", true);
     add_button_->setAccessibleName(QStringLiteral("创建或添加"));
-    add_button_->setToolTip(add_button_->accessibleName());
     add_button_->setFixedSize(36, 36);
     add_button_->setIconSize(chat_theme::kToolbarIcon);
     add_button_->setPopupMode(QToolButton::InstantPopup);

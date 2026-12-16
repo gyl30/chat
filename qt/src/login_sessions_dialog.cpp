@@ -287,7 +287,6 @@ void login_sessions_dialog::show_sessions(quint64 request, std::vector<chat::log
             row->setData(kClientRole, QString::fromStdString(session.client_type));
             row->setData(kCreatedRole, local_time(session.created_at));
             row->setData(kActiveRole, local_time(session.last_seen));
-            row->setToolTip(row->text() + QStringLiteral("\n首次登录 ") + local_time(session.created_at));
             if (session.id == selected_id)
             {
                 sessions_->setCurrentItem(row);

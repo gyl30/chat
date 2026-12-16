@@ -278,7 +278,6 @@ QHBoxLayout* frame_dialog(QDialog& dialog, bool resizable)
     auto* close = new QToolButton(bar);
     close->setObjectName(QStringLiteral("popupCloseButton"));
     close->setAccessibleName(QStringLiteral("关闭"));
-    close->setToolTip(close->accessibleName());
     close->setFixedSize(32, 32);
     close->setIconSize(chat_theme::kActionIcon);
     close->setAutoRaise(true);

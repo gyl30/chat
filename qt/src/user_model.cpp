@@ -38,8 +38,6 @@ QVariant user_model::data(QModelIndex const& index, int role) const
     {
         case Qt::DisplayRole:
             return item->display_name();
-        case Qt::ToolTipRole:
-            return item->username;
         case kFriendGroupRole:
             return item->group;
         case kSearchRole:

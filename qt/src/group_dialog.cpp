@@ -75,7 +75,6 @@ group_dialog::group_dialog(client_bridge& client,
     back_ = new QToolButton(title_bar);
     back_->setObjectName(QStringLiteral("groupProfileBack"));
     back_->setAccessibleName(QStringLiteral("返回群资料"));
-    back_->setToolTip(back_->accessibleName());
     back_->setFixedSize(32, 32);
     back_->setIconSize(chat_theme::kActionIcon);
     back_->setProperty("navigationTool", true);
@@ -494,8 +493,7 @@ void group_dialog::setup_members(QVBoxLayout* members_layout)
     header->addWidget(members_heading_, 1);
     auto* search = new QToolButton(overview);
     search->setObjectName(QStringLiteral("groupMemberSearchButton"));
-    search->setToolTip(QStringLiteral("搜索成员"));
-    search->setAccessibleName(search->toolTip());
+    search->setAccessibleName(QStringLiteral("搜索成员"));
     search->setCheckable(true);
     search->setProperty("navigationTool", true);
     search->setFixedSize(32, 32);
@@ -506,8 +504,7 @@ void group_dialog::setup_members(QVBoxLayout* members_layout)
     header->addWidget(search);
     invite_button_ = new QToolButton(overview);
     invite_button_->setObjectName(QStringLiteral("groupInviteButton"));
-    invite_button_->setToolTip(QStringLiteral("邀请好友"));
-    invite_button_->setAccessibleName(invite_button_->toolTip());
+    invite_button_->setAccessibleName(QStringLiteral("邀请好友"));
     invite_button_->setProperty("navigationTool", true);
     invite_button_->setFixedSize(32, 32);
     invite_button_->setIconSize(chat_theme::kActionIcon);
@@ -1196,7 +1193,6 @@ void group_dialog::set_conversations(QList<conversation_data> conversations, QSt
     const bool has_pin = pin_id_ > cleared_through_;
     const auto preview = found->pinned_message.deleted ? QStringLiteral("消息已撤回") : found->pinned_message.text.simplified();
     overview_pin_->setText(QStringLiteral("置顶消息 · %1").arg(grapheme_prefix(preview, 200)).replace(QLatin1Char('&'), QStringLiteral("&&")));
-    overview_pin_->setToolTip(preview);
     overview_pin_->setVisible(has_pin);
     approval_->setChecked(found->join_approval);
     group_muted_ = found->group_muted;
@@ -1344,7 +1340,6 @@ void group_dialog::refresh_speech()
         item->setStatusTip(description);
         const auto accessible = item->text() + (badge.isEmpty() ? QString{} : QStringLiteral(" · ") + badge) +
                                 (description.isEmpty() ? QString{} : QStringLiteral(" · ") + description);
-        item->setToolTip(accessible);
         item->setData(Qt::AccessibleTextRole, accessible);
     }
     if (next == std::numeric_limits<qint64>::max())

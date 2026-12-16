@@ -268,7 +268,6 @@ void groups_panel::refresh()
         row->setData(Qt::UserRole, room.id);
         row->setData(kDetailRole, detail);
         row->setData(Qt::AccessibleDescriptionRole, detail);
-        row->setToolTip(room.username + QStringLiteral("\n") + detail);
         if (room.id == selected)
         {
             list_->setCurrentItem(row);

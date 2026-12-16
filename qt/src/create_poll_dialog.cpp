@@ -47,7 +47,6 @@ class option_handle final : public QLabel
     {
         setObjectName("pollHandle");
         setCursor(Qt::OpenHandCursor);
-        setToolTip(QStringLiteral("拖动调整选项顺序"));
         setMargin(5);
     }
 
@@ -330,7 +329,6 @@ class poll_form final : public QDialog
         auto* remove = new QToolButton;
         remove->setObjectName("pollRemove");
         remove->setText(QStringLiteral("×"));
-        remove->setToolTip(QStringLiteral("移除选项"));
         line->addWidget(remove);
         line->addWidget(new option_handle(row, rows_, [this] { refresh_tab_order(); }));
         rows_->addWidget(row);

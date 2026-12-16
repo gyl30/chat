@@ -109,7 +109,6 @@ attachment_dialog::attachment_dialog(
         fit_button_->setEnabled(false);
         copy_button_ = new QPushButton(QStringLiteral("复制"), this);
         copy_button_->setAccessibleName(QStringLiteral("复制图片"));
-        copy_button_->setToolTip(copy_button_->accessibleName());
         decorate(*copy_button_, u"copy");
         tools->addWidget(copy_button_);
         decorate(*save_button_, u"file");

@@ -92,7 +92,6 @@ void display_notification_action(QToolButton& button, bool muted)
 {
     auto const action = muted ? QStringLiteral("取消静音") : QStringLiteral("静音");
     button.setText(action);
-    button.setToolTip(action);
     button.setAccessibleName(action);
     button.setIcon(svg_icon(muted ? u"bell-off" : u"bell", themed("text_secondary"), button.iconSize()));
 }

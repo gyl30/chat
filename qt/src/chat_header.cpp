@@ -44,7 +44,6 @@ chat_header::chat_header(QAction* search_action, QWidget* parent) : QFrame(paren
     search->setDefaultAction(search_action);
     search->setObjectName(QStringLiteral("searchChatButton"));
     search->setProperty("navigationTool", true);
-    search->setToolTip(QStringLiteral("当前会话搜索 (Ctrl+F)"));
     auto search_icon = [search_action] { search_action->setIcon(svg_icon(u"search", themed("text"), chat_theme::kToolbarIcon)); };
     search_icon();
     connect(&theme_manager::instance(), &theme_manager::changed, search, search_icon);
@@ -58,9 +57,7 @@ chat_header::chat_header(QAction* search_action, QWidget* parent) : QFrame(paren
 void chat_header::show_conversation(QString const& name, QIcon const& icon)
 {
     name_->setText(name);
-    name_->setToolTip(name);
     title_->setAccessibleName(name);
-    title_->setToolTip(name);
     title_->setIcon(icon);
     title_->setEnabled(true);
 }

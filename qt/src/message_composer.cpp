@@ -275,7 +275,6 @@ QWidget* message_composer::create_reply_bar()
     cancel_reply_button_ = new QToolButton(reply_bar_);
     cancel_reply_button_->setObjectName(QStringLiteral("cancelReplyButton"));
     cancel_reply_button_->setAccessibleName(QStringLiteral("取消回复"));
-    cancel_reply_button_->setToolTip(QStringLiteral("取消回复"));
     cancel_reply_button_->setIcon(svg_icon(QStringLiteral("close"), themed("text"), QSize(20, 20)));
     cancel_reply_button_->setIconSize(QSize(20, 20));
     cancel_reply_button_->setFixedSize(36, 36);
@@ -313,7 +312,6 @@ QWidget* message_composer::create_input_bar()
     editor_->setObjectName(QStringLiteral("messageEdit"));
     editor_->setPlaceholderText(QStringLiteral("输入消息…"));
     editor_->setAccessibleName(QStringLiteral("消息输入"));
-    editor_->setToolTip(QStringLiteral("Enter 发送，Shift+Enter 换行"));
     editor_->setTabChangesFocus(true);
     editor_->document()->setDocumentMargin(10);
     editor_->setFixedHeight(chat_theme::kComposeFieldMinHeight);
@@ -357,7 +355,6 @@ QWidget* message_composer::create_input_bar()
     {
         auto* button = new QToolButton(input_bar);
         button->setObjectName(name);
-        button->setToolTip(label);
         button->setAccessibleName(label);
         button->setIcon(svg_icon(icon, themed("text"), chat_theme::kToolbarIcon));
         button->setIconSize(chat_theme::kToolbarIcon);
@@ -374,14 +371,12 @@ QWidget* message_composer::create_input_bar()
     mention_button_->setProperty("composeText", true);
     mention_button_->setText(QStringLiteral("@"));
     mention_button_->setObjectName(QStringLiteral("mentionMemberButton"));
-    mention_button_->setToolTip(QStringLiteral("提及群成员"));
     mention_button_->setFixedSize(chat_theme::kComposeButtonWidth, chat_theme::kComposeButtonHeight);
     input_layout->addWidget(mention_button_, 0, Qt::AlignVCenter);
     mention_all_button_ = new QToolButton(input_bar);
     mention_all_button_->setProperty("composeText", true);
     mention_all_button_->setCheckable(true);
     mention_all_button_->setText(QStringLiteral("@所有人 ×"));
-    mention_all_button_->setToolTip(QStringLiteral("移除全员提及"));
     mention_all_button_->setObjectName(QStringLiteral("mentionAllTag"));
     input_layout->addWidget(mention_all_button_, 0, Qt::AlignVCenter);
     mention_all_button_->hide();
@@ -416,7 +411,6 @@ QWidget* message_composer::create_input_bar()
     send_button_->setObjectName(QStringLiteral("sendButton"));
     send_button_->setIcon(send_icon());
     send_button_->setIconSize(chat_theme::kToolbarIcon);
-    send_button_->setToolTip(QStringLiteral("发送消息（Enter）"));
     send_button_->setAccessibleName(QStringLiteral("发送消息"));
     send_button_->setFixedSize(chat_theme::kComposeButtonWidth, chat_theme::kComposeButtonHeight);
     send_button_->setEnabled(false);
@@ -651,7 +645,6 @@ void message_composer::update_state()
     screenshot_button_->setEnabled(allowed);
     history_button_->setEnabled(connection_available_ && conversation_ > 0);
     auto const attachment_label = group_ ? QStringLiteral("附件") : QStringLiteral("选择文件");
-    attachment_button_->setToolTip(attachment_label);
     attachment_button_->setAccessibleName(attachment_label);
     if (!group_ || !allowed)
     {
@@ -706,8 +699,6 @@ void message_composer::set_control_enter_send(bool enabled)
     control_enter_send_ = enabled;
     editor_->setAccessibleDescription(enabled ? QStringLiteral("Ctrl+Enter 发送；Enter 或 Shift+Enter 换行")
                                               : QStringLiteral("Enter 发送；Shift+Enter 换行"));
-    editor_->setToolTip(editor_->accessibleDescription());
-    send_button_->setToolTip(enabled ? QStringLiteral("发送（Ctrl+Enter）") : QStringLiteral("发送（Enter）"));
 }
 
 void message_composer::send_current_message()

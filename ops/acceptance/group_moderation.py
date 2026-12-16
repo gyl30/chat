@@ -667,7 +667,7 @@ async def qt_scenarios(root, probe, url, owner, member, db):
             def has_label(state, user, label):
                 return any(
                     row["id"] == user
-                    and all(label in row[role] for role in ("status", "accessible", "tooltip"))
+                    and all(label in row[role] for role in ("status", "accessible"))
                     for row in state.get("list", [])
                 )
 
@@ -696,7 +696,7 @@ async def qt_scenarios(root, probe, url, owner, member, db):
             after = await admin.wait(
                 "moderate",
                 lambda r: any(
-                    row["id"] == 3 and all("禁言" not in row[role] for role in ("status", "accessible", "tooltip"))
+                    row["id"] == 3 and all("禁言" not in row[role] for role in ("status", "accessible"))
                     for row in r.get("list", [])
                 ),
                 members=True,

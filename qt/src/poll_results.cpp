@@ -206,7 +206,6 @@ class results_page final : public QWidget
                 row->setObjectName("pollVoter");
                 row->setProperty("choice", choice);
                 row->setProperty("user", qint64(person.id));
-                row->setToolTip(QString::fromStdString(person.username));
                 row->setIconSize({28, 28});
                 auto refresh = [this, row, id = person.id] { row->setIcon(avatar_icon(row->text(), 28, chat_.avatars().image(id))); };
 

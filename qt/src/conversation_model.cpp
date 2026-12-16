@@ -93,7 +93,6 @@ QVariant conversation_model::data(QModelIndex const& index, int role) const
     {
         case Qt::DisplayRole:
             return item->display_name();
-        case Qt::ToolTipRole:
         case Qt::AccessibleTextRole:
         {
             QStringList labels{item->display_name()};
@@ -117,8 +116,7 @@ QVariant conversation_model::data(QModelIndex const& index, int role) const
             {
                 labels << QStringLiteral("已标记未读");
             }
-            auto const description = labels.join(QStringLiteral(" · "));
-            return role == Qt::ToolTipRole ? QStringLiteral("<qt>%1</qt>").arg(description.toHtmlEscaped()) : description;
+            return labels.join(QStringLiteral(" · "));
         }
         case kUsernameRole:
             return item->username;

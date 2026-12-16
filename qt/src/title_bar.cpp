@@ -18,7 +18,6 @@ QToolButton* make_button(QWidget* parent, QString const& name, QString const& ac
     auto* button = new QToolButton(parent);
     button->setObjectName(name);
     button->setAccessibleName(accessible_name);
-    button->setToolTip(accessible_name);
     button->setToolButtonStyle(Qt::ToolButtonIconOnly);
     button->setIconSize(QSize(18, 18));
     button->setFixedSize(46, 34);
@@ -136,5 +135,4 @@ void title_bar::update_maximize_button()
     maximize_->setIcon(svg_icon(maximized ? u"window-restore" : u"window-maximize", themed("text"), QSize(18, 18)));
     auto const name = maximized ? QStringLiteral("还原") : QStringLiteral("最大化");
     maximize_->setAccessibleName(name);
-    maximize_->setToolTip(name);
 }

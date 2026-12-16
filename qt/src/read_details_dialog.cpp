@@ -67,7 +67,6 @@ bool read_details_dialog::refresh()
         item->setData(Qt::UserRole, member.id);
         item->setData(Qt::StatusTipRole, QStringLiteral("已读"));
         item->setData(Qt::DecorationRole, avatars_.image(member.id));
-        item->setToolTip(member.username);
         if (member.id == selected)
         {
             list_->setCurrentItem(item);

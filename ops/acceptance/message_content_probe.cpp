@@ -44,7 +44,6 @@ static void check_sidebar_status(chat_widget& chat, conversation_data item)
     for (QString label : {"已置顶", "免打扰", "有人提及你", "120 条未读消息"})
     {
         assert(description.contains(label));
-        assert(index.data(Qt::ToolTipRole).toString().contains(label));
     }
     QTimer::singleShot(0,
                        list,
@@ -570,7 +569,7 @@ int main(int argc, char** argv)
     assert(local == 1 && global == 1);
     chat.findChild<QLineEdit*>("conversationSearchEdit")->clear();
     chat.composer().set_control_enter_send(true);
-    assert(editor->toolTip().contains("Ctrl+Enter") && editor->toolTip() == editor->accessibleDescription());
+    assert(editor->accessibleDescription().contains("Ctrl+Enter") && editor->toolTip().isEmpty());
     chat.composer().set_control_enter_send(false);
     auto* view = chat.findChild<QListView*>("messageList");
     auto* delegate = qobject_cast<message_delegate*>(view->itemDelegate());

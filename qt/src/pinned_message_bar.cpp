@@ -35,7 +35,6 @@ void pinned_message_bar::show_pinned(QString const& summary, bool can_unpin, boo
     message_->setEnabled(enabled);
     unpin_->setEnabled(enabled);
     message_->setText(QString(summary).replace(QLatin1Char('&'), QStringLiteral("&&")));
-    message_->setToolTip(summary);
 }
 
 void pinned_message_bar::hide_pinned(bool enabled)

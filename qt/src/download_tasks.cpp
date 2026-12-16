@@ -146,7 +146,6 @@ QToolButton* download_tasks::source_button(QWidget* parent, std::function<downlo
         auto label = summary(source());
         button->setVisible(!label.isEmpty());
         button->setText(label);
-        button->setToolTip(label);
     };
     connect(this,
             &download_tasks::changed,

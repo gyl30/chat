@@ -187,7 +187,6 @@ void forward_dialog::add_target(qint64 id,
         item->setData(user_model::kOnlineRole, presence->online);
         item->setData(user_model::kLastSeenRole, presence->last_seen);
     }
-    item->setToolTip(username);
     item->setData(Qt::UserRole, id);
     item->setData(Qt::UserRole + 1, peer);
     if ((previous && id == previous) || (previous_peer && previous_peer == peer))

@@ -102,7 +102,6 @@ void settings_dialog::build_header(QVBoxLayout& outer)
     back_ = new QToolButton(this);
     back_->setObjectName(QStringLiteral("settingsBackButton"));
     back_->setAccessibleName(QStringLiteral("返回设置首页"));
-    back_->setToolTip(back_->accessibleName());
     back_->setFixedSize(40, 40);
     back_->setIconSize(chat_theme::kActionIcon);
     back_->setFocusPolicy(Qt::TabFocus);
@@ -114,7 +113,6 @@ void settings_dialog::build_header(QVBoxLayout& outer)
     close_ = new QToolButton(this);
     close_->setObjectName(QStringLiteral("settingsCloseButton"));
     close_->setAccessibleName(QStringLiteral("关闭设置"));
-    close_->setToolTip(close_->accessibleName());
     close_->setFixedSize(40, 40);
     close_->setIconSize(chat_theme::kActionIcon);
     close_->setFocusPolicy(Qt::TabFocus);
@@ -129,7 +127,6 @@ void settings_dialog::build_home_page()
     account_ = new QToolButton(home->parentWidget());
     account_->setObjectName(QStringLiteral("settingsAccountButton"));
     account_->setAccessibleName(QStringLiteral("我的账号"));
-    account_->setToolTip(QStringLiteral("查看我的账号"));
     account_->setCursor(Qt::PointingHandCursor);
     account_->setMinimumHeight(80);
     account_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
@@ -301,7 +298,6 @@ void settings_dialog::set_account(QString username, QIcon avatar)
 {
     account_->setEnabled(!username.isEmpty());
     account_name_->setText(username.isEmpty() ? QStringLiteral("未登录") : username);
-    account_->setToolTip(username.isEmpty() ? QStringLiteral("我的账号") : username);
     account_avatar_->setPixmap(avatar.pixmap(QSize(56, 56)));
 }
 

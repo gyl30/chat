@@ -195,7 +195,6 @@ void create_group_dialog::set_candidates(QList<user_data> const& candidates, ava
             item->setData(Qt::AccessibleDescriptionRole, chosen.contains(user.id) ? QStringLiteral("已选中") : QStringLiteral("未选中"));
             const auto search = QStringList{user.username, user.nickname, user.remark}.join(u'\n');
             item->setData(user_model::kSearchRole, search);
-            item->setToolTip(user.username);
         }
     }
     filter_contacts();
