@@ -86,7 +86,6 @@ void window_frame::apply_state(bool chatting, bool resizable)
 {
     if (title_)
     {
-        title_->set_title_visible(chatting);
         title_->set_maximizable(chatting);
     }
     for (auto* grip : grips_)

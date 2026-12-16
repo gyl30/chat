@@ -3,7 +3,6 @@
 
 #include <QWidget>
 
-class QLabel;
 class QToolButton;
 
 class title_bar final : public QWidget
@@ -12,7 +11,6 @@ class title_bar final : public QWidget
 
    public:
     explicit title_bar(QWidget* parent = nullptr);
-    void set_title_visible(bool visible);
     void set_maximizable(bool maximizable);
     void add_tool_button(QToolButton* button);
     void refresh_theme();
@@ -26,7 +24,6 @@ class title_bar final : public QWidget
     void toggle_maximized();
     void update_maximize_button();
 
-    QLabel* title_ = nullptr;
     QToolButton* minimize_ = nullptr;
     QToolButton* maximize_ = nullptr;
     QToolButton* close_ = nullptr;

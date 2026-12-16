@@ -177,11 +177,6 @@ QMainWindow {
             background: transparent;
             border-bottom: 0;
         }
-        QLabel#windowTitle {
-            color: ${text};
-            font-size: 13px;
-            font-weight: 600;
-        }
         QWidget#windowTitleBar QToolButton {
             border: 0;
             border-radius: 0;

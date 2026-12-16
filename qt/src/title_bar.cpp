@@ -3,7 +3,6 @@
 
 #include <QEvent>
 #include <QHBoxLayout>
-#include <QLabel>
 #include <QMouseEvent>
 #include <QToolButton>
 #include <QWindow>
@@ -35,9 +34,6 @@ title_bar::title_bar(QWidget* parent) : QWidget(parent)
     auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(14, 0, 0, 0);
     layout->setSpacing(0);
-    title_ = new QLabel(this);
-    title_->setObjectName(QStringLiteral("windowTitle"));
-    layout->addWidget(title_);
     layout->addStretch();
     auto const icon_color = themed("text");
     minimize_ = make_button(this, QStringLiteral("windowMinimizeButton"), QStringLiteral("最小化"));
@@ -55,7 +51,6 @@ title_bar::title_bar(QWidget* parent) : QWidget(parent)
     {
         parent->window()->installEventFilter(this);
     }
-    title_->setText(window()->windowTitle());
     update_maximize_button();
 }
 
@@ -74,8 +69,6 @@ void title_bar::refresh_theme()
     close_->setIcon(svg_icon(u"close", icon_color, QSize(18, 18)));
     update_maximize_button();
 }
-
-void title_bar::set_title_visible(bool visible) { title_->setVisible(visible); }
 
 void title_bar::set_maximizable(bool maximizable) { maximize_->setVisible(maximizable); }
 
@@ -103,16 +96,9 @@ void title_bar::mouseDoubleClickEvent(QMouseEvent* event)
 
 bool title_bar::eventFilter(QObject* object, QEvent* event)
 {
-    if (object == window())
+    if (object == window() && event->type() == QEvent::WindowStateChange)
     {
-        if (event->type() == QEvent::WindowStateChange)
-        {
-            update_maximize_button();
-        }
-        else if (event->type() == QEvent::WindowTitleChange)
-        {
-            title_->setText(window()->windowTitle());
-        }
+        update_maximize_button();
     }
     return QWidget::eventFilter(object, event);
 }
