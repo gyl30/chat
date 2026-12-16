@@ -389,7 +389,6 @@ chat_session::route const* chat_session::find_route(std::string_view method)
         {"change_password", &chat_session::handle_change_password},
         {"send_friend_request", &chat_session::handle_contact_change},
         {"respond_friend_request", &chat_session::handle_contact_change},
-        {"cancel_friend_request", &chat_session::handle_contact_change},
         {"get_friend_requests", &chat_session::handle_get_friend_requests},
         {"remove_contact", &chat_session::handle_contact_change},
         {"begin_avatar_upload", &chat_session::handle_begin_avatar_upload},

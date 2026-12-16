@@ -44,6 +44,7 @@ class add_contact_dialog final : public QDialog
     QTimer* debounce_;
     user_model* users_;
     QListView* view_;
+    QString query_;
     quint64 request_ = 0;
     bool connection_available_ = true;
 };

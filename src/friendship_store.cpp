@@ -109,24 +109,10 @@ std::expected<std::variant<friendship_change, friendship_rejection>, sqlite_erro
                 change.result.state = friendship_state::kAccepted;
             }
             break;
-        case friendship_action::kCancel:
-            if (change.previous == friendship_state::kOutgoingPending)
-            {
-                if (auto error = db.exec("DELETE FROM friend_requests WHERE requester_id=?1 AND recipient_id=?2", caller, peer); error)
-                {
-                    return std::unexpected(std::move(error));
-                }
-                change.result.state = friendship_state::kNone;
-            }
-            break;
         case friendship_action::kRemove:
-            if (auto error = db.exec("DELETE FROM friend_requests WHERE (requester_id=?1 AND recipient_id=?2)"
-                                     " OR (requester_id=?2 AND recipient_id=?1)",
-                                     caller,
-                                     peer);
-                error)
+            if (change.previous != friendship_state::kAccepted)
             {
-                return std::unexpected(std::move(error));
+                break;
             }
             if (auto error = db.exec("DELETE FROM contacts WHERE (owner_id=?1 AND contact_id=?2)"
                                      " OR (owner_id=?2 AND contact_id=?1)",

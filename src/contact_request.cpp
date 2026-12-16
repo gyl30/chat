@@ -47,10 +47,6 @@ boost::capy::task<simdjson::error_code> chat_session::handle_contact_change(json
     {
         action = answer.accept ? friendship_action::kAccept : friendship_action::kReject;
     }
-    else if (request.method == "cancel_friend_request")
-    {
-        action = friendship_action::kCancel;
-    }
     auto result = co_await run_db([=, user = *user_id_](sqlite_database& db) { return change_friendship(db, user, params.user, action); });
     if (!result)
     {

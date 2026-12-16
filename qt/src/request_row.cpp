@@ -9,7 +9,6 @@
 #include <QVBoxLayout>
 
 #include "avatar.hpp"
-#include "presence.hpp"
 
 namespace
 {
@@ -75,15 +74,7 @@ void request_row::set_request(pending_request request)
     set_avatar(image_);
 }
 
-void request_row::update_detail()
-{
-    QStringList parts{QStringLiteral("@") + request_.user.username};
-    if (auto const when = elapsed_text(request_.created_at); !when.isEmpty())
-    {
-        parts.push_back(when);
-    }
-    detail_->setText(parts.join(QStringLiteral(" · ")));
-}
+void request_row::update_detail() { detail_->setText(QStringLiteral("@") + request_.user.username); }
 
 void request_row::set_avatar(QPixmap const& image)
 {

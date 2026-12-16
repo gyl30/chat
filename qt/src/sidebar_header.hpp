@@ -21,7 +21,6 @@ class sidebar_header final : public QFrame
 
     QLineEdit& search() const { return *search_; }
     QList<QMenu*> menus() const;
-    void set_account(QString const& username, QPixmap const& avatar, bool signed_in);
     void set_pending(quint64 unread, qint64 join_requests);
     void set_online(bool online);
     void refresh_theme();
@@ -29,7 +28,6 @@ class sidebar_header final : public QFrame
    signals:
     void contacts_requested();
     void groups_requested();
-    void profile_requested();
     void settings_requested();
     void create_group_requested();
     void add_friend_requested();
@@ -45,7 +43,6 @@ class sidebar_header final : public QFrame
     QLineEdit* search_ = nullptr;
     QAction* contacts_ = nullptr;
     QAction* groups_ = nullptr;
-    QAction* profile_ = nullptr;
     QAction* settings_ = nullptr;
     QAction* create_group_ = nullptr;
     QAction* add_friend_ = nullptr;

@@ -300,25 +300,7 @@ void style_search_field(QLineEdit& field)
 {
     field.setProperty("searchField", true);
     auto* search = field.addAction(QIcon{}, QLineEdit::LeadingPosition);
-    auto* clear = field.addAction(QIcon{}, QLineEdit::TrailingPosition);
-    clear->setText(QStringLiteral("清空搜索"));
-    clear->setVisible(!field.text().isEmpty());
-    QObject::connect(clear, &QAction::triggered, &field, &QLineEdit::clear);
-    QObject::connect(&field, &QLineEdit::textChanged, clear, [clear](QString const& value) { clear->setVisible(!value.isEmpty()); });
-    for (auto* tool : field.findChildren<QToolButton*>(Qt::FindDirectChildrenOnly))
-    {
-        if (tool->defaultAction() == clear)
-        {
-            tool->setObjectName(QStringLiteral("searchClearButton"));
-            tool->setAccessibleName(clear->text());
-            break;
-        }
-    }
-    auto recolor = [search, clear]
-    {
-        search->setIcon(svg_icon(u"search", themed("text_muted"), {18, 18}));
-        clear->setIcon(svg_icon(u"close", themed("text_secondary"), {16, 16}));
-    };
+    auto recolor = [search] { search->setIcon(svg_icon(u"search", themed("text_muted"), {18, 18})); };
     recolor();
     QObject::connect(&theme_manager::instance(), &theme_manager::changed, search, recolor);
 }

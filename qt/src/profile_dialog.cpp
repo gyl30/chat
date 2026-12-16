@@ -1,6 +1,7 @@
 #include "profile_dialog.hpp"
 
 #include <algorithm>
+#include <utility>
 
 #include <QAbstractItemModel>
 #include <QClipboard>
@@ -430,10 +431,15 @@ void profile_dialog::setup_friendship(
                 {
                     return;
                 }
+                auto const adding = std::exchange(adding_, false);
                 if (!error.isEmpty())
                 {
                     toast_->show_message(error, toast_kind::kError);
                     update_contact();
+                }
+                else if (adding)
+                {
+                    accept();
                 }
             });
     connect(message_button,
@@ -453,6 +459,7 @@ void profile_dialog::setup_friendship(
                 else if (contacts_->state(user) == chat::friendship_state::kNone)
                 {
                     message_button->setEnabled(false);
+                    adding_ = true;
                     contacts_->request_action(user, username, friend_action::kAdd);
                 }
             });

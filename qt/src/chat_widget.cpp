@@ -325,7 +325,6 @@ QWidget* chat_widget::create_sidebar()
     connect(header, &sidebar_header::join_group_requested, this, &chat_widget::join_group);
     connect(header, &sidebar_header::contacts_requested, this, [this] { contacts_->show(); });
     connect(header, &sidebar_header::groups_requested, this, [this] { groups_->show(); });
-    connect(header, &sidebar_header::profile_requested, this, [this] { show_user_details(self_user_, self_username_); });
     connect(header, &sidebar_header::settings_requested, this, &chat_widget::settings_requested);
     connect(conversation_list_, &conversation_list::conversation_chosen, this, &chat_widget::open_conversation);
     connect(conversation_list_,
@@ -571,6 +570,12 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
     connect(reading_, &reading_navigator::history_requested, this, &chat_widget::history_requested);
     connect(reading_, &reading_navigator::read_requested, this, &chat_widget::read_requested);
     connect(reading_, &reading_navigator::status, this, &chat_widget::set_message_status);
+    connect(reading_, &reading_navigator::status, this, &chat_widget::update_empty_hint);
+    for (auto signal : {&QAbstractItemModel::rowsInserted, &QAbstractItemModel::rowsRemoved})
+    {
+        connect(messages_, signal, this, &chat_widget::update_empty_hint);
+    }
+    connect(messages_, &QAbstractItemModel::modelReset, this, &chat_widget::update_empty_hint);
     connect(reading_, &reading_navigator::scrolled, this, &chat_widget::load_visible_images);
     connect(reading_, &reading_navigator::page_merged, this, &chat_widget::show_outgoing);
     outgoing_ = new outgoing_queue(this);
@@ -822,10 +827,6 @@ void chat_widget::connect_chat_controls()
             this,
             [this](qint64 user)
             {
-                if (user == self_user_)
-                {
-                    header_bar_->set_account(self_username_, avatars_.image(user), true);
-                }
                 if (user == (active_group_ ? -active_conversation_ : active_peer_))
                 {
                     update_chat_header(active_username_);
@@ -862,7 +863,6 @@ void chat_widget::set_user(QString const& username, qint64 user, QString const& 
     self_user_ = user;
     auto const folder_settings_key = QStringLiteral("collapsedFolders/%1/%2").arg(QString::fromLatin1(server.toUtf8().toHex())).arg(user);
     conversation_list_->restore_folders(folder_settings_key);
-    header_bar_->set_account(username, {}, user > 0);
     history_floors_.clear();
     outgoing_->clear();
     active_peer_ = 0;
@@ -1537,7 +1537,6 @@ void chat_widget::refresh_theme()
     groups_->refresh_theme();
     reading_->refresh_theme();
     composer_->refresh_theme();
-    header_bar_->set_account(self_username_, avatars_.image(self_user_), self_user_ > 0);
     if (active_conversation_ > 0)
     {
         update_chat_header(active_username_);
@@ -2108,11 +2107,20 @@ void chat_widget::set_message_status(QString message)
     message_status_->setVisible(active_conversation_ > 0 && !message_status_->text().isEmpty());
 }
 
+void chat_widget::update_empty_hint()
+{
+    auto const active = active_conversation_ > 0;
+    empty_conversation_hint_->setText(!active         ? QStringLiteral("选择一个对话开始聊天")
+                                      : active_group_ ? QStringLiteral("还没有消息，来说点什么吧")
+                                                      : QStringLiteral("还没有消息，打个招呼吧"));
+    empty_conversation_hint_->setVisible(!active || (reading_->loaded() && messages_->rowCount() == 0));
+}
+
 void chat_widget::update_chat_header(QString const& username)
 {
     auto const active = active_conversation_ > 0;
     chat_headers_->setVisible(active);
-    empty_conversation_hint_->setVisible(!active);
+    update_empty_hint();
     connection_status_->setVisible(active && !connection_status_->text().isEmpty());
     if (!active)
     {

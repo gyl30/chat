@@ -568,7 +568,7 @@ void reading_navigator::apply_page(page_info const& page, merge_page const& merg
         target_.reset();
     }
     loaded_ = true;
-    emit status(messages_.rowCount() == 0 ? QStringLiteral("暂无消息") : QString{});
+    emit status({});
     if (page.kind == history_page::kRefresh && page.has_more && page.end > 0 && page.end < previous_tail)
     {
         set_loading(true);

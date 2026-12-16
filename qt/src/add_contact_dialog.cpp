@@ -16,6 +16,7 @@
 namespace
 {
 constexpr int kSearchDelayMs = 400;
+constexpr int kVisibleRows = 6;
 }
 
 add_contact_dialog::add_contact_dialog(QWidget* host, avatar_cache& avatars, std::function<QString(qint64)> relation_note) : QDialog(host)
@@ -39,16 +40,23 @@ add_contact_dialog::add_contact_dialog(QWidget* host, avatar_cache& avatars, std
     search_->setAccessibleName(QStringLiteral("搜索用户"));
     style_search_field(*search_);
     top->addWidget(search_);
-    intro_ =
-        new dialog_intro(u"user-plus", QStringLiteral("查找想添加的人"), QStringLiteral("输入对方的用户名或昵称，找到后点击查看资料并添加"), this);
-    top->addWidget(intro_);
     layout->addLayout(top);
+    auto* body = new QWidget(this);
+    body->setFixedHeight(kVisibleRows * chat_theme::kUserRowHeight);
+    auto* body_layout = new QVBoxLayout(body);
+    body_layout->setContentsMargins(0, 0, 0, 0);
+    body_layout->setSpacing(0);
+    intro_ =
+        new dialog_intro(u"user-plus", QStringLiteral("查找想添加的人"), QStringLiteral("输入对方的用户名或昵称，找到后点击查看资料并添加"), body);
+    intro_->setContentsMargins(chat_theme::kDialogPadding, 0, chat_theme::kDialogPadding, 0);
+    body_layout->addWidget(intro_, 1, Qt::AlignVCenter);
+    layout->addWidget(body);
     debounce_ = new QTimer(this);
     debounce_->setSingleShot(true);
     debounce_->setInterval(kSearchDelayMs);
 
     users_ = new user_model(this, &avatars);
-    view_ = new QListView(this);
+    view_ = new QListView(body);
     view_->setObjectName(QStringLiteral("userList"));
     view_->setAccessibleName(QStringLiteral("用户搜索结果"));
     view_->setModel(users_);
@@ -64,7 +72,7 @@ add_contact_dialog::add_contact_dialog(QWidget* host, avatar_cache& avatars, std
     view_->setMouseTracking(true);
     view_->verticalScrollBar()->setSingleStep(24);
     view_->hide();
-    layout->addWidget(view_);
+    body_layout->addWidget(view_, 1);
     view_->installEventFilter(this);
 
     connect(debounce_, &QTimer::timeout, this, &add_contact_dialog::search);
@@ -81,22 +89,27 @@ add_contact_dialog::add_contact_dialog(QWidget* host, avatar_cache& avatars, std
             this,
             [this]
             {
+                auto const query = search_->text().trimmed();
+                if (query == query_)
+                {
+                    return;
+                }
+                query_ = query;
                 ++request_;
-                clear_results();
+                debounce_->stop();
                 if (!connection_available_)
                 {
+                    clear_results();
                     set_status(QStringLiteral("当前离线"), QStringLiteral("恢复连接后即可查找用户"));
                     return;
                 }
-                set_status();
-                if (search_->text().trimmed().isEmpty())
+                if (query.isEmpty())
                 {
-                    debounce_->stop();
+                    clear_results();
+                    set_status();
+                    return;
                 }
-                else
-                {
-                    debounce_->start();
-                }
+                debounce_->start();
             });
     connect(this, &QDialog::finished, this, [this] { ++request_; });
     connect(delegate,
@@ -130,6 +143,7 @@ void add_contact_dialog::open_under(QWidget* parent)
     setParent(parent, Qt::Dialog | Qt::FramelessWindowHint);
     setWindowModality(Qt::WindowModal);
     search_->clear();
+    query_.clear();
     clear_results();
     if (connection_available_)
     {
@@ -149,6 +163,7 @@ void add_contact_dialog::reset()
     debounce_->stop();
     clear_results();
     search_->clear();
+    query_.clear();
     set_status();
 }
 
@@ -179,16 +194,11 @@ void add_contact_dialog::show_results(QList<user_data> users, quint64 request)
     }
     users_->set_users(std::move(users));
     auto const count = users_->rowCount();
-    view_->setFixedHeight(std::min(count, 6) * chat_theme::kUserRowHeight);
     view_->setVisible(count > 0);
-    if (count)
+    intro_->setVisible(count == 0);
+    if (count == 0)
     {
-        intro_->hide();
-        adjustSize();
-    }
-    else
-    {
-        set_status(QStringLiteral("没有找到“%1”").arg(search_->text().trimmed()), QStringLiteral("检查拼写，或换成对方的用户名试试"));
+        set_status(QStringLiteral("没有找到“%1”").arg(query_), QStringLiteral("检查拼写，或换成对方的用户名试试"));
     }
 }
 
@@ -204,14 +214,15 @@ void add_contact_dialog::show_error(QString message, quint64 request)
 
 void add_contact_dialog::search()
 {
-    auto const query = search_->text().trimmed();
-    if (!connection_available_ || query.isEmpty())
+    if (!connection_available_ || query_.isEmpty())
     {
         return;
     }
-    clear_results();
-    set_status(QStringLiteral("正在搜索…"));
-    emit search_requested(query, ++request_);
+    if (view_->isHidden())
+    {
+        set_status(QStringLiteral("正在搜索…"));
+    }
+    emit search_requested(query_, ++request_);
 }
 
 void add_contact_dialog::select(QModelIndex const& index)
@@ -242,8 +253,8 @@ void add_contact_dialog::set_status(QString message, QString hint, bool error)
     {
         intro_->set_message(std::move(message), std::move(hint), error);
     }
+    view_->hide();
     intro_->show();
-    adjustSize();
 }
 
 bool add_contact_dialog::eventFilter(QObject* object, QEvent* event)

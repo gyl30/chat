@@ -1156,11 +1156,6 @@ void client::respond_friend_request(std::int64_t user, bool accept, result_handl
     impl_->call("respond_friend_request", make_params("user", user, "accept", accept), std::move(handler));
 }
 
-void client::cancel_friend_request(std::int64_t user, result_handler<friendship_result> handler)
-{
-    impl_->call("cancel_friend_request", make_params("user", user), std::move(handler));
-}
-
 void client::remove_contact(std::int64_t user, result_handler<bool> handler)
 {
     impl_->call("remove_contact", make_params("user", user), "removed", std::move(handler));

@@ -593,10 +593,6 @@ QMainWindow {
             background: ${surface};
             border-color: rgba(${focus.rgb}, 0.65);
         }
-        QToolButton#searchClearButton:hover {
-            background: ${canvas_hover};
-            border-radius: 6px;
-        }
         QToolButton#sendAttachmentButton,
         QToolButton#screenshotButton, QToolButton#emojiButton, QToolButton#chatHistoryButton {
             padding: 0;

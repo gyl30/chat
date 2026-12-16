@@ -197,7 +197,6 @@ class client
     void get_friend_requests(result_handler<friend_requests_result> handler);
     void send_friend_request(std::int64_t user, result_handler<friendship_result> handler);
     void respond_friend_request(std::int64_t user, bool accept, result_handler<friendship_result> handler);
-    void cancel_friend_request(std::int64_t user, result_handler<friendship_result> handler);
     void remove_contact(std::int64_t user, result_handler<bool> handler);
 
     void get_messages(history_query query, result_handler<messages_result> handler);

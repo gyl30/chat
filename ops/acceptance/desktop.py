@@ -793,7 +793,23 @@ async def contacts_cases(ui, stack, url, a):
     await ui.wait("contacts", lambda r: r["requests"] == 0 and not r["requestsEntry"] and not r["requestBanner"])
     await ui.call("contacts", closeProfile=True)
     assert (await ui.call("contacts"))["names"] == ["小北"]
-    await a.ok("send_friend_request", user=3)
+    await ui.call("add_contact", open=True)
+    initial = await ui.wait("add_contact", lambda r: r["open"])
+    found = await ui.call("add_contact", text="c")
+    found = await ui.wait("add_contact", lambda r: r["results"] >= 1)
+    assert found["height"] == initial["height"], (initial, found)
+    same = await ui.call("add_contact", text="c ")
+    assert same["results"] == found["results"] and same["height"] == initial["height"], same
+    await ui.call("add_contact", text="无此用户")
+    missing = await ui.wait("add_contact", lambda r: r["intro"].startswith("没有找到"))
+    assert missing["height"] == initial["height"] and not missing["results"], missing
+    await ui.call("add_contact", close=True)
+    await ui.call("contacts", profileUser=3, name="c")
+    await ui.wait("contacts", lambda r: r.get("profile") == "c" and not r["friend"])
+    await ui.call("contacts", addFriend=True)
+    await ui.wait("windows", lambda r: "profileDialog" not in r["visible"])
+    assert "error" in await a.ask("cancel_friend_request", user=3)
+    assert not (await a.ok("remove_contact", user=3))["removed"]
     await ui.wait("contacts", lambda r: not r["requests"] and not r["requestsEntry"])
     await c.ok("respond_friend_request", user=1, accept=True)
     await ui.wait("contacts", lambda r: "c" in r["names"])
@@ -816,7 +832,7 @@ async def join_request_cases(ui, stack, url, a):
     await ui.wait("join_requests", lambda r: r["banner"] == "入群申请")
     await ui.call("join_requests", openBanner=True)
     rows = (await ui.wait("join_requests", lambda r: r["page"] and len(r["rows"]) == 1))["rows"]
-    assert rows[0]["detail"].startswith("@applicant · "), rows
+    assert rows[0]["detail"] == "@applicant", rows
     user = rows[0]["user"]
     await ui.call("join_requests", accept=user)
     await ui.wait("join_requests", lambda r: r["rows"] and r["rows"][0]["resolved"] and r["rows"][0]["outcome"] == "已通过")

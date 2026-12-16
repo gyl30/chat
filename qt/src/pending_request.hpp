@@ -10,7 +10,6 @@
 struct pending_request
 {
     user_data user;
-    qint64 created_at = 0;
 };
 
 Q_DECLARE_METATYPE(QList<pending_request>)

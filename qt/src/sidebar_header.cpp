@@ -11,7 +11,6 @@
 #include <QMenu>
 #include <QToolButton>
 
-#include "avatar.hpp"
 #include "icons.hpp"
 #include "theme.hpp"
 #include "theme_manager.hpp"
@@ -62,7 +61,6 @@ sidebar_header::sidebar_header(QWidget* parent) : QFrame(parent)
     contacts_ = add_action(*main_menu, QStringLiteral("好友"), QStringLiteral("showContactsAction"), this, &sidebar_header::contacts_requested);
     groups_ = add_action(*main_menu, QStringLiteral("群聊"), QStringLiteral("showGroupsAction"), this, &sidebar_header::groups_requested);
     main_menu->addSeparator();
-    profile_ = add_action(*main_menu, QStringLiteral("我的资料"), QStringLiteral("selfProfileAction"), this, &sidebar_header::profile_requested);
     settings_ = add_action(*main_menu, QStringLiteral("设置"), QStringLiteral("showSettingsAction"), this, &sidebar_header::settings_requested);
     settings_->setToolTip(QStringLiteral("设置"));
     menu_button_->setMenu(main_menu);
@@ -101,12 +99,6 @@ sidebar_header::sidebar_header(QWidget* parent) : QFrame(parent)
 }
 
 QList<QMenu*> sidebar_header::menus() const { return {menu_button_->menu(), add_button_->menu()}; }
-
-void sidebar_header::set_account(QString const& username, QPixmap const& avatar, bool signed_in)
-{
-    profile_->setIcon(avatar_icon(username, chat_theme::kMenuAvatarSize, avatar));
-    profile_->setEnabled(signed_in);
-}
 
 void sidebar_header::set_pending(quint64 unread, qint64 join_requests)
 {

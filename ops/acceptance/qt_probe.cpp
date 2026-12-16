@@ -395,6 +395,18 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         {
             QTimer::singleShot(0, chat, [chat] { chat->show_user_details(chat->self_user(), QStringLiteral("a")); });
         }
+        if (cmd.contains("profileUser"))
+        {
+            QTimer::singleShot(
+                0, chat, [chat, id = cmd["profileUser"].toInteger(), name = cmd["name"].toString()] { chat->show_user_details(id, name); });
+        }
+        if (cmd["addFriend"].toBool())
+        {
+            if (auto* add = window.findChild<QAbstractButton*>("profileMessageButton"); add && add->isVisible())
+            {
+                add->click();
+            }
+        }
         if (cmd["profile"].toBool())
         {
             QModelIndex index;
@@ -513,6 +525,30 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
     {
         auto id = cmd["id"].toInteger();
         QTimer::singleShot(0, chat, [chat, id] { emit chat->members_requested(id, chat->self_user(), "QA"); });
+    }
+    else if (op == "add_contact")
+    {
+        if (cmd["open"].toBool())
+        {
+            chat->contacts_->show_add_dialog();
+        }
+        auto* dialog = window.findChild<QDialog*>("addContactDialog");
+        if (dialog && dialog->isVisible())
+        {
+            if (cmd.contains("text"))
+            {
+                dialog->findChild<QLineEdit*>("userSearchEdit")->setText(cmd["text"].toString());
+            }
+            auto* list = dialog->findChild<QListView*>("userList");
+            out["height"] = dialog->height();
+            out["results"] = list->isVisible() ? list->model()->rowCount() : 0;
+            out["intro"] = dialog->findChild<QLabel*>("dialogIntroText")->text();
+            if (cmd["close"].toBool())
+            {
+                dialog->reject();
+            }
+        }
+        out["open"] = dialog && dialog->isVisible();
     }
     else if (op == "join_requests")
     {
@@ -1742,10 +1778,9 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
     {
         if (cmd["open"].toBool())
         {
-            auto* profile = window.findChild<QAction*>("selfProfileAction");
             QTimer::singleShot(0,
-                               profile,
-                               [&window, profile]
+                               chat,
+                               [&window, chat]
                                {
                                    QTimer::singleShot(0,
                                                       &window,
@@ -1757,7 +1792,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                                                               open->click();
                                                           }
                                                       });
-                                   profile->trigger();
+                                   chat->show_user_details(chat->self_user(), chat->self_username_);
                                });
         }
         auto* dialog = window.findChild<QDialog*>("bookmarksDialog");

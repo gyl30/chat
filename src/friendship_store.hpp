@@ -16,7 +16,6 @@ enum class friendship_action
     kRequest,
     kAccept,
     kReject,
-    kCancel,
     kRemove
 };
 enum class friendship_rejection

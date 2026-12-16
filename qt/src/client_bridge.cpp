@@ -457,7 +457,7 @@ void client_bridge::get_group_join_requests(qint64 conversation, qint64 before)
                 {
                     for (auto const& request : result->requests)
                     {
-                        values.push_back({to_user_data(request.applicant), request.created_at});
+                        values.push_back({to_user_data(request.applicant)});
                     }
                 }
                 emit group_join_requests_received(
@@ -1249,11 +1249,11 @@ void client_bridge::get_friend_requests()
                                                     }
                                                     for (auto const& request : result->incoming)
                                                     {
-                                                        incoming.push_back({to_user_data(request.user), request.created_at});
+                                                        incoming.push_back({to_user_data(request.user)});
                                                     }
                                                     for (auto const& request : result->outgoing)
                                                     {
-                                                        outgoing.push_back({to_user_data(request.user), request.created_at});
+                                                        outgoing.push_back({to_user_data(request.user)});
                                                     }
                                                     emit friend_requests_received(std::move(incoming), std::move(outgoing), {});
                                                 }));

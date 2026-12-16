@@ -238,6 +238,7 @@ class chat_widget final : public QWidget
     void show_outgoing_menu(QModelIndex const& index, QPoint position);
     void show_read_details(qint64 conversation, qint64 message);
     void update_chat_header(QString const& username);
+    void update_empty_hint();
     void update_pinned_message();
     void set_message_status(QString message);
     void update_chat_status();
