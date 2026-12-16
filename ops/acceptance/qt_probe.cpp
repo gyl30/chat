@@ -1995,8 +1995,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         {
             auto* l = d->findChild<QListWidget*>("globalSearchResults");
             auto* q = d->findChild<QLineEdit*>("globalSearchQuery");
-            auto* ctx = d->findChild<QListView*>("searchContextMessages");
-            if (l && q && ctx)
+            if (l && q)
             {
                 auto* mentions = d->findChild<QCheckBox*>("searchMentionsMe");
                 if (cmd["filters"].toBool() && !mentions->isVisible())
@@ -2107,11 +2106,11 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                 {
                     QMetaObject::invokeMethod(q, "returnPressed");
                 }
-                if (cmd["more"].toBool() || cmd["back"].toBool())
+                if (cmd["more"].toBool())
                 {
                     for (auto* b : d->findChildren<QPushButton*>())
                     {
-                        if (b->isVisible() && b->text() == (cmd["more"].toBool() ? "加载更多" : "返回搜索结果"))
+                        if (b->isVisible() && b->text() == "加载更多")
                         {
                             b->click();
                         }
@@ -2144,26 +2143,6 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                 out["scroll"] = l->verticalScrollBar()->value();
                 out["row"] = l->row(l->currentItem());
                 out["focus"] = d->focusWidget() ? d->focusWidget()->objectName() : QString{};
-                out["ctx"] = ctx->isVisible();
-                QJsonArray context_ids;
-                for (int i = 0; i < ctx->model()->rowCount(); ++i)
-                {
-                    auto const row = ctx->model()->index(i, 0);
-                    auto const id = row.data(message_model::kIdRole).toLongLong();
-                    context_ids.append(id);
-                    if (cmd["inspect"].toInteger() == id)
-                    {
-                        out["body"] = row.data(message_model::kTextRole).toString();
-                        out["quote"] = row.data(message_model::kReplyTextRole).toString();
-                        out["deleted"] = row.data(message_model::kDeletedRole).toBool();
-                        out["outgoing"] = row.data(message_model::kOutgoingRole).toBool();
-                        out["read"] = row.data(message_model::kReadRole).toBool();
-                        out["pollRevision"] = static_cast<qint64>(row.data(message_model::kPollRole).value<chat::poll_summary>().revision);
-                    }
-                }
-                out["contextIds"] = context_ids;
-                out["count"] = ctx->model()->rowCount();
-                out["anchor"] = ctx->currentIndex().data(message_model::kIdRole).toLongLong();
                 out["selected"] = l->currentItem() ? l->currentItem()->data(preview_role::kMessage).toLongLong() : 0;
                 if (cmd["close"].toBool())
                 {
@@ -2692,7 +2671,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         out["height"] = list->viewport()->height();
         if (auto context = cmd["context"].toInteger())
         {
-            QTimer::singleShot(0, chat, [chat, context] { emit chat->message_context_requested(chat->active_conversation(), context); });
+            QTimer::singleShot(0, chat, [chat, context] { chat->locate_message(chat->active_conversation(), context); });
         }
         out["latest"] = !chat->reading_->tail_loaded() || list->verticalScrollBar()->value() != list->verticalScrollBar()->maximum();
         out["ready"] = chat->reading_->ready();

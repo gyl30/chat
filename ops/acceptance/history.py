@@ -173,8 +173,11 @@ async def main(root, probe, baseline):
                             ),
                             "single anchored read",
                         )
+                        await ui.wait("history", lambda r: not r["open"])
                         await ui.wait(
-                            "searchui", lambda r: r.get("ctx") and r.get("count", 0) > 0
+                            "state",
+                            lambda r: r["conv"] == conv
+                            and anchor in {m["id"] for m in r["rows"]},
                         )
                         requests = [
                             p["params"]
@@ -187,7 +190,6 @@ async def main(root, probe, baseline):
                         assert not any(
                             p["method"] == "mark_read" for p in gate.messages
                         )
-                        await ui.call("searchui", close=True)
                         await ui.call("searchui", open=True)
                         await ui.wait("searchui", lambda r: r.get("open"))
                         gate.messages.clear()

@@ -1100,36 +1100,6 @@ async def scenario(probe, mode):
                         ][:10]
                         await ui.call("poll_ui", more=True)
                         assert (await ui.call("poll_ui"))["members"] == state["members"]
-                    elif mode == "context":
-                        await ui.call("searchui", open=True)
-                        await ui.wait("searchui", lambda r: r.get("open"))
-                        await ui.call("searchui", query="问题")
-                        await ui.wait("searchui", lambda r: r.get("ids") == [mid])
-                        gate.hold.add("get_messages")
-                        await ui.call("searchui", row=0, enter=True)
-                        await gate.caught("get_messages")
-                        n = await count("update")
-                        await b.ok("vote_poll", choices=2, **args)
-                        await seen("update", n)
-                        await gate.release("get_messages")
-                        await ui.wait(
-                            "searchui",
-                            lambda r: r.get("ctx")
-                            and mid in r.get("contextIds", [])
-                            and r.get("pollRevision") == 2,
-                            inspect=mid,
-                        )
-                        gate.hold.add("get_messages")
-                        await ui.call("searchui", back=True)
-                        await ui.call("searchui", row=0, enter=True)
-                        await gate.caught("get_messages")
-                        n = await count("edit")
-                        await b.ok("delete_message", **args)
-                        await seen("edit", n)
-                        await gate.release("get_messages")
-                        assert mid not in (await ui.call("searchui")).get(
-                            "contextIds", []
-                        )
                     elif mode == "bundle":
                         gate.hold.add("get_forwarded_messages")
                         await ui.call("bundle_view", open=bundle)
@@ -1179,7 +1149,6 @@ async def run():
         "closed",
         "write",
         "authority",
-        "context",
         "bundle",
     ):
         await scenario(sys.argv[1], mode)

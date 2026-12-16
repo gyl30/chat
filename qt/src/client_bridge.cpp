@@ -1168,23 +1168,6 @@ quint64 client_bridge::find_search_senders(QString query)
     return request;
 }
 
-quint64 client_bridge::get_search_context(qint64 conversation, qint64 anchor)
-{
-    auto request = ++global_search_request_;
-    client_->get_messages({.conversation = conversation, .around = anchor},
-                          deliver(
-                              [this, request, anchor](auto result)
-                              {
-                                  emit search_context_received(request,
-                                                               anchor,
-                                                               result ? to_messages(result->messages, friend_remark_) : QList<message_data>{},
-                                                               result ? to_read_positions(result->read_positions) : read_positions{},
-                                                               error_text(result),
-                                                               !result && result.error().is(chat::rpc_error::kConversationUnavailable));
-                              }));
-    return request;
-}
-
 void client_bridge::get_history(qint64 conversation, chat::message_category category, QString query, qint64 before)
 {
     auto receive = deliver_latest(history_generation_,

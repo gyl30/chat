@@ -744,7 +744,11 @@ void main_window::connect_group_actions()
                 if (connected_ && !reconnect_->active())
                 {
                     global_search_dialog dialog(*client_, *chat_page_, this, session_username_, false, query, submit);
-                    dialog.exec();
+                    if (dialog.exec() == QDialog::Accepted)
+                    {
+                        auto const [conversation, message] = dialog.chosen();
+                        chat_page_->locate_message(conversation, message);
+                    }
                 }
             });
     connect(chat_page_,
@@ -807,18 +811,6 @@ void main_window::connect_group_actions()
                 }
             });
     connect(chat_page_, &chat_widget::chat_history_requested, dialogs_, &conversation_dialogs::show_chat_history);
-    connect(chat_page_,
-            &chat_widget::message_context_requested,
-            this,
-            [this](qint64 conversation, qint64 anchor)
-            {
-                if (connected_ && !reconnect_->active())
-                {
-                    global_search_dialog dialog(*client_, *chat_page_, this);
-                    dialog.locate(conversation, anchor, {});
-                    dialog.exec();
-                }
-            });
     connect(client_.get(),
             &client_bridge::conversation_opened,
             this,

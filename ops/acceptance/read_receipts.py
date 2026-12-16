@@ -155,16 +155,21 @@ async def run(root, probe, case):
                     await ui.wait("searchui", lambda r: r["ids"] == [marker])
                     gate.hold.add("get_members")
                     await ui.call("searchui", row=0, enter=True)
-                    await ui.wait("searchui", lambda r: r.get("anchor") == marker)
-                    assert not (await ui.call("searchui", inspect=latest))["read"]
+                    await ui.wait("state", lambda r: r["conv"] == room)
+
+                    async def receipt(message):
+                        row = (await ui.wait("receipts", lambda r: r["rows"][0]["shown"], messages=[message]))["rows"][0]
+                        return row["read"]
+
+                    assert not await receipt(latest)
                     await gate.caught("get_members")
                     await gate.release("get_members")
-                    await ui.wait("searchui", lambda r: r["read"], inspect=latest)
-                    assert not (await ui.call("searchui", inspect=new))["read"]
+                    await ui.wait("receipts", lambda r: r["rows"][0]["read"], messages=[latest])
+                    assert not await receipt(new)
                     await b2.ok("mark_read", conversation=room, message=fresh)
-                    await ui.wait("searchui", lambda r: r["read"], inspect=fresh)
-                    assert not (await ui.call("searchui", inspect=new))["read"]
-                    print("PASS hidden-group search context uses join boundaries and live receipts", flush=True)
+                    await ui.wait("receipts", lambda r: r["rows"][0]["read"], messages=[fresh])
+                    assert not await receipt(new)
+                    print("PASS hidden-group search result opens the chat with join boundaries and live receipts", flush=True)
             finally:
                 await ui.stop()
 

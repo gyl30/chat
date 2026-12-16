@@ -183,7 +183,9 @@ async def run(
                 async def open_anchor(expected):
                     await ui.call("reading", context=expected)
                     return await ui.wait(
-                        "searchui", lambda r: r.get("anchor") == expected
+                        "reading",
+                        lambda r: r["ready"] and 0 <= r["inspectTop"] < r["height"],
+                        inspect=expected,
                     )
 
                 await divider_lifecycle(ui, a, b, db, send, select, gate, other)
@@ -227,7 +229,6 @@ async def run(
                 mark_count = len(requested("mark_read"))
                 await open_anchor(anchor)
                 assert len(requested("mark_read")) == mark_count
-                await ui.call("searchui", close=True)
                 await ui.call("reading", latest=True, activate=True)
                 await ui.wait("reading", lambda r: r["viewingLatest"])
                 await until(
@@ -326,12 +327,8 @@ async def run(
                 )
                 await open_anchor(anchor)
                 await b.ok("delete_message", conversation=group, message=anchor)
-                await ui.wait(
-                    "searchui",
-                    lambda r: r.get("status") == "消息不可用" and r["count"] == 0,
-                )
+                await ui.wait("multi", lambda r: r["deleted"], inspect=anchor)
                 assert (await ui.call("reading"))["boundary"] != anchor
-                await ui.call("searchui", close=True)
                 print(
                     "PASS Qt opens at archived unread, marks viewport, retains divider across pages and reconnect; latest preserves reading position, draft, reply, Outbox and paused upload",
                     flush=True,
@@ -488,26 +485,18 @@ async def run(
                 assert 0 <= small["inspectTop"] < small["height"]
                 await open_anchor(stale_anchor)
                 await a.ok("clear_history", conversation=group, through=stale_anchor)
-                await ui.wait(
-                    "searchui",
-                    lambda r: r.get("status") == "消息不可用" and r["count"] == 0,
-                )
-                assert not (await ui.call("reading"))["unread"]
-                await ui.call("searchui", close=True)
+                await ui.wait("state", lambda r: r["floor"] >= stale_anchor)
+                assert (await ui.call("reading"))["boundary"] == 0
                 await select(other)
                 lost_anchor = await send(b, "@a 失权时关闭上下文")
                 await select(group)
                 await open_anchor(lost_anchor)
                 await b.ok("remove_group_member", conversation=group, user=1)
-                await ui.wait(
-                    "searchui",
-                    lambda r: r.get("status") == "消息不可用" and r["count"] == 0,
-                )
-                assert not (await ui.call("reading"))["unread"]
+                await ui.wait("state", lambda r: r["conv"] != group)
+                assert (await ui.call("reading"))["boundary"] == 0
                 assert "error" in await a.ask(
                     "get_messages", conversation=group, around=lost_anchor
                 )
-                await ui.call("searchui", close=True)
                 await b.ok("invite_group_members", conversation=group, members=[1])
                 await select(other)
                 first = await send(b, "第一条未读")

@@ -174,7 +174,6 @@ class chat_widget final : public QWidget
     void bookmark_menu_requested(qint64 message, QAction* action);
     void bookmark_requested(qint64 message, bool bookmarked);
     void global_search_requested(QString query, bool submit);
-    void message_context_requested(qint64 conversation, qint64 anchor);
     void chat_history_requested(qint64 conversation, QString title, int category);
     void group_message_pin_requested(qint64 conversation, std::optional<qint64> message);
     void poll_write_requested(qint64 room, qint64 message, qint64 choice);

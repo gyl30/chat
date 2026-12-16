@@ -311,22 +311,17 @@ async def search_cases(ui, gate, a, b, g):
     peer = (await b.ok("send_message", conversation=unrelated, text="邻近初稿", client_id=3102))["id"]
     await show("上下文定位")
     await rows(1)
-    gate.hold.add("get_messages")
+    gate.messages.clear()
     await ui.call("searchui", row=0, enter=True)
-    await gate.caught("get_messages")
-    gate.hold.discard("get_messages")
-    await a.ok("clear_history", conversation=unrelated, through=source)
-    current = await ui.wait("searchui", lambda r: r.get("anchor") == anchor, inspect=anchor)
-    assert current["contextIds"] == [anchor, peer] and current["outgoing"] and not current["quote"], current
-    await gate.release("get_messages")
-    await b.ok("edit_message", conversation=unrelated, message=peer, text="邻近定稿")
-    await ui.wait("searchui", lambda r: r.get("body") == "邻近定稿", inspect=peer)
-    await b.ok("delete_message", conversation=unrelated, message=peer)
-    current = await ui.wait("searchui", lambda r: r.get("deleted"), inspect=peer)
-    assert current["body"] == "消息已撤回" and current["anchor"] == anchor and current["contextIds"] == [anchor, peer]
-    await a.ok("clear_history", conversation=unrelated, through=anchor)
-    await ui.wait("searchui", lambda r: not r["ctx"] and not r["ids"] and not r["count"])
-    print("PASS context bubbles: stale around after clear, outgoing anchor, quote redaction, adjacent edit and withdrawal", flush=True)
+    await until(
+        lambda: any(m["method"] == "get_messages" and m["params"].get("around") == anchor for m in gate.messages),
+        "anchored chat page",
+    )
+    located = await ui.wait("state", lambda r: r["conv"] == unrelated and {anchor, peer} <= {m["id"] for m in r["rows"]})
+    assert source in {m["id"] for m in located["rows"]}, located
+    await ui.call("searchui", open=True)
+    await ui.wait("searchui", lambda r: r.get("open"))
+    print("PASS global search result closes the dialog and opens the chat around the anchor", flush=True)
     await show("事务回归")
     await rows(50)
     await ui.call("searchui", more=True)
@@ -371,14 +366,11 @@ async def search_cases(ui, gate, a, b, g):
     state = await rows(0)
     assert state["more"] and state["status"] == error
     await ui.call("searchui", more=True)
-    await rows(49)
-    gate.hold.add("get_messages")
+    target_row = (await rows(49))["ids"][0]
     await ui.call("searchui", row=0, enter=True)
-    await gate.caught("get_messages")
-    await b.ok("remove_group_member", conversation=g, user=1)
-    await ui.wait("searchui", lambda r: not r["ctx"] and not r["ids"])
-    await gate.release("get_messages")
-    assert not (await ui.call("searchui"))["count"]
+    await ui.wait("state", lambda r: r["conv"] == g and target_row in {m["id"] for m in r["rows"]})
+    await ui.call("searchui", open=True)
+    await ui.wait("searchui", lambda r: r.get("open"))
     await ui.call("searchui", dates="valid")
     target = (await b.ok("send_message", conversation=unrelated, text="日期回包验证", client_id=3103))["id"]
     gate.hold.add("search_all_messages")

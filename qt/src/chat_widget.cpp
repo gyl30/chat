@@ -410,7 +410,7 @@ void chat_widget::bind_client(client_bridge& client)
                     open_conversation(*room);
                 }
             });
-    connect(panel, &sidebar_search::message_requested, this, &chat_widget::message_context_requested);
+    connect(panel, &sidebar_search::message_requested, this, &chat_widget::locate_message);
 }
 
 void chat_widget::add_local_content(QMenu& menu)
@@ -1416,15 +1416,30 @@ void chat_widget::locate_message(qint64 conversation, qint64 message)
     {
         return;
     }
-    if (conversation == active_conversation_ && message > history_floor(conversation))
+    auto const room = this->conversation(conversation);
+    if (!room)
     {
-        if (messages_->message_index(message).isValid())
-        {
-            reading_->jump_to(message);
-            return;
-        }
+        show_error(QStringLiteral("这条消息所在的会话已不可用"));
+        return;
     }
-    emit message_context_requested(conversation, message);
+    if (message <= history_floor(conversation))
+    {
+        show_error(QStringLiteral("这条消息已被清空"));
+        return;
+    }
+    for (auto* modal = qobject_cast<QDialog*>(QApplication::activeModalWidget()); modal;)
+    {
+        modal->reject();
+        auto* next = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        modal = next == modal ? nullptr : next;
+    }
+    if (conversation == active_conversation_)
+    {
+        reading_->jump_to(message);
+        return;
+    }
+    reading_->enter_at(conversation, message);
+    open_conversation(*room);
 }
 
 void chat_widget::set_read_message(qint64 conversation, qint64 user, qint64 message)

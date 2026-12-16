@@ -233,9 +233,9 @@ void conversation_dialogs::show_message_search(qint64 conversation, qint64 self_
                 located = message;
                 dialog.accept();
             });
-    if (dialog.exec() == QDialog::Accepted && located > 0 && chat_.active_conversation() == conversation)
+    if (dialog.exec() == QDialog::Accepted && located > 0)
     {
-        chat_.reading().jump_to(located);
+        chat_.locate_message(conversation, located);
     }
 }
 

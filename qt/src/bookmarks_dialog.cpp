@@ -15,7 +15,6 @@
 #include <QVBoxLayout>
 
 #include "client_bridge.hpp"
-#include "global_search_dialog.hpp"
 #include "chat_widget.hpp"
 #include "message_preview.hpp"
 
@@ -237,10 +236,7 @@ void bookmarks_dialog::locate(QListWidgetItem const& item)
 {
     if (auto const conversation = item.data(preview_role::kConversation).toLongLong())
     {
-        auto const message = item.data(preview_role::kMessage).toLongLong();
-        global_search_dialog context(client_, chat_, this);
-        context.locate(conversation, message, [this] { refresh(); }, item.data(preview_role::kTitle).toString());
-        context.exec();
+        chat_.locate_message(conversation, item.data(preview_role::kMessage).toLongLong());
     }
 }
 

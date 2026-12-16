@@ -79,6 +79,7 @@ class reading_navigator final : public QObject
     void message_deleted(qint64 id);
     void discard_through(qint64 floor);
     void forget(qint64 conversation) { positions_.remove(conversation); }
+    void enter_at(qint64 conversation, qint64 message) { positions_.insert(conversation, {message, std::nullopt}); }
     void forget_through(qint64 conversation, qint64 floor);
 
    signals:

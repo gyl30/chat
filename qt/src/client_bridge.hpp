@@ -126,7 +126,6 @@ class client_bridge final : public QObject
     quint64 search_all_messages(chat::message_search_filter const& filter, qint64 before);
     quint64 get_message_search_scopes();
     quint64 find_search_senders(QString query);
-    quint64 get_search_context(qint64 conversation, qint64 anchor);
     void search_messages(qint64 conversation, QString query, qint64 before = 0);
     void get_history(qint64 conversation, chat::message_category category, QString query, qint64 before);
     void get_history_head(qint64 conversation,
@@ -246,8 +245,6 @@ class client_bridge final : public QObject
     void bookmark_saved(qint64 message, bool bookmarked, QString error);
     void bookmarks_received(quint64 request, chat::bookmark_page page, QString error);
     void global_search_received(quint64 request, chat::message_search_page page, QString error);
-    void search_context_received(
-        quint64 request, qint64 anchor, QList<message_data> messages, read_positions positions, QString error, bool unavailable);
     void history_received(qint64 conversation, QList<message_data> messages, bool has_more, QString error_message);
     void message_search_received(qint64 conversation,
                                  QString query,

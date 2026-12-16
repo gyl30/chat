@@ -442,7 +442,10 @@ async def qt_cases(
             )
             start = len(gate.messages)
             await ui.call("bookmarks", select=target, locate=True)
-            await ui.wait("searchui", lambda r: r.get("anchor") == target)
+            await ui.wait(
+                "state",
+                lambda r: r["conv"] == group and target in [x["id"] for x in r["rows"]],
+            )
             assert (
                 rows(
                     db,
@@ -455,7 +458,13 @@ async def qt_cases(
                 m["method"] == "mark_read" and m["params"]["conversation"] == group
                 for m in gate.messages[start:]
             )
-            await ui.call("searchui", close=True)
+            await ui.wait("select", lambda r: r["ok"], conv=direct)
+            await ui.call("bookmarks", open=True)
+            await ui.wait("bookmarks", lambda r: r.get("open"))
+            await ui.call("bookmarks", query="sole")
+            await ui.wait(
+                "bookmarks", lambda r: [x["id"] for x in r.get("rows", [])] == [target]
+            )
 
             await b.ok(
                 "edit_message",

@@ -13,7 +13,6 @@
 #include <algorithm>
 #include <QLabel>
 #include <QLineEdit>
-#include <QListView>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QListWidget>
@@ -22,8 +21,6 @@
 #include <QSignalBlocker>
 #include "client_bridge.hpp"
 #include "chat_widget.hpp"
-#include "message_model.hpp"
-#include "message_delegate.hpp"
 #include "message_preview.hpp"
 
 namespace
@@ -48,20 +45,20 @@ global_search_dialog::global_search_dialog(
     query_->setPlaceholderText(QStringLiteral("搜索聊天记录"));
     query_->setObjectName(QStringLiteral("globalSearchQuery"));
     query_->setText(query);
-    header_ = new QWidget(this);
-    auto* header = new QHBoxLayout(header_);
+    auto* header_row = new QWidget(this);
+    auto* header = new QHBoxLayout(header_row);
     header->setContentsMargins(0, 0, 0, 0);
     header->addWidget(query_, 1);
-    submit_ = new QPushButton(QStringLiteral("搜索"), header_);
+    submit_ = new QPushButton(QStringLiteral("搜索"), header_row);
     submit_->setObjectName(QStringLiteral("submitGlobalSearch"));
     submit_->setProperty("primary", true);
     header->addWidget(submit_);
-    toggle_filters_ = new QPushButton(QStringLiteral("筛选条件"), header_);
+    toggle_filters_ = new QPushButton(QStringLiteral("筛选条件"), header_row);
     toggle_filters_->setObjectName(QStringLiteral("toggleSearchFilters"));
     toggle_filters_->setCheckable(true);
     toggle_filters_->setChecked(mentions_me);
     header->addWidget(toggle_filters_);
-    layout->addWidget(header_);
+    layout->addWidget(header_row);
     filters_ = new QWidget(this);
     auto* fields = new QGridLayout(filters_);
     fields->setContentsMargins(0, 0, 0, 0);
@@ -179,28 +176,12 @@ global_search_dialog::global_search_dialog(
         connect(box, &QComboBox::currentIndexChanged, this, &global_search_dialog::filter_changed);
     }
     connect(submit_, &QPushButton::clicked, this, [this] { search(0); });
-    back_ = new QPushButton(QStringLiteral("返回搜索结果"), this);
-    back_->setAutoDefault(false);
-    layout->addWidget(back_, 0, Qt::AlignLeft);
     results_ = new QListWidget(this);
     results_->setObjectName(QStringLiteral("globalSearchResults"));
     results_->setAccessibleName(QStringLiteral("消息搜索结果"));
     style_message_previews(*results_, *query_, &chat.avatars());
     layout->addWidget(results_, 1);
     empty_ = new empty_state(*results_->viewport(), QStringLiteral("globalSearchEmpty"));
-    context_ = new QListView(this);
-    context_->setObjectName(QStringLiteral("searchContextMessages"));
-    context_->setFrameShape(QFrame::NoFrame);
-    context_->setAccessibleName(QStringLiteral("消息上下文"));
-    context_->setSelectionMode(QAbstractItemView::NoSelection);
-    context_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-    context_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    context_->setResizeMode(QListView::Adjust);
-    messages_ = new message_model(context_, &chat.avatars());
-    messages_->set_self_user(self_);
-    context_->setModel(messages_);
-    context_->setItemDelegate(new message_delegate(context_, &context_anchor_, &chat.avatars()));
-    layout->addWidget(context_, 1);
     status_ = new QLabel(this);
     status_->setTextFormat(Qt::PlainText);
     status_->setObjectName(QStringLiteral("globalSearchStatus"));
@@ -276,49 +257,14 @@ global_search_dialog::global_search_dialog(
             this,
             [this](int value)
             {
-                if (value > 0 && value == results_->verticalScrollBar()->maximum() && next_before_ && !request_ && results_->isVisible())
+                if (value > 0 && value == results_->verticalScrollBar()->maximum() && next_before_ && !request_)
                 {
                     search(next_before_);
                 }
             });
-    connect(back_, &QPushButton::clicked, this, &global_search_dialog::show_results);
-    connect(results_, &QListWidget::itemClicked, this, &global_search_dialog::open_context);
-    connect(results_,
-            &QListWidget::itemActivated,
-            this,
-            [this](QListWidgetItem* item)
-            {
-                if (!results_->isHidden())
-                {
-                    open_context(item);
-                }
-            });
+    connect(results_, &QListWidget::itemClicked, this, &global_search_dialog::choose);
+    connect(results_, &QListWidget::itemActivated, this, &global_search_dialog::choose);
     connect(&client_, &client_bridge::global_search_received, this, &global_search_dialog::set_page);
-    connect(&client_, &client_bridge::search_context_received, this, &global_search_dialog::set_context);
-    connect(&client_,
-            &client_bridge::members_received,
-            this,
-            [this](qint64 conversation, QList<member_data> const& members, QString const& error)
-            {
-                if (conversation == context_conversation_ && error.isEmpty())
-                {
-                    for (auto const& member : members)
-                    {
-                        chat_.avatars().observe(member.id, member.avatar);
-                    }
-                    messages_->set_members(members);
-                }
-            });
-    connect(&client_,
-            &client_bridge::messages_read,
-            this,
-            [this](qint64 conversation, qint64 user, qint64 message)
-            {
-                if (conversation == context_conversation_)
-                {
-                    messages_->set_read_message(user, message);
-                }
-            });
     connect(&client_,
             &client_bridge::personal_view_changed,
             this,
@@ -339,30 +285,10 @@ global_search_dialog::global_search_dialog(
                 {
                     remove_scope(conv);
                 }
-                else if (conv == context_conversation_)
-                {
-                    messages_->set_members({});
-                }
-                if (!standalone_)
-                {
-                    scope_request_ = client_.get_message_search_scopes();
-                }
+                scope_request_ = client_.get_message_search_scopes();
             });
     connect(&client_, &client_bridge::message_updated, this, &global_search_dialog::updated);
-    connect(&client_,
-            &client_bridge::poll_changed,
-            this,
-            [this](chat::poll_update const& update)
-            {
-                if (update.conversation == context_conversation_)
-                {
-                    messages_->set_poll(update.message, update.summary);
-                }
-            });
-    if (!self_name.isEmpty())
-    {
-        scope_request_ = client_.get_message_search_scopes();
-    }
+    scope_request_ = client_.get_message_search_scopes();
     query_->setFocus(Qt::OtherFocusReason);
     if (mentions_me || submit_query)
     {
@@ -373,20 +299,8 @@ global_search_dialog::global_search_dialog(
 void global_search_dialog::show_results()
 {
     request_ = 0;
-    context_conversation_ = context_anchor_ = 0;
     page_edits_.clear();
     page_floors_.clear();
-    setWindowTitle(QStringLiteral("全局消息搜索"));
-    bool const returning = header_->isHidden() && !context_->isHidden();
-    header_->show();
-    results_->show();
-    if (returning)
-    {
-        (results_->count() ? static_cast<QWidget*>(results_) : query_)->setFocus(Qt::OtherFocusReason);
-    }
-    messages_->reset(0);
-    context_->hide();
-    back_->hide();
     submit_->setEnabled(has_criteria(search_filter()));
     filters_->setVisible(toggle_filters_->isChecked());
     more_->setVisible(next_before_ != 0);
@@ -490,43 +404,10 @@ void global_search_dialog::search(qint64 before)
     request_ = client_.search_all_messages(submitted_filter_, before);
 }
 
-void global_search_dialog::open_context(QListWidgetItem* item)
+void global_search_dialog::choose(QListWidgetItem* item)
 {
-    results_->setCurrentItem(item);
-    show_context(item->data(preview_role::kConversation).toLongLong(),
-                 item->data(preview_role::kMessage).toLongLong(),
-                 item->data(preview_role::kTitle).toString());
-}
-
-void global_search_dialog::locate(qint64 conversation, qint64 anchor, std::function<void()> unavailable, QString const& title)
-{
-    standalone_ = true;
-    anchor_unavailable_ = std::move(unavailable);
-    show_context(conversation, anchor, title);
-}
-
-void global_search_dialog::show_context(qint64 conversation, qint64 anchor, QString const& title)
-{
-    context_conversation_ = conversation;
-    context_anchor_ = anchor;
-    setWindowTitle(title.isEmpty() ? QStringLiteral("消息上下文") : QStringLiteral("聊天记录 · %1").arg(title));
-    context_->show();
-    context_->setFocus(Qt::OtherFocusReason);
-    header_->hide();
-    filters_->hide();
-    results_->hide();
-    more_->hide();
-    auto const room = chat_.conversation(conversation);
-    const auto group = !room || room->group;
-    messages_->reset(conversation, group);
-    if (group)
-    {
-        client_.get_members(conversation);
-    }
-    messages_->begin_page();
-    back_->setVisible(!standalone_);
-    set_status(QStringLiteral("正在定位消息…"));
-    request_ = client_.get_search_context(conversation, anchor);
+    chosen_ = {item->data(preview_role::kConversation).toLongLong(), item->data(preview_role::kMessage).toLongLong()};
+    accept();
 }
 
 void global_search_dialog::insert_hit(chat::message_search_hit const& hit, QString snippet)
@@ -595,35 +476,6 @@ void global_search_dialog::set_page(quint64 id, chat::message_search_page const&
     page_floors_.clear();
     more_->setVisible(next_before_ != 0);
 }
-void global_search_dialog::set_context(
-    quint64 id, qint64 anchor, QList<message_data> const& messages, read_positions const& positions, QString const& error, bool unavailable)
-{
-    if (id != request_)
-    {
-        return;
-    }
-    request_ = 0;
-    if (unavailable && standalone_)
-    {
-        context_unavailable();
-        return;
-    }
-    if (!error.isEmpty())
-    {
-        messages_->end_page();
-        set_status(error);
-        return;
-    }
-    set_status();
-    messages_->merge_messages(messages);
-    messages_->set_read_positions(positions);
-    auto const hits = messages_->match(messages_->index(0), message_model::kIdRole, anchor, 1, Qt::MatchExactly);
-    if (!hits.isEmpty())
-    {
-        context_->setCurrentIndex(hits.front());
-        context_->scrollTo(hits.front(), QAbstractItemView::PositionAtCenter);
-    }
-}
 void global_search_dialog::remove_scope(qint64 conversation)
 {
     if (auto index = conversation_->findData(conversation); index >= 0)
@@ -637,7 +489,7 @@ void global_search_dialog::remove_scope(qint64 conversation)
         }
     }
     discard(conversation, std::numeric_limits<qint64>::max());
-    if (submitted_ && submitted_filter_.conversation == conversation && context_->isHidden())
+    if (submitted_ && submitted_filter_.conversation == conversation)
     {
         request_ = 0;
         next_before_ = 0;
@@ -649,22 +501,7 @@ void global_search_dialog::remove_scope(qint64 conversation)
 void global_search_dialog::discard(qint64 conversation, qint64 through)
 {
     mention_checks_.removeIf([=](decltype(mention_checks_)::iterator entry) { return entry->first == conversation && entry->second <= through; });
-    if (!context_->isHidden() && context_conversation_ == conversation)
-    {
-        if (context_anchor_ <= through)
-        {
-            context_unavailable();
-        }
-        else
-        {
-            messages_->discard_through(through);
-            if (request_)
-            {
-                request_ = client_.get_search_context(conversation, context_anchor_);
-            }
-        }
-    }
-    if (request_ && context_->isHidden())
+    if (request_)
     {
         page_floors_[conversation] = std::max(through, page_floors_.value(conversation));
     }
@@ -683,27 +520,9 @@ void global_search_dialog::discard(qint64 conversation, qint64 through)
     }
 }
 
-void global_search_dialog::context_unavailable()
-{
-    if (!standalone_)
-    {
-        show_results();
-        return;
-    }
-    request_ = 0;
-    context_conversation_ = context_anchor_ = 0;
-    messages_->reset(0);
-    set_status(QStringLiteral("消息不可用"));
-    if (anchor_unavailable_)
-    {
-        auto unavailable = std::move(anchor_unavailable_);
-        unavailable();
-    }
-}
-
 void global_search_dialog::show_empty_result()
 {
-    if (!results_->count() && !request_ && !next_before_ && context_->isHidden() && status_->text().isEmpty() && submitted_)
+    if (!results_->count() && !request_ && !next_before_ && status_->text().isEmpty() && submitted_)
     {
         set_status(QStringLiteral("未找到相关消息"), true);
     }
@@ -711,27 +530,7 @@ void global_search_dialog::show_empty_result()
 
 void global_search_dialog::updated(qint64 conversation, message_data const& message, QString const& error)
 {
-    if (!error.isEmpty())
-    {
-        return;
-    }
-    auto* current = results_->currentItem();
-    if (!context_->isHidden() && context_conversation_ == conversation)
-    {
-        if (message.id == context_anchor_ && message.deleted)
-        {
-            context_unavailable();
-        }
-        else if (request_)
-        {
-            request_ = client_.get_search_context(conversation, context_anchor_);
-        }
-        else
-        {
-            messages_->update_message(message);
-        }
-    }
-    if (!submitted_)
+    if (!error.isEmpty() || !submitted_)
     {
         return;
     }
@@ -768,10 +567,6 @@ void global_search_dialog::updated(qint64 conversation, message_data const& mess
         auto text = snippet();
         if (text.isNull())
         {
-            if (item == current && !context_->isHidden())
-            {
-                show_results();
-            }
             delete results_->takeItem(i);
             show_empty_result();
         }
@@ -782,7 +577,7 @@ void global_search_dialog::updated(qint64 conversation, message_data const& mess
         return;
     }
     auto text = snippet();
-    if (request_ && context_->isHidden())
+    if (request_)
     {
         page_edits_.insert(message.id, text);
     }
