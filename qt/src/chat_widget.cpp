@@ -340,7 +340,7 @@ QWidget* chat_widget::create_sidebar()
     connect(header, &sidebar_header::create_group_requested, this, [this] { this->create_group(); });
     connect(header, &sidebar_header::add_friend_requested, this, [this] { contacts_->show_add_dialog(); });
     connect(header, &sidebar_header::join_group_requested, this, &chat_widget::join_group);
-    drawer_ = new navigation_drawer(*this);
+    drawer_ = new navigation_drawer(*this, *conversation_panel);
     connect(header, &sidebar_header::menu_requested, drawer_, &navigation_drawer::open);
     connect(drawer_, &navigation_drawer::account_requested, this, [this] { show_user_details(self_user_, self_username_); });
     connect(drawer_, &navigation_drawer::contacts_requested, this, [this] { contacts_->show(); });

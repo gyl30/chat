@@ -18,7 +18,7 @@ class navigation_drawer final : public QWidget
     Q_OBJECT
 
    public:
-    explicit navigation_drawer(QWidget& host);
+    navigation_drawer(QWidget& host, QWidget const& covered);
 
     void open();
     void close();
@@ -42,6 +42,7 @@ class navigation_drawer final : public QWidget
     bool focusNextPrevChild(bool next) override;
 
    private:
+    QWidget const& covered_;
     QPushButton* add_item(QString const& text, QString const& name, QString const& icon, void (navigation_drawer::*signal)());
     void choose(void (navigation_drawer::*signal)());
     void layout_sheet();

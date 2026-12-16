@@ -613,6 +613,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             out["tabs"] = trail;
         }
         out["coversChat"] = drawer->geometry() == chat->rect();
+        out["coversList"] = drawer->sheet_->width() == chat->findChild<QWidget*>("conversationPanel")->width();
         out["open"] = drawer->is_open();
         out["visible"] = drawer->isVisible();
         out["name"] = drawer->findChild<QLabel*>("drawerAccountName")->text();

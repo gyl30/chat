@@ -717,7 +717,7 @@ async def notifications(ui, gate, a, b, group, root):
 async def contacts_cases(ui, stack, url, a, binary, root):
     await ui.call("drawer", open=True)
     drawer = await ui.wait("drawer", lambda r: r["open"] and r["visible"] and r["name"] == "a")
-    assert drawer["coversChat"], drawer
+    assert drawer["coversChat"] and drawer["coversList"], drawer
     trail = (await ui.call("drawer", tabs=8))["tabs"]
     assert "outside" not in trail and "drawerNightMode" in trail and "drawerAccount" in trail, trail
     await ui.call("drawer", escape=True)

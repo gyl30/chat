@@ -23,7 +23,6 @@
 
 namespace
 {
-constexpr int kSheetWidth = 272;
 constexpr int kAvatarSize = 56;
 constexpr int kAnimationMs = 180;
 constexpr qreal kScrimOpacity = 0.35;
@@ -59,7 +58,7 @@ class toggle_switch final : public QAbstractButton
 };
 }
 
-navigation_drawer::navigation_drawer(QWidget& host) : QWidget(&host)
+navigation_drawer::navigation_drawer(QWidget& host, QWidget const& covered) : QWidget(&host), covered_(covered)
 {
     setObjectName(QStringLiteral("navigationDrawerScrim"));
     setAttribute(Qt::WA_NoSystemBackground);
@@ -269,7 +268,7 @@ void navigation_drawer::refresh_theme()
 
 void navigation_drawer::layout_sheet()
 {
-    auto const width = std::min(kSheetWidth, this->width());
+    auto const width = std::min(covered_.width(), this->width());
     sheet_->setGeometry(static_cast<int>(-width * (1.0 - progress_)), 0, width, height());
 }
 
