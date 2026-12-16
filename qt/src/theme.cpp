@@ -264,7 +264,7 @@ void round_popups()
     }
 }
 
-void frame_dialog(QDialog& dialog, bool resizable)
+QHBoxLayout* frame_dialog(QDialog& dialog, bool resizable)
 {
     dialog.setWindowFlag(Qt::FramelessWindowHint);
     dialog.setProperty("chatPopup", true);
@@ -294,6 +294,7 @@ void frame_dialog(QDialog& dialog, bool resizable)
     {
         dialog.setFocus(Qt::OtherFocusReason);
     }
+    return row;
 }
 
 void style_search_field(QLineEdit& field)

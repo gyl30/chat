@@ -17,13 +17,6 @@
 namespace
 {
 
-QIcon navigation_menu_icon(QStringView name)
-{
-    constexpr int kCanvas = chat_theme::kMenuAvatarSize;
-    constexpr int kInset = (kCanvas - chat_theme::kMenuIconSize) / 2;
-    return svg_icon(name, themed("text"), QSize(kCanvas, kCanvas), kInset);
-}
-
 QIcon create_menu_icon(QStringView name) { return svg_icon(name, themed("text"), {chat_theme::kMenuIconSize, chat_theme::kMenuIconSize}); }
 
 QAction* add_action(QMenu& menu, QString const& text, QString const& name, sidebar_header* receiver, void (sidebar_header::*signal)())
@@ -51,18 +44,8 @@ sidebar_header::sidebar_header(QWidget* parent) : QFrame(parent)
     menu_button_->setIconSize(chat_theme::kToolbarIcon);
     menu_button_->setFixedSize(40, 40);
     menu_button_->setCursor(Qt::PointingHandCursor);
-    menu_button_->setPopupMode(QToolButton::InstantPopup);
     menu_button_->installEventFilter(this);
-    auto* main_menu = new QMenu(menu_button_);
-    main_menu->setObjectName(QStringLiteral("mainNavigationMenu"));
-    main_menu->setAccessibleName(QStringLiteral("主菜单"));
-    style_menu_icons(*main_menu, chat_theme::kMenuAvatarSize);
-    contacts_ = add_action(*main_menu, QStringLiteral("好友"), QStringLiteral("showContactsAction"), this, &sidebar_header::contacts_requested);
-    groups_ = add_action(*main_menu, QStringLiteral("群聊"), QStringLiteral("showGroupsAction"), this, &sidebar_header::groups_requested);
-    main_menu->addSeparator();
-    settings_ = add_action(*main_menu, QStringLiteral("设置"), QStringLiteral("showSettingsAction"), this, &sidebar_header::settings_requested);
-    settings_->setToolTip(QStringLiteral("设置"));
-    menu_button_->setMenu(main_menu);
+    connect(menu_button_, &QToolButton::clicked, this, &sidebar_header::menu_requested);
     layout->addWidget(menu_button_);
 
     search_ = new QLineEdit(this);
@@ -92,7 +75,7 @@ sidebar_header::sidebar_header(QWidget* parent) : QFrame(parent)
     refresh_theme();
 }
 
-QList<QMenu*> sidebar_header::menus() const { return {menu_button_->menu(), add_button_->menu()}; }
+QMenu* sidebar_header::add_menu() const { return add_button_->menu(); }
 
 void sidebar_header::set_online(bool online)
 {
@@ -106,9 +89,6 @@ void sidebar_header::refresh_theme()
 {
     menu_button_->setIcon(svg_icon(u"menu", themed("text_secondary"), chat_theme::kToolbarIcon));
     add_button_->setIcon(svg_icon(u"plus", themed("text_secondary"), chat_theme::kToolbarIcon));
-    contacts_->setIcon(navigation_menu_icon(u"contacts"));
-    groups_->setIcon(navigation_menu_icon(u"groups"));
-    settings_->setIcon(navigation_menu_icon(u"settings"));
     create_group_->setIcon(create_menu_icon(u"groups"));
     add_friend_->setIcon(create_menu_icon(u"user-plus"));
     join_group_->setIcon(create_menu_icon(u"groups"));
@@ -121,7 +101,7 @@ bool sidebar_header::eventFilter(QObject* object, QEvent* event)
         auto const key = static_cast<QKeyEvent*>(event)->key();
         if (key == Qt::Key_Return || key == Qt::Key_Enter)
         {
-            menu_button_->showMenu();
+            menu_button_->click();
             return true;
         }
     }

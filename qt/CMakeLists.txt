@@ -91,6 +91,10 @@ add_executable(client
     src/join_requests_view.cpp
     src/join_requests_view.hpp
     src/pending_request.hpp
+    src/list_dialog.cpp
+    src/list_dialog.hpp
+    src/navigation_drawer.cpp
+    src/navigation_drawer.hpp
     src/request_banner.cpp
     src/request_banner.hpp
     src/request_row.cpp
@@ -182,6 +186,7 @@ qt_add_resources(client chat_icons
         resources/icons/logout.svg
         resources/icons/user-minus.svg
         resources/icons/monitor.svg
+        resources/icons/moon.svg
         resources/icons/attach.svg
         resources/icons/bell-off.svg
         resources/icons/bookmark.svg

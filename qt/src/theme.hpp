@@ -7,6 +7,7 @@
 
 class QWidget;
 class QDialog;
+class QHBoxLayout;
 class QLineEdit;
 
 class feedback_label final : public QLabel
@@ -88,7 +89,7 @@ QString chat_style_sheet();
 QLabel* dialog_title(QDialog& dialog, QString title);
 void round_window(QWidget& window, int radius);
 void round_popups();
-void frame_dialog(QDialog& dialog, bool resizable = true);
+QHBoxLayout* frame_dialog(QDialog& dialog, bool resizable = true);
 void style_search_field(QLineEdit& field);
 QString prompt_text(QWidget* parent, QString const& title, QString const& label, QString const& initial, bool& accepted, bool multiline = false);
 bool confirm_action(

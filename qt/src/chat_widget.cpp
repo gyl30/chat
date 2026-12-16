@@ -100,6 +100,7 @@
 #include "profile_media.hpp"
 #include "client_bridge.hpp"
 #include "empty_state.hpp"
+#include "navigation_drawer.hpp"
 #include "theme.hpp"
 #include "user_delegate.hpp"
 #include "user_model.hpp"
@@ -125,10 +126,7 @@ chat_widget::chat_widget(QWidget* parent) : QWidget(parent), avatars_(this)
 
     auto* conversation_panel = create_sidebar();
     timeline_ = create_chat_panel();
-    for (auto* menu : header_bar_->menus())
-    {
-        reading_->resume_after_menu(*menu);
-    }
+    reading_->resume_after_menu(*header_bar_->add_menu());
     layout->addWidget(conversation_panel);
     layout->addWidget(make_separator(this));
     layout->addWidget(timeline_, 1);
@@ -301,7 +299,7 @@ QWidget* chat_widget::create_sidebar()
 
     conversations_ = new conversation_model(this, &avatars_);
     conversation_list_ = new conversation_list(*conversations_, home);
-    contacts_ = new contacts_panel(*this, *sidebar_pages_, avatars_);
+    contacts_ = new contacts_panel(*this, avatars_);
     groups_ = new groups_panel(*this, *sidebar_pages_, avatars_, *conversations_);
     toast_ = new toast(*this);
     loading_status_timer_ = new QTimer(this);
@@ -323,9 +321,13 @@ QWidget* chat_widget::create_sidebar()
     connect(header, &sidebar_header::create_group_requested, this, [this] { this->create_group(); });
     connect(header, &sidebar_header::add_friend_requested, this, [this] { contacts_->show_add_dialog(); });
     connect(header, &sidebar_header::join_group_requested, this, &chat_widget::join_group);
-    connect(header, &sidebar_header::contacts_requested, this, [this] { contacts_->show(); });
-    connect(header, &sidebar_header::groups_requested, this, [this] { groups_->show(); });
-    connect(header, &sidebar_header::settings_requested, this, &chat_widget::settings_requested);
+    drawer_ = new navigation_drawer(*sidebar_pages_->parentWidget());
+    connect(header, &sidebar_header::menu_requested, drawer_, &navigation_drawer::open);
+    connect(drawer_, &navigation_drawer::account_requested, this, [this] { show_user_details(self_user_, self_username_); });
+    connect(drawer_, &navigation_drawer::contacts_requested, this, [this] { contacts_->show(); });
+    connect(drawer_, &navigation_drawer::groups_requested, this, [this] { groups_->show(); });
+    connect(drawer_, &navigation_drawer::bookmarks_requested, this, [this] { emit profile_bookmarks_requested(this); });
+    connect(drawer_, &navigation_drawer::settings_requested, this, &chat_widget::settings_requested);
     connect(conversation_list_, &conversation_list::conversation_chosen, this, &chat_widget::open_conversation);
     connect(conversation_list_,
             &conversation_list::avatar_clicked,
@@ -798,6 +800,11 @@ void chat_widget::connect_chat_controls()
             this,
             [this](qint64 id, QString const& login, QString const& nickname)
             {
+                if (id == self_user_)
+                {
+                    self_nickname_ = nickname;
+                    update_drawer_account();
+                }
                 messages_->update_member_nickname(id, nickname);
                 update_author(id, user_display_name(login, nickname, contacts_->remark(id)));
             });
@@ -827,6 +834,10 @@ void chat_widget::connect_chat_controls()
             this,
             [this](qint64 user)
             {
+                if (user == self_user_)
+                {
+                    update_drawer_account();
+                }
                 if (user == (active_group_ ? -active_conversation_ : active_peer_))
                 {
                     update_chat_header(active_username_);
@@ -861,6 +872,9 @@ void chat_widget::set_user(QString const& username, qint64 user, QString const& 
     avatar_updating_ = false;
     self_username_ = username;
     self_user_ = user;
+    self_nickname_.clear();
+    drawer_->close();
+    update_drawer_account();
     auto const folder_settings_key = QStringLiteral("collapsedFolders/%1/%2").arg(QString::fromLatin1(server.toUtf8().toHex())).arg(user);
     conversation_list_->restore_folders(folder_settings_key);
     history_floors_.clear();
@@ -1122,6 +1136,11 @@ void chat_widget::set_connection_available(bool available)
         invalidate_members(active_conversation_);
     }
     header_bar_->set_online(available);
+    drawer_->set_online(available);
+    if (available && self_user_ > 0)
+    {
+        emit profile_requested(self_user_);
+    }
     global_search_action_->setEnabled(available);
     reading_->set_connection_available(available);
     composer_->update_state();
@@ -1530,9 +1549,15 @@ qint64 chat_widget::active_conversation() const noexcept { return active_convers
 
 qint64 chat_widget::latest_message_id() const { return messages_->last_message_id(); }
 
+void chat_widget::update_drawer_account()
+{
+    drawer_->set_account(self_user_, user_display_name(self_username_, self_nickname_, {}), self_username_, avatars_.image(self_user_));
+}
+
 void chat_widget::refresh_theme()
 {
     header_bar_->refresh_theme();
+    drawer_->refresh_theme();
     request_banner_->refresh_theme();
     groups_->refresh_theme();
     reading_->refresh_theme();

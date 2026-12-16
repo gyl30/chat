@@ -761,6 +761,18 @@ async def notifications(ui, gate, a, b, group, root):
 
 
 async def contacts_cases(ui, stack, url, a):
+    await ui.call("drawer", open=True)
+    drawer = await ui.wait("drawer", lambda r: r["open"] and r["visible"] and r["name"] == "a")
+    await ui.call("drawer", escape=True)
+    await ui.wait("drawer", lambda r: not r["open"] and not r["visible"])
+    await ui.call("drawer", open=True)
+    toggled = await ui.call("drawer", night=True)
+    assert toggled["night"] == toggled["dark"] != drawer["dark"], toggled
+    restored = await ui.call("drawer", night=True)
+    assert restored["dark"] == drawer["dark"], restored
+    await ui.call("drawer", choose="drawerContacts")
+    await ui.wait("drawer", lambda r: not r["visible"] and r["contactsDialog"])
+    await ui.call("contacts", close=True)
     await ui.call("contacts", open=True)
     await ui.wait("contacts", lambda r: r["names"] == ["b"])
     assert not (await ui.call("contacts"))["requestsEntry"], "empty requests entry"

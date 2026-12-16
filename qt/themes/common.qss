@@ -273,8 +273,7 @@ QMainWindow {
             background: ${chat_sidebar};
             border-bottom: 1px solid ${border};
         }
-        QStackedWidget#sidebarPages, QWidget#sidebarHome, QWidget#contactsPage, QWidget#groupsPage,
-        QListWidget#joinedGroupsList, QWidget#joinRequestsPage,
+        QStackedWidget#sidebarPages, QWidget#sidebarHome, QWidget#joinRequestsPage,
         QWidget#joinRequestsPage QScrollArea#joinRequestsView, QWidget#joinRequestsPage QWidget#joinRequestsContent {
             background: ${chat_sidebar};
             border: 0;
@@ -735,18 +734,6 @@ QMenu#mainNavigationMenu::item:selected {
 
 QLabel#dialogTitle { color: ${text}; font-size: 20px; font-weight: 700; }
 QLabel#contactsStatus { color: ${text_secondary}; font-size: 13px; }
-QToolButton#contactsAddButton {
-    background: ${surface}; color: ${text}; border: 1px solid ${input_border}; border-radius: 8px; padding: 0 10px;
-}
-QToolButton#contactsAddButton:hover {
-    background: ${canvas_hover};
-}
-QToolButton#contactsAddButton:pressed {
-    background: ${selected};
-}
-QToolButton#contactsAddButton:focus {
-    border-color: ${focus};
-}
 QPushButton[primary="true"], QDialog#profileDialog QPushButton[primary="true"] {
     background: ${accent}; color: ${on_accent}; border: 1px solid transparent; font-weight: 600;
 }
@@ -797,6 +784,19 @@ QPushButton[requestButton="true"][primary="false"] { background: ${subtle}; colo
 QPushButton[requestButton="true"][primary="false"]:hover:enabled { background: ${selected}; }
 QPushButton[requestButton="true"][primary="false"]:focus { border-color: ${focus}; }
 QPushButton[requestButton="true"][primary="false"]:disabled { color: ${text_muted}; }
+QFrame#navigationDrawer { background: ${surface}; border: 0; border-right: 1px solid ${border}; }
+QPushButton#drawerAccount { background: transparent; border: 1px solid transparent; border-radius: 0; padding: 0; text-align: left; }
+QPushButton#drawerAccount:hover:enabled { background: ${canvas_hover}; }
+QPushButton#drawerAccount:focus { border-color: ${focus}; }
+QLabel#drawerAccountName { color: ${text}; font-size: 16px; font-weight: 600; background: transparent; }
+QLabel#drawerAccountUsername { color: ${text_secondary}; font-size: 13px; background: transparent; }
+QFrame#drawerDivider { background: ${border}; border: 0; }
+QPushButton[drawerItem="true"] { background: transparent; border: 1px solid transparent; border-radius: 0; padding: 0; text-align: left; }
+QPushButton[drawerItem="true"]:hover:enabled { background: ${canvas_hover}; }
+QPushButton[drawerItem="true"]:focus { border-color: ${focus}; }
+QWidget#drawerNightRow { background: transparent; }
+QLabel#drawerItemText { color: ${text}; font-size: 14px; background: transparent; }
+QPushButton[drawerItem="true"]:disabled QLabel#drawerItemText { color: ${text_muted}; }
 QFrame#requestBanner { background: ${chat_sidebar}; border: 0; }
 QPushButton[requestSummary="true"] {
     background: transparent; border: 1px solid transparent; border-radius: 0; padding: 0; text-align: left;
@@ -827,6 +827,13 @@ QLineEdit#joinGroupInput { min-height: 40px; font-size: 16px; }
 QDialog[chatPopup="true"] {
     background: ${panel}; border: 1px solid ${border}; border-radius: 12px;
 }
+QWidget#listDialogFooter { background: transparent; }
+QPushButton[dialogFooterButton="true"] { background: transparent; color: ${accent}; border: 1px solid transparent; border-radius: 8px; padding: 6px 14px; font-weight: 600; }
+QPushButton[dialogFooterButton="true"]:hover:enabled { background: ${canvas_hover}; }
+QPushButton[dialogFooterButton="true"]:pressed { background: ${selected}; }
+QPushButton[dialogFooterButton="true"]:focus { border-color: ${focus}; }
+QPushButton[dialogFooterButton="true"]:disabled { color: ${text_muted}; }
+QListWidget#joinedGroupsList { background: transparent; border: 0; outline: 0; }
 QToolButton#popupCloseButton, QToolButton#settingsCloseButton, QToolButton#settingsBackButton {
     background: transparent; border: 1px solid transparent; border-radius: 8px; padding: 0;
 }

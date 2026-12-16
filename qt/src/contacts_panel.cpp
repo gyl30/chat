@@ -9,37 +9,39 @@
 #include <QEvent>
 #include <QHBoxLayout>
 #include <QKeyEvent>
-#include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
 #include <QMenu>
 #include <QPushButton>
 #include <QScrollBar>
-#include <QShortcut>
 #include <QSignalBlocker>
-#include <QStackedWidget>
-#include <QToolButton>
 #include <QVBoxLayout>
 
 #include "avatar.hpp"
 #include "empty_state.hpp"
 #include "friend_list_model.hpp"
-#include "sidebar_page_bar.hpp"
+#include "list_dialog.hpp"
 #include "icons.hpp"
 #include "theme.hpp"
 #include "theme_manager.hpp"
 #include "user_delegate.hpp"
 #include "user_model.hpp"
 
-contacts_panel::contacts_panel(QWidget& host, QStackedWidget& sidebar, avatar_cache& avatars)
-    : QObject(&host), host_(host), sidebar_(sidebar), avatars_(avatars)
+contacts_panel::contacts_panel(QWidget& host, avatar_cache& avatars) : QObject(&host), host_(host), avatars_(avatars)
 {
     setup_home();
     setup_add_dialog();
 }
 
-QWidget* contacts_panel::dialog_parent() const { return add_dialog_->isVisible() ? add_dialog_ : nullptr; }
+QWidget* contacts_panel::dialog_parent() const
+{
+    if (add_dialog_->isVisible())
+    {
+        return add_dialog_;
+    }
+    return dialog_->isVisible() ? dialog_ : nullptr;
+}
 
 void contacts_panel::reset(QString const& account, qint64 self_user)
 {
@@ -71,20 +73,12 @@ void contacts_panel::set_connection_available(bool available)
     emit changed();
 }
 
-void contacts_panel::refresh_theme()
-{
-    add_button_->setIcon(svg_icon(u"user-plus", themed("text_secondary"), chat_theme::kActionIcon));
-    bar_->refresh_theme();
-    update_actions();
-}
+void contacts_panel::refresh_theme() { update_actions(); }
 
 void contacts_panel::close()
 {
     add_dialog_->reject();
-    if (sidebar_.currentWidget() == page_)
-    {
-        sidebar_.setCurrentIndex(0);
-    }
+    dialog_->reject();
 }
 
 void contacts_panel::set_groups(QStringList const& groups) { friends_->set_groups(groups); }
@@ -194,34 +188,23 @@ void contacts_panel::friend_menu(QPoint point)
 
 void contacts_panel::setup_home()
 {
-    page_ = new QWidget(&sidebar_);
+    dialog_ = new list_dialog(QStringLiteral("好友"), QStringLiteral("contactsDialog"), host_);
+    page_ = new QWidget(dialog_);
     page_->setObjectName(QStringLiteral("contactsPage"));
-    page_->setAccessibleName(QStringLiteral("好友"));
-    sidebar_.addWidget(page_);
+    dialog_->set_content(*page_);
     auto* contacts_layout = new QVBoxLayout(page_);
     contacts_layout->setContentsMargins(0, 0, 0, 0);
     contacts_layout->setSpacing(0);
-    bar_ = new sidebar_page_bar(QStringLiteral("好友"), page_);
-    contacts_layout->addWidget(bar_);
-    connect(bar_, &sidebar_page_bar::back_requested, this, &contacts_panel::close);
-    auto* leave = new QShortcut(QKeySequence(Qt::Key_Escape), page_);
-    leave->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(leave, &QShortcut::activated, this, &contacts_panel::close);
     search_ = new QLineEdit(page_);
     search_->setObjectName(QStringLiteral("userSearchEdit"));
     search_->setPlaceholderText(QStringLiteral("搜索好友"));
     search_->setAccessibleName(QStringLiteral("搜索好友"));
     style_search_field(*search_);
     auto* contact_search_layout = new QHBoxLayout;
-    contact_search_layout->setContentsMargins(16, 2, 16, 4);
+    contact_search_layout->setContentsMargins(16, 4, 16, 8);
     contact_search_layout->addWidget(search_, 1);
-    add_button_ = new QToolButton(page_);
-    add_button_->setObjectName(QStringLiteral("contactsAddButton"));
-    add_button_->setAccessibleName(QStringLiteral("添加好友"));
-    add_button_->setToolTip(QStringLiteral("添加好友"));
-    add_button_->setIcon(svg_icon(u"user-plus", themed("text_secondary"), chat_theme::kActionIcon));
-    bar_->add_action(add_button_);
-    connect(add_button_, &QToolButton::clicked, this, [this] { show_add_dialog(); });
+    add_button_ = dialog_->add_button(QStringLiteral("添加好友"), QStringLiteral("contactsAddButton"));
+    connect(add_button_, &QPushButton::clicked, this, [this] { show_add_dialog(); });
     contacts_layout->addLayout(contact_search_layout);
     auto* friends_layout = new QVBoxLayout;
     friends_layout->setContentsMargins(0, 0, 0, 0);
@@ -430,12 +413,11 @@ chat::friendship_state contacts_panel::state(qint64 user) const
 
 void contacts_panel::show()
 {
-    if (sidebar_.currentWidget() == page_)
+    if (!dialog_->isVisible())
     {
-        return;
+        search_->clear();
     }
-    search_->clear();
-    sidebar_.setCurrentWidget(page_);
+    dialog_->present();
     search_->setFocus();
 }
 
@@ -478,6 +460,7 @@ void contacts_panel::select_friend(QModelIndex const& index)
     {
         return;
     }
+    dialog_->accept();
     emit chat_requested(item->id, item->username);
 }
 

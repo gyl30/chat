@@ -52,6 +52,7 @@ class QToolButton;
 class QTimer;
 class conversation_model;
 class empty_state;
+class navigation_drawer;
 class message_model;
 class message_list_view;
 
@@ -239,6 +240,7 @@ class chat_widget final : public QWidget
     void show_read_details(qint64 conversation, qint64 message);
     void update_chat_header(QString const& username);
     void update_empty_hint();
+    void update_drawer_account();
     void update_pinned_message();
     void set_message_status(QString message);
     void update_chat_status();
@@ -250,6 +252,7 @@ class chat_widget final : public QWidget
     QAction* message_search_action_ = nullptr;
     QAction* global_search_action_ = nullptr;
     sidebar_header* header_bar_ = nullptr;
+    navigation_drawer* drawer_ = nullptr;
     QLabel* file_drop_hint_ = nullptr;
     toast* toast_ = nullptr;
     QTimer* loading_status_timer_ = nullptr;
@@ -282,6 +285,7 @@ class chat_widget final : public QWidget
     QHash<qint64, presence_data> presence_;
     qint64 self_user_ = 0;
     QString self_username_;
+    QString self_nickname_;
     qint64 active_conversation_ = 0;
     qint64 active_peer_ = 0;
     bool active_group_ = false;

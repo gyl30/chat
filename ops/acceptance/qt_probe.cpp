@@ -47,6 +47,8 @@
 #include "chat_widget.hpp"
 #include "contacts_panel.hpp"
 #include "request_banner.hpp"
+#include "list_dialog.hpp"
+#include "navigation_drawer.hpp"
 #include "request_row.hpp"
 #include "groups_panel.hpp"
 #include "message_composer.hpp"
@@ -525,6 +527,37 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
     {
         auto id = cmd["id"].toInteger();
         QTimer::singleShot(0, chat, [chat, id] { emit chat->members_requested(id, chat->self_user(), "QA"); });
+    }
+    else if (op == "drawer")
+    {
+        auto* drawer = chat->drawer_;
+        if (cmd["open"].toBool())
+        {
+            button("mainMenuButton")->click();
+        }
+        if (cmd["escape"].toBool())
+        {
+            QKeyEvent press(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QApplication::sendEvent(drawer, &press);
+        }
+        if (auto const name = cmd["choose"].toString(); !name.isEmpty())
+        {
+            if (auto* item = drawer->findChild<QAbstractButton*>(name); item && item->isEnabled())
+            {
+                item->click();
+            }
+        }
+        auto* night = drawer->findChild<QAbstractButton*>("drawerNightMode");
+        if (cmd["night"].toBool())
+        {
+            night->click();
+        }
+        out["open"] = drawer->is_open();
+        out["visible"] = drawer->isVisible();
+        out["name"] = drawer->findChild<QLabel*>("drawerAccountName")->text();
+        out["night"] = night->isChecked();
+        out["dark"] = theme_manager::instance().is_dark();
+        out["contactsDialog"] = chat->contacts_->dialog_->isVisible();
     }
     else if (op == "add_contact")
     {

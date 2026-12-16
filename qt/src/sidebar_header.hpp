@@ -19,14 +19,12 @@ class sidebar_header final : public QFrame
     explicit sidebar_header(QWidget* parent);
 
     QLineEdit& search() const { return *search_; }
-    QList<QMenu*> menus() const;
+    QMenu* add_menu() const;
     void set_online(bool online);
     void refresh_theme();
 
    signals:
-    void contacts_requested();
-    void groups_requested();
-    void settings_requested();
+    void menu_requested();
     void create_group_requested();
     void add_friend_requested();
     void join_group_requested();
@@ -38,9 +36,6 @@ class sidebar_header final : public QFrame
     QToolButton* menu_button_ = nullptr;
     QToolButton* add_button_ = nullptr;
     QLineEdit* search_ = nullptr;
-    QAction* contacts_ = nullptr;
-    QAction* groups_ = nullptr;
-    QAction* settings_ = nullptr;
     QAction* create_group_ = nullptr;
     QAction* add_friend_ = nullptr;
     QAction* join_group_ = nullptr;

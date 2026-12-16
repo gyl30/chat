@@ -10,7 +10,7 @@
 #include <QShortcut>
 #include <QStackedWidget>
 #include <QStyledItemDelegate>
-#include <QToolButton>
+#include <QPushButton>
 #include <QVBoxLayout>
 
 #include "avatar.hpp"
@@ -18,6 +18,7 @@
 #include "empty_state.hpp"
 #include "icons.hpp"
 #include "join_requests_view.hpp"
+#include "list_dialog.hpp"
 #include "sidebar_page_bar.hpp"
 #include "theme.hpp"
 #include "theme_manager.hpp"
@@ -98,23 +99,17 @@ QString room_detail(conversation_data const& room)
 groups_panel::groups_panel(QWidget& host, QStackedWidget& sidebar, avatar_cache& avatars, conversation_model const& rooms)
     : QObject(&host), sidebar_(sidebar), avatars_(avatars), rooms_(rooms)
 {
-    page_ = new QWidget(&sidebar_);
+    dialog_ = new list_dialog(QStringLiteral("群聊"), QStringLiteral("groupsDialog"), host);
+    page_ = new QWidget(dialog_);
     page_->setObjectName(QStringLiteral("groupsPage"));
-    page_->setAccessibleName(QStringLiteral("群聊"));
-    sidebar_.addWidget(page_);
+    dialog_->set_content(*page_);
     auto* layout = new QVBoxLayout(page_);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-    bar_ = new sidebar_page_bar(QStringLiteral("群聊"), page_);
-    layout->addWidget(bar_);
-    connect(bar_, &sidebar_page_bar::back_requested, this, &groups_panel::close);
-    create_button_ = make_action(QStringLiteral("创建群聊"), QStringLiteral("createGroupButton"));
-    join_button_ = make_action(QStringLiteral("加入群聊"), QStringLiteral("joinGroupButton"));
-    connect(create_button_, &QToolButton::clicked, this, &groups_panel::create_requested);
-    connect(join_button_, &QToolButton::clicked, this, &groups_panel::join_requested);
-    auto* leave = new QShortcut(QKeySequence(Qt::Key_Escape), page_);
-    leave->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(leave, &QShortcut::activated, this, &groups_panel::close);
+    create_button_ = dialog_->add_button(QStringLiteral("创建群聊"), QStringLiteral("createGroupButton"));
+    join_button_ = dialog_->add_button(QStringLiteral("加入群聊"), QStringLiteral("joinGroupButton"));
+    connect(create_button_, &QPushButton::clicked, this, &groups_panel::create_requested);
+    connect(join_button_, &QPushButton::clicked, this, &groups_panel::join_requested);
 
     search_ = new QLineEdit(page_);
     search_->setObjectName(QStringLiteral("groupSearchEdit"));
@@ -122,7 +117,7 @@ groups_panel::groups_panel(QWidget& host, QStackedWidget& sidebar, avatar_cache&
     search_->setAccessibleName(QStringLiteral("搜索群聊"));
     style_search_field(*search_);
     auto* search_row = new QHBoxLayout;
-    search_row->setContentsMargins(16, 2, 16, 8);
+    search_row->setContentsMargins(16, 4, 16, 8);
     search_row->addWidget(search_, 1);
     layout->addLayout(search_row);
 
@@ -144,7 +139,7 @@ groups_panel::groups_panel(QWidget& host, QStackedWidget& sidebar, avatar_cache&
             this,
             [this](qint64 key)
             {
-                if (key < 0 && page_->isVisible())
+                if (key < 0 && dialog_->isVisible())
                 {
                     refresh();
                 }
@@ -170,7 +165,7 @@ void groups_panel::setup_requests_page()
     layout->addWidget(requests_bar_);
     requests_ = new join_requests_view(avatars_, true, requests_page_);
     layout->addWidget(requests_, 1);
-    auto back = [this] { sidebar_.setCurrentWidget(page_); };
+    auto back = [this] { sidebar_.setCurrentIndex(0); };
     connect(requests_bar_, &sidebar_page_bar::back_requested, this, back);
     auto* leave = new QShortcut(QKeySequence(Qt::Key_Escape), requests_page_);
     leave->setContext(Qt::WidgetWithChildrenShortcut);
@@ -232,31 +227,21 @@ void groups_panel::finish_join_response(qint64 conversation, qint64 user, bool a
     }
 }
 
-QToolButton* groups_panel::make_action(QString const& text, QString const& name)
-{
-    auto* button = new QToolButton(page_);
-    button->setObjectName(name);
-    button->setAccessibleName(text);
-    button->setToolTip(text);
-    bar_->add_action(button);
-    return button;
-}
-
 void groups_panel::show()
 {
-    if (sidebar_.currentWidget() == page_)
+    if (!dialog_->isVisible())
     {
-        return;
+        search_->clear();
+        refresh();
     }
-    search_->clear();
-    refresh();
-    sidebar_.setCurrentWidget(page_);
+    dialog_->present();
     search_->setFocus();
 }
 
 void groups_panel::close()
 {
-    if (sidebar_.currentWidget() == page_ || sidebar_.currentWidget() == requests_page_)
+    dialog_->reject();
+    if (sidebar_.currentWidget() == requests_page_)
     {
         sidebar_.setCurrentIndex(0);
     }
@@ -271,10 +256,7 @@ void groups_panel::set_connection_available(bool available)
 
 void groups_panel::refresh_theme()
 {
-    bar_->refresh_theme();
     requests_bar_->refresh_theme();
-    create_button_->setIcon(svg_icon(u"plus", themed("text_secondary"), chat_theme::kActionIcon));
-    join_button_->setIcon(svg_icon(u"link", themed("text_secondary"), chat_theme::kActionIcon));
     list_->viewport()->update();
 }
 
@@ -314,6 +296,7 @@ void groups_panel::open(QListWidgetItem* row)
 {
     if (auto room = find_room(row->data(Qt::UserRole).toLongLong()))
     {
+        dialog_->accept();
         emit conversation_requested(*room);
     }
 }
