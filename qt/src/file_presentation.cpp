@@ -2,6 +2,7 @@
 
 #include "icons.hpp"
 #include "theme_manager.hpp"
+#include "theme.hpp"
 
 #include <QLocale>
 #include <QPainter>
@@ -56,15 +57,13 @@ void paint_file_row(
     auto const text = rect.adjusted(52, 0, 0, 0);
     if (text.width() > 0)
     {
-        font.setPixelSize(16);
-        font.setWeight(QFont::DemiBold);
+        font = chat_font(font, chat_theme::kFontTitle, true);
         painter.setFont(font);
         painter.setPen(themed("text"));
         painter.drawText(QRect(text.left(), text.top() + 5, text.width(), 24),
                          Qt::AlignVCenter,
                          QFontMetrics(font).elidedText(name, Qt::ElideMiddle, text.width()));
-        font.setPixelSize(13);
-        font.setWeight(QFont::Normal);
+        font = chat_font(font, chat_theme::kFontMeta);
         painter.setFont(font);
         painter.setPen(themed("text_secondary"));
         painter.drawText(QRect(text.left(), text.top() + 29, text.width(), 19),

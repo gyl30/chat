@@ -105,6 +105,7 @@
 #include "theme.hpp"
 #include "user_delegate.hpp"
 #include "user_model.hpp"
+#include "smooth_scroll.hpp"
 
 namespace
 {
@@ -636,6 +637,7 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
     messages_view_->setContextMenuPolicy(Qt::CustomContextMenu);
     messages_view_->setSelectionMode(QAbstractItemView::NoSelection);
     messages_view_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    smooth_scroll::attach(*messages_view_);
     messages_view_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     messages_view_->setSpacing(0);
     messages_view_->verticalScrollBar()->setSingleStep(24);

@@ -156,8 +156,7 @@ void conversation_delegate::paint_row(QPainter* painter, QStyleOptionViewItem co
     auto const content_left = rect.left() + chat_theme::kDialogTextLeft;
     auto const content_right = rect.right() - chat_theme::kDialogRight + 1;
 
-    QFont date_font = option.font;
-    date_font.setPixelSize(12);
+    QFont const date_font = chat_font(option.font, chat_theme::kFontSmall);
     painter->setFont(date_font);
     auto const date = timestamp_text(last_timestamp);
     auto const date_width = date.isEmpty() ? 0 : QFontMetrics(date_font).horizontalAdvance(date);
@@ -168,9 +167,7 @@ void conversation_delegate::paint_row(QPainter* painter, QStyleOptionViewItem co
         painter->drawText(date_rect, Qt::AlignRight | Qt::AlignVCenter, date);
     }
 
-    QFont username_font = option.font;
-    username_font.setBold(true);
-    username_font.setPixelSize(15);
+    QFont const username_font = chat_font(option.font, chat_theme::kFontTitle, true);
     painter->setFont(username_font);
     painter->setPen(themed("text"));
     auto name_right = content_right - (date_width > 0 ? date_width + 8 : 0);
@@ -195,14 +192,11 @@ void conversation_delegate::paint_row(QPainter* painter, QStyleOptionViewItem co
     username_rect.adjust(0, -name_padding, 0, name_padding);
     paint_emoji_line(*painter, username_rect, username, username_font, themed("text"));
 
-    QFont preview_font = option.font;
-    preview_font.setPixelSize(13);
+    QFont const preview_font = chat_font(option.font, chat_theme::kFontMeta);
     painter->setFont(preview_font);
     painter->setPen(themed("text_muted"));
 
-    QFont badge_font = option.font;
-    badge_font.setBold(true);
-    badge_font.setPixelSize(11);
+    QFont const badge_font = chat_font(option.font, chat_theme::kFontSmall, true);
     std::vector<QString> badges;
     if (unread > 0 && index.data(conversation_model::kUnreadMentionRole).toBool())
     {

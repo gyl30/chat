@@ -9,6 +9,7 @@
 
 #include "emoji_segments.hpp"
 #include "emoji_text.hpp"
+#include "theme.hpp"
 
 namespace
 {
@@ -92,7 +93,7 @@ emoji_panel::emoji_panel(QWidget* parent) : QFrame(parent, Qt::Popup)
     layout->setSpacing(6);
 
     auto font = emoji_input_font(this->font());
-    font.setPixelSize(18);
+    font.setPixelSize(chat_theme::kFontLarge);
     auto* tab_row = new QHBoxLayout;
     tab_row->setSpacing(2);
     auto* group = new QButtonGroup(this);
@@ -143,7 +144,7 @@ void emoji_panel::show_category(int index)
     }
     auto const& list = index == 0 ? recent_ : categories()[index - 1].emoji;
     auto font = emoji_input_font(this->font());
-    font.setPixelSize(22);
+    font.setPixelSize(chat_theme::kFontEmoji);
     for (int i = 0; i < list.size() && i < kColumns * kRows; ++i)
     {
         auto* button = new QToolButton(grid_host_);

@@ -2,6 +2,7 @@
 
 #include <QPainter>
 
+#include "keyboard_focus.hpp"
 #include "theme_manager.hpp"
 
 toggle_switch::toggle_switch(QWidget* parent) : QAbstractButton(parent)
@@ -30,7 +31,7 @@ void toggle_switch::paintEvent(QPaintEvent*)
     auto const knob = height() - 6;
     painter.setBrush(themed("surface"));
     painter.drawEllipse(QRect(isChecked() ? width() - knob - 3 : 3, 3, knob, knob));
-    if (hasFocus())
+    if (keyboard_focused(*this))
     {
         painter.setPen(QPen(themed("focus"), 1.5));
         painter.setBrush(Qt::NoBrush);

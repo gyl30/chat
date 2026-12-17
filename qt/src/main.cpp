@@ -7,12 +7,14 @@
 
 #include "main_window.hpp"
 #include "theme_manager.hpp"
+#include "ui_scale.hpp"
 
 int main(int argc, char* argv[])
 {
-    QApplication application(argc, argv);
     QApplication::setOrganizationName(QStringLiteral("chat"));
     QApplication::setApplicationName(QStringLiteral("chat_qt"));
+    ui_scale::apply_saved_before_application();
+    QApplication application(argc, argv);
 #if defined(Q_OS_LINUX)
     QApplication::setDesktopFileName(QStringLiteral("io.github.gyl30.Chat"));
 #endif

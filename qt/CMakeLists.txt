@@ -28,6 +28,8 @@ add_executable(client
     src/sidebar_header.hpp
     src/sidebar_search.cpp
     src/sidebar_search.hpp
+    src/smooth_scroll.cpp
+    src/smooth_scroll.hpp
     src/outgoing_queue.cpp
     src/outgoing_queue.hpp
     src/edit_message_dialog.cpp
@@ -114,6 +116,8 @@ add_executable(client
     src/member_data.hpp
     src/icons.cpp
     src/icons.hpp
+    src/keyboard_focus.cpp
+    src/keyboard_focus.hpp
     src/desktop_notifier.cpp
     src/desktop_notifier.hpp
     src/login_page.cpp
@@ -154,6 +158,8 @@ add_executable(client
     src/theme_manager.hpp
     src/title_bar.cpp
     src/title_bar.hpp
+    src/ui_scale.cpp
+    src/ui_scale.hpp
     src/window_frame.cpp
     src/window_frame.hpp
     src/user_data.hpp

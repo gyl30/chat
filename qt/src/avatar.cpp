@@ -2,6 +2,7 @@
 #include "emoji_segments.hpp"
 #include "emoji_text.hpp"
 #include "theme_manager.hpp"
+#include "theme.hpp"
 
 #include <algorithm>
 
@@ -40,8 +41,7 @@ void paint_avatar(QPainter& painter, QRect const& rect, QString const& username,
     painter.drawEllipse(rect);
 
     auto font = painter.font();
-    font.setBold(true);
-    font.setPixelSize(font_size > 0 ? font_size : rect.height() * 9 / 22);
+    font = chat_font(font, font_size > 0 ? font_size : rect.height() * 9 / 22, true);
     painter.setFont(font);
     paint_emoji_line(painter, rect, avatar_initial(username), font, theme_manager::instance().avatar_text(), Qt::AlignHCenter);
     painter.restore();

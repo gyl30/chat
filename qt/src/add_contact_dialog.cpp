@@ -13,6 +13,7 @@
 #include "theme.hpp"
 #include "user_delegate.hpp"
 #include "user_model.hpp"
+#include "smooth_scroll.hpp"
 
 namespace
 {
@@ -62,6 +63,7 @@ add_contact_dialog::add_contact_dialog(QWidget* host, avatar_cache& avatars, std
     view_->setItemDelegate(delegate);
     view_->setSelectionMode(QAbstractItemView::SingleSelection);
     view_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    smooth_scroll::attach(*view_);
     view_->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     view_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     view_->setMouseTracking(true);

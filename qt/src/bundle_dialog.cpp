@@ -3,6 +3,7 @@
 #include "attachment_dialog.hpp"
 #include "download_tasks.hpp"
 #include "file_presentation.hpp"
+#include "keyboard_focus.hpp"
 #include "theme_manager.hpp"
 #include <QToolButton>
 #include "chat_widget.hpp"
@@ -95,7 +96,7 @@ class snapshot_file_row final : public QPushButton
             painter.drawPixmap(content.topLeft(), thumbnail_);
         }
         paint_file_row(painter, content.adjusted(0, thumbnail_.height(), 0, 0), font(), text(), details, transfer, image_ ? u"image" : u"file");
-        if (hasFocus())
+        if (keyboard_focused(*this))
         {
             painter.setPen(themed("focus"));
             painter.drawRect(rect().adjusted(0, 0, -1, -1));

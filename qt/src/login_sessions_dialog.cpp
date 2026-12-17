@@ -52,8 +52,7 @@ class device_delegate final : public QStyledItemDelegate
             painter->save();
             auto const icon = QRect(option.rect.center().x() - 16, option.rect.center().y() - 30, 32, 32);
             svg_icon(u"monitor", themed("text_muted"), icon.size()).paint(painter, icon);
-            auto font = option.font;
-            font.setPixelSize(14);
+            auto const font = chat_font(option.font, chat_theme::kFontBody);
             painter->setFont(font);
             painter->setPen(themed("text_secondary"));
             painter->drawText(QRect(option.rect.left(), icon.bottom() + 10, option.rect.width(), 22), Qt::AlignCenter, index.data().toString());
@@ -78,16 +77,13 @@ class device_delegate final : public QStyledItemDelegate
         svg_icon(u"monitor", themed("accent"), icon.size()).paint(painter, icon);
         auto const left = icon.right() + 12;
         auto const width = option.rect.right() - left - 8;
-        auto font = option.font;
-        font.setPixelSize(15);
-        font.setBold(true);
+        auto font = chat_font(option.font, chat_theme::kFontTitle, true);
         painter->setFont(font);
         painter->setPen(themed("text"));
         painter->drawText(QRect(left, option.rect.top() + 7, width, 24),
                           Qt::AlignVCenter,
                           QFontMetrics(font).elidedText(index.data().toString(), Qt::ElideRight, width));
-        font.setBold(false);
-        font.setPixelSize(13);
+        font = chat_font(font, chat_theme::kFontMeta);
         painter->setFont(font);
         painter->setPen(themed("text_secondary"));
         painter->drawText(

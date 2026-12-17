@@ -1,6 +1,9 @@
 #include "theme_manager.hpp"
 
+#include "theme.hpp"
+
 #include <tuple>
+#include <utility>
 
 #include <QApplication>
 #include <QCoreApplication>
@@ -78,6 +81,25 @@ bool read_file(QString const& path, QByteArray& contents, QString& error)
         return false;
     }
     return true;
+}
+
+void expand_fonts(QString& text)
+{
+    using namespace chat_theme;
+    auto const px = [](int size) { return QStringLiteral("%1px").arg(size); };
+    for (auto const& [name, value] : {std::pair{QStringLiteral("small"), px(kFontSmall)},
+                                      std::pair{QStringLiteral("meta"), px(kFontMeta)},
+                                      std::pair{QStringLiteral("body"), px(kFontBody)},
+                                      std::pair{QStringLiteral("title"), px(kFontTitle)},
+                                      std::pair{QStringLiteral("large"), px(kFontLarge)},
+                                      std::pair{QStringLiteral("display"), px(kFontDisplay)},
+                                      std::pair{QStringLiteral("emoji"), px(kFontEmoji)}})
+    {
+        text.replace(QStringLiteral("${font.%1}").arg(name), value);
+    }
+    text.replace(QStringLiteral("${font.family}"), QString::fromLatin1(kFontFamilies));
+    text.replace(QStringLiteral("${weight.regular}"), QString::number(kWeightRegular));
+    text.replace(QStringLiteral("${weight.semibold}"), QString::number(kWeightSemibold));
 }
 
 bool expand(QString& text, QHash<QString, QColor> const& colors, QString& error)
@@ -199,6 +221,7 @@ bool load(QString const& key, bool overrides, theme_data& data, QString& error)
         output.close();
         data.sheet.replace(QString::fromLatin1(token), QDir::fromNativeSeparators(icon_path));
     }
+    expand_fonts(data.sheet);
     if (!expand(data.sheet, data.colors, error))
     {
         return false;

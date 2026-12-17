@@ -3,6 +3,7 @@
 
 #include <chat/message.hpp>
 #include "theme_manager.hpp"
+#include "theme.hpp"
 #include <QPainter>
 #include <QTextLayout>
 
@@ -10,7 +11,7 @@ namespace
 {
 QFont title_font(QFont font)
 {
-    font.setBold(true);
+    font.setWeight(static_cast<QFont::Weight>(chat_theme::kWeightSemibold));
     return font;
 }
 
@@ -131,8 +132,7 @@ int layout_poll_card(QPainter* painter,
 {
     auto const title = title_font(font);
     QFontMetrics const metrics(font);
-    auto small = font;
-    small.setPixelSize(13);
+    auto const small = chat_font(font, chat_theme::kFontMeta);
     QFontMetrics const small_metrics(small);
     auto text_row = [&](int y, int x, int available, QFont const& face, QString text, QColor ink)
     {
@@ -203,7 +203,7 @@ int layout_poll_card(QPainter* painter,
     y += std::max(18, type_height) + 8;
     const auto percents = poll_percentages(poll);
     auto percent_font = font;
-    percent_font.setWeight(QFont::DemiBold);
+    percent_font.setWeight(static_cast<QFont::Weight>(chat_theme::kWeightSemibold));
     const QFontMetrics percent_metrics(percent_font);
     const int result_left = percent_metrics.horizontalAdvance(QStringLiteral("100%")) + 12;
     constexpr int kBarHeight = 4, min_bar = 4, bar_right = 4, bar_gap = 6, kAnswerLeft = 32, kRadio = 18;

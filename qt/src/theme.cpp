@@ -228,6 +228,24 @@ class window_shape final : public QObject
     rounded_window_effect* effect_ = nullptr;
 };
 
+void shadow_menu(QMenu& menu)
+{
+    if (menu.property("shadowed").toBool())
+    {
+        return;
+    }
+    menu.setWindowFlags(menu.windowFlags() | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
+    menu.setAttribute(Qt::WA_TranslucentBackground);
+    menu.setProperty("shadowed", true);
+    menu.style()->unpolish(&menu);
+    menu.style()->polish(&menu);
+    auto* shadow = new QGraphicsDropShadowEffect(&menu);
+    shadow->setBlurRadius(24);
+    shadow->setOffset(0, 3);
+    shadow->setColor(QColor(0, 0, 0, 80));
+    menu.setGraphicsEffect(shadow);
+}
+
 class popup_shapes final : public QObject
 {
    public:
@@ -240,6 +258,11 @@ class popup_shapes final : public QObject
         {
             if (auto* popup = qobject_cast<QWidget*>(object); popup && (popup->windowType() == Qt::Popup || popup->windowType() == Qt::ToolTip))
             {
+                if (auto* menu = qobject_cast<QMenu*>(popup); menu && has_x11_compositor())
+                {
+                    shadow_menu(*menu);
+                    return false;
+                }
                 auto const compact = popup->windowType() == Qt::ToolTip || qobject_cast<QMenu*>(popup);
                 round_window(*popup, compact ? chat_theme::kMenuRadius : chat_theme::kPopupRadius);
             }
@@ -371,3 +394,10 @@ bool confirm_action(QWidget* parent, QString const& title, QString const& text, 
 }
 
 QString chat_style_sheet() { return theme_manager::instance().style_sheet(); }
+
+QFont chat_font(QFont base, int pixel_size, bool semibold)
+{
+    base.setPixelSize(pixel_size);
+    base.setWeight(semibold ? static_cast<QFont::Weight>(chat_theme::kWeightSemibold) : static_cast<QFont::Weight>(chat_theme::kWeightRegular));
+    return base;
+}

@@ -6,6 +6,7 @@
 #include "theme_manager.hpp"
 #include "user_delegate.hpp"
 #include "user_model.hpp"
+#include "smooth_scroll.hpp"
 #include <chat/text.hpp>
 #include <QDialogButtonBox>
 #include <QLabel>
@@ -86,6 +87,7 @@ create_group_dialog::create_group_dialog(QWidget* parent, bool invite) : QDialog
     list_->setUniformItemSizes(true);
     list_->setMinimumHeight(110);
     list_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    smooth_scroll::attach(*list_);
     list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     layout->addWidget(list_, 1);
     empty_ = new empty_state(*list_->viewport(), QStringLiteral("groupPickerEmpty"));

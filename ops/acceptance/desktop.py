@@ -117,6 +117,7 @@ class Desktop:
             XDG_CONFIG_HOME=str(root / "config"),
             XDG_CACHE_HOME=str(root / "cache"),
             XDG_STATE_HOME=str(root / "state"),
+            QT_SCALE_FACTOR="1",
         )
         if native:
             if platform:

@@ -30,6 +30,7 @@
 #include "icons.hpp"
 #include "theme.hpp"
 #include "theme_manager.hpp"
+#include "smooth_scroll.hpp"
 
 namespace
 {
@@ -119,6 +120,9 @@ conversation_list::conversation_list(conversation_model& model, QWidget* parent)
 
     auto* list = new conversation_list_view(this);
     view_ = list;
+    list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    list->verticalScrollBar()->setSingleStep(24);
+    smooth_scroll::attach(*list);
     list->setDragDropMode(QAbstractItemView::DropOnly);
     list->move_to_folder_ = [this](qint64 id, qint64 folder)
     {

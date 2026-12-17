@@ -100,11 +100,8 @@ void user_delegate::paint(QPainter* painter, QStyleOptionViewItem const& option,
     const auto request_status = index.data(Qt::StatusTipRole);
     const auto status = status_ ? status_(index) : request_status.isValid() ? request_status.toString() : presence_text(online);
 
-    QFont username_font = option.font;
-    username_font.setWeight(mode_ == layout::kCompact ? QFont::Bold : QFont::Medium);
-    username_font.setPixelSize(mode_ == layout::kCompact ? 14 : 15);
-    QFont status_font = option.font;
-    status_font.setPixelSize(13);
+    QFont const username_font = chat_font(option.font, mode_ == layout::kCompact ? chat_theme::kFontBody : chat_theme::kFontTitle, true);
+    QFont const status_font = chat_font(option.font, chat_theme::kFontMeta);
     if (!badge.isEmpty())
     {
         auto const width = QFontMetrics(status_font).horizontalAdvance(badge);

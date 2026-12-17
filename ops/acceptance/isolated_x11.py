@@ -28,6 +28,7 @@ def run_x11(root, script, *args):
         XDG_CACHE_HOME=str(root / "cache"),
         XDG_SESSION_TYPE="x11",
         QT_QPA_PLATFORM="xcb",
+        QT_SCALE_FACTOR="1",
         QT_QPA_PLATFORMTHEME="generic",
         GDK_BACKEND="x11",
         GSETTINGS_BACKEND="memory",

@@ -51,10 +51,10 @@ python3 ops/acceptance/avatars.py "$work/probe"
 python3 ops/acceptance/bookmarks.py --probe "$work/probe"
 python3 ops/acceptance/build_probe.py "$build" "$work/content-probe" ops/acceptance/message_content_probe.cpp
 mkdir -p "$work/content-data" "$work/content-config"
-QT_QPA_PLATFORM=offscreen XDG_DATA_HOME="$work/content-data" XDG_CONFIG_HOME="$work/content-config" "$work/content-probe"
+QT_SCALE_FACTOR=1 QT_QPA_PLATFORM=offscreen XDG_DATA_HOME="$work/content-data" XDG_CONFIG_HOME="$work/content-config" "$work/content-probe"
 python3 ops/acceptance/build_probe.py "$build" "$work/capture-probe" ops/acceptance/screen_capture_probe.cpp
 mkdir -p "$work/capture-data" "$work/capture-config"
-QT_QPA_PLATFORM=offscreen XDG_DATA_HOME="$work/capture-data" XDG_CONFIG_HOME="$work/capture-config" "$work/capture-probe"
+QT_SCALE_FACTOR=1 QT_QPA_PLATFORM=offscreen XDG_DATA_HOME="$work/capture-data" XDG_CONFIG_HOME="$work/capture-config" "$work/capture-probe"
 python3 ops/acceptance/message_content.py "$work/probe"
 python3 ops/acceptance/mention_all.py
 python3 ops/acceptance/bundles.py "$work/probe"

@@ -112,28 +112,13 @@ QString time_text(QModelIndex const& index)
     return timestamp > 0 ? QDateTime::fromMSecsSinceEpoch(timestamp).toLocalTime().toString(QStringLiteral("HH:mm")) : QString{};
 }
 
-QFont time_font(QStyleOptionViewItem const& option)
-{
-    auto font = option.font;
-    font.setPixelSize(14);
-    return font;
-}
+QFont time_font(QStyleOptionViewItem const& option) { return chat_font(option.font, chat_theme::kFontSmall); }
 
-QFont sender_font(QStyleOptionViewItem const& option)
-{
-    auto font = option.font;
-    font.setPixelSize(16);
-    font.setWeight(QFont::DemiBold);
-    return font;
-}
+QFont sender_font(QStyleOptionViewItem const& option) { return chat_font(option.font, chat_theme::kFontBody, true); }
 
-QFont date_font(QStyleOptionViewItem const& option)
-{
-    auto font = option.font;
-    font.setBold(true);
-    font.setPixelSize(13);
-    return font;
-}
+QFont date_font(QStyleOptionViewItem const& option) { return chat_font(option.font, chat_theme::kFontMeta, true); }
+
+QFont meta_font(QStyleOptionViewItem const& option) { return chat_font(option.font, chat_theme::kFontMeta); }
 
 int choice_gutter(QStyleOptionViewItem const& option)
 {
@@ -341,7 +326,7 @@ message_layout calculate_layout(QStyleOptionViewItem const& option, QModelIndex 
     {
         const auto split = reply.indexOf(u'\n');
         const QFontMetrics name_metrics(sender_font(option));
-        const QFontMetrics preview_metrics(date_font(option));
+        const QFontMetrics preview_metrics(meta_font(option));
         result.reply_author = name_metrics.elidedText(reply.sliced(2, split - 2), Qt::ElideRight, inner_max - 10);
         result.reply = preview_metrics.elidedText(reply.sliced(split + 1).simplified(), Qt::ElideRight, inner_max - 10);
         result.reply_height = name_metrics.height() + preview_metrics.height() + 6;
@@ -349,8 +334,7 @@ message_layout calculate_layout(QStyleOptionViewItem const& option, QModelIndex 
     auto const origin = index.data(message_model::kForwardedFromRole).toString();
     if (!origin.isEmpty() || index.data(message_model::kMentionAllRole).toBool())
     {
-        auto font = time_font(option);
-        font.setBold(true);
+        auto const font = date_font(option);
         QFontMetrics metrics(font);
         const auto label = origin.isEmpty() ? QStringLiteral("@所有人") : QStringLiteral("转发自 %1").arg(origin);
         result.forward_header = metrics.elidedText(label, Qt::ElideRight, inner_max - 10);
@@ -529,8 +513,7 @@ message_layout calculate_layout(QStyleOptionViewItem const& option, QModelIndex 
     }
     if (result.forward_height)
     {
-        auto font = time_font(option);
-        font.setBold(true);
+        auto const font = date_font(option);
         content_width = std::max(content_width, 10 + QFontMetrics(font).horizontalAdvance(result.forward_header));
         content_height += result.forward_height;
     }
@@ -538,7 +521,7 @@ message_layout calculate_layout(QStyleOptionViewItem const& option, QModelIndex 
     {
         content_width = std::max(content_width,
                                  10 + std::max(QFontMetrics(sender_font(option)).horizontalAdvance(result.reply_author),
-                                               QFontMetrics(date_font(option)).horizontalAdvance(result.reply)));
+                                               QFontMetrics(meta_font(option)).horizontalAdvance(result.reply)));
         content_height += result.reply_height;
     }
     if (result.sender_height)
@@ -849,8 +832,7 @@ void message_delegate::paint(QPainter* painter, QStyleOptionViewItem const& opti
     }
     if (layout.forward_height)
     {
-        auto font = time_font(option);
-        font.setBold(true);
+        auto const font = date_font(option);
         painter->setFont(font);
         painter->setPen(themed("link"));
         painter->drawText(QRect(content_left + 9, content_top, content_right - content_left - 9, layout.forward_height - 5),
@@ -867,7 +849,7 @@ void message_delegate::paint(QPainter* painter, QStyleOptionViewItem const& opti
         painter->setFont(sender_font(option));
         painter->setPen(themed("link"));
         painter->drawText(rect.adjusted(9, 0, 0, 0), Qt::AlignTop | Qt::AlignLeft, layout.reply_author);
-        painter->setFont(date_font(option));
+        painter->setFont(meta_font(option));
         painter->setPen(themed("text_secondary"));
         painter->drawText(rect.adjusted(9, 0, 0, 0), Qt::AlignBottom | Qt::AlignLeft, layout.reply);
         content_top += layout.reply_height;

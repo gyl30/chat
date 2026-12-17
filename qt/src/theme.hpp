@@ -1,6 +1,7 @@
 #ifndef CHAT_QT_SRC_THEME_HPP
 #define CHAT_QT_SRC_THEME_HPP
 
+#include <QFont>
 #include <QLabel>
 #include <QSize>
 #include <QString>
@@ -55,16 +56,27 @@ inline constexpr int kDialogUnreadHeight = 19;
 inline constexpr int kUserRowHeight = 56;
 inline constexpr int kMemberRowHeight = 62;
 
+inline constexpr int kFontSmall = 12;
+inline constexpr int kFontMeta = 13;
+inline constexpr int kFontBody = 14;
+inline constexpr int kFontTitle = 15;
+inline constexpr int kFontLarge = 17;
+inline constexpr int kFontDisplay = 20;
+inline constexpr int kFontEmoji = 22;
+inline constexpr int kWeightRegular = 400;
+inline constexpr int kWeightSemibold = 600;
+inline constexpr char const* kFontFamilies = "\"Noto Sans\", \"Noto Sans CJK SC\", sans-serif";
+
 inline constexpr int kMessageMaxWidth = 544;
-inline constexpr int kMessageAvatarSize = 45;
-inline constexpr int kMessageAvatarSkip = 53;
+inline constexpr int kMessageAvatarSize = 36;
+inline constexpr int kMessageAvatarSkip = 44;
 inline constexpr int kMessageSideMargin = 24;
-inline constexpr int kMessagePaddingHorizontal = 14;
-inline constexpr int kMessagePaddingVertical = 10;
+inline constexpr int kMessagePaddingHorizontal = 11;
+inline constexpr int kMessagePaddingVertical = 8;
 inline constexpr int kMessageMarginTop = 11;
 inline constexpr int kMessageMarginTopAttached = 0;
 inline constexpr int kMessageMarginBottom = 3;
-inline constexpr int kMessageRadius = 20;
+inline constexpr int kMessageRadius = 16;
 inline constexpr int kMessageAttachedRadius = 7;
 inline constexpr int kMessageTailWidth = 6;
 inline constexpr int kMessageTailHeight = 9;
@@ -86,6 +98,7 @@ inline constexpr int kComposeFieldMinHeight = 44;
 }
 
 QString chat_style_sheet();
+QFont chat_font(QFont base, int pixel_size, bool semibold = false);
 QLabel* dialog_title(QDialog& dialog, QString title);
 void round_window(QWidget& window, int radius);
 void round_popups();

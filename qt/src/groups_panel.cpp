@@ -21,6 +21,7 @@
 #include "natural_order.hpp"
 #include "theme.hpp"
 #include "theme_manager.hpp"
+#include "smooth_scroll.hpp"
 
 namespace
 {
@@ -48,16 +49,14 @@ class group_row_delegate final : public QStyledItemDelegate
         QRect const avatar{rect.left() + 16, rect.center().y() - kAvatarSize / 2, kAvatarSize, kAvatarSize};
         painter->drawPixmap(avatar, index.data(Qt::DecorationRole).value<QIcon>().pixmap(kAvatarSize, kAvatarSize));
         auto const text = rect.adjusted(16 + kAvatarSize + 12, 0, -16, 0);
-        font.setPixelSize(15);
-        font.setWeight(QFont::DemiBold);
+        font = chat_font(font, chat_theme::kFontTitle, true);
         painter->setFont(font);
         painter->setPen(themed("text"));
         QFontMetrics const name_metrics(font);
         painter->drawText(QRect(text.left(), rect.center().y() - name_metrics.height() - 1, text.width(), name_metrics.height()),
                           Qt::AlignLeft | Qt::AlignVCenter,
                           name_metrics.elidedText(index.data().toString(), Qt::ElideRight, text.width()));
-        auto small = option.font;
-        small.setPixelSize(13);
+        auto const small = chat_font(option.font, chat_theme::kFontMeta);
         painter->setFont(small);
         painter->setPen(themed("text_secondary"));
         QFontMetrics const detail_metrics(small);
@@ -126,6 +125,7 @@ groups_panel::groups_panel(QWidget& host, avatar_cache& avatars, conversation_mo
     list_->setItemDelegate(new group_row_delegate(list_));
     list_->setMouseTracking(true);
     list_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    smooth_scroll::attach(*list_);
     list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     layout->addWidget(list_, 1);
     empty_ = new empty_state(*list_->viewport(), QStringLiteral("groupsEmpty"));

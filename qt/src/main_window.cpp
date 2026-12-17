@@ -7,6 +7,7 @@
 #include "registration_dialog.hpp"
 #include "desktop_notifier.hpp"
 #include "emoji_text.hpp"
+#include "keyboard_focus.hpp"
 #include "theme_manager.hpp"
 #include "emoji_segments.hpp"
 
@@ -87,6 +88,7 @@ void save_setting(QString const& key, QVariant const& value)
 
 main_window::main_window(QString server_url, QWidget* parent) : QMainWindow(parent), client_(std::make_unique<client_bridge>())
 {
+    keyboard_focus::install();
     setup_window_frame();
     setup_login_page(std::move(server_url));
     setup_chat_page();

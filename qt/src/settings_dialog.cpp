@@ -4,6 +4,7 @@
 
 #include "icons.hpp"
 #include "theme_manager.hpp"
+#include "ui_scale.hpp"
 #include <QButtonGroup>
 #include <QPainter>
 
@@ -214,6 +215,7 @@ void settings_dialog::build_chat_page()
             &QComboBox::currentIndexChanged,
             this,
             [this](int) { theme_manager::instance().set_appearance(static_cast<chat_appearance>(appearance_->currentData().toInt())); });
+    add_scale_choice(*chat);
     add_background_choices(*chat);
     control_enter_ = checkbox(chat, QStringLiteral("按 Ctrl+Enter 发送消息"), QStringLiteral("settingsControlEnter"));
     hint(chat, QStringLiteral("聊天窗口：Ctrl+Shift+F 打开高级搜索，Ctrl+F 搜索当前会话。"));
@@ -262,6 +264,22 @@ void settings_dialog::add_background_choices(QVBoxLayout& chat)
     }
     connect(backgrounds, &QButtonGroup::idClicked, this, [&themes](int id) { themes.set_background(static_cast<chat_background>(id)); });
     chat.addLayout(previews);
+}
+
+void settings_dialog::add_scale_choice(QVBoxLayout& chat)
+{
+    auto* label = hint(&chat, QStringLiteral("界面缩放（重启后生效）"), QStringLiteral("settingsSectionHeading"));
+    auto* scale = new QComboBox(chat.parentWidget());
+    scale->setObjectName(QStringLiteral("settingsUiScale"));
+    scale->setAccessibleName(QStringLiteral("界面缩放"));
+    for (const int percent : ui_scale::kChoices)
+    {
+        scale->addItem(ui_scale::label(percent), percent);
+    }
+    scale->setCurrentIndex(scale->findData(ui_scale::saved_percent()));
+    label->setBuddy(scale);
+    chat.addWidget(scale);
+    connect(scale, &QComboBox::currentIndexChanged, this, [scale](int) { ui_scale::save_percent(scale->currentData().toInt()); });
 }
 
 void settings_dialog::build_desktop_page()

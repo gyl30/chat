@@ -21,6 +21,7 @@
 #include "theme_manager.hpp"
 #include "icons.hpp"
 #include "user_delegate.hpp"
+#include "smooth_scroll.hpp"
 
 #include <QLabel>
 #include <QLineEdit>
@@ -524,6 +525,7 @@ void group_dialog::setup_members(QVBoxLayout* members_layout)
     list_->setUniformItemSizes(true);
     list_->setFrameShape(QFrame::NoFrame);
     list_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    smooth_scroll::attach(*list_);
     list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     list_->setMouseTracking(true);
     list_->installEventFilter(this);

@@ -30,6 +30,7 @@
 #include "theme_manager.hpp"
 #include "icons.hpp"
 #include "empty_state.hpp"
+#include "smooth_scroll.hpp"
 
 namespace
 {
@@ -223,6 +224,7 @@ chat_history_dialog::chat_history_dialog(
     list_->setItemDelegate(new history_media_delegate(*list_, images_, downloads_));
     list_->setMouseTracking(true);
     list_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    smooth_scroll::attach(*list_);
     list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     list_->viewport()->installEventFilter(this);
     if (images_)
