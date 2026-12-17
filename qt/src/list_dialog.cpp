@@ -1,7 +1,5 @@
 #include "list_dialog.hpp"
 
-#include <algorithm>
-
 #include <QHBoxLayout>
 #include <QPushButton>
 #include <QVBoxLayout>
@@ -11,9 +9,6 @@
 namespace
 {
 constexpr int kWidth = 420;
-constexpr int kMinimumHeight = 360;
-constexpr int kMaximumHeight = 640;
-constexpr int kWindowMargin = 96;
 }
 
 list_dialog::list_dialog(QString const& title, QString const& name, QWidget& host) : QDialog(&host), host_(host)
@@ -64,7 +59,6 @@ void list_dialog::present()
         activateWindow();
         return;
     }
-    auto const available = host_.window()->height() - kWindowMargin;
-    setFixedSize(kWidth, std::clamp(available, kMinimumHeight, kMaximumHeight));
+    setFixedSize(kWidth, list_dialog_height(host_));
     open();
 }

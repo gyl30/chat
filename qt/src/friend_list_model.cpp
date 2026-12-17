@@ -1,4 +1,5 @@
 #include "icons.hpp"
+#include "natural_order.hpp"
 #include "theme_manager.hpp"
 #include <QPainter>
 #include <QMouseEvent>
@@ -105,11 +106,7 @@ void friend_list_model::rebuild()
         {
             continue;
         }
-        std::sort(
-            members.begin(),
-            members.end(),
-            [this](int a, int b)
-            { return QString::localeAwareCompare(users_.user_at(users_.index(a, 0))->username, users_.user_at(users_.index(b, 0))->username) < 0; });
+        std::ranges::stable_sort(members, natural_less, [this](int row) { return users_.user_at(users_.index(row, 0))->display_name(); });
         for (int i : members)
         {
             rows_.append({g, i, 0});
@@ -129,8 +126,10 @@ void friend_list_model::set_account(QString key)
 
 void friend_list_model::set_groups(QStringList const& groups)
 {
+    auto sorted = groups;
+    std::ranges::stable_sort(sorted, natural_less);
     groups_ = {QString{}};
-    groups_ += groups;
+    groups_ += sorted;
     if (collapsed_.removeIf([this](QString const& name) { return !groups_.contains(name); }))
     {
         QSettings().setValue(settings_key_, collapsed_);

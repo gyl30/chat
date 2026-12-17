@@ -98,6 +98,67 @@ void unicode_lower(sqlite3_context* context, int, sqlite3_value** arguments)
     }
 }
 
+bool ascii_digit(char value) { return value >= '0' && value <= '9'; }
+
+int natural_collation(void*, int left_size, void const* left_data, int right_size, void const* right_data)
+{
+    std::string_view const left_raw(static_cast<char const*>(left_data), static_cast<std::size_t>(left_size));
+    std::string_view const right_raw(static_cast<char const*>(right_data), static_cast<std::size_t>(right_size));
+    std::string left_buffer;
+    std::string right_buffer;
+    auto const left = lowercase(left_raw, left_buffer).value_or(left_raw);
+    auto const right = lowercase(right_raw, right_buffer).value_or(right_raw);
+    std::size_t i = 0;
+    std::size_t j = 0;
+    while (i < left.size() && j < right.size())
+    {
+        if (ascii_digit(left[i]) && ascii_digit(right[j]))
+        {
+            while (i < left.size() && left[i] == '0')
+            {
+                ++i;
+            }
+            while (j < right.size() && right[j] == '0')
+            {
+                ++j;
+            }
+            auto left_end = i;
+            while (left_end < left.size() && ascii_digit(left[left_end]))
+            {
+                ++left_end;
+            }
+            auto right_end = j;
+            while (right_end < right.size() && ascii_digit(right[right_end]))
+            {
+                ++right_end;
+            }
+            if (left_end - i != right_end - j)
+            {
+                return left_end - i < right_end - j ? -1 : 1;
+            }
+            if (auto const order = left.substr(i, left_end - i).compare(right.substr(j, right_end - j)); order != 0)
+            {
+                return order < 0 ? -1 : 1;
+            }
+            i = left_end;
+            j = right_end;
+            continue;
+        }
+        if (left[i] != right[j])
+        {
+            return static_cast<unsigned char>(left[i]) < static_cast<unsigned char>(right[j]) ? -1 : 1;
+        }
+        ++i;
+        ++j;
+    }
+    if (i < left.size() || j < right.size())
+    {
+        return i < left.size() ? 1 : -1;
+    }
+    auto const order = left_raw.compare(right_raw);
+    return order < 0 ? -1 : order > 0 ? 1 : 0;
+}
+
 void search_literal(sqlite3_context* context, int, sqlite3_value** arguments)
 {
     static auto const case_targets = []
@@ -202,6 +263,10 @@ std::expected<sqlite_database, sqlite_error> sqlite_database::open(std::string c
         {
             return std::unexpected(make_error(handle, code));
         }
+    }
+    if (auto const code = sqlite3_create_collation_v2(handle, "chat_natural", SQLITE_UTF8, nullptr, natural_collation, nullptr); code != SQLITE_OK)
+    {
+        return std::unexpected(make_error(handle, code));
     }
 
     if (access == open_mode::kIncrementalVacuum)

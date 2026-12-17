@@ -111,10 +111,10 @@ void chat_session::publish_login_changes(std::span<std::int64_t const> revoked)
 boost::capy::task<void> chat_session::publish_presence(bool online)
 {
     auto const user = *user_id_;
-    auto presence = co_await database_.run([=](sqlite_database& db) { return record_presence(db, user, online); });
-    if (!presence)
+    auto watchers = co_await database_.read([=](sqlite_database& db) { return read_presence_watchers(db, user); });
+    if (!watchers)
     {
-        spdlog::warn("presence update failed (SQLite {})", presence.error().code);
+        spdlog::warn("presence update failed (SQLite {})", watchers.error().code);
         co_return;
     }
     if (!online && !users_.sessions(user).empty())
@@ -122,11 +122,11 @@ boost::capy::task<void> chat_session::publish_presence(bool online)
         co_return;
     }
     std::string notification;
-    if (json_rpc_notification("presence", chat::presence{user, online, presence->last_seen}).get(notification))
+    if (json_rpc_notification("presence", chat::presence{user, online}).get(notification))
     {
         co_return;
     }
-    for (auto const watcher : presence->recipients)
+    for (auto const watcher : *watchers)
     {
         publish_to_user(watcher, notification);
     }

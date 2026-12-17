@@ -1,4 +1,5 @@
 #include "profile_controls.hpp"
+#include "natural_order.hpp"
 #include "profile_media.hpp"
 #include "empty_state.hpp"
 #include "group_dialog.hpp"
@@ -977,8 +978,15 @@ void group_dialog::set_members(qint64 conversation, QList<member_data> members, 
     auto const row = list_->currentRow();
     auto const selected = row >= 0 && row < members_.size() ? members_[row].id : 0;
     members_ = std::move(members);
-    std::stable_sort(
-        members_.begin(), members_.end(), [](auto const& a, auto const& b) { return static_cast<int>(a.role) > static_cast<int>(b.role); });
+    std::ranges::stable_sort(members_,
+                             [](auto const& a, auto const& b)
+                             {
+                                 if (a.role != b.role)
+                                 {
+                                     return static_cast<int>(a.role) > static_cast<int>(b.role);
+                                 }
+                                 return natural_less(a.display_name(), b.display_name());
+                             });
     list_->clear();
     overview_count_->setText(QStringLiteral("%1 位成员").arg(members_.size()));
     members_heading_->setText(overview_count_->text());
@@ -1328,7 +1336,7 @@ void group_dialog::refresh_speech()
         auto const presence = chat_.member_presence(member.id);
         if (presence)
         {
-            auto const label = presence_text(presence->online, presence->last_seen);
+            auto const label = presence_text(presence->online);
             if (!label.isEmpty())
             {
                 description = description.isEmpty() ? label : label + QStringLiteral(" · ") + description;

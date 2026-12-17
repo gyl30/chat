@@ -17,6 +17,8 @@ trap 'rm -rf -- "$work"' EXIT
 python3 ops/acceptance/build_probe.py "$build" "$work/probe"
 python3 ops/acceptance/login_sessions.py "$work/probe"
 python3 ops/acceptance/group_moderation.py "$work/probe"
+python3 ops/acceptance/privacy_join.py "$work/probe"
+python3 ops/acceptance/ordering.py "$work/probe"
 python3 ops/acceptance/retire_group_files.py "$work/probe"
 python3 ops/acceptance/clear.py
 python3 ops/acceptance/invariants.py 1 5 100

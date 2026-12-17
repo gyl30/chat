@@ -56,7 +56,7 @@ class contacts_panel final : public QObject
     void request_action(qint64 user, QString const& username, friend_action action);
 
     void set_contacts(QList<user_data> contacts);
-    void set_presence(qint64 user, bool online, qint64 last_seen);
+    void set_presence(qint64 user, bool online);
     void set_groups(QStringList const& groups);
     void show_status(QString message);
     void set_requests(QList<pending_request> incoming, QList<pending_request> outgoing, QString error);

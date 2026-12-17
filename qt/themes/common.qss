@@ -579,29 +579,30 @@ QMainWindow {
             border-radius: 18px;
             background: transparent;
         }
-        QDialog#pollForm QToolButton#pollRemove {
-            background: transparent;
-            border: 1px solid transparent;
-            border-radius: 5px;
-            color: ${text_secondary};
-            padding: 3px 6px;
-        }
-        QDialog#pollForm QToolButton#pollRemove:hover { color: ${danger}; background: ${danger_soft}; }
-        QDialog#pollForm QToolButton#pollRemove:focus { border-color: ${focus}; }
-        QWidget#pollResults { background: ${panel}; }
+        QWidget#pollResults { background: ${surface}; border-left: 1px solid ${border}; }
+        QWidget#pollResultsBar { background: ${chat_title_bar}; border-bottom: 1px solid ${border}; }
+        QWidget#pollResultsBody { background: ${surface}; }
+        QLabel#pollResultsTitle { color: ${text}; font-size: 15px; font-weight: 600; }
+        QToolButton#pollBack { background: transparent; border: 1px solid transparent; border-radius: 18px; }
+        QToolButton#pollBack:hover { background: ${canvas_hover}; }
+        QToolButton#pollBack:focus { border-color: ${focus}; }
         QWidget#pollResults QPushButton {
-            color: ${link};
+            color: ${accent};
             background: transparent;
             border: 1px solid transparent;
-            border-radius: 6px;
-            padding: 4px 8px;
+            border-radius: 0;
+            font-weight: 600;
         }
-        QWidget#pollResults QPushButton:hover { background: ${subtle}; }
+        QWidget#pollResults QPushButton:hover { background: ${canvas_hover}; }
         QWidget#pollResults QPushButton:focus { border-color: ${focus}; }
-        QWidget#pollResults QPushButton#pollVoter { color: ${text}; text-align: left; }
-        QLabel#pollStatus, QLabel#pollTally { color: ${text_secondary}; }
-        QLabel#pollQuestionHeading { font-weight: 600; font-size: 16px; }
-        QLabel#pollGroup { font-weight: 600; }
+        QWidget#pollResults QPushButton#pollMore { text-align: left; padding: 10px 22px 10px 71px; }
+        QWidget#pollResults QPushButton#pollCollapse { padding: 0 8px; font-weight: 400; }
+        QWidget#pollResults QPushButton#pollVoter { color: ${text}; font-weight: 400; font-size: 14px; text-align: left; padding: 6px 22px 6px 14px; }
+        QWidget#pollGroupHeader { background: ${canvas}; border-top: 1px solid ${border}; border-bottom: 1px solid ${border}; }
+        QLabel#pollGroup { color: ${text_secondary}; font-size: 13px; }
+        QLabel#pollStatus { color: ${text_secondary}; font-size: 13px; }
+        QLabel#pollTally { color: ${text_secondary}; font-size: 13px; }
+        QLabel#pollQuestionHeading { color: ${text}; font-weight: 600; font-size: 16px; }
         QToolButton#screenshotButton:hover:enabled, QToolButton#sendAttachmentButton:hover:enabled, QToolButton#emojiButton:hover:enabled,
         QToolButton#chatHistoryButton:hover:enabled {
             background: ${canvas_hover};
@@ -816,6 +817,31 @@ QLabel#snapshotTime { color: ${text_secondary}; font-size: 12px; }
 QTextBrowser#snapshotBody { background: transparent; border: 0; padding: 0; }
 
 QLabel#pollFeedback { color: ${text_secondary}; }
+QScrollArea#pollScroll, QWidget#pollPanel, QWidget#pollOptions { background: transparent; }
+QLabel#pollSection { color: ${accent}; font-size: 14px; font-weight: 600; }
+QLabel#pollWarning { color: ${text_secondary}; font-size: 13px; }
+QLabel#pollWarning[over="true"] { color: ${danger}; }
+QLabel#pollDivider {
+    background: ${chat_title_bar}; color: ${text_secondary}; font-size: 13px;
+    padding: 9px 22px 12px 22px;
+}
+QLabel#pollDivider[empty="true"] { padding: 0; min-height: 10px; max-height: 10px; }
+QDialog#pollForm QPlainTextEdit#pollQuestion, QDialog#pollForm QPlainTextEdit#pollExplanation {
+    background: transparent; border: 0; border-bottom: 1px solid transparent; border-radius: 0; padding: 2px 0; font-size: 15px;
+}
+QDialog#pollForm QPlainTextEdit[underline="true"] { border-bottom: 1px solid rgba(${border_strong.rgb}, 0.25); }
+QDialog#pollForm QPlainTextEdit[underline="true"]:focus { border-bottom: 2px solid ${accent}; }
+QWidget#pollOptionRow { background: transparent; border-bottom: 1px solid rgba(${border_strong.rgb}, 0.25); }
+QDialog#pollForm QLineEdit#pollOption { background: transparent; border: 0; padding: 4px 0; min-height: 0; font-size: 15px; }
+QDialog#pollForm QToolButton#pollRemove { background: transparent; border: 1px solid transparent; border-radius: 11px; padding: 2px; }
+QDialog#pollForm QToolButton#pollRemove:hover { background: ${canvas_hover}; }
+QDialog#pollForm QToolButton#pollRemove:focus { border-color: ${focus}; }
+QWidget#settingRow { background: transparent; }
+QWidget#pollFooter { background: transparent; border-top: 1px solid rgba(${border_strong.rgb}, 0.2); }
+QWidget#settingRow:hover { background: ${canvas_hover}; }
+QLabel#settingIcon { background: transparent; }
+QLabel#settingTitle { color: ${text}; font-size: 15px; }
+QLabel#settingAbout { color: ${text_secondary}; font-size: 13px; }
 
 QLabel#dialogIntroIcon { background: ${subtle}; border-radius: 28px; }
 QLabel#newGroupBadge { background: ${subtle}; border-radius: 24px; }

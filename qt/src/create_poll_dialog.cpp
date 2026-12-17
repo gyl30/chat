@@ -4,19 +4,25 @@
 #include "message_composer.hpp"
 #include "reading_navigator.hpp"
 #include "client_bridge.hpp"
+#include "icons.hpp"
+#include "setting_row.hpp"
+#include "theme_manager.hpp"
 #include "theme.hpp"
+#include "toast.hpp"
+#include "toggle_switch.hpp"
 #include <QButtonGroup>
-#include <QCheckBox>
 #include <QDialog>
-#include <QDialogButtonBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPlainTextEdit>
+#include <QPainter>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScrollArea>
+#include <QScrollBar>
+#include <QStyle>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -24,6 +30,39 @@
 
 namespace
 {
+constexpr int kWarnQuestion = 80;
+constexpr int kWarnOption = 25;
+constexpr int kWarnExplanation = 60;
+
+QPixmap add_badge()
+{
+    constexpr int kSize = 22;
+    QPixmap badge(QSize(kSize, kSize) * 2);
+    badge.setDevicePixelRatio(2);
+    badge.fill(Qt::transparent);
+    QPainter painter(&badge);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(themed("accent"));
+    painter.drawEllipse(QRectF(0, 0, kSize, kSize));
+    painter.setPen(QPen(themed("on_accent"), 2, Qt::SolidLine, Qt::RoundCap));
+    painter.drawLine(QPointF(kSize / 2., 6), QPointF(kSize / 2., kSize - 6));
+    painter.drawLine(QPointF(6, kSize / 2.), QPointF(kSize - 6, kSize / 2.));
+    return badge;
+}
+
+qsizetype text_length(QString const& text) { return text.trimmed().toUcs4().size(); }
+
+QString remaining_text(qsizetype limit, qsizetype length, qsizetype warn)
+{
+    auto const left = limit - length;
+    if (left >= warn)
+    {
+        return {};
+    }
+    return left >= 0 ? QString::number(left) : QChar(0x2212) + QString::number(-left);
+}
+
 class option_edit final : public QLineEdit
 {
    protected:
@@ -42,12 +81,13 @@ class option_edit final : public QLineEdit
 class option_handle final : public QLabel
 {
    public:
-    option_handle(QWidget* row, QVBoxLayout* list, std::function<void()> changed)
-        : QLabel(QStringLiteral("≡"), row), list_(list), changed_(std::move(changed))
+    option_handle(QWidget* row, QVBoxLayout* list, std::function<void()> changed) : QLabel(row), row_(row), list_(list), changed_(std::move(changed))
     {
         setObjectName("pollHandle");
-        setCursor(Qt::OpenHandCursor);
-        setMargin(5);
+        setCursor(Qt::SizeVerCursor);
+        setFixedSize(24, 24);
+        setAlignment(Qt::AlignCenter);
+        setToolTip(QStringLiteral("拖动调整顺序"));
     }
 
    private:
@@ -56,7 +96,7 @@ class option_handle final : public QLabel
         if (e->buttons() & Qt::LeftButton)
         {
             auto y = list_->parentWidget()->mapFromGlobal(e->globalPosition().toPoint()).y();
-            auto* row = parentWidget();
+            auto* row = row_;
             if (row->findChild<QLineEdit*>()->text().trimmed().isEmpty())
             {
                 return;
@@ -79,6 +119,7 @@ class option_handle final : public QLabel
             }
         }
     }
+    QWidget* row_;
     QVBoxLayout* list_;
     std::function<void()> changed_;
 };
@@ -89,13 +130,13 @@ class poll_form final : public QDialog
     poll_form(client_bridge& client, chat_widget& chat, qint64 room) : QDialog(&chat), client_(client), chat_(chat), room_(room), answers_(this)
     {
         setObjectName("pollForm");
-        setWindowTitle(QStringLiteral("发起群投票"));
+        setWindowTitle(QStringLiteral("发起投票"));
         build_form();
         trim_options();
         connect_inputs();
         connect_session();
         question_->setFocus();
-        resize(440, 570);
+        resize(440, list_dialog_height(chat));
     }
 
     void reject() override
@@ -107,79 +148,151 @@ class poll_form final : public QDialog
     }
 
    private:
-    void add_title(QString text)
+    QLabel* add_section(QString text)
     {
+        auto* line = new QHBoxLayout;
+        line->setContentsMargins(22, 14, 22, 4);
         auto* label = new QLabel(text);
-        auto font = label->font();
-        font.setBold(true);
-        label->setFont(font);
-        form_->addWidget(label);
+        label->setObjectName("pollSection");
+        line->addWidget(label, 1);
+        auto* warning = new QLabel;
+        warning->setObjectName("pollWarning");
+        line->addWidget(warning);
+        form_->addLayout(line);
+        return warning;
     }
 
-    QPlainTextEdit* add_editor(QString name, QString placeholder)
+    QLabel* add_divider(QString text = {})
+    {
+        auto* band = new QLabel(text);
+        band->setObjectName("pollDivider");
+        band->setWordWrap(true);
+        band->setProperty("empty", text.isEmpty());
+        form_->addWidget(band);
+        return band;
+    }
+
+    QPlainTextEdit* add_editor(QString name, QString placeholder, bool underline)
     {
         auto* edit = new QPlainTextEdit;
         edit->setObjectName(name);
+        edit->setProperty("underline", underline);
         edit->setPlaceholderText(placeholder);
         edit->setTabChangesFocus(true);
-        edit->setFixedHeight(edit->fontMetrics().height() * 2 + 16);
-        form_->addWidget(edit);
+        edit->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        edit->setFrameShape(QFrame::NoFrame);
+        edit->document()->setDocumentMargin(2);
+        auto grow = [edit]
+        {
+            auto const line = edit->fontMetrics().lineSpacing();
+            auto const content = static_cast<int>(edit->document()->size().height()) * line + 12;
+            edit->setFixedHeight(std::clamp(content, line + 16, line * 4 + 16));
+        };
+        connect(edit, &QPlainTextEdit::textChanged, edit, grow);
+        grow();
+        auto* line = new QHBoxLayout;
+        line->setContentsMargins(20, 8, 22, 8);
+        line->addWidget(edit);
+        form_->addLayout(line);
         return edit;
-    }
-
-    QCheckBox* add_toggle(QString text, QString name)
-    {
-        auto* box = new QCheckBox(text);
-        box->setObjectName(name);
-        form_->addWidget(box);
-        return box;
     }
 
     void build_form()
     {
         auto* outer = new QVBoxLayout(this);
+        outer->setContentsMargins(0, 0, 0, 14);
+        outer->setSpacing(0);
         frame_dialog(*this);
-        auto* scroll = new QScrollArea;
-        scroll->setWidgetResizable(true);
+        scroll_ = new QScrollArea;
+        scroll_->setObjectName("pollScroll");
+        scroll_->setWidgetResizable(true);
+        scroll_->setFrameShape(QFrame::NoFrame);
+        scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         panel_ = new QWidget;
+        panel_->setObjectName("pollPanel");
         form_ = new QVBoxLayout(panel_);
+        form_->setContentsMargins(0, 0, 0, 0);
+        form_->setSpacing(0);
         form_->setAlignment(Qt::AlignTop);
-        scroll->setWidget(panel_);
-        outer->addWidget(scroll, 1);
-        add_title(QStringLiteral("投票问题"));
-        question_ = add_editor("pollQuestion", QStringLiteral("提出问题"));
-        add_title(QStringLiteral("选项"));
+        scroll_->setWidget(panel_);
+        outer->addWidget(scroll_, 1);
+        question_warning_ = add_section(QStringLiteral("问题"));
+        question_ = add_editor("pollQuestion", QStringLiteral("请输入问题"), false);
+        form_->addSpacing(6);
+        add_divider();
+        add_section(QStringLiteral("投票选项"));
         options_ = new QWidget;
+        options_->setObjectName("pollOptions");
         form_->addWidget(options_);
         rows_ = new QVBoxLayout(options_);
         rows_->setContentsMargins(0, 0, 0, 0);
-        remaining_ = new QLabel;
-        form_->addWidget(remaining_);
-        add_title(QStringLiteral("设置"));
-        anonymous_ = add_toggle(QStringLiteral("匿名投票"), "pollAnonymous");
-        anonymous_->setChecked(true);
-        multiple_ = add_toggle(QStringLiteral("允许多选"), "pollMultiple");
-        quiz_ = add_toggle(QStringLiteral("问答模式"), "pollQuiz");
-        explanation_ = add_editor("pollExplanation", QStringLiteral("答案解析（选填，最多 %1 个字符）").arg(chat::kMaxPollExplanationLength));
+        rows_->setSpacing(0);
+        remaining_ = add_divider(QStringLiteral(" "));
+        add_section(QStringLiteral("设置"));
+        auto add_setting = [this](QStringView icon, QColor tile, QString title, QString about, char const* name)
+        {
+            auto* row = new setting_row(icon, tile, title, about);
+            row->toggle().setObjectName(name);
+            form_->addWidget(row);
+            return &row->toggle();
+        };
+        show_voters_ = add_setting(
+            u"eye", QColor(0x4D, 0xA8, 0xEC), QStringLiteral("显示投票人"), QStringLiteral("在每个选项上显示投票人的名字。"), "pollShowVoters");
+        multiple_ = add_setting(
+            u"list-checks", QColor(0xF0, 0x9E, 0x2C), QStringLiteral("允许多选"), QStringLiteral("投票人可以选择多个选项。"), "pollMultiple");
+        quiz_ = add_setting(u"circle-check",
+                            QColor(0x48, 0xBD, 0x62),
+                            QStringLiteral("设置正确答案"),
+                            QStringLiteral("标记一个正确选项，投票后不能更改。"),
+                            "pollQuiz");
+        solution_ = new QWidget;
+        auto* solution_column = new QVBoxLayout(solution_);
+        solution_column->setContentsMargins(0, 0, 0, 0);
+        solution_column->setSpacing(0);
+        auto* outer_form = std::exchange(form_, solution_column);
+        form_->addSpacing(8);
+        add_divider();
+        explanation_warning_ = add_section(QStringLiteral("解析"));
+        explanation_ = add_editor("pollExplanation", QStringLiteral("添加说明（可选）"), true);
+        form_->addSpacing(8);
+        add_divider(QStringLiteral("选错答案的用户会看到这段说明，适合用于讲解。"));
+        form_ = outer_form;
+        form_->addWidget(solution_);
+        form_->addStretch();
         feedback_ = new QLabel;
         feedback_->setWordWrap(true);
         feedback_->setObjectName("pollFeedback");
+        feedback_->setContentsMargins(22, 8, 22, 0);
+        feedback_->hide();
         outer->addWidget(feedback_);
-        buttons_ = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-        ok_ = buttons_->button(QDialogButtonBox::Ok);
-        ok_->setText(QStringLiteral("创建"));
-        ok_->setObjectName("pollSubmit");
-        ok_->setProperty("primary", true);
-        ok_->setAutoDefault(false);
-        buttons_->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
-        outer->addWidget(buttons_);
+        auto* footer = new QWidget;
+        footer->setObjectName("pollFooter");
+        footer->setAttribute(Qt::WA_StyledBackground);
+        auto* actions = new QHBoxLayout(footer);
+        actions->setContentsMargins(12, 8, 12, 0);
+        actions->setSpacing(4);
+        actions->addStretch();
+        auto make_button = [footer, actions](QString text, char const* name)
+        {
+            auto* button = new QPushButton(text, footer);
+            button->setObjectName(name);
+            button->setProperty("dialogFooterButton", true);
+            button->setAutoDefault(false);
+            button->setCursor(Qt::PointingHandCursor);
+            actions->addWidget(button);
+            return button;
+        };
+        cancel_ = make_button(QStringLiteral("取消"), "pollCancel");
+        ok_ = make_button(QStringLiteral("创建"), "pollSubmit");
+        outer->addWidget(footer);
+        toast_ = new toast(*this);
     }
 
     QLineEdit* option_field(int index) const { return rows_->itemAt(index)->widget()->findChild<QLineEdit*>(); }
 
     QString read_input(QStringList& labels, chat::poll_settings& settings) const
     {
-        settings.anonymous = anonymous_->isChecked();
+        settings.anonymous = !show_voters_->isChecked();
         settings.multiple = multiple_->isChecked();
         bool duplicate = false, too_long = false;
         for (int i = 0; i < rows_->count(); ++i)
@@ -205,31 +318,31 @@ class poll_form final : public QDialog
         auto q = question_->toPlainText().trimmed();
         if (q.isEmpty())
         {
-            return QStringLiteral("请输入投票问题");
+            return QStringLiteral("请输入问题。");
         }
         if (static_cast<std::size_t>(q.toUcs4().size()) > chat::kMaxPollQuestionLength)
         {
-            return QStringLiteral("问题最多可写 %1 个字符").arg(chat::kMaxPollQuestionLength);
-        }
-        if (duplicate)
-        {
-            return QStringLiteral("选项不能重复");
+            return QStringLiteral("问题最多 %1 个字。").arg(chat::kMaxPollQuestionLength);
         }
         if (too_long)
         {
-            return QStringLiteral("每个选项最多可写 %1 个字符").arg(chat::kMaxPollOptionLength);
+            return QStringLiteral("每个选项最多 %1 个字。").arg(chat::kMaxPollOptionLength);
         }
         if (static_cast<std::size_t>(labels.size()) < chat::kMinPollOptions)
         {
-            return QStringLiteral("至少填写两个选项");
+            return QStringLiteral("请至少填写两个选项。");
+        }
+        if (duplicate)
+        {
+            return QStringLiteral("选项不能重复。");
         }
         if (quiz_->isChecked() && !settings.correct)
         {
-            return QStringLiteral("请选择正确答案");
+            return QStringLiteral("请选择正确答案。");
         }
-        if (quiz_->isChecked() && static_cast<std::size_t>(explanation_->toPlainText().trimmed().toUcs4().size()) > chat::kMaxPollExplanationLength)
+        if (quiz_->isChecked() && static_cast<std::size_t>(text_length(explanation_->toPlainText())) > chat::kMaxPollExplanationLength)
         {
-            return QStringLiteral("解析最多可写 %1 个字符").arg(chat::kMaxPollExplanationLength);
+            return QStringLiteral("解析最多 %1 个字。").arg(chat::kMaxPollExplanationLength);
         }
         return QString{};
     }
@@ -243,45 +356,62 @@ class poll_form final : public QDialog
             QWidget::setTabOrder(previous, field);
             previous = field;
         }
-        QWidget::setTabOrder(previous, anonymous_);
+        QWidget::setTabOrder(previous, show_voters_);
     }
 
     void refresh()
     {
         QStringList labels;
         chat::poll_settings settings;
-        auto error = read_input(labels, settings);
-        feedback_->setText(error);
-        ok_->setEnabled(membership_verified_ && available_ && !sending_ && error.isEmpty());
+        read_input(labels, settings);
+        ok_->setEnabled(membership_verified_ && available_ && !sending_);
         ok_->setText(request_id_ && !sending_ ? QStringLiteral("重试创建") : QStringLiteral("创建"));
         panel_->setEnabled(!request_id_);
-        buttons_->button(QDialogButtonBox::Cancel)->setEnabled(!sending_);
+        cancel_->setEnabled(!sending_);
+        QString state;
         if (sending_)
         {
-            feedback_->setText(QStringLiteral("正在创建投票…"));
+            state = QStringLiteral("正在创建投票…");
         }
         else if (request_id_)
         {
-            feedback_->setText(ok_->isEnabled() ? QStringLiteral("创建结果尚未确认，可重试原请求")
-                                                : QStringLiteral("创建结果尚未确认，恢复发送权限后可重试"));
+            state = ok_->isEnabled() ? QStringLiteral("创建结果尚未确认，可重试原请求") : QStringLiteral("创建结果尚未确认，恢复发送权限后可重试");
         }
         else if (!membership_verified_ || !available_)
         {
-            feedback_->setText(QStringLiteral("当前无法发起投票，已保留输入"));
+            state = QStringLiteral("当前无法发起投票，已保留输入");
         }
-        else if (error.isEmpty())
+        feedback_->setText(state);
+        feedback_->setVisible(!state.isEmpty());
+        auto const left = static_cast<int>(chat::kMaxPollOptions) - static_cast<int>(labels.size());
+        remaining_->setText(left > 0 ? QStringLiteral("你还可以添加 %1 个选项。").arg(left) : QStringLiteral("已达到选项数量上限。"));
+        question_warning_->setText(remaining_text(chat::kMaxPollQuestionLength, text_length(question_->toPlainText()), kWarnQuestion));
+        question_warning_->setProperty("over", text_length(question_->toPlainText()) > static_cast<qsizetype>(chat::kMaxPollQuestionLength));
+        explanation_warning_->setText(remaining_text(chat::kMaxPollExplanationLength, text_length(explanation_->toPlainText()), kWarnExplanation));
+        explanation_warning_->setProperty("over", text_length(explanation_->toPlainText()) > static_cast<qsizetype>(chat::kMaxPollExplanationLength));
+        for (auto* label : {question_warning_, explanation_warning_})
         {
-            feedback_->setText(QStringLiteral("问题还可输入 %1 字")
-                                   .arg(static_cast<qsizetype>(chat::kMaxPollQuestionLength) - question_->toPlainText().trimmed().toUcs4().size()));
+            label->style()->unpolish(label);
+            label->style()->polish(label);
         }
-        remaining_->setText(QStringLiteral("还可添加 %1 个选项").arg(static_cast<int>(chat::kMaxPollOptions) - labels.size()));
-        remaining_->setVisible(labels.size() < static_cast<int>(chat::kMaxPollOptions));
-        explanation_->setVisible(quiz_->isChecked());
+        solution_->setVisible(quiz_->isChecked());
         for (int i = 0; i < rows_->count(); ++i)
         {
             auto* row = rows_->itemAt(i)->widget();
-            row->findChild<QRadioButton*>()->setVisible(quiz_->isChecked() && !row->findChild<QLineEdit*>()->text().trimmed().isEmpty());
-            row->findChild<QToolButton*>()->setEnabled(rows_->count() > 1);
+            auto* field = row->findChild<QLineEdit*>();
+            auto const filled = !field->text().trimmed().isEmpty();
+            auto const quiz = quiz_->isChecked();
+            auto* correct = row->findChild<QRadioButton*>();
+            auto* handle = row->findChild<QLabel*>("pollHandle");
+            auto const choosing = quiz && filled;
+            correct->setVisible(choosing);
+            handle->setVisible(!choosing);
+            handle->setPixmap(filled ? svg_icon(u"menu", themed("text_muted"), {20, 20}).pixmap(20, 20) : add_badge());
+            handle->setCursor(filled ? Qt::SizeVerCursor : Qt::ArrowCursor);
+            correct->setEnabled(filled);
+            row->findChild<QToolButton*>("pollRemove")->setVisible(filled);
+            auto* warning = row->findChild<QLabel*>("pollWarning");
+            warning->setText(remaining_text(chat::kMaxPollOptionLength, text_length(field->text()), kWarnOption));
         }
     }
 
@@ -310,30 +440,68 @@ class poll_form final : public QDialog
             add_option();
         }
         refresh_tab_order();
-        refresh();
+        edited();
+    }
+
+    void edited() { refresh(); }
+
+    void show_problem(QString const& problem, QStringList const& labels)
+    {
+        toast_->show_message(problem, toast_kind::kError);
+        QWidget* target = question_;
+        if (!question_->toPlainText().trimmed().isEmpty() &&
+            text_length(question_->toPlainText()) <= static_cast<qsizetype>(chat::kMaxPollQuestionLength))
+        {
+            target = labels.size() < static_cast<qsizetype>(chat::kMinPollOptions)    ? option_field(std::min<int>(labels.size(), rows_->count() - 1))
+                     : quiz_->isChecked() && problem.contains(QStringLiteral("解析")) ? static_cast<QWidget*>(explanation_)
+                                                                                      : options_;
+        }
+        scroll_->ensureWidgetVisible(target);
+        if (target != options_)
+        {
+            target->setFocus();
+        }
     }
 
     void add_option()
     {
         auto* row = new QWidget(options_);
-        auto* line = new QHBoxLayout(row);
-        line->setContentsMargins(0, 0, 0, 0);
-        auto* correct = new QRadioButton;
+        auto* inset = new QHBoxLayout(row);
+        inset->setContentsMargins(22, 0, 0, 0);
+        auto* body = new QWidget(row);
+        body->setObjectName("pollOptionRow");
+        body->setAttribute(Qt::WA_StyledBackground);
+        inset->addWidget(body);
+        auto* line = new QHBoxLayout(body);
+        line->setContentsMargins(0, 11, 14, 11);
+        line->setSpacing(10);
+        auto* handle = new option_handle(row, rows_, [this] { refresh_tab_order(); });
+        line->addWidget(handle);
+        auto* correct = new QRadioButton(body);
+        correct->setObjectName("pollCorrect");
+        correct->setFixedWidth(24);
         correct->setToolTip(QStringLiteral("设为正确答案"));
+        correct->setAccessibleName(QStringLiteral("设为正确答案"));
         answers_.addButton(correct);
         line->addWidget(correct);
         auto* edit = new option_edit;
         edit->setObjectName("pollOption");
-        edit->setPlaceholderText(QStringLiteral("填写选项"));
+        edit->setPlaceholderText(QStringLiteral("添加一个选项…"));
+        edit->setFrame(false);
         line->addWidget(edit, 1);
+        auto* warning = new QLabel;
+        warning->setObjectName("pollWarning");
+        line->addWidget(warning);
         auto* remove = new QToolButton;
         remove->setObjectName("pollRemove");
-        remove->setText(QStringLiteral("×"));
+        remove->setAccessibleName(QStringLiteral("删除选项"));
+        remove->setIcon(svg_icon(u"close", themed("text_secondary"), {16, 16}));
+        remove->setIconSize({16, 16});
+        remove->setAutoRaise(true);
         line->addWidget(remove);
-        line->addWidget(new option_handle(row, rows_, [this] { refresh_tab_order(); }));
         rows_->addWidget(row);
         connect(edit, &QLineEdit::textChanged, this, [this] { trim_options(); });
-        connect(correct, &QRadioButton::toggled, this, [this] { refresh(); });
+        connect(correct, &QRadioButton::toggled, this, [this] { edited(); });
         connect(remove,
                 &QToolButton::clicked,
                 this,
@@ -382,8 +550,13 @@ class poll_form final : public QDialog
     {
         QStringList labels;
         chat::poll_settings settings;
-        if (!membership_verified_ || !available_ || sending_ || !read_input(labels, settings).isEmpty() || chat_.active_conversation() != room_)
+        if (!membership_verified_ || !available_ || sending_ || chat_.active_conversation() != room_)
         {
+            return;
+        }
+        if (auto const problem = read_input(labels, settings); !problem.isEmpty())
+        {
+            show_problem(problem, labels);
             return;
         }
         if (!request_id_)
@@ -417,12 +590,13 @@ class poll_form final : public QDialog
         }
         refresh();
         feedback_->setText(refused ? error : QStringLiteral("%1。创建结果尚未确认，可重试原请求。").arg(error));
+        feedback_->show();
     }
 
     void connect_inputs()
     {
         connect(quiz_,
-                &QCheckBox::toggled,
+                &QAbstractButton::toggled,
                 this,
                 [this](bool on)
                 {
@@ -430,10 +604,10 @@ class poll_form final : public QDialog
                     {
                         multiple_->setChecked(false);
                     }
-                    refresh();
+                    edited();
                 });
         connect(multiple_,
-                &QCheckBox::toggled,
+                &QAbstractButton::toggled,
                 this,
                 [this](bool on)
                 {
@@ -441,12 +615,12 @@ class poll_form final : public QDialog
                     {
                         quiz_->setChecked(false);
                     }
-                    refresh();
+                    edited();
                 });
-        connect(question_, &QPlainTextEdit::textChanged, this, [this] { refresh(); });
-        connect(explanation_, &QPlainTextEdit::textChanged, this, [this] { refresh(); });
-        connect(buttons_, &QDialogButtonBox::rejected, this, &QDialog::reject);
-        connect(buttons_, &QDialogButtonBox::accepted, this, [this] { submit(); });
+        connect(question_, &QPlainTextEdit::textChanged, this, [this] { edited(); });
+        connect(explanation_, &QPlainTextEdit::textChanged, this, [this] { edited(); });
+        connect(cancel_, &QPushButton::clicked, this, &QDialog::reject);
+        connect(ok_, &QPushButton::clicked, this, [this] { submit(); });
     }
 
     void connect_session()
@@ -511,18 +685,23 @@ class poll_form final : public QDialog
     chat_widget& chat_;
     qint64 room_;
     QButtonGroup answers_;
+    QScrollArea* scroll_ = nullptr;
     QWidget* panel_ = nullptr;
+    QWidget* solution_ = nullptr;
     QVBoxLayout* form_ = nullptr;
     QVBoxLayout* rows_ = nullptr;
     QWidget* options_ = nullptr;
     QPlainTextEdit* question_ = nullptr;
     QPlainTextEdit* explanation_ = nullptr;
-    QCheckBox* anonymous_ = nullptr;
-    QCheckBox* multiple_ = nullptr;
-    QCheckBox* quiz_ = nullptr;
+    toggle_switch* show_voters_ = nullptr;
+    toggle_switch* multiple_ = nullptr;
+    toggle_switch* quiz_ = nullptr;
+    QLabel* question_warning_ = nullptr;
+    QLabel* explanation_warning_ = nullptr;
     QLabel* remaining_ = nullptr;
     QLabel* feedback_ = nullptr;
-    QDialogButtonBox* buttons_ = nullptr;
+    toast* toast_ = nullptr;
+    QPushButton* cancel_ = nullptr;
     QPushButton* ok_ = nullptr;
     qint64 request_id_ = 0;
     bool sending_ = false;

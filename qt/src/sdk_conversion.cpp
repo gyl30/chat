@@ -72,17 +72,13 @@ read_positions to_read_positions(std::vector<chat::read_position> const& values)
     return positions;
 }
 
-user_data to_user_data(chat::user const& user)
-{
-    return {user.id, from_utf8(user.username), false, 0, user.avatar, {}, {}, from_utf8(user.nickname)};
-}
+user_data to_user_data(chat::user const& user) { return {user.id, from_utf8(user.username), false, user.avatar, {}, {}, from_utf8(user.nickname)}; }
 
 user_data to_contact_data(chat::contact_entry const& item)
 {
     return {item.id,
             from_utf8(item.username),
             false,
-            0,
             {item.avatar_revision, item.has_avatar},
             from_utf8(item.remark),
             from_utf8(item.group),
@@ -106,7 +102,6 @@ presence_data to_presence_data(chat::presence const& value)
     presence_data presence;
     presence.user = value.user;
     presence.online = value.online;
-    presence.last_seen = value.last_seen;
     return presence;
 }
 

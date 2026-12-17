@@ -18,12 +18,11 @@ std::expected<std::optional<std::int64_t>, sqlite_error> register_account(sqlite
         return std::unexpected(std::move(transaction.error()));
     }
     if (auto error = db.exec(R"SQL(
-        INSERT INTO users(username,password_hash,last_seen_at) VALUES(?1,?2,?3)
+        INSERT INTO users(username,password_hash) VALUES(?1,?2)
         ON CONFLICT(username) DO NOTHING
     )SQL",
                              username,
-                             password_hash,
-                             epoch_milliseconds());
+                             password_hash);
         error)
     {
         return std::unexpected(std::move(error));
@@ -73,7 +72,7 @@ std::expected<std::vector<chat::user>, sqlite_error> search_accounts(sqlite_data
         SELECT u.id,u.username,u.avatar_revision,a.user_id IS NOT NULL,u.nickname
         FROM users u LEFT JOIN user_avatars a ON a.user_id=u.id WHERE u.id<>?1
           AND (instr(chat_lower(u.username),chat_lower(?2))=1 OR instr(chat_lower(u.nickname),chat_lower(?2))>0)
-        ORDER BY (u.username=?2) DESC,u.username,u.id LIMIT 20
+        ORDER BY (u.username=?2) DESC,u.username COLLATE chat_natural,u.id LIMIT 20
     )SQL",
                                 user,
                                 prefix);
@@ -244,26 +243,14 @@ std::expected<std::vector<std::int64_t>, sqlite_error> read_avatar_recipients(sq
     }
 }
 
-std::expected<presence_change, sqlite_error> record_presence(sqlite_database& db, std::int64_t user, bool online)
+std::expected<std::vector<std::int64_t>, sqlite_error> read_presence_watchers(sqlite_database& db, std::int64_t user)
 {
-    auto transaction = online ? sqlite_transaction::begin_read(db) : sqlite_transaction::begin_immediate(db);
-    if (!transaction)
-    {
-        return std::unexpected(std::move(transaction.error()));
-    }
-    presence_change result{online ? 0 : epoch_milliseconds(), {}};
-    if (!online)
-    {
-        if (auto error = db.exec("UPDATE users SET last_seen_at=?2 WHERE id=?1", user, result.last_seen); error)
-        {
-            return std::unexpected(std::move(error));
-        }
-    }
     auto statement = db.prepare("SELECT owner_id FROM contacts WHERE contact_id=?1 ORDER BY owner_id", user);
     if (!statement)
     {
         return std::unexpected(std::move(statement.error()));
     }
+    std::vector<std::int64_t> watchers;
     for (;;)
     {
         auto row = statement->step();
@@ -273,22 +260,16 @@ std::expected<presence_change, sqlite_error> record_presence(sqlite_database& db
         }
         if (!*row)
         {
-            break;
+            return watchers;
         }
-        result.recipients.push_back(statement->column_int64(0));
+        watchers.push_back(statement->column_int64(0));
     }
-    if (auto error = transaction->commit(); error)
-    {
-        return std::unexpected(std::move(error));
-    }
-    return result;
 }
 
 std::expected<std::vector<chat::presence>, sqlite_error> read_contact_presence(sqlite_database& db, std::int64_t user)
 {
     auto statement = db.prepare(R"SQL(
-        SELECT u.id,u.last_seen_at FROM contacts c JOIN users u ON u.id=c.contact_id
-        WHERE c.owner_id=?1 ORDER BY u.id
+        SELECT contact_id FROM contacts WHERE owner_id=?1 ORDER BY contact_id
     )SQL",
                                 user);
     if (!statement)
@@ -307,7 +288,7 @@ std::expected<std::vector<chat::presence>, sqlite_error> read_contact_presence(s
         {
             return result;
         }
-        result.push_back({statement->column_int64(0), false, statement->column_int64(1)});
+        result.push_back({statement->column_int64(0), false});
     }
 }
 

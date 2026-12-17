@@ -385,27 +385,26 @@ void client_bridge::join_group(QString token)
                         deliver(
                             [this](auto result)
                             {
-                                conversation_data value;
-                                if (result && result->state == chat::group_join_state::kPending)
+                                emit group_join_finished(error_text(result));
+                                if (!result)
+                                {
+                                    return;
+                                }
+                                if (result->state == chat::group_join_state::kPending)
                                 {
                                     emit group_join_feedback(QStringLiteral("已申请加入 %1，等待管理员处理").arg(from_utf8(result->title)));
                                     return;
                                 }
-                                if (result)
-                                {
-                                    ++conversations_generation_;
-                                    value.id = result->conversation;
-                                    value.group = true;
-                                    value.username = from_utf8(result->title);
-                                    value.member_count = result->member_count;
-                                }
-                                emit conversation_opened(value, error_text(result));
-                                if (result)
-                                {
-                                    emit group_join_feedback((result->state == chat::group_join_state::kMember ? QStringLiteral("你已是 %1 的成员")
-                                                                                                               : QStringLiteral("已加入 %1"))
-                                                                 .arg(value.username));
-                                }
+                                ++conversations_generation_;
+                                conversation_data value;
+                                value.id = result->conversation;
+                                value.group = true;
+                                value.username = from_utf8(result->title);
+                                value.member_count = result->member_count;
+                                emit conversation_opened(value, {});
+                                emit group_join_feedback((result->state == chat::group_join_state::kMember ? QStringLiteral("你已是 %1 的成员")
+                                                                                                           : QStringLiteral("已加入 %1"))
+                                                             .arg(value.username));
                             }));
 }
 

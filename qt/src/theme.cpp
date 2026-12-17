@@ -1,4 +1,6 @@
 #include "theme.hpp"
+
+#include "popup_layer.hpp"
 #include "theme_manager.hpp"
 #include <QAbstractButton>
 #include <QAccessibleObject>
@@ -19,6 +21,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QStyle>
+#include <algorithm>
 #include <utility>
 #if defined(CHAT_HAVE_XCB) && QT_CONFIG(xcb)
 #include <QScopedPointer>
@@ -264,11 +267,34 @@ void round_popups()
     }
 }
 
+int list_dialog_height(QWidget const& anchor)
+{
+    constexpr int kMinimumHeight = 360;
+    constexpr int kMaximumHeight = 720;
+    auto const* main = anchor.window();
+    while (main->parentWidget())
+    {
+        main = main->parentWidget()->window();
+    }
+    return std::clamp(main->height() * 4 / 5, kMinimumHeight, kMaximumHeight);
+}
+
+void dock_popup(QDialog& dialog)
+{
+    if (auto* layer = popup_layer::find(dialog))
+    {
+        layer->present(dialog);
+    }
+    else
+    {
+        round_window(dialog, chat_theme::kDialogRadius);
+    }
+}
+
 QHBoxLayout* frame_dialog(QDialog& dialog, bool resizable)
 {
     dialog.setWindowFlag(Qt::FramelessWindowHint);
     dialog.setProperty("chatPopup", true);
-    round_window(dialog, chat_theme::kDialogRadius);
     auto* bar = new QWidget(&dialog);
     auto* row = new QHBoxLayout(bar);
     row->setContentsMargins(16, 6, 8, 4);
@@ -289,6 +315,7 @@ QHBoxLayout* frame_dialog(QDialog& dialog, bool resizable)
     row->addWidget(close);
     dialog.layout()->setMenuBar(bar);
     dialog.setSizeGripEnabled(resizable);
+    dock_popup(dialog);
     if (!qobject_cast<QMessageBox*>(&dialog) && !qobject_cast<QInputDialog*>(&dialog))
     {
         dialog.setFocus(Qt::OtherFocusReason);

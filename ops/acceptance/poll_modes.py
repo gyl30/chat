@@ -105,7 +105,7 @@ async def verify_composer(ui, gate, creator, room, database):
 
     for kind in ("single", "multiple", "quiz"):
         await ui.call("poll_ui", create=True)
-        await ui.wait("poll_ui", lambda r: r.get("title") == "发起群投票")
+        await ui.wait("poll_ui", lambda r: r.get("title") == "发起投票")
         question = "正式表单 🗳 " + kind
         fields = dict(
             question=question,

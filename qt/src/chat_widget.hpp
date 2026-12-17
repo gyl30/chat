@@ -26,6 +26,7 @@
 #include "message_images.hpp"
 
 class client_bridge;
+class join_group_dialog;
 class download_tasks;
 class QAction;
 class QDialog;
@@ -96,6 +97,7 @@ class chat_widget final : public QWidget
     void set_loading();
     void show_error(QString message);
     void show_info(QString message);
+    void finish_group_join(QString error);
     void set_conversations_error(QString message);
     void set_connection_available(bool available);
     void set_connection_status(QString text, bool retry_enabled);
@@ -205,6 +207,7 @@ class chat_widget final : public QWidget
     QWidget* timeline_;
     QWidget* poll_page_ = nullptr;
     QPointer<QWidget> poll_return_focus_;
+    QPointer<join_group_dialog> join_dialog_;
     void setup_chat_header(QVBoxLayout* chat_layout);
     void setup_message_list(QVBoxLayout* chat_layout);
     void choose_forward_target(QList<QPersistentModelIndex> const& rows);

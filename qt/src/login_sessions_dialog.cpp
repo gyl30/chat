@@ -11,11 +11,11 @@
 #include <QMenu>
 #include <QLabel>
 #include <QLineEdit>
-#include <QMessageBox>
 #include <QPushButton>
 #include <QDialogButtonBox>
 #include <QVBoxLayout>
 
+#include "popup_layer.hpp"
 #include "client_bridge.hpp"
 #include "theme.hpp"
 #include "theme_manager.hpp"
@@ -212,9 +212,12 @@ void login_sessions_dialog::connect_session_events()
 {
     auto close_on_session_loss = [this]
     {
-        if (auto* confirmation = findChild<QMessageBox*>(QStringLiteral("confirmationDialog")))
+        for (auto* confirmation : owned_dialogs(*this))
         {
-            confirmation->reject();
+            if (confirmation->objectName() == QStringLiteral("confirmationDialog"))
+            {
+                confirmation->reject();
+            }
         }
         password_dialog_->reject();
         reject();

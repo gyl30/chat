@@ -75,7 +75,6 @@ settings_dialog::settings_dialog(QWidget* parent) : QDialog(parent)
     setWindowTitle(QStringLiteral("设置"));
     setAccessibleName(QStringLiteral("设置"));
     setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
-    round_window(*this, chat_theme::kDialogRadius);
     setWindowModality(Qt::WindowModal);
     resize(520, 530);
     setMinimumSize(420, 400);
@@ -92,6 +91,7 @@ settings_dialog::settings_dialog(QWidget* parent) : QDialog(parent)
     build_chat_page();
     build_desktop_page();
     connect_navigation();
+    dock_popup(*this);
 }
 
 void settings_dialog::build_header(QVBoxLayout& outer)

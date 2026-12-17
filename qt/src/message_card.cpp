@@ -131,6 +131,9 @@ int layout_poll_card(QPainter* painter,
 {
     auto const title = title_font(font);
     QFontMetrics const metrics(font);
+    auto small = font;
+    small.setPixelSize(13);
+    QFontMetrics const small_metrics(small);
     auto text_row = [&](int y, int x, int available, QFont const& face, QString text, QColor ink)
     {
         QTextLayout paragraph(text.replace(u'\n', QChar::LineSeparator), face);
@@ -155,18 +158,15 @@ int layout_poll_card(QPainter* painter,
     };
     int y = text_row(0, 0, width, title, question, themed("text")) + 4;
     const bool results = poll.selection || poll.closed;
-    QString type = poll.anonymous ? QStringLiteral("匿名") : QStringLiteral("实名");
-    type += poll.quiz ? QStringLiteral("问答") : (poll.multiple ? QStringLiteral("多选投票") : QStringLiteral("投票"));
-    if (poll.closed)
-    {
-        type += QStringLiteral(" · 已结束");
-    }
+    QString type = poll.closed ? QStringLiteral("最终结果")
+                   : poll.quiz ? (poll.anonymous ? QStringLiteral("匿名测验") : QStringLiteral("测验"))
+                               : (poll.anonymous ? QStringLiteral("匿名投票") : QStringLiteral("投票"));
     const int solution_width = poll.explanation.empty() ? 0 : 26;
     const int avatar_width = int(poll.recent.size()) * 15 + 5;
-    const int type_height = text_row(y, 0, width - avatar_width - solution_width, font, type, themed("text_secondary"));
+    const int type_height = text_row(y, 0, width - avatar_width - solution_width, small, type, themed("text_secondary"));
     if (painter)
     {
-        int x = std::min(width - avatar_width - solution_width, metrics.horizontalAdvance(type) + 8);
+        int x = std::min(width - avatar_width - solution_width, small_metrics.horizontalAdvance(type) + 8);
         for (const auto& person : poll.recent)
         {
             paint_avatar(*painter,
@@ -206,15 +206,15 @@ int layout_poll_card(QPainter* painter,
     percent_font.setWeight(QFont::DemiBold);
     const QFontMetrics percent_metrics(percent_font);
     const int result_left = percent_metrics.horizontalAdvance(QStringLiteral("100%")) + 12;
-    constexpr int kBarHeight = 4, min_bar = 4, bar_right = 4, bar_gap = 6;
+    constexpr int kBarHeight = 4, min_bar = 4, bar_right = 4, bar_gap = 6, kAnswerLeft = 32, kRadio = 18;
     for (const auto& option : poll.options)
     {
         auto bit = chat::poll_bit(option.position);
         bool chosen = (poll.selection & bit) != 0;
         bool correct = poll.correct == option.position;
-        int left = results ? result_left : 30;
+        int left = results ? result_left : kAnswerLeft;
         int h = text_row(y + 5, left, width - left, font, QString::fromStdString(option.label), themed("text"));
-        QRect row(0, y, width, h + (results ? 18 : 12));
+        QRect row(0, y, width, h + (results ? 18 : 20));
         auto ink = themed(correct ? "online" : poll.quiz && chosen ? "danger" : "accent");
         if (painter)
         {
@@ -256,26 +256,40 @@ int layout_poll_card(QPainter* painter,
             }
             else
             {
-                QPoint center(12, y + 5 + metrics.height() / 2);
-                painter->setPen(QPen(themed("accent"), 1.6));
-                painter->setBrush(Qt::NoBrush);
-                if (pending && (draft & bit))
+                QRectF box(1, y + 5 + (metrics.height() - kRadio) / 2. + 1, kRadio - 2, kRadio - 2);
+                auto const center = box.center();
+                auto const marked = (draft & bit) != 0;
+                auto const shape = [&](QRectF const& area)
                 {
-                    painter->drawArc(QRect(center - QPoint(8, 8), QSize(16, 16)), 40 * 16, 260 * 16);
+                    if (poll.multiple)
+                    {
+                        painter->drawRoundedRect(area, 3, 3);
+                    }
+                    else
+                    {
+                        painter->drawEllipse(area);
+                    }
+                };
+                painter->setBrush(Qt::NoBrush);
+                if (pending && marked)
+                {
+                    painter->setPen(QPen(themed("accent"), 2, Qt::SolidLine, Qt::RoundCap));
+                    painter->drawArc(box, 40 * 16, 260 * 16);
+                }
+                else if (marked)
+                {
+                    painter->setPen(QPen(themed("accent"), 2));
+                    painter->setBrush(themed("accent"));
+                    shape(box);
+                    painter->setPen(QPen(themed("on_accent"), 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                    painter->drawPolyline(QPolygonF{center + QPointF(-4, 0), center + QPointF(-1, 3), center + QPointF(4, -3)});
                 }
                 else
                 {
-                    if (draft & bit)
-                    {
-                        painter->setBrush(themed("accent"));
-                    }
-                    painter->drawEllipse(center, 8, 8);
-                    if (draft & bit)
-                    {
-                        painter->setPen(QPen(themed("on_accent"), 1.6));
-                        painter->drawLine(center - QPoint(4, 0), center + QPoint(-1, 3));
-                        painter->drawLine(center + QPoint(-1, 3), center + QPoint(4, -3));
-                    }
+                    auto ring = themed("text_secondary");
+                    ring.setAlphaF(point && row.contains(*point) ? 1.f : 0.7f);
+                    painter->setPen(QPen(ring, 2));
+                    shape(box);
                 }
             }
         }
@@ -294,39 +308,45 @@ int layout_poll_card(QPainter* painter,
     }
     auto footer = [&](QString label, int command, bool enabled)
     {
-        QRect rect(0, y, width, metrics.height() + 14);
+        QRect rect(0, y + 4, width, metrics.height() + 12);
         if (painter)
         {
-            painter->setPen(themed("border"));
-            painter->drawLine(0, y, width - 1, y);
-            painter->setPen(themed(command && enabled ? "link" : "text_secondary"));
-            painter->setFont(font);
+            painter->setPen(themed(enabled ? "link" : "text_muted"));
+            painter->setFont(title);
             painter->drawText(rect, Qt::AlignCenter, label);
         }
         if (enabled && action && point && rect.contains(*point))
         {
             *action = command;
         }
-        y += rect.height();
+        y += rect.height() + 4;
     };
     if (has_poll_results(poll))
     {
-        footer(QStringLiteral("查看结果"), kPollResults, true);
+        footer(QStringLiteral("查看结果（%1）").arg(poll.participants), kPollResults, true);
     }
     else if (poll.multiple && !results)
     {
-        footer(QStringLiteral("提交投票"), kPollSubmit, draft && !pending);
+        footer(QStringLiteral("投票"), kPollSubmit, draft && !pending);
     }
     else
     {
-        auto count = QStringLiteral("%1 人参与").arg(poll.participants);
+        auto count = !poll.participants ? (poll.quiz ? QStringLiteral("暂无作答") : QStringLiteral("暂无投票"))
+                                        : (poll.quiz ? QStringLiteral("%1 人作答") : QStringLiteral("%1 人投票")).arg(poll.participants);
         if (poll.anonymous && !poll.multiple)
         {
-            y += text_row(y + 3, 0, width, font, count, themed("text_secondary")) + 4;
+            y += text_row(y + 3, 0, width, small, count, themed("text_secondary")) + 4;
         }
         else
         {
-            y += text_row(y + 6, 0, width, font, count, themed("text_secondary")) + 10;
+            QRect rect(0, y + 6, width, small_metrics.height());
+            if (painter)
+            {
+                painter->setPen(themed("text_secondary"));
+                painter->setFont(small);
+                painter->drawText(rect, Qt::AlignCenter, count);
+            }
+            y += rect.height() + 16;
         }
     }
     return y;

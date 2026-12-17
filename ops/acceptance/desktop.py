@@ -871,12 +871,17 @@ async def contacts_cases(ui, stack, url, a, binary, root):
     assert (await ui.call("contacts"))["names"] == ["小北"]
     await ui.call("add_contact", open=True)
     initial = await ui.wait("add_contact", lambda r: r["open"])
-    found = await ui.call("add_contact", text="c")
+    typed = await ui.call("add_contact", text="c")
+    await asyncio.sleep(0.8)
+    typed = await ui.call("add_contact")
+    assert not typed["results"] and typed["intro"] == initial["intro"], typed
+    await ui.call("add_contact", enter=True)
     found = await ui.wait("add_contact", lambda r: r["results"] >= 1)
     assert found["height"] == initial["height"], (initial, found)
-    same = await ui.call("add_contact", text="c ")
+    assert initial["height"] == max(360, min(720, initial["windowHeight"] * 4 // 5)), initial
+    same = await ui.call("add_contact", text="c ", enter=True)
     assert same["results"] == found["results"] and same["height"] == initial["height"], same
-    await ui.call("add_contact", text="无此用户")
+    await ui.call("add_contact", text="无此用户", enter=True)
     missing = await ui.wait("add_contact", lambda r: r["intro"].startswith("没有找到"))
     assert missing["height"] == initial["height"] and not missing["results"], missing
     await ui.call("add_contact", close=True)

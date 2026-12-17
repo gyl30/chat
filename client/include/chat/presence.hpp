@@ -10,7 +10,6 @@ struct presence
 {
     std::int64_t user = 0;
     bool online = false;
-    std::int64_t last_seen = 0;
 };
 
 }

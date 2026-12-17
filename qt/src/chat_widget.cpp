@@ -1,5 +1,6 @@
 #include "chat_widget.hpp"
 #include "forward_dialog.hpp"
+#include "natural_order.hpp"
 #include "sidebar_search.hpp"
 #include "sidebar_header.hpp"
 #include "join_group_dialog.hpp"
@@ -22,7 +23,6 @@
 #include "diagnostic_log.hpp"
 #include "message_card.hpp"
 #include "theme_manager.hpp"
-#include <chat/invite.hpp>
 #include <chat/text.hpp>
 
 #include <utility>
@@ -231,7 +231,7 @@ void chat_widget::connect_contacts()
                 {
                     if (contacts_->is_contact(it.key()))
                     {
-                        contacts_->set_presence(it->user, it->online, it->last_seen);
+                        contacts_->set_presence(it->user, it->online);
                         ++it;
                         continue;
                     }
@@ -1341,7 +1341,7 @@ void chat_widget::update_chat_status()
     QString text;
     if (!names.isEmpty())
     {
-        names.sort();
+        std::ranges::stable_sort(names, natural_less);
         text = !active_group_
                    ? QStringLiteral("正在输入…")
                    : names.mid(0, 3).join(QStringLiteral("、")) + (names.size() > 3 ? QStringLiteral("等人正在输入…") : QStringLiteral("正在输入…"));
@@ -1355,7 +1355,7 @@ void chat_widget::update_chat_status()
     }
     else if (const auto peer = presence_.constFind(active_peer_); peer != presence_.cend())
     {
-        text = presence_text(peer->online, peer->last_seen);
+        text = presence_text(peer->online);
     }
     header_->set_status(text);
 }
@@ -1365,7 +1365,7 @@ void chat_widget::set_presences(QList<presence_data> users)
     for (auto const& old : presence_)
     {
         conversations_->set_online(old.user, false);
-        contacts_->set_presence(old.user, false, 0);
+        contacts_->set_presence(old.user, false);
     }
     presence_.clear();
     for (auto& user : users)
@@ -1389,7 +1389,7 @@ void chat_widget::set_presence(presence_data user)
         update_chat_status();
     }
     conversations_->set_online(user.user, user.online);
-    contacts_->set_presence(user.user, user.online, user.last_seen);
+    contacts_->set_presence(user.user, user.online);
 }
 
 void chat_widget::set_messages(qint64 user,
@@ -1933,18 +1933,35 @@ void chat_widget::set_conversation_pinned(qint64 conversation, bool pinned) { co
 
 void chat_widget::join_group()
 {
-    auto const input = ask_invite_token(this);
-    if (!input || !connection_available_)
+    if (join_dialog_)
     {
+        join_dialog_->raise();
+        join_dialog_->activateWindow();
         return;
     }
-    auto const token = chat::normalize_invite_token(input->toStdString());
-    if (!token)
+    join_group_dialog dialog(this);
+    join_dialog_ = &dialog;
+    connect(&dialog,
+            &join_group_dialog::join_requested,
+            this,
+            [this, &dialog](QString const& token)
+            {
+                if (!connection_available_)
+                {
+                    dialog.finish(QStringLiteral("连接已断开，请重连后再试"));
+                    return;
+                }
+                emit group_join_requested(token);
+            });
+    dialog.exec();
+}
+
+void chat_widget::finish_group_join(QString error)
+{
+    if (join_dialog_)
     {
-        show_error(QStringLiteral("邀请码无效，请检查后重新输入"));
-        return;
+        join_dialog_->finish(error);
     }
-    emit group_join_requested(QString::fromStdString(*token));
 }
 
 void chat_widget::create_group()

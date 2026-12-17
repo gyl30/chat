@@ -12,7 +12,7 @@ class friend_list_model final : public QAbstractListModel
    public:
     enum role
     {
-        kHeaderRole = user_model::kLastSeenRole + 1,
+        kHeaderRole = user_model::kOnlineRole + 1,
         kCollapsedRole,
         kCountRole
     };

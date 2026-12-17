@@ -20,6 +20,7 @@
 #include "icons.hpp"
 #include "theme.hpp"
 #include "theme_manager.hpp"
+#include "toggle_switch.hpp"
 
 namespace
 {
@@ -27,35 +28,6 @@ constexpr int kAvatarSize = 56;
 constexpr int kAnimationMs = 180;
 constexpr qreal kScrimOpacity = 0.35;
 
-class toggle_switch final : public QAbstractButton
-{
-   public:
-    explicit toggle_switch(QWidget* parent) : QAbstractButton(parent)
-    {
-        setCheckable(true);
-        setCursor(Qt::PointingHandCursor);
-        setFixedSize(38, 22);
-    }
-
-   protected:
-    void paintEvent(QPaintEvent*) override
-    {
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(themed(isChecked() ? "accent" : "border"));
-        painter.drawRoundedRect(rect(), height() / 2.0, height() / 2.0);
-        auto const knob = height() - 6;
-        painter.setBrush(themed("surface"));
-        painter.drawEllipse(QRect(isChecked() ? width() - knob - 3 : 3, 3, knob, knob));
-        if (hasFocus())
-        {
-            painter.setPen(QPen(themed("focus"), 1.5));
-            painter.setBrush(Qt::NoBrush);
-            painter.drawRoundedRect(QRectF(rect()).adjusted(0.75, 0.75, -0.75, -0.75), height() / 2.0, height() / 2.0);
-        }
-    }
-};
 }
 
 navigation_drawer::navigation_drawer(QWidget& host, QWidget const& covered) : QWidget(&host), covered_(covered)

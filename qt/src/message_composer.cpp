@@ -47,6 +47,7 @@
 #include "emoji_text.hpp"
 #include "icons.hpp"
 #include "message_model.hpp"
+#include "natural_order.hpp"
 #include "theme.hpp"
 #include "theme_manager.hpp"
 
@@ -499,13 +500,17 @@ void message_composer::setup_mention_menu()
                                 }
                             });
                 }
-                for (auto const& member : messages_.members())
+                auto const shown = [this](member_data const& member)
+                { return user_display_name(member.username, member.nickname, contacts_.remark(member.id)); };
+                auto members = messages_.members();
+                std::ranges::stable_sort(members, natural_less, shown);
+                for (auto const& member : members)
                 {
                     if (member.id == self_user_)
                     {
                         continue;
                     }
-                    auto const name = user_display_name(member.username, member.nickname, contacts_.remark(member.id));
+                    auto const name = shown(member);
                     auto* action = candidates->addAction(name == member.username ? name : QStringLiteral("%1 (@%2)").arg(name, member.username));
                     connect(action,
                             &QAction::triggered,

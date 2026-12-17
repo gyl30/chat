@@ -48,8 +48,6 @@ QVariant user_model::data(QModelIndex const& index, int role) const
             return item->id;
         case kOnlineRole:
             return item->online;
-        case kLastSeenRole:
-            return item->last_seen;
         case Qt::DecorationRole:
             return avatars_ ? QVariant::fromValue(avatars_->image(item->id)) : QVariant{};
         default:
@@ -71,7 +69,7 @@ void user_model::set_users(QList<user_data> users)
     endResetModel();
 }
 
-void user_model::set_presence(qint64 user, bool online, qint64 last_seen)
+void user_model::set_presence(qint64 user, bool online)
 {
     for (int row = 0; row < users_.size(); ++row)
     {
@@ -81,15 +79,14 @@ void user_model::set_presence(qint64 user, bool online, qint64 last_seen)
             continue;
         }
 
-        if (item.online == online && item.last_seen == last_seen)
+        if (item.online == online)
         {
             return;
         }
 
         item.online = online;
-        item.last_seen = last_seen;
         auto const item_index = index(row, 0);
-        emit dataChanged(item_index, item_index, {kOnlineRole, kLastSeenRole});
+        emit dataChanged(item_index, item_index, {kOnlineRole});
         return;
     }
 }

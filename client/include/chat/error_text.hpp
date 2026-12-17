@@ -38,7 +38,7 @@ inline std::string error_text(error const& value)
         {"Group unavailable", "群聊不可用"},
         {"Group permission denied", "没有执行此操作的群权限"},
         {"Member unavailable", "该成员已不在群中"},
-        {"Invite unavailable", "邀请码无效或已失效"},
+        {"Invite unavailable", "无效的邀请码"},
         {"Too many invite attempts", "邀请码尝试次数过多，请 10 分钟后再试"},
         {"Invitees must be your contacts", "只能邀请自己的好友"},
         {"At most three administrators are allowed", "最多只能设置三名管理员"},

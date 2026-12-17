@@ -27,7 +27,7 @@ forward_dialog::forward_dialog(sources const& sources, QList<QPersistentModelInd
     setWindowTitle(QStringLiteral("选择转发目标"));
     build_form();
     frame_dialog(*this);
-    resize(428, 480);
+    resize(428, list_dialog_height(*parent));
     connect_sources();
     populate();
     search_->setFocus();
@@ -185,7 +185,6 @@ void forward_dialog::add_target(qint64 id,
     if (auto const presence = sources_.presence(peer))
     {
         item->setData(user_model::kOnlineRole, presence->online);
-        item->setData(user_model::kLastSeenRole, presence->last_seen);
     }
     item->setData(Qt::UserRole, id);
     item->setData(Qt::UserRole + 1, peer);

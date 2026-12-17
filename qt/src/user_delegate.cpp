@@ -76,7 +76,6 @@ void user_delegate::paint(QPainter* painter, QStyleOptionViewItem const& option,
 
     auto const username = index.data(Qt::DisplayRole).toString();
     auto const online = index.data(user_model::kOnlineRole).toBool();
-    auto const last_seen = index.data(user_model::kLastSeenRole).toLongLong();
     const auto avatar_rect = user_avatar_rect(rect, mode_);
     paint_avatar(*painter, avatar_rect, username, mode_ == layout::kCompact ? 17 : 19, index.data(Qt::DecorationRole).value<QPixmap>());
     if (online)
@@ -99,7 +98,7 @@ void user_delegate::paint(QPainter* painter, QStyleOptionViewItem const& option,
     }
     auto const badge = index.data(kBadgeRole).toString();
     const auto request_status = index.data(Qt::StatusTipRole);
-    const auto status = status_ ? status_(index) : request_status.isValid() ? request_status.toString() : presence_text(online, last_seen);
+    const auto status = status_ ? status_(index) : request_status.isValid() ? request_status.toString() : presence_text(online);
 
     QFont username_font = option.font;
     username_font.setWeight(mode_ == layout::kCompact ? QFont::Bold : QFont::Medium);

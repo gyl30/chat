@@ -65,6 +65,7 @@
 #include "group_dialog.hpp"
 #include "client_bridge.hpp"
 #include "theme.hpp"
+#include "popup_layer.hpp"
 #include "title_bar.hpp"
 #include "window_frame.hpp"
 #include "icons.hpp"
@@ -115,6 +116,7 @@ void main_window::setup_window_frame()
     setCentralWidget(frame_);
     title_bar_ = frame_->title();
     pages_ = &frame_->pages();
+    new popup_layer(*pages_);
 }
 
 void main_window::setup_login_page(QString server_url)
@@ -807,6 +809,7 @@ void main_window::connect_group_actions()
                 client_->get_conversations();
             });
     connect(client_.get(), &client_bridge::group_join_feedback, chat_page_, &chat_widget::show_info);
+    connect(client_.get(), &client_bridge::group_join_finished, chat_page_, &chat_widget::finish_group_join);
     connect(client_.get(),
             &client_bridge::group_join_request_changed,
             this,

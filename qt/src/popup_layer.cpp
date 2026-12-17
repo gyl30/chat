@@ -1,0 +1,398 @@
+#include "popup_layer.hpp"
+
+#include <QAction>
+#include <QApplication>
+#include <QDialog>
+#include <QEvent>
+#include <QGraphicsDropShadowEffect>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QShortcut>
+#include <QVariantAnimation>
+
+#include <algorithm>
+#include <functional>
+
+#include "theme_manager.hpp"
+
+namespace
+{
+constexpr qreal kScrimOpacity = 0.35;
+constexpr int kFadeMs = 150;
+constexpr int kMargin = 16;
+
+class layer_shade final : public QWidget
+{
+   public:
+    layer_shade(QWidget& parent, QVariantAnimation& fade, std::function<void()> dismiss) : QWidget(&parent), fade_(fade), dismiss_(std::move(dismiss))
+    {
+        connect(&fade_, &QVariantAnimation::valueChanged, this, qOverload<>(&QWidget::update));
+    }
+
+   protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        auto scrim = themed("scrim");
+        scrim.setAlphaF(static_cast<float>(kScrimOpacity * fade_.currentValue().toReal()));
+        QPainter(this).fillRect(rect(), scrim);
+    }
+
+    void mousePressEvent(QMouseEvent* event) override { event->accept(); }
+
+    void mouseReleaseEvent(QMouseEvent* event) override
+    {
+        event->accept();
+        if (event->button() == Qt::LeftButton && rect().contains(event->position().toPoint()))
+        {
+            dismiss_();
+        }
+    }
+
+    void wheelEvent(QWheelEvent* event) override { event->accept(); }
+
+   private:
+    QVariantAnimation& fade_;
+    std::function<void()> dismiss_;
+};
+
+bool inside(QWidget const& outer, QWidget const* widget) { return widget && (widget == &outer || outer.isAncestorOf(widget)); }
+}
+
+popup_layer::popup_layer(QWidget& host) : QWidget(&host), host_(host)
+{
+    setObjectName(QStringLiteral("popupLayer"));
+    fade_ = new QVariantAnimation(this);
+    fade_->setDuration(kFadeMs);
+    fade_->setStartValue(0.0);
+    fade_->setEndValue(1.0);
+    shade_ = new layer_shade(*this,
+                             *fade_,
+                             [this]
+                             {
+                                 if (auto* dialog = top())
+                                 {
+                                     dialog->close();
+                                 }
+                             });
+    setGeometry(host_.rect());
+    shade_->setGeometry(rect());
+    hide();
+    host_.installEventFilter(this);
+    qApp->installEventFilter(this);
+    connect(qApp, &QApplication::focusChanged, this, &popup_layer::focus_moved);
+}
+
+void popup_layer::focus_moved(QWidget* old, QWidget* now)
+{
+    if (!now)
+    {
+        return;
+    }
+    if (!isAncestorOf(now))
+    {
+        outside_focus_ = now;
+        return;
+    }
+    if (!now->isVisible() && old && old->isVisible())
+    {
+        old->setFocus(Qt::OtherFocusReason);
+    }
+}
+
+popup_layer::~popup_layer()
+{
+    for (auto* dialog : owners_.keys())
+    {
+        disconnect(dialog, nullptr, this, nullptr);
+        dialog->removeEventFilter(this);
+    }
+    qApp->removeEventFilter(this);
+    host_.removeEventFilter(this);
+}
+
+popup_layer* popup_layer::find(QWidget const& anchor)
+{
+    auto const* root = &anchor;
+    while (root->parentWidget())
+    {
+        root = root->parentWidget();
+    }
+    return root->findChild<popup_layer*>();
+}
+
+void popup_layer::present(QDialog& dialog)
+{
+    auto* origin = dialog.parentWidget();
+    dialog.setParent(this, Qt::SubWindow);
+    dialog.hide();
+    dialog.setAttribute(Qt::WA_StyledBackground);
+    auto* shadow = new QGraphicsDropShadowEffect(&dialog);
+    shadow->setBlurRadius(32);
+    shadow->setOffset(0, 6);
+    shadow->setColor(QColor(0, 0, 0, 70));
+    dialog.setGraphicsEffect(shadow);
+    dialog.installEventFilter(this);
+    if (auto* focused = window()->focusWidget(); focused && !isAncestorOf(focused))
+    {
+        return_focus_.insert(&dialog, focused);
+    }
+    owners_.insert(&dialog, origin);
+    if (origin && origin != this)
+    {
+        connect(origin, &QObject::destroyed, &dialog, [&dialog] { delete &dialog; });
+    }
+    connect(&dialog,
+            &QObject::destroyed,
+            this,
+            [this, raw = &dialog]
+            {
+                owners_.remove(static_cast<QDialog*>(raw));
+                closed(static_cast<QDialog*>(raw));
+            });
+}
+
+QDialog* popup_layer::top() const
+{
+    for (auto it = stack_.crbegin(); it != stack_.crend(); ++it)
+    {
+        if (*it)
+        {
+            return *it;
+        }
+    }
+    return nullptr;
+}
+
+QList<QDialog*> popup_layer::owned_by(QWidget const& owner) const
+{
+    auto const dialogs = owners_.keys();
+    auto holder_of = [&dialogs](QWidget const* widget) -> QDialog*
+    {
+        auto const it = std::ranges::find_if(dialogs, [widget](QDialog* candidate) { return inside(*candidate, widget); });
+        return it == dialogs.cend() ? nullptr : *it;
+    };
+    QList<std::pair<qsizetype, QDialog*>> found;
+    for (auto* dialog : dialogs)
+    {
+        QWidget const* link = owners_.value(dialog);
+        for (qsizetype depth = 1; link && depth <= dialogs.size(); ++depth)
+        {
+            if (inside(owner, link))
+            {
+                found.append({depth, dialog});
+                break;
+            }
+            auto* holder = holder_of(link);
+            link = holder ? owners_.value(holder).data() : nullptr;
+        }
+    }
+    std::ranges::stable_sort(found, {}, &std::pair<qsizetype, QDialog*>::first);
+    QList<QDialog*> result;
+    for (auto const& entry : found)
+    {
+        result.append(entry.second);
+    }
+    return result;
+}
+
+bool popup_layer::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == &host_ && event->type() == QEvent::Resize)
+    {
+        setGeometry(host_.rect());
+        shade_->setGeometry(rect());
+        for (auto const& dialog : stack_)
+        {
+            if (dialog)
+            {
+                place(*dialog);
+            }
+        }
+        return false;
+    }
+    if (event->type() == QEvent::Shortcut)
+    {
+        return blocks_shortcut(watched);
+    }
+    auto* dialog = qobject_cast<QDialog*>(watched);
+    if (!dialog || dialog->parentWidget() != this)
+    {
+        return false;
+    }
+    switch (event->type())
+    {
+        case QEvent::ShowToParent:
+            opened(*dialog);
+            break;
+        case QEvent::HideToParent:
+            closed(dialog);
+            break;
+        case QEvent::Resize:
+        case QEvent::Move:
+            if (stack_.contains(dialog))
+            {
+                place(*dialog);
+            }
+            break;
+        default:
+            break;
+    }
+    return false;
+}
+
+void popup_layer::keyPressEvent(QKeyEvent* event) { event->accept(); }
+
+void popup_layer::opened(QDialog& dialog)
+{
+    if (stack_.contains(&dialog))
+    {
+        return;
+    }
+    auto const first = top() == nullptr;
+    auto* focused = QApplication::focusWidget();
+    auto const nested = focused && focused->isVisible() && isAncestorOf(focused) && !inside(dialog, focused);
+    auto const outside = focused && !isAncestorOf(focused);
+    if (nested || outside)
+    {
+        return_focus_.insert(&dialog, focused);
+    }
+    else if (outside_focus_ && outside_focus_->isVisible())
+    {
+        return_focus_.insert(&dialog, outside_focus_);
+    }
+    stack_.append(&dialog);
+    setGeometry(host_.rect());
+    shade_->setGeometry(rect());
+    show();
+    raise();
+    restack();
+    place(dialog);
+    if (first)
+    {
+        fade_->stop();
+        fade_->start();
+    }
+    if (!inside(dialog, QApplication::focusWidget()))
+    {
+        auto* wanted = dialog.focusWidget();
+        (inside(dialog, wanted) ? wanted : static_cast<QWidget*>(&dialog))->setFocus(Qt::OtherFocusReason);
+    }
+}
+
+void popup_layer::closed(QDialog* dialog)
+{
+    auto const index = stack_.indexOf(dialog);
+    if (index < 0)
+    {
+        stack_.removeAll(nullptr);
+        restack();
+        return;
+    }
+    stack_.removeAt(index);
+    stack_.removeAll(nullptr);
+    auto previous = return_focus_.take(dialog);
+    restack();
+    auto* next = top();
+    if (next && !inside(*next, previous))
+    {
+        auto* wanted = next->focusWidget();
+        (inside(*next, wanted) ? wanted : static_cast<QWidget*>(next))->setFocus(Qt::OtherFocusReason);
+    }
+    else if (previous && previous->isVisible() && previous->isEnabled())
+    {
+        previous->setFocus(Qt::OtherFocusReason);
+    }
+}
+
+void popup_layer::restack()
+{
+    auto* current = top();
+    if (!current)
+    {
+        hide();
+        return;
+    }
+    for (auto const& dialog : stack_)
+    {
+        if (dialog && dialog != current)
+        {
+            dialog->raise();
+        }
+    }
+    shade_->raise();
+    current->raise();
+}
+
+void popup_layer::place(QDialog& dialog)
+{
+    auto const area = rect().adjusted(kMargin, kMargin, -kMargin, -kMargin);
+    auto size = dialog.size();
+    if (size.height() > area.height())
+    {
+        size.setHeight(std::max(dialog.minimumHeight(), area.height()));
+    }
+    if (size.width() > area.width())
+    {
+        size.setWidth(std::max(dialog.minimumWidth(), area.width()));
+    }
+    if (size != dialog.size())
+    {
+        dialog.resize(size);
+    }
+    QPoint const target(std::max(area.left(), area.center().x() - dialog.width() / 2 + 1),
+                        std::max(area.top(), area.center().y() - dialog.height() / 2 + 1));
+    if (dialog.pos() != target)
+    {
+        dialog.move(target);
+    }
+}
+
+bool popup_layer::blocks_shortcut(QObject* receiver) const
+{
+    auto* current = top();
+    if (!current)
+    {
+        return false;
+    }
+    QList<QObject*> owners;
+    if (auto* shortcut = qobject_cast<QShortcut*>(receiver))
+    {
+        owners.append(shortcut->parent());
+    }
+    else if (auto* action = qobject_cast<QAction*>(receiver))
+    {
+        owners = action->associatedObjects();
+    }
+    auto blocked = false;
+    for (auto* owner : owners)
+    {
+        auto* widget = qobject_cast<QWidget*>(owner);
+        if (!widget)
+        {
+            continue;
+        }
+        if (inside(*current, widget) || widget->window() != window())
+        {
+            return false;
+        }
+        blocked = true;
+    }
+    return blocked;
+}
+
+QList<QDialog*> owned_dialogs(QWidget const& owner)
+{
+    auto result = owner.findChildren<QDialog*>();
+    if (auto const* layer = popup_layer::find(owner))
+    {
+        for (auto* dialog : layer->owned_by(owner))
+        {
+            if (!result.contains(dialog))
+            {
+                result.append(dialog);
+            }
+        }
+    }
+    return result;
+}

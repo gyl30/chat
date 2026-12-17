@@ -166,12 +166,12 @@ std::expected<std::string, sqlite_error> read_contacts(sqlite_database& db, std:
 {
     auto q = db.prepare(R"SQL(
         SELECT json_object('groups',json((SELECT json_group_array(name) FROM
-                    (SELECT name FROM friend_groups WHERE owner_id=?1 ORDER BY name))),
+                    (SELECT name FROM friend_groups WHERE owner_id=?1 ORDER BY name COLLATE chat_natural))),
                 'users',json((SELECT json_group_array(json_object('id',id,'username',username,'nickname',nickname,'avatar_revision',rev,
                     'has_avatar',json(CASE WHEN avatar THEN 'true' ELSE 'false' END),'remark',remark,'group',grp))
                     FROM (SELECT u.id,u.username,u.nickname,u.avatar_revision rev,a.user_id IS NOT NULL avatar,c.remark,coalesce(c.friend_group,'') grp
                         FROM contacts c JOIN users u ON u.id=c.contact_id LEFT JOIN user_avatars a ON a.user_id=u.id
-                        WHERE c.owner_id=?1 ORDER BY u.username,u.id))))
+                        WHERE c.owner_id=?1 ORDER BY u.username COLLATE chat_natural,u.id))))
     )SQL",
                         user);
     if (!q)

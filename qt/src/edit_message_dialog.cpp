@@ -2,11 +2,11 @@
 
 #include <QDialogButtonBox>
 #include <QLabel>
-#include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QVBoxLayout>
 
+#include "popup_layer.hpp"
 #include "emoji_text.hpp"
 #include "message_model.hpp"
 #include "theme.hpp"
@@ -81,9 +81,12 @@ bool edit_message_dialog::target_available()
     save_->setEnabled(reason.isEmpty());
     if (!reason.isEmpty())
     {
-        if (auto* confirmation = findChild<QMessageBox*>(QStringLiteral("confirmationDialog")))
+        for (auto* confirmation : owned_dialogs(*this))
         {
-            confirmation->reject();
+            if (confirmation->objectName() == QStringLiteral("confirmationDialog"))
+            {
+                confirmation->reject();
+            }
         }
     }
     return reason.isEmpty();

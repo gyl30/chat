@@ -4,18 +4,22 @@
 #include "client_bridge.hpp"
 #include "message_card.hpp"
 #include "message_model.hpp"
+#include "icons.hpp"
+#include "theme_manager.hpp"
 #include <QLabel>
 #include <QListView>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QShortcut>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 namespace
 {
 constexpr int kFirstPage = 15;
 constexpr int kCollapsedRows = 10;
+constexpr int kVoterAvatar = 36;
 
 struct voter_group
 {
@@ -46,37 +50,56 @@ class results_page final : public QWidget
         : QWidget(&chat), client_(client), chat_(chat), room_(room), message_(message), back_(std::move(back))
     {
         setObjectName("pollResults");
-        setWindowTitle(QStringLiteral("投票结果"));
+        setAttribute(Qt::WA_StyledBackground);
+        setWindowTitle(initial.quiz ? QStringLiteral("测验结果") : QStringLiteral("投票结果"));
         auto* outer = new QVBoxLayout(this);
-        auto* bar = new QHBoxLayout;
-        auto* previous = new QPushButton(QStringLiteral("‹ 返回"));
+        outer->setContentsMargins(0, 0, 0, 0);
+        outer->setSpacing(0);
+        auto* header = new QWidget;
+        header->setObjectName("pollResultsBar");
+        header->setAttribute(Qt::WA_StyledBackground);
+        auto* bar = new QHBoxLayout(header);
+        bar->setContentsMargins(8, 8, 16, 8);
+        bar->setSpacing(8);
+        auto* previous = new QToolButton;
         previous->setObjectName("pollBack");
-        connect(previous, &QPushButton::clicked, this, [this] { back_(this); });
+        previous->setAccessibleName(QStringLiteral("返回"));
+        previous->setToolTip(QStringLiteral("返回"));
+        previous->setFixedSize(36, 36);
+        previous->setIconSize({20, 20});
+        previous->setAutoRaise(true);
+        auto recolor = [previous] { previous->setIcon(svg_icon(u"back", themed("text_secondary"), {20, 20})); };
+        recolor();
+        connect(&theme_manager::instance(), &theme_manager::changed, previous, recolor);
+        connect(previous, &QToolButton::clicked, this, [this] { back_(this); });
         auto* escape = new QShortcut(QKeySequence(Qt::Key_Escape), this);
         escape->setContext(Qt::WidgetWithChildrenShortcut);
         connect(escape, &QShortcut::activated, this, [this] { back_(this); });
         bar->addWidget(previous);
-        bar->addWidget(new QLabel(QStringLiteral("投票结果")));
-        bar->addStretch();
-        outer->addLayout(bar);
+        auto* caption = new QLabel(windowTitle());
+        caption->setObjectName("pollResultsTitle");
+        bar->addWidget(caption, 1);
+        outer->addWidget(header);
         scroll_ = new QScrollArea;
         scroll_->setWidgetResizable(true);
         scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         scroll_->setFrameShape(QFrame::NoFrame);
         outer->addWidget(scroll_);
         auto* body = new QWidget;
+        body->setObjectName("pollResultsBody");
         column_ = new QVBoxLayout(body);
+        column_->setContentsMargins(0, 0, 0, 12);
+        column_->setSpacing(0);
         column_->setAlignment(Qt::AlignTop);
         auto* heading = new QLabel(question);
         heading->setTextFormat(Qt::PlainText);
         heading->setWordWrap(true);
         heading->setObjectName("pollQuestionHeading");
-        auto title = heading->font();
-        title.setBold(true);
-        heading->setFont(title);
+        heading->setContentsMargins(22, 14, 22, 2);
         column_->addWidget(heading);
         status_ = new QLabel;
         status_->setObjectName("pollStatus");
+        status_->setContentsMargins(22, 0, 22, 14);
         column_->addWidget(status_);
         scroll_->setWidget(body);
         connect(&client,
@@ -157,14 +180,15 @@ class results_page final : public QWidget
         connect(&client, &client_bridge::disconnected, this, [this] { back_(this); });
         render(initial);
         query_ = client_.get_poll(room_, message_);
-        setFocusProxy(previous);
+        scroll_->setFocusPolicy(Qt::StrongFocus);
+        setFocusProxy(scroll_);
     }
 
    private:
     void request(qint64 choice)
     {
         auto& group = groups_[choice];
-        group.more->setText(QStringLiteral("正在加载成员…"));
+        group.more->setText(QStringLiteral("正在加载…"));
         group.more->setEnabled(false);
         group.request = client_.get_poll_voters(room_, message_, choice, group.after);
     }
@@ -174,7 +198,7 @@ class results_page final : public QWidget
         int shown = std::min<int>(g.limit(), g.members.size());
         g.more->setVisible(g.votes > shown);
         g.more->setEnabled(!g.request);
-        g.more->setText(QStringLiteral("再显示 %1 位成员").arg(g.votes - shown));
+        g.more->setText(QStringLiteral("显示更多（%1）").arg(g.votes - shown));
         g.collapse->setVisible(g.wanted > 0 && g.votes > kFirstPage);
         g.tally->setVisible(g.collapse->isHidden());
     }
@@ -206,8 +230,8 @@ class results_page final : public QWidget
                 row->setObjectName("pollVoter");
                 row->setProperty("choice", choice);
                 row->setProperty("user", qint64(person.id));
-                row->setIconSize({28, 28});
-                auto refresh = [this, row, id = person.id] { row->setIcon(avatar_icon(row->text(), 28, chat_.avatars().image(id))); };
+                row->setIconSize({kVoterAvatar + 12, kVoterAvatar});
+                auto refresh = [this, row, id = person.id] { row->setIcon(avatar_icon(row->text(), kVoterAvatar, chat_.avatars().image(id))); };
 
                 connect(&chat_.avatars(),
                         &avatar_cache::changed,
@@ -223,7 +247,7 @@ class results_page final : public QWidget
             }
             row->setText(name);
             chat_.avatars().observe(person.id, person.avatar);
-            row->setIcon(avatar_icon(name, 28, chat_.avatars().image(person.id)));
+            row->setIcon(avatar_icon(name, kVoterAvatar, chat_.avatars().image(person.id)));
             g.rows->addWidget(row);
         }
         for (auto* removed : existing)
@@ -244,8 +268,13 @@ class results_page final : public QWidget
         auto* section = new QWidget;
         section->setProperty("choice", choice);
         auto* box = new QVBoxLayout(section);
-        box->setContentsMargins(0, 8, 0, 4);
-        auto* line = new QHBoxLayout;
+        box->setContentsMargins(0, 0, 0, 8);
+        box->setSpacing(0);
+        auto* band = new QWidget;
+        band->setObjectName("pollGroupHeader");
+        band->setAttribute(Qt::WA_StyledBackground);
+        auto* line = new QHBoxLayout(band);
+        line->setContentsMargins(22, 7, 14, 7);
         auto* title = new QLabel;
         title->setObjectName("pollGroup");
         title->setWordWrap(true);
@@ -259,8 +288,10 @@ class results_page final : public QWidget
         collapse->setObjectName("pollCollapse");
         collapse->setProperty("choice", choice);
         line->addWidget(collapse);
-        box->addLayout(line);
+        box->addWidget(band);
         auto* rows = new QVBoxLayout;
+        rows->setContentsMargins(0, 6, 0, 0);
+        rows->setSpacing(0);
         box->addLayout(rows);
         auto* more = new QPushButton;
         more->setFlat(true);
@@ -321,8 +352,8 @@ class results_page final : public QWidget
             return;
         }
         auto previous = std::exchange(revision_, poll.revision);
-        status_->setText(
-            QStringLiteral("%1 · 共 %2 人参与").arg(poll.closed ? QStringLiteral("投票已结束") : QStringLiteral("实名投票")).arg(poll.participants));
+        auto const count = (poll.quiz ? QStringLiteral("%1 人作答") : QStringLiteral("%1 人投票")).arg(poll.participants);
+        status_->setText(poll.closed ? QStringLiteral("最终结果 · %1").arg(count) : count);
         auto percentages = poll_percentages(poll);
         for (const auto& option : poll.options)
         {
@@ -337,7 +368,7 @@ class results_page final : public QWidget
             }
             auto& g = groups_[choice];
             g.section->setVisible(option.votes != 0);
-            g.title->setText(QStringLiteral("%1%   %2").arg(percentages[choice - 1]).arg(QString::fromStdString(option.label)));
+            g.title->setText(QStringLiteral("%1 — %2%").arg(QString::fromStdString(option.label)).arg(percentages[choice - 1]));
             g.tally->setText(QStringLiteral("%1 票").arg(option.votes));
             if (previous + 1 == revision_ && g.votes == option.votes)
             {
@@ -368,7 +399,7 @@ class results_page final : public QWidget
         g.request = 0;
         if (!error.isEmpty())
         {
-            g.more->setText(QStringLiteral("重试加载成员"));
+            g.more->setText(QStringLiteral("加载失败，点击重试"));
             g.more->setEnabled(true);
             g.more->show();
             return;

@@ -18,7 +18,6 @@ class user_model final : public QAbstractListModel
         kSearchRole,
         kUsernameRole,
         kOnlineRole,
-        kLastSeenRole,
     };
 
     explicit user_model(QObject* parent = nullptr, avatar_cache* avatars = nullptr);
@@ -27,7 +26,7 @@ class user_model final : public QAbstractListModel
     QVariant data(QModelIndex const& index, int role) const override;
 
     void set_users(QList<user_data> users);
-    void set_presence(qint64 user, bool online, qint64 last_seen);
+    void set_presence(qint64 user, bool online);
     user_data const* user_at(QModelIndex const& index) const;
 
    private:

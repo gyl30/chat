@@ -182,7 +182,7 @@ async def poll(ui, conversation, question, record, deadline):
     await ui.call("poll_ui", create=True)
 
     async def composer():
-        return (await ui.call("poll_ui")).get("title") == "发起群投票"
+        return (await ui.call("poll_ui")).get("title") == "发起投票"
 
     if not await observe(composer, deadline):
         record("interaction_observed", kind="poll", ok=False, step="open-composer")

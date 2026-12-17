@@ -62,6 +62,12 @@ add_executable(client
     src/groups_panel.cpp
     src/groups_panel.hpp
     src/toast.cpp
+    src/popup_layer.cpp
+    src/popup_layer.hpp
+    src/setting_row.cpp
+    src/setting_row.hpp
+    src/toggle_switch.cpp
+    src/toggle_switch.hpp
     src/toast.hpp
     src/conversation_dialogs.cpp
     src/conversation_dialogs.hpp
@@ -173,6 +179,9 @@ qt_add_resources(client chat_icons
         resources/icons/hide.svg
         resources/icons/unread.svg
         resources/icons/list.svg
+        resources/icons/eye.svg
+        resources/icons/list-checks.svg
+        resources/icons/circle-check.svg
         resources/icons/reply.svg
         resources/icons/forward.svg
         resources/icons/select.svg

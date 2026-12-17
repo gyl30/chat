@@ -193,6 +193,7 @@ class client_bridge final : public QObject
     void group_action_finished(qint64 conversation, bool left, QString error_message);
     void group_invite_received(qint64 conversation, QString token, QString error_message);
     void group_join_feedback(QString text);
+    void group_join_finished(QString error);
     void group_join_request_changed(qint64 conversation, qint64 user, chat::group_join_request_state state);
     void group_join_requests_received(qint64 conversation, QList<pending_request> requests, qint64 next, bool older, QString error_message);
     void group_join_response_finished(qint64 conversation, qint64 user, bool accept, QString error_message);

@@ -14,6 +14,7 @@
 #include "client_bridge.hpp"
 #include "download_tasks.hpp"
 #include "group_dialog.hpp"
+#include "popup_layer.hpp"
 #include "reading_navigator.hpp"
 
 namespace
@@ -21,7 +22,7 @@ namespace
 
 void close_with_children(QDialog& dialog)
 {
-    auto const children = dialog.findChildren<QDialog*>();
+    auto const children = owned_dialogs(dialog);
     for (auto* child : children | std::views::reverse)
     {
         child->done(QDialog::Rejected);

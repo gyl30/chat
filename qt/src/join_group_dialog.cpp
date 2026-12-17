@@ -1,11 +1,9 @@
 #include "join_group_dialog.hpp"
 
-#include <QDialog>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
-#include <QStyle>
 #include <QVBoxLayout>
 
 #include <chat/invite.hpp>
@@ -13,58 +11,92 @@
 #include "dialog_intro.hpp"
 #include "theme.hpp"
 
-std::optional<QString> ask_invite_token(QWidget* parent)
+join_group_dialog::join_group_dialog(QWidget* parent) : QDialog(parent)
 {
-    QDialog dialog(parent);
-    dialog.setObjectName(QStringLiteral("joinGroupDialog"));
-    dialog.setWindowTitle(QStringLiteral("加入群聊"));
-    auto* layout = new QVBoxLayout(&dialog);
-    frame_dialog(dialog, false);
+    setObjectName(QStringLiteral("joinGroupDialog"));
+    setWindowTitle(QStringLiteral("加入群聊"));
+    auto* layout = new QVBoxLayout(this);
+    frame_dialog(*this, false);
     layout->setContentsMargins(chat_theme::kDialogPadding, 0, chat_theme::kDialogPadding, chat_theme::kDialogPadding);
     layout->setSpacing(chat_theme::kDialogSpacing);
-    auto* intro = new dialog_intro(u"link", QStringLiteral("用邀请码加入群聊"), QStringLiteral("邀请码由群主或管理员分享给你"), &dialog);
-    layout->addWidget(intro);
-    auto* input = new QLineEdit(&dialog);
-    input->setObjectName(QStringLiteral("joinGroupInput"));
-    input->setPlaceholderText(QStringLiteral("粘贴或输入邀请码"));
-    input->setAccessibleName(QStringLiteral("邀请码"));
-    input->setAlignment(Qt::AlignCenter);
-    input->setMinimumWidth(chat_theme::kDialogSmallWidth - 2 * chat_theme::kDialogPadding);
-    layout->addWidget(input);
-    auto* problem = new QLabel(&dialog);
-    problem->setObjectName(QStringLiteral("joinGroupProblem"));
-    problem->setAlignment(Qt::AlignCenter);
-    problem->setText(QStringLiteral(" "));
-    layout->addWidget(problem);
+    layout->addWidget(new dialog_intro(u"link", QStringLiteral("用邀请码加入群聊"), QStringLiteral("邀请码由群主或管理员分享给你"), this));
+    input_ = new QLineEdit(this);
+    input_->setObjectName(QStringLiteral("joinGroupInput"));
+    input_->setPlaceholderText(QStringLiteral("粘贴或输入邀请码"));
+    input_->setAccessibleName(QStringLiteral("邀请码"));
+    input_->setAlignment(Qt::AlignCenter);
+    input_->setMinimumWidth(chat_theme::kDialogSmallWidth - 2 * chat_theme::kDialogPadding);
+    layout->addWidget(input_);
+    problem_ = new QLabel(QStringLiteral(" "), this);
+    problem_->setObjectName(QStringLiteral("joinGroupProblem"));
+    problem_->setAlignment(Qt::AlignCenter);
+    layout->addWidget(problem_);
     auto* buttons = new QHBoxLayout;
     buttons->setSpacing(chat_theme::kDialogSpacing);
     buttons->addStretch();
-    auto* cancel = new QPushButton(QStringLiteral("取消"), &dialog);
+    auto* cancel = new QPushButton(QStringLiteral("取消"), this);
     cancel->setObjectName(QStringLiteral("joinGroupCancelButton"));
     cancel->setAutoDefault(false);
-    auto* join = new QPushButton(QStringLiteral("加入"), &dialog);
-    join->setObjectName(QStringLiteral("joinGroupButton"));
-    join->setProperty("primary", true);
-    join->setDefault(true);
-    join->setEnabled(false);
+    join_ = new QPushButton(QStringLiteral("加入"), this);
+    join_->setObjectName(QStringLiteral("joinGroupButton"));
+    join_->setProperty("primary", true);
+    join_->setDefault(true);
+    join_->setEnabled(false);
     buttons->addWidget(cancel);
-    buttons->addWidget(join);
+    buttons->addWidget(join_);
     layout->addLayout(buttons);
-    QObject::connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
-    QObject::connect(join, &QPushButton::clicked, &dialog, &QDialog::accept);
-    QObject::connect(input,
-                     &QLineEdit::textChanged,
-                     &dialog,
-                     [join, problem](QString const& text)
-                     {
-                         auto const valid = chat::normalize_invite_token(text.toStdString()).has_value();
-                         join->setEnabled(valid);
-                         problem->setText(!text.trimmed().isEmpty() && !valid ? QStringLiteral("邀请码格式不正确") : QStringLiteral(" "));
-                     });
-    input->setFocus(Qt::OtherFocusReason);
-    if (dialog.exec() != QDialog::Accepted)
+    connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+    connect(join_, &QPushButton::clicked, this, &join_group_dialog::submit);
+    connect(input_,
+            &QLineEdit::textChanged,
+            this,
+            [this](QString const& text)
+            {
+                problem_->setText(QStringLiteral(" "));
+                join_->setEnabled(!pending_ && !text.trimmed().isEmpty());
+            });
+    input_->setFocus(Qt::OtherFocusReason);
+}
+
+void join_group_dialog::finish(QString const& error)
+{
+    if (!pending_)
     {
-        return std::nullopt;
+        return;
     }
-    return input->text();
+    if (error.isEmpty())
+    {
+        accept();
+        return;
+    }
+    set_pending(false);
+    problem_->setText(error);
+    input_->setFocus(Qt::OtherFocusReason);
+    input_->selectAll();
+}
+
+void join_group_dialog::submit()
+{
+    if (pending_ || input_->text().trimmed().isEmpty())
+    {
+        return;
+    }
+    auto const token = chat::normalize_invite_token(input_->text().toStdString());
+    if (!token)
+    {
+        problem_->setText(QStringLiteral("无效的邀请码"));
+        input_->selectAll();
+        return;
+    }
+    set_pending(true);
+    problem_->setText(QStringLiteral(" "));
+    emit join_requested(QString::fromStdString(*token));
+}
+
+void join_group_dialog::set_pending(bool pending)
+{
+    pending_ = pending;
+    input_->setReadOnly(pending);
+    join_->setEnabled(!pending && !input_->text().trimmed().isEmpty());
+    join_->setText(pending ? QStringLiteral("正在加入…") : QStringLiteral("加入"));
 }

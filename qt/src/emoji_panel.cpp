@@ -41,7 +41,7 @@ QList<category> const& categories()
          QStringLiteral("手势"),
          {QStringLiteral("👍"), QStringLiteral("👎"), QStringLiteral("👌"), QStringLiteral("✌️"),  QStringLiteral("🤞"), QStringLiteral("🤟"),
           QStringLiteral("🤘"), QStringLiteral("👈"), QStringLiteral("👉"), QStringLiteral("👆"), QStringLiteral("👇"), QStringLiteral("☝️"),
-          QStringLiteral("👋"), QStringLiteral("🤚"), QStringLiteral("🖐️"), QStringLiteral("✋"), QStringLiteral("👏"), QStringLiteral("🙌"),
+          QStringLiteral("👋"), QStringLiteral("🤚"), QStringLiteral("🖐️"),  QStringLiteral("✋"), QStringLiteral("👏"), QStringLiteral("🙌"),
           QStringLiteral("🙏"), QStringLiteral("🤝"), QStringLiteral("💪"), QStringLiteral("✊"), QStringLiteral("👊"), QStringLiteral("🤛"),
           QStringLiteral("🤜"), QStringLiteral("🫶"), QStringLiteral("✍️"),  QStringLiteral("💅"), QStringLiteral("🤙"), QStringLiteral("🫡")}},
         {QStringLiteral("🐶"),

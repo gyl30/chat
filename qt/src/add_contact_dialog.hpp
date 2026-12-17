@@ -8,7 +8,6 @@
 
 class avatar_cache;
 class dialog_intro;
-class QTimer;
 class QLineEdit;
 class QListView;
 class user_model;
@@ -41,7 +40,6 @@ class add_contact_dialog final : public QDialog
 
     QLineEdit* search_;
     dialog_intro* intro_;
-    QTimer* debounce_;
     user_model* users_;
     QListView* view_;
     QString query_;

@@ -128,7 +128,7 @@ async def scenario(probe, mode):
                     conn.execute("PRAGMA foreign_keys=ON")
                     for n in range(50):
                         uid = conn.execute(
-                            "INSERT INTO users(username,password_hash,last_seen_at) SELECT ?,password_hash,0 FROM users WHERE id=1",
+                            "INSERT INTO users(username,password_hash) SELECT ?,password_hash FROM users WHERE id=1",
                             (f"v{n}",),
                         ).lastrowid
                         conn.execute(
@@ -455,7 +455,7 @@ async def scenario(probe, mode):
                         await ui.wait("state", lambda r: r["user"] == 0)
                         await ui.wait(
                             "poll_ui",
-                            lambda r: r.get("title") != "发起群投票",
+                            lambda r: r.get("title") != "发起投票",
                             message=mid,
                         )
                     elif mode == "nav_retry":
@@ -1020,14 +1020,14 @@ async def scenario(probe, mode):
                         gate.hold.discard("get_poll")
                         await b.ok("close_poll", **args)
                         await ui.wait(
-                            "poll_ui", lambda r: "投票已结束" in r.get("labels", "")
+                            "poll_ui", lambda r: "最终结果" in r.get("labels", "")
                         )
                         n = await count("poll")
                         await gate.release("get_poll")
                         await seen("poll", n)
                         detail = await ui.call("poll_ui")
                         assert (
-                            "投票已结束" in detail["labels"]
+                            "最终结果" in detail["labels"]
                             and not (await ui.call("poll_ui", message=mid))["pending"]
                         )
                     elif mode == "paging":
@@ -1044,10 +1044,10 @@ async def scenario(probe, mode):
                         await gate.caught("get_poll_voters")
                         await gate.release("get_poll_voters", error=True)
                         await ui.wait(
-                            "poll_ui", lambda r: r.get("moreText") == "重试加载成员"
+                            "poll_ui", lambda r: r.get("moreText") == "加载失败，点击重试"
                         )
                         await ui.call("poll_ui", collapse=True)
-                        assert "再显示" in (await ui.call("poll_ui"))["moreText"]
+                        assert "显示更多" in (await ui.call("poll_ui"))["moreText"]
                         await ui.call("poll_ui", more=True)
                         await ui.wait("poll_ui", lambda r: len(r["members"]) == 51)
                         await ui.call("poll_ui", close=True)
@@ -1063,7 +1063,7 @@ async def scenario(probe, mode):
                         await gate.caught("get_poll_voters")
                         await gate.release("get_poll_voters", error=True)
                         await ui.wait(
-                            "poll_ui", lambda r: r.get("moreText") == "重试加载成员"
+                            "poll_ui", lambda r: r.get("moreText") == "加载失败，点击重试"
                         )
                         gate.hold.add("get_poll_voters")
                         await b.ok("vote_poll", choices=0, **args)
@@ -1073,11 +1073,11 @@ async def scenario(probe, mode):
                         await ui.wait(
                             "poll_ui",
                             lambda r: len(r.get("members", [])) == 10
-                            and "再显示" in r.get("moreText", ""),
+                            and "显示更多" in r.get("moreText", ""),
                         )
                         await b.ok("vote_poll", choices=1, **args)
                         await ui.wait(
-                            "poll_ui", lambda r: r.get("moreText") == "再显示 41 位成员"
+                            "poll_ui", lambda r: r.get("moreText") == "显示更多（41）"
                         )
                         gate.hold.add("get_poll_voters")
                         await ui.call("poll_ui", more=True)

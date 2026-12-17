@@ -15,10 +15,8 @@
 #include <QSet>
 #include <QSignalBlocker>
 #include <QHBoxLayout>
-#include <QScreen>
 #include <QShortcut>
 #include <QVBoxLayout>
-#include <algorithm>
 
 namespace
 {
@@ -190,7 +188,6 @@ void create_group_dialog::set_candidates(QList<user_data> const& candidates, ava
             item->setData(Qt::UserRole, user.id);
             item->setData(Qt::DecorationRole, avatars ? avatars->image(user.id) : QPixmap{});
             item->setData(user_model::kOnlineRole, user.online);
-            item->setData(user_model::kLastSeenRole, user.last_seen);
             item->setData(user_delegate::kChosenRole, chosen.contains(user.id));
             item->setData(Qt::AccessibleDescriptionRole, chosen.contains(user.id) ? QStringLiteral("已选中") : QStringLiteral("未选中"));
             const auto search = QStringList{user.username, user.nickname, user.remark}.join(u'\n');
@@ -202,10 +199,7 @@ void create_group_dialog::set_candidates(QList<user_data> const& candidates, ava
     if (!sized_)
     {
         sized_ = true;
-        layout()->activate();
-        auto const viewport = std::clamp<int>(list_->count() * chat_theme::kMemberRowHeight + 4, list_->minimumHeight(), 380);
-        auto const requested = layout()->minimumSize().height() - list_->minimumHeight() + viewport;
-        resize(460, std::min(requested, screen()->availableGeometry().height() - 46));
+        resize(460, list_dialog_height(*parentWidget()));
     }
 }
 

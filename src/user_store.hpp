@@ -54,13 +54,7 @@ std::expected<std::optional<avatar_change>, sqlite_error> write_avatar(
 
 std::expected<std::vector<std::int64_t>, sqlite_error> read_avatar_recipients(sqlite_database& db, std::int64_t user);
 
-struct presence_change
-{
-    std::int64_t last_seen;
-    std::vector<std::int64_t> recipients;
-};
-
-std::expected<presence_change, sqlite_error> record_presence(sqlite_database& db, std::int64_t user, bool online);
+std::expected<std::vector<std::int64_t>, sqlite_error> read_presence_watchers(sqlite_database& db, std::int64_t user);
 std::expected<std::vector<chat::presence>, sqlite_error> read_contact_presence(sqlite_database& db, std::int64_t user);
 
 #endif

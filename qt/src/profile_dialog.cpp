@@ -372,7 +372,7 @@ void profile_dialog::setup_friendship(
         else if (state == chat::friendship_state::kAccepted)
         {
             auto const presence = chat_.member_presence(user).value_or(presence_data{});
-            auto const text = presence_text(presence.online, presence.last_seen);
+            auto const text = presence_text(presence.online);
             relationship->setText(text.isEmpty() ? QStringLiteral("已是好友") : text);
         }
         else if (incoming)

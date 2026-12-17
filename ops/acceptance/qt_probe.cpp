@@ -72,6 +72,8 @@
 #include "message_preview.hpp"
 #include "message_model.hpp"
 #include "user_model.hpp"
+#include "popup_layer.hpp"
+#include "toast.hpp"
 #include "theme_manager.hpp"
 #include "theme.hpp"
 #include "settings_dialog.hpp"
@@ -79,6 +81,33 @@
 
 namespace
 {
+QWidget* modal_widget()
+{
+    if (auto* modal = QApplication::activeModalWidget())
+    {
+        return modal;
+    }
+    for (auto* window : QApplication::topLevelWidgets())
+    {
+        if (auto* layer = window->findChild<popup_layer*>(); layer && layer->top())
+        {
+            return layer->top();
+        }
+    }
+    return nullptr;
+}
+
+QString poll_feedback(QDialog& dialog)
+{
+    auto* label = dialog.findChild<QLabel*>("pollFeedback");
+    if (label->isVisible() && !label->text().isEmpty())
+    {
+        return label->text();
+    }
+    auto* note = dialog.findChild<toast*>();
+    return note && note->isVisible() ? note->text() : QString{};
+}
+
 void choose_menu_action(QWidget* view, QPoint point, QString const& label, QString const& child = {})
 {
     QTimer::singleShot(0,
@@ -255,9 +284,9 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             if (cmd.contains("new"))
             {
                 button("openLoginPassword")->click();
-                dialog->findChild<QLineEdit*>("currentLoginPassword")->setText(cmd["password"].toString());
-                dialog->findChild<QLineEdit*>("newLoginPassword")->setText(cmd["new"].toString());
-                dialog->findChild<QLineEdit*>("repeatLoginPassword")->setText(cmd["new"].toString());
+                window.findChild<QLineEdit*>("currentLoginPassword")->setText(cmd["password"].toString());
+                window.findChild<QLineEdit*>("newLoginPassword")->setText(cmd["new"].toString());
+                window.findChild<QLineEdit*>("repeatLoginPassword")->setText(cmd["new"].toString());
                 button("changeLoginPassword")->click();
             }
             if (cmd["close"].toBool())
@@ -342,7 +371,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                                          QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
                                          QApplication::sendEvent(menu, &enter);
                                      }
-                                     else if (auto* editor = qobject_cast<QInputDialog*>(QApplication::activeModalWidget()))
+                                     else if (auto* editor = qobject_cast<QInputDialog*>(modal_widget()))
                                      {
                                          watch.stop();
                                          out["remarkOpened"] = true;
@@ -433,7 +462,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                 QTimer::singleShot(0, chat, [chat, id, name] { chat->show_user_details(id, name); });
             }
         }
-        if (auto* profile = chat->findChild<QDialog*>("profileDialog"))
+        if (auto* profile = window.findChild<QDialog*>("profileDialog"))
         {
             out["media"] = profile_media_rows(*profile);
             out["profile"] = profile->findChild<QLabel*>("profileDialogName")->text();
@@ -446,7 +475,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                                    profile,
                                    [nick = cmd["nickname"].toString(), sig = cmd["signature"].toString()]
                                    {
-                                       auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                                       auto* d = qobject_cast<QDialog*>(modal_widget());
                                        d->findChild<QLineEdit*>("profileNickname")->setText(nick);
                                        d->findChild<QLineEdit*>("profileSignature")->setText(sig);
                                        d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();
@@ -469,7 +498,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                                                               avatar,
                                                               [path]
                                                               {
-                                                                  if (auto* chooser = qobject_cast<QFileDialog*>(QApplication::activeModalWidget()))
+                                                                  if (auto* chooser = qobject_cast<QFileDialog*>(modal_widget()))
                                                                   {
                                                                       if (path.isEmpty())
                                                                       {
@@ -506,12 +535,14 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         }
         QJsonArray contacts;
         QJsonObject groups;
+        QJsonArray group_order;
         for (int row = 0; row < friends->rowCount(); ++row)
         {
             auto ix = friends->index(row);
             if (ix.data(friend_list_model::kHeaderRole).toBool())
             {
                 groups[ix.data().toString()] = ix.data(friend_list_model::kCountRole).toInt();
+                group_order.append(ix.data().toString());
             }
             else
             {
@@ -520,6 +551,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         }
         out["names"] = contacts;
         out["groups"] = groups;
+        out["groupOrder"] = group_order;
         if (auto const key = cmd["searchKey"].toString(); !key.isEmpty())
         {
             QKeyEvent press(QEvent::KeyPress, key == "down" ? Qt::Key_Down : Qt::Key_Return, Qt::NoModifier);
@@ -634,13 +666,26 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         auto* dialog = window.findChild<QDialog*>("addContactDialog");
         if (dialog && dialog->isVisible())
         {
+            auto* edit = dialog->findChild<QLineEdit*>("userSearchEdit");
             if (cmd.contains("text"))
             {
-                dialog->findChild<QLineEdit*>("userSearchEdit")->setText(cmd["text"].toString());
+                edit->setText(cmd["text"].toString());
+            }
+            if (cmd["enter"].toBool())
+            {
+                QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+                QApplication::sendEvent(edit, &enter);
             }
             auto* list = dialog->findChild<QListView*>("userList");
             out["height"] = dialog->height();
+            out["windowHeight"] = window.height();
             out["results"] = list->isVisible() ? list->model()->rowCount() : 0;
+            QJsonArray found;
+            for (int i = 0; list->isVisible() && i < list->model()->rowCount(); ++i)
+            {
+                found.append(list->model()->index(i, 0).data().toString());
+            }
+            out["found"] = found;
             out["intro"] = dialog->findChild<QLabel*>("dialogIntroText")->text();
             if (cmd["close"].toBool())
             {
@@ -657,7 +702,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         {
             summary->click();
         }
-        auto* page = chat->findChild<QWidget*>("joinRequestsPage");
+        auto* page = window.findChild<QWidget*>("joinRequestsPage");
         out["page"] = page && page->isVisible();
         QJsonArray rows;
         for (auto* row : page ? page->findChildren<request_row*>() : QList<request_row*>{})
@@ -693,16 +738,26 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                 QTimer::singleShot(0, action, &QAction::trigger);
             }
         }
-        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        auto* dialog = qobject_cast<QDialog*>(modal_widget());
         out["joinOpen"] = dialog && dialog->objectName() == "joinGroupDialog";
         if (out["joinOpen"].toBool() && cmd.contains("invite"))
         {
             dialog->findChild<QLineEdit*>("joinGroupInput")->setText(cmd["invite"].toString());
             auto* join = dialog->findChild<QPushButton*>("joinGroupButton");
-            out["joinSubmitted"] = join && join->isEnabled();
+            out["joinTyped"] = dialog->findChild<QLabel*>("joinGroupProblem")->text().trimmed();
+            out["joinSubmitted"] = join && join->isEnabled() && cmd["submit"].toBool(true);
             if (out["joinSubmitted"].toBool())
             {
                 join->click();
+            }
+        }
+        if (out["joinOpen"].toBool())
+        {
+            out["joinProblem"] = dialog->findChild<QLabel*>("joinGroupProblem")->text().trimmed();
+            out["joinEnabled"] = dialog->findChild<QPushButton*>("joinGroupButton")->isEnabled();
+            if (cmd["closeJoin"].toBool())
+            {
+                QTimer::singleShot(0, dialog, &QDialog::reject);
             }
         }
     }
@@ -716,7 +771,9 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         }
         if (cmd.contains("width"))
         {
-            d->resize(cmd["width"].toInt(), d->height());
+            auto const wanted = cmd["width"].toInt();
+            window.resize(std::max(window.width(), wanted + 120), std::max(window.height(), d->height() + 160));
+            d->resize(wanted, d->height());
         }
         if (cmd.contains("dark"))
         {
@@ -745,7 +802,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         {
             QTimer::singleShot(0, read_announcement, &QPushButton::click);
         }
-        if (auto* kFull = d->findChild<QDialog*>("groupAnnouncementDialog"))
+        if (auto* kFull = window.findChild<QDialog*>("groupAnnouncementDialog"))
         {
             out["fullAnnouncement"] = kFull->findChild<QPlainTextEdit*>()->toPlainText();
             if (cmd["closeAnnouncement"].toBool())
@@ -826,7 +883,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                                                       d,
                                                       [path]
                                                       {
-                                                          if (auto* f = qobject_cast<QFileDialog*>(QApplication::activeModalWidget()))
+                                                          if (auto* f = qobject_cast<QFileDialog*>(modal_widget()))
                                                           {
                                                               f->findChild<QLineEdit*>("fileNameEdit")->setText(path);
                                                               QMetaObject::invokeMethod(f, "accept");
@@ -845,7 +902,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                                                       d,
                                                       [text]
                                                       {
-                                                          if (auto* input = qobject_cast<QInputDialog*>(QApplication::activeModalWidget()))
+                                                          if (auto* input = qobject_cast<QInputDialog*>(modal_widget()))
                                                           {
                                                               input->setTextValue(text);
                                                               input->accept();
@@ -932,7 +989,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                                                control,
                                                [choice = cmd["duration"].toInt()]
                                                {
-                                                   if (auto* input = qobject_cast<QInputDialog*>(QApplication::activeModalWidget()))
+                                                   if (auto* input = qobject_cast<QInputDialog*>(modal_widget()))
                                                    {
                                                        input->findChild<QComboBox*>()->setCurrentIndex(choice);
                                                        input->accept();
@@ -954,7 +1011,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                                                           dissolve,
                                                           []
                                                           {
-                                                              if (auto* confirmation = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+                                                              if (auto* confirmation = qobject_cast<QMessageBox*>(modal_widget()))
                                                               {
                                                                   confirmation->button(QMessageBox::Yes)->click();
                                                               }
@@ -1049,7 +1106,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         {
             QTimer::singleShot(0, chat->composer_->attachment_button_, &QToolButton::click);
         }
-        auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+        auto* dialog = qobject_cast<QFileDialog*>(modal_widget());
         out["open"] = dialog != nullptr;
         if (dialog && cmd.contains("path"))
         {
@@ -1064,7 +1121,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                            chat,
                            [path]
                            {
-                               auto* f = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+                               auto* f = qobject_cast<QFileDialog*>(modal_widget());
                                if (f)
                                {
                                    f->findChild<QLineEdit*>("fileNameEdit")->setText(path);
@@ -1133,7 +1190,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
     }
     else if (op == "edit_message_dialog")
     {
-        auto* modal = QApplication::activeModalWidget();
+        auto* modal = modal_widget();
         auto* editor = modal ? modal->findChild<QPlainTextEdit*>("editMessageText") : nullptr;
         auto* save = modal ? modal->findChild<QPushButton*>("editMessageButton") : nullptr;
         out["open"] = editor && save && editor->isVisible();
@@ -1198,7 +1255,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                                        f,
                                        []
                                        {
-                                           if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+                                           if (auto* box = qobject_cast<QMessageBox*>(modal_widget()))
                                            {
                                                box->button(QMessageBox::Yes)->click();
                                            }
@@ -1211,7 +1268,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                 d->reject();
             }
         }
-        else if (auto* chooser = qobject_cast<QFileDialog*>(QApplication::activeModalWidget()))
+        else if (auto* chooser = qobject_cast<QFileDialog*>(modal_widget()))
         {
             out["chooser"] = chooser->isVisible();
             if (auto const path = cmd["destination"].toString(); !path.isEmpty())
@@ -1313,7 +1370,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                                        });
                 }
             }
-            if (auto* chooser = qobject_cast<QFileDialog*>(QApplication::activeModalWidget()))
+            if (auto* chooser = qobject_cast<QFileDialog*>(modal_widget()))
             {
                 out["choosing"] = true;
                 if (cmd.contains("destination"))
@@ -1514,10 +1571,10 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                 emit delegate->vote_clicked(ix, cmd["vote"].toInteger());
             }
         }
-        if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget()))
+        if (auto* dialog = qobject_cast<QDialog*>(modal_widget()))
         {
             out["title"] = dialog->windowTitle();
-            if (dialog->windowTitle() == QStringLiteral("发起群投票"))
+            if (dialog->windowTitle() == QStringLiteral("发起投票"))
             {
                 auto* question = dialog->findChild<QPlainTextEdit*>("pollQuestion");
                 out["question"] = question->toPlainText();
@@ -1526,7 +1583,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                 if (cmd["tryEdit"].toBool())
                 {
                     auto* option = dialog->findChild<QLineEdit*>("pollOption");
-                    auto* anonymous = dialog->findChild<QCheckBox*>("pollAnonymous");
+                    auto* anonymous = dialog->findChild<QAbstractButton*>("pollShowVoters");
                     auto label = option->text();
                     auto checked = anonymous->isChecked();
                     for (auto* field : QList<QWidget*>{question, option, anonymous})
@@ -1541,7 +1598,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                 {
                     QTimer::singleShot(0, dialog, &QDialog::reject);
                 }
-                out["feedback"] = dialog->findChild<QLabel*>("pollFeedback")->text();
+                out["feedback"] = poll_feedback(*dialog);
                 if (cmd["retry"].toBool())
                 {
                     dialog->findChild<QPushButton*>("pollSubmit")->click();
@@ -1556,16 +1613,16 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                     out["advanced"] = dialog->isVisible() && fields.at(2)->hasFocus();
                 }
             }
-            if (dialog->windowTitle() == QStringLiteral("发起群投票") && cmd.contains("question"))
+            if (dialog->windowTitle() == QStringLiteral("发起投票") && cmd.contains("question"))
             {
                 dialog->findChild<QPlainTextEdit*>("pollQuestion")->setPlainText(cmd["question"].toString());
                 auto values = cmd["options"].toString().split(u'\n');
                 if (cmd.contains("anonymous"))
                 {
-                    dialog->findChild<QCheckBox*>("pollAnonymous")->setChecked(cmd["anonymous"].toBool());
+                    dialog->findChild<QAbstractButton*>("pollShowVoters")->setChecked(!cmd["anonymous"].toBool());
                 }
-                dialog->findChild<QCheckBox*>("pollMultiple")->setChecked(cmd["multiple"].toBool());
-                dialog->findChild<QCheckBox*>("pollQuiz")->setChecked(cmd["quiz"].toBool());
+                dialog->findChild<QAbstractButton*>("pollMultiple")->setChecked(cmd["multiple"].toBool());
+                dialog->findChild<QAbstractButton*>("pollQuiz")->setChecked(cmd["quiz"].toBool());
                 auto fields = dialog->findChildren<QLineEdit*>("pollOption");
                 for (auto* field : fields)
                 {
@@ -1584,13 +1641,14 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                 {
                     dialog->findChild<QPlainTextEdit*>("pollExplanation")->setPlainText(cmd["explanation"].toString());
                 }
-                auto* ok = dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+                auto* ok = dialog->findChild<QPushButton*>("pollSubmit");
                 out["valid"] = ok->isEnabled();
-                out["feedback"] = dialog->findChild<QLabel*>("pollFeedback")->text();
-                if (cmd["submit"].toBool(true))
+                if (out["valid"].toBool() && cmd["submit"].toBool(true))
                 {
                     ok->click();
+                    out["valid"] = !dialog->findChild<QPlainTextEdit*>("pollQuestion")->isEnabled();
                 }
+                out["feedback"] = poll_feedback(*dialog);
             }
         }
         if (auto* dialog = chat->poll_page_)
@@ -1653,7 +1711,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             auto mid = cmd["open"].toInteger();
             QTimer::singleShot(0, chat, [chat, mid] { emit chat->content_requested(chat->active_conversation_, mid, QStringLiteral("bundle")); });
         }
-        if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget()); dialog && dialog->windowTitle() == QStringLiteral("聊天记录"))
+        if (auto* dialog = qobject_cast<QDialog*>(modal_widget()); dialog && dialog->windowTitle() == QStringLiteral("聊天记录"))
         {
             out["open"] = true;
             auto entries = dialog->findChildren<QWidget*>(QStringLiteral("bundleEntry"));
@@ -1711,7 +1769,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         {
             QTimer::singleShot(0, chat->selection_->forward_, &QToolButton::click);
         }
-        if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (auto* dialog = qobject_cast<QDialog*>(modal_widget());
             dialog && dialog->isVisible() && dialog->windowTitle() == QStringLiteral("选择转发目标"))
         {
             out["open"] = true;
@@ -2342,6 +2400,19 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         }
         out["checked"] = tag->isChecked();
     }
+    else if (op == "grab")
+    {
+        QWidget* target = &window;
+        if (cmd["target"].toString() == "modal" && modal_widget())
+        {
+            target = modal_widget();
+        }
+        else if (cmd["target"].toString() == "poll" && chat->poll_page_)
+        {
+            target = chat->poll_page_;
+        }
+        out["ok"] = target->grab().save(cmd["path"].toString());
+    }
     else if (op == "capture")
     {
         if (cmd["start"].toBool())
@@ -2435,7 +2506,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         out["windowId"] = static_cast<qint64>(window.winId());
         out["minimum"] = QJsonArray{window.minimumWidth(), window.minimumHeight()};
         out["minimized"] = window.isMinimized();
-        if (auto* modal = QApplication::activeModalWidget())
+        if (auto* modal = modal_widget())
         {
             out["modalId"] = static_cast<qint64>(modal->winId());
             out["modalType"] = modal->objectName();

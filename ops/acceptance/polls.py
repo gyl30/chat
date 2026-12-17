@@ -55,7 +55,7 @@ async def run(root, probe):
             stack.push_async_callback(ui.stop)
             await ui.wait("select", lambda r: r["ok"], conv=g)
             await ui.call("poll_ui", create=True)
-            await ui.wait("poll_ui", lambda r: r.get("title") == "发起群投票")
+            await ui.wait("poll_ui", lambda r: r.get("title") == "发起投票")
             for question, labels, expected in [
                 ("?", "相同\n相同", "重复"),
                 ("问" * 257, "一\n二", "256"),

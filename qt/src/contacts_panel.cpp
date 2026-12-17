@@ -24,6 +24,7 @@
 #include "list_dialog.hpp"
 #include "list_search.hpp"
 #include "icons.hpp"
+#include "natural_order.hpp"
 #include "theme.hpp"
 #include "theme_manager.hpp"
 #include "user_delegate.hpp"
@@ -84,7 +85,7 @@ void contacts_panel::close()
 
 void contacts_panel::set_groups(QStringList const& groups) { friends_->set_groups(groups); }
 
-void contacts_panel::set_presence(qint64 user, bool online, qint64 last_seen) { model_->set_presence(user, online, last_seen); }
+void contacts_panel::set_presence(qint64 user, bool online) { model_->set_presence(user, online); }
 
 void contacts_panel::group_menu(QPoint point, QString const& group)
 {
@@ -358,6 +359,7 @@ void contacts_panel::set_contacts(QList<user_data> contacts)
     {
         emit contact_removed(id);
     }
+    std::ranges::stable_sort(contacts, natural_less, &user_data::display_name);
     model_->set_users(std::move(contacts));
     status_->setText(model_->rowCount() == 0 ? QStringLiteral("暂无好友") : QString{});
     if (selected > 0)

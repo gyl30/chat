@@ -18,6 +18,7 @@
 #include "join_requests_view.hpp"
 #include "list_dialog.hpp"
 #include "list_search.hpp"
+#include "natural_order.hpp"
 #include "theme.hpp"
 #include "theme_manager.hpp"
 
@@ -196,6 +197,7 @@ void groups_panel::sync_request_groups()
             emit join_requests_needed(room.id, 0);
         }
     }
+    std::ranges::stable_sort(groups, natural_less, [](auto const& entry) { return entry.title; });
     requests_->set_groups(groups);
 }
 
@@ -257,7 +259,9 @@ void groups_panel::refresh()
         sync_request_groups();
     }
     auto const query = search_->text().trimmed();
-    for (auto const& room : rooms_.items())
+    auto rooms = rooms_.items();
+    std::ranges::stable_sort(rooms, natural_less, &conversation_data::username);
+    for (auto const& room : rooms)
     {
         if (!room.group || !room.username.contains(query, Qt::CaseInsensitive))
         {
