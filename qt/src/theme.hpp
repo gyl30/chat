@@ -2,6 +2,7 @@
 #define CHAT_QT_SRC_THEME_HPP
 
 #include <QFont>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QSize>
 #include <QString>
@@ -30,6 +31,10 @@ class feedback_label final : public QLabel
 QString chat_style_sheet();
 QFont chat_font(QFont base, int pixel_size, bool semibold = false);
 QWidget* popup_title_bar(QDialog& dialog);
+void set_dialog_title(QLabel& label, QString const& text);
+void add_title(QHBoxLayout& row, QLabel& title);
+void insert_before_title(QHBoxLayout& row, QLabel& title, QWidget& widget);
+void arrange_title_row(QHBoxLayout& row, QLabel& title, QWidget& close, QSizePolicy::Policy left_policy);
 QLabel* dialog_title(QDialog& dialog, QString title);
 void round_window(QWidget& window, int radius);
 void round_popups();

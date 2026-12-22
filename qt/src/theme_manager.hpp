@@ -17,7 +17,8 @@ enum class chat_appearance
     kSystem,
     kLight,
     kDark,
-    kXp
+    kXp,
+    kPlatinum
 };
 
 class theme_manager final : public QObject

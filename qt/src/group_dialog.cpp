@@ -79,7 +79,7 @@ group_dialog::group_dialog(client_bridge& client,
     back_->setAccessibleName(QStringLiteral("返回群资料"));
     back_->setToolTip(QStringLiteral("返回群资料"));
     back_->setProperty("navigationTool", true);
-    title_row->insertWidget(0, back_);
+    insert_before_title(*title_row, *findChild<QLabel*>(QStringLiteral("dialogTitle")), *back_);
     auto refresh_header = [this]
     {
         auto const& sizes = chat_theme::metrics();
@@ -149,12 +149,14 @@ void group_dialog::update_title()
     {
         auto const header_bottom = overview_count_->mapTo(overview_scroll_->widget(), overview_count_->rect().bottomLeft()).y();
         const bool scrolled = overview_scroll_->verticalScrollBar()->value() >= header_bottom;
-        auto const heading = label->fontMetrics().elidedText(title_, Qt::ElideRight, label->width());
-        label->setText(scrolled ? heading + u'\n' + overview_count_->text() : QString{});
+        auto const& sizes = chat_theme::metrics();
+        auto const room = label->parentWidget()->contentsRect().width() - 2 * (sizes.dialog.close_button + sizes.group.header_button);
+        auto const heading = label->fontMetrics().elidedText(title_, Qt::ElideRight, room);
+        set_dialog_title(*label, scrolled ? heading + u'\n' + overview_count_->text() : QString{});
     }
     else
     {
-        label->setText(current == management_scroll_ ? QStringLiteral("群管理") : QStringLiteral("入群申请"));
+        set_dialog_title(*label, current == management_scroll_ ? QStringLiteral("群管理") : QStringLiteral("入群申请"));
     }
 }
 

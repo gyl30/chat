@@ -109,31 +109,52 @@ constexpr char const* kRequiredRoles[]{"canvas",
 
 constexpr char const* kRequiredOpacities[]{"scrim", "background_pattern", "popup_shadow", "window_shadow", "media_overlay", "message_hover"};
 
-QString appearance_key(chat_appearance value)
+struct appearance_entry
 {
-    if (value == chat_appearance::kLight)
+    chat_appearance value;
+    char const* setting;
+    char const* theme;
+};
+
+constexpr appearance_entry kAppearances[]{{chat_appearance::kSystem, "system", ""},
+                                          {chat_appearance::kLight, "light", "daylight"},
+                                          {chat_appearance::kDark, "dark", "midnight"},
+                                          {chat_appearance::kXp, "xp", "xp"},
+                                          {chat_appearance::kPlatinum, "platinum", "platinum"}};
+
+appearance_entry const& appearance_entry_of(chat_appearance value)
+{
+    for (auto const& entry : kAppearances)
     {
-        return QStringLiteral("light");
+        if (entry.value == value)
+        {
+            return entry;
+        }
     }
-    if (value == chat_appearance::kDark)
+    return kAppearances[0];
+}
+
+QString appearance_key(chat_appearance value) { return QString::fromLatin1(appearance_entry_of(value).setting); }
+
+chat_appearance appearance_from_key(QString const& key)
+{
+    for (auto const& entry : kAppearances)
     {
-        return QStringLiteral("dark");
+        if (key == QLatin1StringView(entry.setting))
+        {
+            return entry.value;
+        }
     }
-    if (value == chat_appearance::kXp)
-    {
-        return QStringLiteral("xp");
-    }
-    return QStringLiteral("system");
+    return chat_appearance::kSystem;
 }
 
 QString theme_key(chat_appearance value, bool system_dark)
 {
-    if (value == chat_appearance::kXp)
+    if (value == chat_appearance::kSystem)
     {
-        return QStringLiteral("xp");
+        value = system_dark ? chat_appearance::kDark : chat_appearance::kLight;
     }
-    auto const night = value == chat_appearance::kDark || (value == chat_appearance::kSystem && system_dark);
-    return night ? QStringLiteral("midnight") : QStringLiteral("daylight");
+    return QString::fromLatin1(appearance_entry_of(value).theme);
 }
 
 QString packaged_directory() { return QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("themes")); }
@@ -388,10 +409,7 @@ void theme_manager::load_settings()
         background_ = static_cast<chat_background>(background);
     }
     auto const mode = settings.value(QStringLiteral("appearance/mode"), QStringLiteral("system")).toString();
-    auto const appearance = mode == QStringLiteral("light")  ? chat_appearance::kLight
-                            : mode == QStringLiteral("dark") ? chat_appearance::kDark
-                            : mode == QStringLiteral("xp")   ? chat_appearance::kXp
-                                                             : chat_appearance::kSystem;
+    auto const appearance = appearance_from_key(mode);
     if (apply(appearance))
     {
         save_settings();

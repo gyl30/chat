@@ -112,7 +112,7 @@ void settings_dialog::build_header(QVBoxLayout& outer)
     title_ = dialog_title(*this, QStringLiteral("设置"));
     title_->setParent(bar);
     title_->setObjectName(QStringLiteral("settingsTitle"));
-    header->addWidget(title_, 1);
+    add_title(*header, *title_);
     close_ = new QToolButton(bar);
     close_->setObjectName(QStringLiteral("settingsCloseButton"));
     close_->setAccessibleName(QStringLiteral("关闭设置"));
@@ -209,6 +209,7 @@ void settings_dialog::build_chat_page()
     appearance_->addItem(QStringLiteral("浅色 · Daylight"), static_cast<int>(chat_appearance::kLight));
     appearance_->addItem(QStringLiteral("深色 · Midnight"), static_cast<int>(chat_appearance::kDark));
     appearance_->addItem(QStringLiteral("经典 · XP"), static_cast<int>(chat_appearance::kXp));
+    appearance_->addItem(QStringLiteral("经典 · Mac OS 9"), static_cast<int>(chat_appearance::kPlatinum));
     appearance_label->setBuddy(appearance_);
     chat->addWidget(appearance_);
     auto& themes = theme_manager::instance();
@@ -353,6 +354,7 @@ void settings_dialog::show_page(int page)
 void settings_dialog::refresh_header()
 {
     auto const& sizes = chat_theme::metrics().setting;
+    arrange_title_row(*header_, *title_, *close_, QSizePolicy::Ignored);
     header_->setContentsMargins(sizes.header_margins);
     header_->setSpacing(sizes.header_spacing);
     for (auto* button : {back_, close_})

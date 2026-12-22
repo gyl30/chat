@@ -48,7 +48,7 @@ profile_dialog::profile_dialog(chat_widget& chat, client_bridge* client, qint64 
     toast_ = new toast(*this);
     layout->setContentsMargins(chat_theme::metrics().profile.margins);
     layout->setSpacing(0);
-    findChild<QLabel*>(QStringLiteral("dialogTitle"))->clear();
+    set_dialog_title(*findChild<QLabel*>(QStringLiteral("dialogTitle")), {});
 
     auto* scroll = new QScrollArea(this);
     scroll->setWidgetResizable(true);

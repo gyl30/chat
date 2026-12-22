@@ -116,12 +116,48 @@ QWidget* popup_title_bar(QDialog& dialog)
     return bar;
 }
 
+void add_title(QHBoxLayout& row, QLabel& title)
+{
+    row.addSpacerItem(new QSpacerItem(0, 0, QSizePolicy::Fixed, QSizePolicy::Minimum));
+    row.addWidget(&title, 1);
+    row.addSpacerItem(new QSpacerItem(0, 0, QSizePolicy::Expanding, QSizePolicy::Minimum));
+}
+
+void insert_before_title(QHBoxLayout& row, QLabel& title, QWidget& widget) { row.insertWidget(row.indexOf(&title) - 1, &widget); }
+
+void arrange_title_row(QHBoxLayout& row, QLabel& title, QWidget& close, QSizePolicy::Policy left_policy)
+{
+    auto const& bar = chat_theme::metrics().title_bar;
+    row.removeWidget(&close);
+    row.insertWidget(bar.close_left ? 0 : row.count(), &close);
+    auto const index = row.indexOf(&title);
+    row.itemAt(index - 1)->spacerItem()->changeSize(0, 0, bar.center_title ? QSizePolicy::Expanding : QSizePolicy::Fixed, QSizePolicy::Minimum);
+    row.setStretch(index, bar.center_title ? 0 : 1);
+    title.setSizePolicy(bar.center_title ? QSizePolicy::Maximum : left_policy, QSizePolicy::Preferred);
+    title.setMinimumWidth(bar.center_title ? 1 : 0);
+    row.invalidate();
+}
+
+void set_dialog_title(QLabel& label, QString const& text)
+{
+    label.setText(text);
+    auto const empty = text.isEmpty();
+    if (label.property("empty").isValid() && label.property("empty").toBool() == empty)
+    {
+        return;
+    }
+    label.setProperty("empty", empty);
+    label.style()->unpolish(&label);
+    label.style()->polish(&label);
+}
+
 QLabel* dialog_title(QDialog& dialog, QString title)
 {
-    auto* label = new draggable_title(std::move(title), &dialog);
+    auto* label = new draggable_title({}, &dialog);
     label->setTextFormat(Qt::PlainText);
     label->setObjectName(QStringLiteral("dialogTitle"));
     label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    set_dialog_title(*label, title);
     return label;
 }
 
@@ -327,17 +363,19 @@ QHBoxLayout* frame_dialog(QDialog& dialog, bool resizable)
     auto* bar = popup_title_bar(dialog);
     auto* row = new QHBoxLayout(bar);
     auto* title = dialog_title(dialog, dialog.windowTitle());
-    row->addWidget(title, 1);
-    QObject::connect(&dialog, &QWidget::windowTitleChanged, title, &QLabel::setText);
+    add_title(*row, *title);
+    QObject::connect(&dialog, &QWidget::windowTitleChanged, title, [title](QString const& text) { set_dialog_title(*title, text); });
     auto* close = new QToolButton(bar);
     close->setObjectName(QStringLiteral("popupCloseButton"));
     close->setAccessibleName(QStringLiteral("关闭"));
     close->setToolTip(QStringLiteral("关闭"));
     close->setAutoRaise(true);
     close->setFocusPolicy(Qt::TabFocus);
-    auto refresh = [row, close]
+    row->addWidget(close);
+    auto refresh = [row, title, close]
     {
         auto const& sizes = chat_theme::metrics();
+        arrange_title_row(*row, *title, *close, QSizePolicy::Ignored);
         row->setContentsMargins(sizes.dialog.title_margins);
         close->setFixedSize(sizes.dialog.close_button, sizes.dialog.close_button);
         close->setIconSize(sizes.icon.action_size());
@@ -346,7 +384,6 @@ QHBoxLayout* frame_dialog(QDialog& dialog, bool resizable)
     refresh();
     QObject::connect(&theme_manager::instance(), &theme_manager::changed, close, refresh);
     QObject::connect(close, &QToolButton::clicked, &dialog, &QWidget::close);
-    row->addWidget(close);
     dialog.layout()->setMenuBar(bar);
     dialog.setSizeGripEnabled(resizable);
     dock_popup(dialog);

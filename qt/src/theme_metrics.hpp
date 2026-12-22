@@ -70,6 +70,8 @@ struct weight_metrics
 struct title_bar_metrics
 {
     bool show_title = false;
+    bool center_title = false;
+    bool close_left = false;
     int height = 0;
     int button_width = 0;
     int icon = 0;

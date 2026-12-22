@@ -9,6 +9,7 @@
 #include <QWindow>
 
 #include "icons.hpp"
+#include "theme.hpp"
 
 namespace
 {
@@ -34,8 +35,7 @@ title_bar::title_bar(QWidget* parent) : QWidget(parent)
     layout->setSpacing(0);
     title_ = new QLabel(this);
     title_->setObjectName(QStringLiteral("windowTitleLabel"));
-    layout->addWidget(title_);
-    layout->addStretch();
+    add_title(*layout, *title_);
     minimize_ = make_button(this, QStringLiteral("windowMinimizeButton"), QStringLiteral("最小化"));
     maximize_ = make_button(this, QStringLiteral("windowMaximizeButton"), QStringLiteral("最大化"));
     close_ = make_button(this, QStringLiteral("windowCloseButton"), QStringLiteral("关闭"));
@@ -63,6 +63,7 @@ void title_bar::add_tool_button(QToolButton* button)
 void title_bar::refresh_theme()
 {
     auto const& sizes = chat_theme::metrics().title_bar;
+    arrange_title_row(*static_cast<QHBoxLayout*>(layout()), *title_, *close_, QSizePolicy::Preferred);
     setFixedHeight(sizes.height);
     layout()->setContentsMargins(sizes.margins);
     title_->setText(window()->windowTitle());
