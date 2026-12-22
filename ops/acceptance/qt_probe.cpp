@@ -105,7 +105,7 @@ QString poll_feedback(QDialog& dialog)
         return label->text();
     }
     auto* note = dialog.findChild<toast*>();
-    return note && note->isVisible() ? note->text() : QString{};
+    return note && note->isVisible() ? note->findChild<QLabel*>("toastText")->text() : QString{};
 }
 
 void choose_menu_action(QWidget* view, QPoint point, QString const& label, QString const& child = {})
@@ -367,7 +367,9 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                                  {
                                      if (auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget()))
                                      {
-                                         menu->setActiveAction(menu->actions().front());
+                                         auto const actions = menu->actions();
+                                         menu->setActiveAction(
+                                             *std::ranges::find(actions, QStringLiteral("编辑备注"), &QAction::text));
                                          QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
                                          QApplication::sendEvent(menu, &enter);
                                      }

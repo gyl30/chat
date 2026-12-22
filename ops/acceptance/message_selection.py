@@ -97,12 +97,17 @@ async def run(root, probe):
                     await ui.stop()
 
 
+async def leave_selection(ui):
+    if (await ui.call("multi"))["mode"]:
+        await ui.call("multi", key="esc")
+
+
 async def cases(ui, gate, peer, db, group, target, seeded, mixed, image, file, text):
     async def multi(**params):
         return await ui.call("multi", **params)
 
     async def select(*ids):
-        await multi(key="esc")
+        await leave_selection(ui)
         assert (await multi(start=ids[0]))["mode"]
         for mid in ids[1:]:
             await multi(click=mid)
@@ -131,7 +136,7 @@ async def cases(ui, gate, peer, db, group, target, seeded, mixed, image, file, t
     initial = await multi(cursor=3)
     assert initial["reply"] == seeded[-1] and initial["cursor"] == 3
 
-    await ui.call("multi", key="esc")
+    await leave_selection(ui)
     initial_layout = await multi()
     await select(file)
     layout = await multi()
@@ -397,7 +402,7 @@ async def forwarding_cases(
         nonlocal start
         start = len(gate.messages)
         if single:
-            await ui.call("multi", key="esc")
+            await leave_selection(ui)
             await ui.call("message_menu", open=ids[0])
             await ui.wait("message_menu", lambda r: r.get("open"))
             await ui.call("message_menu", forward=True)
@@ -530,7 +535,7 @@ async def forwarding_cases(
         await ui.wait("state", lambda r: any(row["id"] == ids[-1] for row in r["rows"]))
         anchor = await send(f"清空后保留回复 {count}", 0x4100 + count)
         await ui.wait("state", lambda r: any(row["id"] == anchor for row in r["rows"]))
-        await ui.call("multi", key="esc")
+        await leave_selection(ui)
         await ui.call("reply_to", id=anchor)
         assert (await ui.call("multi", cursor=4))["reply"] == anchor
         await open_picker(ids)
