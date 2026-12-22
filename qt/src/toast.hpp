@@ -22,7 +22,6 @@ class toast final : public QFrame
     explicit toast(QWidget& host);
 
     void show_message(QString message, toast_kind kind);
-    QString text() const;
 
    protected:
     bool eventFilter(QObject* watched, QEvent* event) override;

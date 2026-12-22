@@ -25,7 +25,7 @@ std::expected<std::variant<changed_message, message_change_rejection>, sqlite_er
         }
     }
     auto const now = epoch_milliseconds();
-    auto update = db.prepare(R"SQL(
+    if (auto error = db.exec(R"SQL(
         UPDATE messages AS m SET
             body=?4,archive_key=NULL,deleted=?5,caption=CASE WHEN ?5 THEN NULL ELSE caption END,
             edited_at=CASE WHEN ?5 THEN edited_at ELSE max(?6,coalesce(edited_at,0)+1) END,
@@ -40,13 +40,9 @@ std::expected<std::variant<changed_message, message_change_rejection>, sqlite_er
                              new_text.value_or(""),
                              static_cast<int>(!editing),
                              now);
-    if (!update)
+        error)
     {
-        return std::unexpected(std::move(update.error()));
-    }
-    if (auto done = update->step(); !done)
-    {
-        return std::unexpected(std::move(done.error()));
+        return std::unexpected(std::move(error));
     }
     if (db.changes() == 0)
     {
@@ -98,29 +94,26 @@ std::expected<std::variant<changed_reaction, message_change_rejection>, sqlite_e
     sqlite_database& db, std::int64_t user, std::int64_t conversation, std::int64_t message, std::string_view emoji)
 {
     using enum message_change_rejection;
-    auto original = db.prepare(R"SQL(
+    auto original = query_row(
+        db,
+        R"SQL(
         SELECT coalesce((SELECT emoji FROM message_reactions WHERE message_id=?1 AND user_id=?3),'')
         FROM messages m JOIN conversation_members own ON own.conversation_id=m.conversation_id
         WHERE m.id=?1 AND m.conversation_id=?2 AND own.user_id=?3 AND m.id>own.visible_after AND m.deleted=0
     )SQL",
-                               message,
-                               conversation,
-                               user);
+        [emoji](sqlite_statement const& row) { return row.column_text(0) != emoji; },
+        message,
+        conversation,
+        user);
     if (!original)
     {
         return std::unexpected(std::move(original.error()));
     }
-    auto row = original->step();
-    if (!row)
-    {
-        return std::unexpected(std::move(row.error()));
-    }
-    if (!*row)
+    if (!*original)
     {
         return kUnavailable;
     }
-    auto const changed = original->column_text(0) != emoji;
-    original = sqlite_statement{};
+    auto const changed = **original;
     auto allowed = can_send_to_conversation(db, conversation, user);
     if (!allowed)
     {

@@ -153,12 +153,7 @@ file_result<sqlite_database> open_transfer_journal(std::string const& directory,
     }
 #endif
     {
-        auto retired = db->prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='group_file_tasks'");
-        if (!retired)
-        {
-            return failed("无法检查本地上传记录");
-        }
-        auto found = retired->step();
+        auto found = row_exists(*db, "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='group_file_tasks'");
         if (!found)
         {
             return failed("无法检查本地上传记录");
@@ -202,17 +197,13 @@ file_result<std::string> installation_secret(sqlite_database& db)
     {
         return failed("无法保存设备标识");
     }
-    auto q = db.prepare("SELECT secret FROM installation WHERE id=1");
-    if (!q)
+    auto stored =
+        query_row(db, "SELECT secret FROM installation WHERE id=1", [](sqlite_statement const& row) { return std::string(row.column_text(0)); });
+    if (!stored || !*stored)
     {
         return failed("无法读取设备标识");
     }
-    auto row = q->step();
-    if (!row || !*row)
-    {
-        return failed("无法读取设备标识");
-    }
-    return std::string(q->column_text(0));
+    return std::move(**stored);
 }
 file_result<inspected_file> inspect_file(std::string const& path, std::stop_token stop)
 {

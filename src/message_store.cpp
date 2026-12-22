@@ -17,36 +17,33 @@ std::expected<std::optional<message_write_outcome>, sqlite_error> check_message_
         return message_write_outcome{kInvalidClientId};
     }
     {
-        auto query = db.prepare(R"SQL(
+        auto existing = query_row(
+            db,
+            R"SQL(
             SELECT m.id, m.conversation_id, m.deleted,
                    EXISTS(SELECT 1 FROM message_attachments WHERE message_id=m.id),
                    EXISTS(SELECT 1 FROM conversation_members WHERE conversation_id=m.conversation_id AND user_id=?1),coalesce(m.forward_source,0),m.content
             FROM messages m WHERE m.sender_id=?1 AND m.client_id=?2
         )SQL",
-                                message.sender,
-                                message.client_id);
-        if (!query)
-        {
-            return std::unexpected(std::move(query.error()));
-        }
-        auto row = query->step();
-        if (!row)
-        {
-            return std::unexpected(std::move(row.error()));
-        }
-        if (*row)
-        {
-            if (query->column_text(6) != message.content() || query->column_int64(1) != message.conversation ||
-                query->column_int64(5) != message.forward_source.value_or(0) ||
-                (!message.forward_source && query->column_int64(2) == 0 && ((query->column_int64(3) != 0) != attachment)))
+            [&](sqlite_statement const& row)
             {
-                return message_write_outcome{kInvalidClientId};
-            }
-            if (query->column_int64(4) == 0)
-            {
-                return message_write_outcome{kUnavailable};
-            }
-            return message_write_outcome{message_write{query->column_int64(0), false}};
+                if (row.column_text(6) != message.content() || row.column_int64(1) != message.conversation ||
+                    row.column_int64(5) != message.forward_source.value_or(0) ||
+                    (!message.forward_source && row.column_int64(2) == 0 && ((row.column_int64(3) != 0) != attachment)))
+                {
+                    return message_write_outcome{kInvalidClientId};
+                }
+                if (row.column_int64(4) == 0)
+                {
+                    return message_write_outcome{kUnavailable};
+                }
+                return message_write_outcome{message_write{row.column_int64(0), false}};
+            },
+            message.sender,
+            message.client_id);
+        if (!existing || *existing)
+        {
+            return existing;
         }
     }
 
@@ -85,23 +82,15 @@ std::expected<std::optional<std::int64_t>, sqlite_error> visible_reply(sqlite_da
     {
         return std::nullopt;
     }
-    auto quote = db.prepare(R"SQL(
+    return row_exists(db,
+                      R"SQL(
         SELECT 1 FROM messages m JOIN conversation_members own ON own.conversation_id=m.conversation_id
         WHERE m.conversation_id=?1 AND m.id=?2 AND m.deleted=0 AND own.user_id=?3 AND m.id>own.visible_after
     )SQL",
-                            message.conversation,
-                            *message.reply_to,
-                            message.sender);
-    if (!quote)
-    {
-        return std::unexpected(std::move(quote.error()));
-    }
-    auto row = quote->step();
-    if (!row)
-    {
-        return std::unexpected(std::move(row.error()));
-    }
-    return *row ? message.reply_to : std::nullopt;
+                      message.conversation,
+                      *message.reply_to,
+                      message.sender)
+        .transform([&](bool visible) { return visible ? message.reply_to : std::nullopt; });
 }
 
 struct message_content
@@ -115,56 +104,37 @@ struct message_content
 
 std::expected<std::optional<message_content>, sqlite_error> load_forward_source(sqlite_database& db, message_to_write const& message)
 {
-    auto source = db.prepare(R"SQL(
+    return query_row(
+        db,
+        R"SQL(
         SELECT m.body,coalesce(m.original_sender,m.sender_id),ref.object_key,m.markdown,m.caption FROM readable_messages m
         JOIN conversation_members own ON own.conversation_id=m.conversation_id AND own.user_id=?2
         LEFT JOIN message_attachments ref ON ref.message_id=m.id
         WHERE m.id=?1 AND m.id>own.visible_after AND NOT m.deleted AND m.content='message'
     )SQL",
-                             *message.forward_source,
-                             message.sender);
-    if (!source)
-    {
-        return std::unexpected(source.error());
-    }
-    auto row = source->step();
-    if (!row)
-    {
-        return std::unexpected(row.error());
-    }
-    if (!*row)
-    {
-        return std::nullopt;
-    }
-    return message_content{std::string(source->column_text(0)),
-                           std::string(source->column_text(4)),
-                           std::string(source->column_text(2)),
-                           source->column_int64(1),
-                           source->column_int64(3) != 0};
+        [](sqlite_statement const& row)
+        {
+            return message_content{std::string(row.column_text(0)),
+                                   std::string(row.column_text(4)),
+                                   std::string(row.column_text(2)),
+                                   row.column_int64(1),
+                                   row.column_int64(3) != 0};
+        },
+        *message.forward_source,
+        message.sender);
 }
 
 std::expected<std::optional<std::string>, sqlite_error> load_attachment_name(sqlite_database& db,
                                                                              message_to_write const& message,
                                                                              std::string_view object_key)
 {
-    auto query = db.prepare(R"SQL(SELECT filename FROM files WHERE object_key=?1 AND uploader_id=?2
+    return query_row(
+        db,
+        R"SQL(SELECT filename FROM files WHERE object_key=?1 AND uploader_id=?2
               AND NOT EXISTS(SELECT 1 FROM attachment_cleanup WHERE object_key=?1 AND reserved_at=0))SQL",
-                            object_key,
-                            message.sender);
-    if (!query)
-    {
-        return std::unexpected(query.error());
-    }
-    auto row = query->step();
-    if (!row)
-    {
-        return std::unexpected(row.error());
-    }
-    if (!*row)
-    {
-        return std::nullopt;
-    }
-    return std::string(query->column_text(0));
+        [](sqlite_statement const& row) { return std::string(row.column_text(0)); },
+        object_key,
+        message.sender);
 }
 
 sqlite_error insert_poll(sqlite_database& db, std::int64_t id, message_to_write const& message)
@@ -302,27 +272,19 @@ std::expected<message_write_outcome, sqlite_error> insert_message(sqlite_databas
 
 std::expected<std::optional<client_message>, sqlite_error> find_client_message(sqlite_database& db, std::int64_t user, std::int64_t client_id)
 {
-    auto query = db.prepare(R"SQL(
+    return query_row(
+        db,
+        R"SQL(
             SELECT id,conversation_id,deleted,
                 EXISTS(SELECT 1 FROM message_attachments WHERE message_id=m.id),
                 EXISTS(SELECT 1 FROM conversation_members WHERE conversation_id=m.conversation_id AND user_id=?1)
             FROM messages m WHERE sender_id=?1 AND client_id=?2
         )SQL",
-                            user,
-                            client_id);
-    if (!query)
-    {
-        return std::unexpected(std::move(query.error()));
-    }
-    auto row = query->step();
-    if (!row)
-    {
-        return std::unexpected(std::move(row.error()));
-    }
-    if (!*row)
-    {
-        return std::nullopt;
-    }
-    return client_message{
-        query->column_int64(0), query->column_int64(1), query->column_int64(2) != 0, query->column_int64(3) != 0, query->column_int64(4) != 0};
+        [](sqlite_statement const& row)
+        {
+            return client_message{
+                row.column_int64(0), row.column_int64(1), row.column_int64(2) != 0, row.column_int64(3) != 0, row.column_int64(4) != 0};
+        },
+        user,
+        client_id);
 }

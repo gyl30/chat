@@ -24,7 +24,9 @@ std::expected<void, sqlite_error> reserve_attachment_object(sqlite_database& db,
 
 std::expected<std::vector<std::string>, sqlite_error> claim_attachment_cleanup_batch(sqlite_database& db, std::int64_t cutoff, std::string_view after)
 {
-    auto statement = db.prepare(R"SQL(
+    return query_rows(
+        db,
+        R"SQL(
         UPDATE attachment_cleanup SET reserved_at=0 WHERE object_key IN (
             SELECT object_key FROM attachment_cleanup
             WHERE reserved_at<=?1 AND object_key>?2 AND NOT EXISTS(SELECT 1 FROM attachment_uploads u WHERE u.object_key=attachment_cleanup.object_key)
@@ -34,26 +36,9 @@ std::expected<std::vector<std::string>, sqlite_error> claim_attachment_cleanup_b
         )
         RETURNING object_key
     )SQL",
-                                cutoff,
-                                after);
-    if (!statement)
-    {
-        return std::unexpected(std::move(statement.error()));
-    }
-    std::vector<std::string> entries;
-    for (;;)
-    {
-        auto row = statement->step();
-        if (!row)
-        {
-            return std::unexpected(std::move(row.error()));
-        }
-        if (!*row)
-        {
-            return entries;
-        }
-        entries.emplace_back(statement->column_text(0));
-    }
+        [](sqlite_statement const& row) { return std::string(row.column_text(0)); },
+        cutoff,
+        after);
 }
 
 std::expected<void, sqlite_error> acknowledge_attachment_cleanup(sqlite_database& db, std::string_view key)

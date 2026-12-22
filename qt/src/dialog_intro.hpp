@@ -12,7 +12,6 @@ class dialog_intro final : public QWidget
 
     void set_message(QString text, QString hint = {}, bool error = false);
     void reset();
-    QString text() const;
 
    private:
     void refresh_icon();

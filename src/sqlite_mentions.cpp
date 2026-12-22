@@ -40,31 +40,21 @@ sqlite_error replace_message_mentions(sqlite_database& db, std::int64_t conversa
     {
         return {};
     }
-    auto users = db.prepare(R"SQL(
+    auto users = query_rows(
+        db,
+        R"SQL(
         SELECT u.id,u.username FROM conversation_members m JOIN users u ON u.id=m.user_id
         JOIN conversations c ON c.id=m.conversation_id
         WHERE c.id=?1 AND c.kind='group' AND instr(?2,'@'||u.username)>0
     )SQL",
-                            conversation,
-                            text);
+        [](sqlite_statement const& row) { return chat::mention{row.column_int64(0), std::string(row.column_text(1))}; },
+        conversation,
+        text);
     if (!users)
     {
         return std::move(users.error());
     }
-    std::vector<chat::mention> candidates;
-    for (;;)
-    {
-        auto row = users->step();
-        if (!row)
-        {
-            return std::move(row.error());
-        }
-        if (!*row)
-        {
-            break;
-        }
-        candidates.push_back({users->column_int64(0), std::string(users->column_text(1))});
-    }
+    auto& candidates = *users;
     if (candidates.empty())
     {
         return {};

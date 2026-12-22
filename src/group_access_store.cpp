@@ -74,22 +74,19 @@ std::expected<std::variant<group_invite_change, group_member_rejection>, sqlite_
         return **denied;
     }
 
-    group_invite_change result;
+    auto current = query_row(
+        db,
+        "SELECT invite_token FROM conversations WHERE id=?1",
+        [](sqlite_statement const& row) { return row.column_is_null(0) ? std::nullopt : std::optional<std::string>(row.column_text(0)); },
+        group);
+    if (!current)
     {
-        auto current = db.prepare("SELECT invite_token FROM conversations WHERE id=?1", group);
-        if (!current)
-        {
-            return std::unexpected(std::move(current.error()));
-        }
-        auto row = current->step();
-        if (!row)
-        {
-            return std::unexpected(std::move(row.error()));
-        }
-        if (*row && !current->column_is_null(0))
-        {
-            result.token.emplace(current->column_text(0));
-        }
+        return std::unexpected(std::move(current.error()));
+    }
+    group_invite_change result;
+    if (*current)
+    {
+        result.token = std::move(**current);
     }
     if (action == invite_action::kCreate && !result.token)
     {
@@ -138,38 +135,43 @@ std::expected<std::optional<group_join_change>, sqlite_error> join_with_invite(s
     {
         return std::unexpected(std::move(tx.error()));
     }
-    group_join_change result;
-    bool approval;
+    struct invited_group
     {
-        auto group = db.prepare(R"SQL(
+        group_join_change change;
+        bool approval, member;
+    };
+    auto found = query_row(
+        db,
+        R"SQL(
             SELECT id,title,join_approval,
                 (SELECT count(*) FROM conversation_members WHERE conversation_id=c.id),
                 EXISTS(SELECT 1 FROM conversation_members WHERE conversation_id=c.id AND user_id=?2)
             FROM conversations c WHERE kind='group' AND invite_token=?1
         )SQL",
-                                token,
-                                actor);
-        if (!group)
+        [](sqlite_statement const& row)
         {
-            return std::unexpected(std::move(group.error()));
-        }
-        auto row = group->step();
-        if (!row)
-        {
-            return std::unexpected(std::move(row.error()));
-        }
-        if (!*row)
-        {
-            return std::nullopt;
-        }
-        result.result.conversation = group->column_int64(0);
-        result.result.title = group->column_text(1);
-        approval = group->column_int64(2) != 0;
-        result.result.member_count = group->column_int64(3);
-        if (group->column_int64(4))
-        {
-            return result;
-        }
+            invited_group value{};
+            value.change.result.conversation = row.column_int64(0);
+            value.change.result.title = row.column_text(1);
+            value.change.result.member_count = row.column_int64(3);
+            value.approval = row.column_int64(2) != 0;
+            value.member = row.column_int64(4) != 0;
+            return value;
+        },
+        token,
+        actor);
+    if (!found)
+    {
+        return std::unexpected(std::move(found.error()));
+    }
+    if (!*found)
+    {
+        return std::nullopt;
+    }
+    auto [result, approval, member] = std::move(**found);
+    if (member)
+    {
+        return result;
     }
     auto const id = result.result.conversation;
     if (approval)
@@ -261,40 +263,33 @@ std::expected<std::variant<chat::group_join_requests_result, group_member_reject
     {
         return **denied;
     }
-    auto page = db.prepare(R"SQL(
+    chat::group_join_requests_result result;
+    auto page = for_each_row(
+        db,
+        R"SQL(
         SELECT u.id,u.username,u.avatar_revision,a.user_id IS NOT NULL,r.created_at,u.nickname
         FROM group_join_requests r JOIN users u ON u.id=r.user_id
         LEFT JOIN user_avatars a ON a.user_id=u.id
         WHERE r.conversation_id=?1 AND r.user_id<?2 ORDER BY r.user_id DESC LIMIT 51
     )SQL",
-                           group,
-                           before.value_or(std::numeric_limits<std::int64_t>::max()));
+        [&result](sqlite_statement const& row)
+        {
+            if (result.requests.size() == 50)
+            {
+                result.next = result.requests.back().applicant.id;
+                return;
+            }
+            result.requests.push_back({{row.column_int64(0),
+                                        std::string(row.column_text(1)),
+                                        {row.column_int64(2), row.column_int64(3) != 0},
+                                        std::string(row.column_text(5))},
+                                       row.column_int64(4)});
+        },
+        group,
+        before.value_or(std::numeric_limits<std::int64_t>::max()));
     if (!page)
     {
         return std::unexpected(std::move(page.error()));
-    }
-    chat::group_join_requests_result result;
-    for (;;)
-    {
-        auto row = page->step();
-        if (!row)
-        {
-            return std::unexpected(std::move(row.error()));
-        }
-        if (!*row)
-        {
-            break;
-        }
-        if (result.requests.size() == 50)
-        {
-            result.next = result.requests.back().applicant.id;
-            break;
-        }
-        result.requests.push_back({{page->column_int64(0),
-                                    std::string(page->column_text(1)),
-                                    {page->column_int64(2), page->column_int64(3) != 0},
-                                    std::string(page->column_text(5))},
-                                   page->column_int64(4)});
     }
     if (auto error = tx->commit(); error)
     {
@@ -345,7 +340,9 @@ std::expected<std::vector<std::int64_t>, sqlite_error> read_join_request_audienc
                                                                                   std::int64_t user,
                                                                                   std::string_view state)
 {
-    auto query = db.prepare(R"SQL(
+    return query_rows(
+        db,
+        R"SQL(
         WITH current AS (
             SELECT EXISTS(SELECT 1 FROM group_join_requests WHERE conversation_id=?1 AND user_id=?2) AS pending,
                    EXISTS(SELECT 1 FROM conversation_members WHERE conversation_id=?1 AND user_id=?2) AS member
@@ -357,25 +354,8 @@ std::expected<std::vector<std::int64_t>, sqlite_error> read_join_request_audienc
         SELECT user_id FROM recipients,current WHERE
           CASE ?3 WHEN 'pending' THEN pending WHEN 'accepted' THEN member ELSE NOT pending AND NOT member END
     )SQL",
-                            conversation,
-                            user,
-                            state);
-    if (!query)
-    {
-        return std::unexpected(std::move(query.error()));
-    }
-    std::vector<std::int64_t> result;
-    for (;;)
-    {
-        auto row = query->step();
-        if (!row)
-        {
-            return std::unexpected(std::move(row.error()));
-        }
-        if (!*row)
-        {
-            return result;
-        }
-        result.push_back(query->column_int64(0));
-    }
+        [](sqlite_statement const& row) { return row.column_int64(0); },
+        conversation,
+        user,
+        state);
 }

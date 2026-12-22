@@ -28,9 +28,9 @@ std::expected<std::variant<friendship_change, friendship_rejection>, sqlite_erro
         return std::unexpected(std::move(transaction.error()));
     }
 
-    friendship_change change;
-    {
-        auto snapshot = db.prepare(R"SQL(
+    auto snapshot = query_row(
+        db,
+        R"SQL(
             SELECT u.id, u.username, u.avatar_revision, EXISTS(SELECT 1 FROM user_avatars WHERE user_id=u.id),
                    EXISTS(SELECT 1 FROM contacts WHERE owner_id=?1 AND contact_id=?2),
                    (SELECT requester_id FROM friend_requests WHERE (requester_id=?1 AND recipient_id=?2)
@@ -39,34 +39,34 @@ std::expected<std::variant<friendship_change, friendship_rejection>, sqlite_erro
                                                                     AND direct_user_high=max(?1,?2)),u.nickname
             FROM users u WHERE u.id=?2 AND EXISTS(SELECT 1 FROM users WHERE id=?1)
         )SQL",
-                                   caller,
-                                   peer);
-        if (!snapshot)
+        [caller](sqlite_statement const& row)
         {
-            return std::unexpected(std::move(snapshot.error()));
-        }
-        auto row = snapshot->step();
-        if (!row)
-        {
-            return std::unexpected(std::move(row.error()));
-        }
-        if (!*row)
-        {
-            return friendship_rejection::kUserNotFound;
-        }
-        change.result.user = read_user(*snapshot, 7);
-        change.direct_conversation = snapshot->column_int64(6);
-        auto const requester = snapshot->column_int64(5);
-        change.previous = friendship_state::kNone;
-        if (snapshot->column_int64(4) != 0)
-        {
-            change.previous = friendship_state::kAccepted;
-        }
-        else if (requester != 0)
-        {
-            change.previous = requester == caller ? friendship_state::kOutgoingPending : friendship_state::kIncomingPending;
-        }
+            friendship_change change;
+            change.result.user = read_user(row, 7);
+            change.direct_conversation = row.column_int64(6);
+            auto const requester = row.column_int64(5);
+            change.previous = friendship_state::kNone;
+            if (row.column_int64(4) != 0)
+            {
+                change.previous = friendship_state::kAccepted;
+            }
+            else if (requester != 0)
+            {
+                change.previous = requester == caller ? friendship_state::kOutgoingPending : friendship_state::kIncomingPending;
+            }
+            return change;
+        },
+        caller,
+        peer);
+    if (!snapshot)
+    {
+        return std::unexpected(std::move(snapshot.error()));
     }
+    if (!*snapshot)
+    {
+        return friendship_rejection::kUserNotFound;
+    }
+    auto change = std::move(**snapshot);
     change.result.state = change.previous;
 
     switch (action)
@@ -134,37 +134,29 @@ std::expected<std::variant<friendship_change, friendship_rejection>, sqlite_erro
 
 std::expected<chat::friend_requests_result, sqlite_error> read_friend_requests(sqlite_database& db, std::int64_t user)
 {
-    auto statement = db.prepare(R"SQL(
+    chat::friend_requests_result result;
+    return for_each_row(
+               db,
+               R"SQL(
         SELECT u.id, u.username, u.avatar_revision, EXISTS(SELECT 1 FROM user_avatars WHERE user_id=u.id),
                f.created_at, f.requester_id=?1,u.nickname
         FROM friend_requests f JOIN users u ON u.id=CASE WHEN f.requester_id=?1 THEN f.recipient_id ELSE f.requester_id END
         WHERE f.requester_id=?1 OR f.recipient_id=?1 ORDER BY f.created_at DESC, u.id DESC
     )SQL",
-                                user);
-    if (!statement)
-    {
-        return std::unexpected(std::move(statement.error()));
-    }
-    chat::friend_requests_result result;
-    for (;;)
-    {
-        auto row = statement->step();
-        if (!row)
-        {
-            return std::unexpected(std::move(row.error()));
-        }
-        if (!*row)
-        {
-            return result;
-        }
-        auto& requests = statement->column_int64(5) ? result.outgoing : result.incoming;
-        requests.push_back({read_user(*statement, 6), statement->column_int64(4)});
-    }
+               [&result](sqlite_statement const& row)
+               {
+                   auto& requests = row.column_int64(5) ? result.outgoing : result.incoming;
+                   requests.push_back({read_user(row, 6), row.column_int64(4)});
+               },
+               user)
+        .transform([&result] { return std::move(result); });
 }
 
 std::expected<std::string, sqlite_error> read_contacts(sqlite_database& db, std::int64_t user)
 {
-    auto q = db.prepare(R"SQL(
+    return query_row(
+               db,
+               R"SQL(
         SELECT json_object('groups',json((SELECT json_group_array(name) FROM
                     (SELECT name FROM friend_groups WHERE owner_id=?1 ORDER BY name COLLATE chat_natural))),
                 'users',json((SELECT json_group_array(json_object('id',id,'username',username,'nickname',nickname,'avatar_revision',rev,
@@ -173,16 +165,9 @@ std::expected<std::string, sqlite_error> read_contacts(sqlite_database& db, std:
                         FROM contacts c JOIN users u ON u.id=c.contact_id LEFT JOIN user_avatars a ON a.user_id=u.id
                         WHERE c.owner_id=?1 ORDER BY u.username COLLATE chat_natural,u.id))))
     )SQL",
-                        user);
-    if (!q)
-    {
-        return std::unexpected(q.error());
-    }
-    if (auto row = q->step(); !row)
-    {
-        return std::unexpected(row.error());
-    }
-    return std::string(q->column_text(0));
+               [](sqlite_statement const& row) { return std::string(row.column_text(0)); },
+               user)
+        .transform([](auto json) { return std::move(json).value_or(std::string{}); });
 }
 
 std::expected<bool, sqlite_error> set_friend_remark(sqlite_database& db, std::int64_t owner, std::int64_t contact, std::string_view remark)

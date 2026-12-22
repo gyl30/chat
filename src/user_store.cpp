@@ -41,62 +41,42 @@ std::expected<std::optional<std::int64_t>, sqlite_error> register_account(sqlite
 
 std::expected<std::optional<account_credentials>, sqlite_error> find_account(sqlite_database& db, std::string_view username)
 {
-    auto statement = db.prepare(R"SQL(
+    return query_row(
+        db,
+        R"SQL(
         SELECT u.id,u.username,u.password_hash,u.avatar_revision,a.user_id IS NOT NULL,u.nickname
         FROM users u LEFT JOIN user_avatars a ON a.user_id=u.id WHERE u.username=?1
     )SQL",
-                                username);
-    if (!statement)
-    {
-        return std::unexpected(std::move(statement.error()));
-    }
-    auto row = statement->step();
-    if (!row)
-    {
-        return std::unexpected(std::move(row.error()));
-    }
-    if (!*row)
-    {
-        return std::nullopt;
-    }
-    return account_credentials{{statement->column_int64(0),
-                                std::string(statement->column_text(1)),
-                                {statement->column_int64(3), statement->column_int64(4) != 0},
-                                std::string(statement->column_text(5))},
-                               std::string(statement->column_text(2))};
+        [](sqlite_statement const& row)
+        {
+            return account_credentials{{row.column_int64(0),
+                                        std::string(row.column_text(1)),
+                                        {row.column_int64(3), row.column_int64(4) != 0},
+                                        std::string(row.column_text(5))},
+                                       std::string(row.column_text(2))};
+        },
+        username);
 }
 
 std::expected<std::vector<chat::user>, sqlite_error> search_accounts(sqlite_database& db, std::int64_t user, std::string_view prefix)
 {
-    auto statement = db.prepare(R"SQL(
+    return query_rows(
+        db,
+        R"SQL(
         SELECT u.id,u.username,u.avatar_revision,a.user_id IS NOT NULL,u.nickname
         FROM users u LEFT JOIN user_avatars a ON a.user_id=u.id WHERE u.id<>?1
           AND (instr(chat_lower(u.username),chat_lower(?2))=1 OR instr(chat_lower(u.nickname),chat_lower(?2))>0)
         ORDER BY (u.username=?2) DESC,u.username COLLATE chat_natural,u.id LIMIT 20
     )SQL",
-                                user,
-                                prefix);
-    if (!statement)
-    {
-        return std::unexpected(std::move(statement.error()));
-    }
-    std::vector<chat::user> matches;
-    for (;;)
-    {
-        auto row = statement->step();
-        if (!row)
+        [](sqlite_statement const& row)
         {
-            return std::unexpected(std::move(row.error()));
-        }
-        if (!*row)
-        {
-            return matches;
-        }
-        matches.push_back({statement->column_int64(0),
-                           std::string(statement->column_text(1)),
-                           {statement->column_int64(2), statement->column_int64(3) != 0},
-                           std::string(statement->column_text(4))});
-    }
+            return chat::user{row.column_int64(0),
+                              std::string(row.column_text(1)),
+                              {row.column_int64(2), row.column_int64(3) != 0},
+                              std::string(row.column_text(4))};
+        },
+        user,
+        prefix);
 }
 
 std::expected<std::optional<avatar_chunk>, sqlite_error> read_avatar_chunk(
@@ -109,38 +89,27 @@ std::expected<std::optional<avatar_chunk>, sqlite_error> read_avatar_chunk(
     auto sql = std::string(R"SQL(SELECT u.avatar_revision,a.size IS NOT NULL,a.size,a.media_type,
             CASE WHEN u.avatar_revision=?2 AND ?3<a.size THEN substr(a.data,?3+1,?4) END )SQL") +
                source + " AND (u.avatar_revision<>?2 OR ?3<=coalesce(a.size,0))";
-    auto statement =
-        group ? db.prepare(sql, group, revision, offset, kChunkSize, viewer) : db.prepare(sql, target_user, revision, offset, kChunkSize);
-    if (!statement)
+    auto read = [revision, offset](sqlite_statement const& row)
     {
-        return std::unexpected(std::move(statement.error()));
-    }
-    auto row = statement->step();
-    if (!row)
-    {
-        return std::unexpected(std::move(row.error()));
-    }
-    if (!*row)
-    {
-        return std::nullopt;
-    }
-    avatar_chunk result;
-    result.state = {statement->column_int64(0), statement->column_int64(1) != 0};
-    if (!result.state.present || result.state.revision != revision)
-    {
+        avatar_chunk result;
+        result.state = {row.column_int64(0), row.column_int64(1) != 0};
+        if (!result.state.present || result.state.revision != revision)
+        {
+            return result;
+        }
+        result.offset = offset;
+        result.size = row.column_int64(2);
+        result.media_type = row.column_text(3);
+        auto const data = row.column_blob(4);
+        if (!data.empty())
+        {
+            result.bytes.assign(reinterpret_cast<char const*>(data.data()), data.size());
+        }
+        result.has_more = result.size - result.offset > kChunkSize;
         return result;
-    }
-
-    result.offset = offset;
-    result.size = statement->column_int64(2);
-    result.media_type = statement->column_text(3);
-    auto const data = statement->column_blob(4);
-    if (!data.empty())
-    {
-        result.bytes.assign(reinterpret_cast<char const*>(data.data()), data.size());
-    }
-    result.has_more = result.size - result.offset > kChunkSize;
-    return result;
+    };
+    return group ? query_row(db, sql, read, group, revision, offset, kChunkSize, viewer)
+                 : query_row(db, sql, read, target_user, revision, offset, kChunkSize);
 }
 
 std::expected<std::optional<avatar_change>, sqlite_error> write_avatar(
@@ -182,27 +151,21 @@ std::expected<std::optional<avatar_change>, sqlite_error> write_avatar(
     }
     bool const changed = db.changes() != 0;
     std::string const parent = group ? "conversations" : "users";
-    auto stmt = db.prepare(changed ? "UPDATE " + parent + " SET avatar_revision=avatar_revision+1 WHERE id=?1 RETURNING avatar_revision"
-                                   : "SELECT avatar_revision FROM " + parent + " WHERE id=?1",
-                           id);
-    if (!stmt)
+    auto revision = query_row(
+        db,
+        changed ? "UPDATE " + parent + " SET avatar_revision=avatar_revision+1 WHERE id=?1 RETURNING avatar_revision"
+                : "SELECT avatar_revision FROM " + parent + " WHERE id=?1",
+        [](sqlite_statement const& row) { return row.column_int64(0); },
+        id);
+    if (!revision)
     {
-        return std::unexpected(stmt.error());
+        return std::unexpected(revision.error());
     }
-    auto row = stmt->step();
-    if (!row)
-    {
-        return std::unexpected(row.error());
-    }
-    if (!*row)
+    if (!*revision)
     {
         return std::nullopt;
     }
-    avatar_change result{{stmt->column_int64(0), !bytes.empty()}, changed};
-    if (auto done = stmt->step(); !done)
-    {
-        return std::unexpected(done.error());
-    }
+    avatar_change result{{**revision, !bytes.empty()}, changed};
     if (auto error = tx->commit(); error)
     {
         return std::unexpected(error);
@@ -212,7 +175,9 @@ std::expected<std::optional<avatar_change>, sqlite_error> write_avatar(
 
 std::expected<std::vector<std::int64_t>, sqlite_error> read_avatar_recipients(sqlite_database& db, std::int64_t user)
 {
-    auto statement = db.prepare(R"SQL(
+    return query_rows(
+        db,
+        R"SQL(
         SELECT peer FROM (
             SELECT contact_id AS peer FROM contacts WHERE owner_id=?1
             UNION SELECT m.user_id
@@ -222,100 +187,44 @@ std::expected<std::vector<std::int64_t>, sqlite_error> read_avatar_recipients(sq
                 WHERE own.user_id=?1
         ) WHERE peer<>?1 ORDER BY peer
     )SQL",
-                                user);
-    if (!statement)
-    {
-        return std::unexpected(std::move(statement.error()));
-    }
-    std::vector<std::int64_t> recipients;
-    for (;;)
-    {
-        auto row = statement->step();
-        if (!row)
-        {
-            return std::unexpected(std::move(row.error()));
-        }
-        if (!*row)
-        {
-            return recipients;
-        }
-        recipients.push_back(statement->column_int64(0));
-    }
+        [](sqlite_statement const& row) { return row.column_int64(0); },
+        user);
 }
 
 std::expected<std::vector<std::int64_t>, sqlite_error> read_presence_watchers(sqlite_database& db, std::int64_t user)
 {
-    auto statement = db.prepare("SELECT owner_id FROM contacts WHERE contact_id=?1 ORDER BY owner_id", user);
-    if (!statement)
-    {
-        return std::unexpected(std::move(statement.error()));
-    }
-    std::vector<std::int64_t> watchers;
-    for (;;)
-    {
-        auto row = statement->step();
-        if (!row)
-        {
-            return std::unexpected(std::move(row.error()));
-        }
-        if (!*row)
-        {
-            return watchers;
-        }
-        watchers.push_back(statement->column_int64(0));
-    }
+    return query_rows(
+        db,
+        "SELECT owner_id FROM contacts WHERE contact_id=?1 ORDER BY owner_id",
+        [](sqlite_statement const& row) { return row.column_int64(0); },
+        user);
 }
 
 std::expected<std::vector<chat::presence>, sqlite_error> read_contact_presence(sqlite_database& db, std::int64_t user)
 {
-    auto statement = db.prepare(R"SQL(
-        SELECT contact_id FROM contacts WHERE owner_id=?1 ORDER BY contact_id
-    )SQL",
-                                user);
-    if (!statement)
-    {
-        return std::unexpected(std::move(statement.error()));
-    }
-    std::vector<chat::presence> result;
-    for (;;)
-    {
-        auto row = statement->step();
-        if (!row)
-        {
-            return std::unexpected(std::move(row.error()));
-        }
-        if (!*row)
-        {
-            return result;
-        }
-        result.push_back({statement->column_int64(0), false});
-    }
+    return query_rows(
+        db,
+        "SELECT contact_id FROM contacts WHERE owner_id=?1 ORDER BY contact_id",
+        [](sqlite_statement const& row) { return chat::presence{row.column_int64(0), false}; },
+        user);
 }
 
 std::expected<std::optional<chat::user_profile>, sqlite_error> read_user_profile(sqlite_database& db, std::int64_t user, std::int64_t viewer)
 {
-    auto stmt = db.prepare(R"SQL(SELECT id,username,nickname,CASE WHEN id=?2 OR
+    return query_row(
+        db,
+        R"SQL(SELECT id,username,nickname,CASE WHEN id=?2 OR
                 EXISTS(SELECT 1 FROM contacts WHERE owner_id=?2 AND contact_id=?1) OR
                 EXISTS(SELECT 1 FROM conversation_members own JOIN conversation_members peer USING(conversation_id)
                 JOIN conversations c ON c.id=own.conversation_id WHERE own.user_id=?2 AND peer.user_id=?1 AND c.kind='group')
                 THEN signature ELSE '' END FROM users WHERE id=?1)SQL",
-                           user,
-                           viewer);
-    if (!stmt)
-    {
-        return std::unexpected(stmt.error());
-    }
-    auto row = stmt->step();
-    if (!row)
-    {
-        return std::unexpected(row.error());
-    }
-    if (!*row)
-    {
-        return std::nullopt;
-    }
-    return chat::user_profile{
-        stmt->column_int64(0), std::string(stmt->column_text(1)), std::string(stmt->column_text(2)), std::string(stmt->column_text(3))};
+        [](sqlite_statement const& row)
+        {
+            return chat::user_profile{
+                row.column_int64(0), std::string(row.column_text(1)), std::string(row.column_text(2)), std::string(row.column_text(3))};
+        },
+        user,
+        viewer);
 }
 
 std::expected<bool, sqlite_error> write_user_profile(sqlite_database& db, std::int64_t user, std::string_view nickname, std::string_view signature)

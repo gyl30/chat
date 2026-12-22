@@ -34,7 +34,8 @@ std::expected<database::pointer, sqlite_error> database::open(std::string path)
 
 std::expected<database::attachment_storage, sqlite_error> database::inspect_attachment_storage()
 {
-    auto query = database_.prepare(R"SQL(
+    return query_row(database_,
+                     R"SQL(
         SELECT EXISTS(SELECT 1 FROM files)
                OR EXISTS(SELECT 1 FROM attachment_uploads)
                OR EXISTS(SELECT 1 FROM attachment_cleanup),
@@ -43,16 +44,9 @@ std::expected<database::attachment_storage, sqlite_error> database::inspect_atta
                    WHERE NOT EXISTS(SELECT 1 FROM attachment_cleanup c WHERE c.object_key=f.object_key AND c.reserved_at=0)
                    LIMIT 1
                ), '')
-    )SQL");
-    if (!query)
-    {
-        return std::unexpected(query.error());
-    }
-    if (auto row = query->step(); !row)
-    {
-        return std::unexpected(row.error());
-    }
-    return attachment_storage{query->column_int64(0) != 0, std::string(query->column_text(1))};
+    )SQL",
+                     [](sqlite_statement const& row) { return attachment_storage{row.column_int64(0) != 0, std::string(row.column_text(1))}; })
+        .transform([](auto storage) { return std::move(storage).value_or(attachment_storage{}); });
 }
 
 sqlite_error database::pause_interrupted_uploads() { return database_.exec("UPDATE attachment_uploads SET state='paused' WHERE state='active'"); }

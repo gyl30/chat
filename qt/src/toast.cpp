@@ -76,7 +76,6 @@ void toast::show_message(QString message, toast_kind kind)
     hold_->start(base + static_cast<int>(message.size()) * kHoldPerCharacterMs);
 }
 
-QString toast::text() const { return label_->text(); }
 
 void toast::place()
 {

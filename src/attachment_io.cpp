@@ -42,30 +42,16 @@ boost::capy::task<std::int64_t> recover_attachment_objects(database& db, s3_obje
         auto stale = co_await db.run(
             [&](sqlite_database& sql) -> std::expected<std::vector<stale_upload>, sqlite_error>
             {
-                auto q = sql.prepare(R"SQL(UPDATE attachment_uploads SET state='discarding' WHERE id IN
+                return query_rows(
+                    sql,
+                    R"SQL(UPDATE attachment_uploads SET state='discarding' WHERE id IN
                 (SELECT id FROM attachment_uploads WHERE id>?1 AND ((state='discarding' AND touched<=?3) OR touched<=?2) ORDER BY id LIMIT 64)
                 RETURNING id,object_key,multipart)SQL",
-                                     cursor,
-                                     epoch_milliseconds() - chat::kUploadRetentionSeconds * 1000,
-                                     cutoff);
-                if (!q)
-                {
-                    return std::unexpected(q.error());
-                }
-                std::vector<stale_upload> rows;
-                for (;;)
-                {
-                    auto row = q->step();
-                    if (!row)
-                    {
-                        return std::unexpected(row.error());
-                    }
-                    if (!*row)
-                    {
-                        return rows;
-                    }
-                    rows.emplace_back(q->column_int64(0), std::string(q->column_text(1)), std::string(q->column_text(2)));
-                }
+                    [](sqlite_statement const& row)
+                    { return stale_upload{row.column_int64(0), std::string(row.column_text(1)), std::string(row.column_text(2))}; },
+                    cursor,
+                    epoch_milliseconds() - chat::kUploadRetentionSeconds * 1000,
+                    cutoff);
             });
         if (!stale)
         {

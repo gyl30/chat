@@ -35,7 +35,8 @@ class text_outbox
     void publish_current(std::int64_t client_id);
     std::expected<std::vector<pending_text>, error> read_pending();
     std::expected<std::vector<pending_text>, error> read_ready();
-    std::expected<std::vector<pending_text>, error> read_rows(std::expected<sqlite_statement, sqlite_error> query);
+    pending_text read_row(sqlite_statement const& row) const;
+    static std::expected<std::vector<pending_text>, error> pending_rows(std::expected<std::vector<pending_text>, sqlite_error> rows);
 
     session_host& host_;
     std::int64_t local_user_ = 0;

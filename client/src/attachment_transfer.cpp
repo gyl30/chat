@@ -218,23 +218,30 @@ std::expected<attachment_transfer::upload_record, char const*> attachment_transf
     {
         return std::unexpected("无法保存上传任务");
     }
-    auto query = journal().prepare(
-        "SELECT path,conversation,size,stamp,checksum,part_size FROM tasks WHERE user=? AND client=?", host_.remote_user(), task.client_id);
-    if (!query)
+    auto stored = query_row(
+        journal(),
+        "SELECT path,conversation,size,stamp,checksum,part_size FROM tasks WHERE user=? AND client=?",
+        [&](sqlite_statement const& row)
+        {
+            auto const unchanged = row.column_text(0) == task.path && row.column_int64(1) == task.conversation && row.column_int64(2) == size &&
+                                   row.column_int64(3) == stamp;
+            return std::pair{unchanged, upload_record{std::string(row.column_text(4)), row.column_int64(5) > 0}};
+        },
+        host_.remote_user(),
+        task.client_id);
+    if (!stored)
     {
         return std::unexpected("无法读取上传记录");
     }
-    auto row = query->step();
-    if (!row || !*row)
+    if (!*stored)
     {
         return std::unexpected("上传记录不可用");
     }
-    if (query->column_text(0) != task.path || query->column_int64(1) != task.conversation || query->column_int64(2) != size ||
-        query->column_int64(3) != stamp)
+    if (!(*stored)->first)
     {
         return std::unexpected("原文件已变更，无法继续上传");
     }
-    return upload_record{std::string(query->column_text(4)), query->column_int64(5) > 0};
+    return std::move((*stored)->second);
 }
 
 boost::capy::task<> attachment_transfer::upload(pending_attachment task,
@@ -345,41 +352,32 @@ boost::capy::task<> attachment_transfer::restore(result_handler<std::vector<pend
         handler(std::unexpected(make_error(error_kind::kFileTransfer, "本地上传目录不可用，请检查应用数据目录权限")));
         co_return;
     }
-    auto q = journal().prepare(
+    auto loaded = for_each_row(
+        journal(),
         "SELECT client,conversation,path,size,reply,confirmed,part_size>0 AND number=0 AND confirmed=size,caption FROM tasks WHERE user=? ORDER BY "
         "client",
+        [&](sqlite_statement const& row)
+        {
+            auto path = std::string(row.column_text(2));
+            auto name = std::filesystem::path(path).filename().string();
+            if (row.column_int64(6))
+            {
+                awaiting_receipts.push_back(records.size());
+            }
+            records.push_back({row.column_int64(0),
+                               row.column_int64(1),
+                               row.column_int64(3),
+                               row.column_int64(4),
+                               row.column_int64(5),
+                               std::move(path),
+                               std::move(name),
+                               std::string(row.column_text(7))});
+        },
         host_.remote_user());
-    if (!q)
+    if (!loaded)
     {
         handler(std::unexpected(make_error(error_kind::kFileTransfer, "无法读取上传任务")));
         co_return;
-    }
-    for (;;)
-    {
-        auto row = q->step();
-        if (!row)
-        {
-            handler(std::unexpected(make_error(error_kind::kFileTransfer, "无法读取上传任务")));
-            co_return;
-        }
-        if (!*row)
-        {
-            break;
-        }
-        auto path = std::string(q->column_text(2));
-        auto name = std::filesystem::path(path).filename().string();
-        if (q->column_int64(6))
-        {
-            awaiting_receipts.push_back(records.size());
-        }
-        records.push_back({q->column_int64(0),
-                           q->column_int64(1),
-                           q->column_int64(3),
-                           q->column_int64(4),
-                           q->column_int64(5),
-                           std::move(path),
-                           std::move(name),
-                           std::string(q->column_text(7))});
     }
     if (awaiting_receipts.empty())
     {

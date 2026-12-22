@@ -9,7 +9,9 @@ std::expected<std::string, sqlite_error> read_conversation_list(sqlite_database&
                                                                 bool include_hidden)
 {
     constexpr auto kMax = std::numeric_limits<std::int64_t>::max();
-    auto query = db.prepare(R"SQL(
+    return query_row(
+               db,
+               R"SQL(
         WITH page AS (
             SELECT c.*, (own.hidden_at IS NOT NULL AND c.activity<=own.hidden_at) AS hidden, own.folder_id, own.is_admin, own.pinned, own.notification_level, own.mute_until, own.unread_mark_message_id, own.last_read_message_id, own.visible_after,
                    CASE WHEN c.direct_user_low=?1 THEN c.direct_user_high ELSE c.direct_user_low END AS peer
@@ -90,19 +92,11 @@ std::expected<std::string, sqlite_error> read_conversation_list(sqlite_database&
                                     'activity',activity,'id',id)
                  FROM visible ORDER BY pinned,activity,id LIMIT 1) END))
     )SQL",
-                            user,
-                            before ? static_cast<int>(before->pinned) : 2,
-                            before ? before->activity : kMax,
-                            before ? before->id : kMax,
-                            static_cast<int>(include_hidden));
-    if (!query)
-    {
-        return std::unexpected(std::move(query.error()));
-    }
-    auto row = query->step();
-    if (!row)
-    {
-        return std::unexpected(std::move(row.error()));
-    }
-    return std::string(query->column_text(0));
+               [](sqlite_statement const& row) { return std::string(row.column_text(0)); },
+               user,
+               before ? static_cast<int>(before->pinned) : 2,
+               before ? before->activity : kMax,
+               before ? before->id : kMax,
+               static_cast<int>(include_hidden))
+        .transform([](auto json) { return std::move(json).value_or(std::string{}); });
 }

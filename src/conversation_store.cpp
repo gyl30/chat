@@ -71,26 +71,17 @@ std::expected<std::optional<std::int64_t>, sqlite_error> open_direct(sqlite_data
     {
         return std::unexpected(std::move(error));
     }
-    auto found = db.prepare(R"SQL(
-        SELECT id FROM conversations
-        WHERE kind='direct' AND direct_user_low=min(?1,?2) AND direct_user_high=max(?1,?2)
-    )SQL",
-                            user,
-                            peer);
-    if (!found)
+    auto found = query_row(
+        db,
+        "SELECT id FROM conversations WHERE kind='direct' AND direct_user_low=min(?1,?2) AND direct_user_high=max(?1,?2)",
+        [](sqlite_statement const& row) { return row.column_int64(0); },
+        user,
+        peer);
+    if (!found || !*found)
     {
-        return std::unexpected(std::move(found.error()));
+        return found;
     }
-    auto row = found->step();
-    if (!row)
-    {
-        return std::unexpected(std::move(row.error()));
-    }
-    if (!*row)
-    {
-        return std::nullopt;
-    }
-    auto const id = found->column_int64(0);
+    auto const id = **found;
     for (auto member : {user, peer})
     {
         if (auto error = db.exec(kInsertMember, id, member, 0); error)
@@ -152,7 +143,9 @@ std::expected<std::vector<chat::conversation_member>, sqlite_error> read_convers
                                                                                               std::int64_t conversation,
                                                                                               std::int64_t actor)
 {
-    auto members = db.prepare(R"SQL(
+    return query_rows(
+        db,
+        R"SQL(
         SELECT u.id,u.username,u.id=c.owner_id,m.is_admin,u.avatar_revision,a.user_id IS NOT NULL,
                coalesce(p.until,0),u.nickname,coalesce(ct.remark,''),m.joined_message_id
         FROM conversation_members own
@@ -164,47 +157,29 @@ std::expected<std::vector<chat::conversation_member>, sqlite_error> read_convers
         LEFT JOIN group_member_mutes p ON p.conversation_id=c.id AND p.user_id=u.id
         WHERE own.conversation_id=?1 AND own.user_id=?2 ORDER BY u.id
     )SQL",
-                              conversation,
-                              actor);
-    if (!members)
-    {
-        return std::unexpected(std::move(members.error()));
-    }
-    std::vector<chat::conversation_member> result;
-    for (;;)
-    {
-        auto row = members->step();
-        if (!row)
+        [](sqlite_statement const& row)
         {
-            return std::unexpected(std::move(row.error()));
-        }
-        if (!*row)
-        {
-            return result;
-        }
-        auto role = chat::member_role::kMember;
-        if (members->column_int64(2))
-        {
-            role = chat::member_role::kOwner;
-        }
-        else if (members->column_int64(3))
-        {
-            role = chat::member_role::kAdmin;
-        }
-        result.push_back({members->column_int64(0),
-                          std::string(members->column_text(1)),
-                          role,
-                          {members->column_int64(4), members->column_int64(5) != 0},
-                          members->column_int64(6),
-                          std::string(members->column_text(7)),
-                          std::string(members->column_text(8)),
-                          members->column_int64(9)});
-    }
+            auto const role = row.column_int64(2)   ? chat::member_role::kOwner
+                              : row.column_int64(3) ? chat::member_role::kAdmin
+                                                    : chat::member_role::kMember;
+            return chat::conversation_member{row.column_int64(0),
+                                             std::string(row.column_text(1)),
+                                             role,
+                                             {row.column_int64(4), row.column_int64(5) != 0},
+                                             row.column_int64(6),
+                                             std::string(row.column_text(7)),
+                                             std::string(row.column_text(8)),
+                                             row.column_int64(9)};
+        },
+        conversation,
+        actor);
 }
 
 std::expected<send_access, sqlite_error> can_send_to_conversation(sqlite_database& db, std::int64_t conversation, std::int64_t actor)
 {
-    auto access = db.prepare(R"SQL(
+    auto muted = query_row(
+        db,
+        R"SQL(
         SELECT coalesce(c.kind='group' AND own.is_admin=0 AND own.user_id<>c.owner_id
                         AND (g.conversation_id IS NOT NULL OR p.until=-1 OR p.until>?3),0)
         FROM conversations c JOIN conversation_members own ON c.id=own.conversation_id AND own.user_id=?1
@@ -214,48 +189,28 @@ std::expected<send_access, sqlite_error> can_send_to_conversation(sqlite_databas
             SELECT 1 FROM contacts WHERE owner_id=?1
                 AND contact_id=CASE WHEN c.direct_user_low=?1 THEN c.direct_user_high ELSE c.direct_user_low END))
     )SQL",
-                             actor,
-                             conversation,
-                             epoch_milliseconds());
-    if (!access)
-    {
-        return std::unexpected(std::move(access.error()));
-    }
-    auto row = access->step();
-    if (!row)
-    {
-        return std::unexpected(row.error());
-    }
-    return !*row ? send_access::kUnavailable : access->column_int64(0) ? send_access::kMuted : send_access::kAllowed;
+        [](sqlite_statement const& row) { return row.column_int64(0) != 0; },
+        actor,
+        conversation,
+        epoch_milliseconds());
+    return muted.transform([](auto const& row) { return !row ? send_access::kUnavailable : *row ? send_access::kMuted : send_access::kAllowed; });
 }
 
 std::expected<std::optional<chat::member_role>, sqlite_error> read_group_role(sqlite_database& db, std::int64_t group, std::int64_t actor)
 {
-    auto statement = db.prepare(R"SQL(
+    return query_row(
+        db,
+        R"SQL(
         SELECT c.owner_id=m.user_id,m.is_admin
         FROM conversations c JOIN conversation_members m ON m.conversation_id=c.id
         WHERE c.kind='group' AND c.id=?1 AND m.user_id=?2
     )SQL",
-                                group,
-                                actor);
-    if (!statement)
-    {
-        return std::unexpected(std::move(statement.error()));
-    }
-    auto row = statement->step();
-    if (!row)
-    {
-        return std::unexpected(std::move(row.error()));
-    }
-    if (!*row)
-    {
-        return std::nullopt;
-    }
-    if (statement->column_int64(0))
-    {
-        return chat::member_role::kOwner;
-    }
-    return statement->column_int64(1) ? chat::member_role::kAdmin : chat::member_role::kMember;
+        [](sqlite_statement const& row)
+        { return row.column_int64(0)   ? chat::member_role::kOwner
+                 : row.column_int64(1) ? chat::member_role::kAdmin
+                                       : chat::member_role::kMember; },
+        group,
+        actor);
 }
 
 std::expected<std::optional<group_member_rejection>, sqlite_error> check_group_manager(sqlite_database& db, std::int64_t group, std::int64_t actor)
@@ -329,7 +284,8 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> set_grou
     }
     if (message)
     {
-        auto target = db.prepare(R"SQL(
+        auto target = row_exists(db,
+                                 R"SQL(
             SELECT 1 FROM messages m JOIN conversation_members own ON own.conversation_id=m.conversation_id
             WHERE m.conversation_id=?1 AND m.id=?2 AND m.deleted=0 AND own.user_id=?3 AND m.id>own.visible_after
         )SQL",
@@ -340,12 +296,7 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> set_grou
         {
             return std::unexpected(std::move(target.error()));
         }
-        auto row = target->step();
-        if (!row)
-        {
-            return std::unexpected(std::move(row.error()));
-        }
-        if (!*row)
+        if (!*target)
         {
             return group_member_rejection::kInvalidTarget;
         }
@@ -373,36 +324,36 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> invite_g
         return std::unexpected(std::move(transaction.error()));
     }
 
-    std::int64_t watermark = 0;
+    struct group_state
     {
-        auto group_state = db.prepare(R"SQL(
+        bool manager;
+        std::int64_t watermark;
+    };
+    auto state = query_row(
+        db,
+        R"SQL(
             SELECT c.owner_id=?2 OR own.is_admin,
                    coalesce((SELECT max(id) FROM messages WHERE conversation_id=?1),0)
             FROM conversations c
             JOIN conversation_members own ON own.conversation_id=c.id AND own.user_id=?2
             WHERE c.id=?1 AND c.kind='group'
         )SQL",
-                                      group,
-                                      actor);
-        if (!group_state)
-        {
-            return std::unexpected(std::move(group_state.error()));
-        }
-        auto row = group_state->step();
-        if (!row)
-        {
-            return std::unexpected(std::move(row.error()));
-        }
-        if (!*row)
-        {
-            return group_member_rejection::kUnavailable;
-        }
-        if (group_state->column_int64(0) == 0)
-        {
-            return group_member_rejection::kPermissionDenied;
-        }
-        watermark = group_state->column_int64(1);
+        [](sqlite_statement const& row) { return group_state{row.column_int64(0) != 0, row.column_int64(1)}; },
+        group,
+        actor);
+    if (!state)
+    {
+        return std::unexpected(std::move(state.error()));
     }
+    if (!*state)
+    {
+        return group_member_rejection::kUnavailable;
+    }
+    if (!(*state)->manager)
+    {
+        return group_member_rejection::kPermissionDenied;
+    }
+    auto const watermark = (*state)->watermark;
     auto allowed = all_contacts(db, actor, invitees);
     if (!allowed)
     {
@@ -445,39 +396,34 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> change_g
         return std::unexpected(std::move(transaction.error()));
     }
 
-    std::int64_t owner = 0;
-    bool actor_admin = false;
-    bool target_admin = false;
-    bool target_member = false;
+    struct member_roles
     {
-        auto roles = db.prepare(R"SQL(
+        std::int64_t owner;
+        bool actor_admin, target_member, target_admin;
+    };
+    auto roles = query_row(
+        db,
+        R"SQL(
             SELECT c.owner_id,own.is_admin,other.is_admin
             FROM conversations c
             JOIN conversation_members own ON own.conversation_id=c.id AND own.user_id=?2
             LEFT JOIN conversation_members other ON other.conversation_id=c.id AND other.user_id=?3
             WHERE c.id=?1 AND c.kind='group'
         )SQL",
-                                group,
-                                actor,
-                                target);
-        if (!roles)
-        {
-            return std::unexpected(std::move(roles.error()));
-        }
-        auto row = roles->step();
-        if (!row)
-        {
-            return std::unexpected(std::move(row.error()));
-        }
-        if (!*row)
-        {
-            return kUnavailable;
-        }
-        owner = roles->column_int64(0);
-        actor_admin = roles->column_int64(1) != 0;
-        target_member = !roles->column_is_null(2);
-        target_admin = roles->column_int64(2) != 0;
+        [](sqlite_statement const& row)
+        { return member_roles{row.column_int64(0), row.column_int64(1) != 0, !row.column_is_null(2), row.column_int64(2) != 0}; },
+        group,
+        actor,
+        target);
+    if (!roles)
+    {
+        return std::unexpected(std::move(roles.error()));
     }
+    if (!*roles)
+    {
+        return kUnavailable;
+    }
+    auto const [owner, actor_admin, target_member, target_admin] = **roles;
 
     bool const owner_action = action == kPromote || action == kDemote || action == kTransfer;
     if ((owner_action && actor != owner) || (action == kRemove && actor != owner && !actor_admin) || (action == kLeave && actor == owner))
@@ -508,17 +454,16 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> change_g
             }
             if (enabled)
             {
-                auto current = db.prepare("SELECT count(*) FROM conversation_members WHERE conversation_id=?1 AND is_admin=1", group);
+                auto current = query_row(
+                    db,
+                    "SELECT count(*) FROM conversation_members WHERE conversation_id=?1 AND is_admin=1",
+                    [](sqlite_statement const& row) { return row.column_int64(0); },
+                    group);
                 if (!current)
                 {
                     return std::unexpected(std::move(current.error()));
                 }
-                auto row = current->step();
-                if (!row)
-                {
-                    return std::unexpected(std::move(row.error()));
-                }
-                if (*row && current->column_int64(0) >= 3)
+                if (*current && **current >= 3)
                 {
                     return kAdminLimit;
                 }
@@ -645,17 +590,12 @@ std::expected<std::variant<std::vector<std::int64_t>, group_member_rejection>, s
     }
     if (!*role)
     {
-        auto prior = db.prepare("SELECT 1 FROM dissolved_groups WHERE conversation_id=? AND owner_id=?", group, actor);
+        auto prior = row_exists(db, "SELECT 1 FROM dissolved_groups WHERE conversation_id=? AND owner_id=?", group, actor);
         if (!prior)
         {
             return std::unexpected(prior.error());
         }
-        auto row = prior->step();
-        if (!row)
-        {
-            return std::unexpected(row.error());
-        }
-        if (*row)
+        if (*prior)
         {
             return std::vector<std::int64_t>{};
         }
@@ -665,26 +605,14 @@ std::expected<std::variant<std::vector<std::int64_t>, group_member_rejection>, s
     {
         return group_member_rejection::kPermissionDenied;
     }
-    std::vector<std::int64_t> recipients;
+    auto recipients = query_rows(
+        db,
+        "SELECT user_id FROM conversation_members WHERE conversation_id=?",
+        [](sqlite_statement const& row) { return row.column_int64(0); },
+        group);
+    if (!recipients)
     {
-        auto members = db.prepare("SELECT user_id FROM conversation_members WHERE conversation_id=?", group);
-        if (!members)
-        {
-            return std::unexpected(members.error());
-        }
-        for (;;)
-        {
-            auto row = members->step();
-            if (!row)
-            {
-                return std::unexpected(row.error());
-            }
-            if (!*row)
-            {
-                break;
-            }
-            recipients.push_back(members->column_int64(0));
-        }
+        return std::unexpected(recipients.error());
     }
     if (auto e = db.exec("INSERT INTO dissolved_groups(conversation_id,owner_id) VALUES(?,?)", group, actor); e)
     {
@@ -713,37 +641,22 @@ std::expected<std::variant<std::vector<std::int64_t>, group_member_rejection>, s
     {
         return std::unexpected(e);
     }
-    return recipients;
+    return std::move(*recipients);
 }
 
 std::expected<conversation_audience, sqlite_error> read_conversation_audience(
     sqlite_database& db, std::int64_t conversation, std::int64_t excluded_user, std::int64_t message, std::int64_t quoted_message)
 {
-    auto rows = db.prepare(R"SQL(
+    return query_rows(
+        db,
+        R"SQL(
             SELECT user_id, ?4>0 AND ?4<=visible_after FROM conversation_members
             WHERE conversation_id=?1 AND (?2=0 OR user_id<>?2) AND (?3=0 OR ?3>visible_after)
             ORDER BY user_id
         )SQL",
-                           conversation,
-                           excluded_user,
-                           message,
-                           quoted_message);
-    if (!rows)
-    {
-        return std::unexpected(std::move(rows.error()));
-    }
-    conversation_audience result;
-    for (;;)
-    {
-        auto row = rows->step();
-        if (!row)
-        {
-            return std::unexpected(std::move(row.error()));
-        }
-        if (!*row)
-        {
-            return result;
-        }
-        result.emplace_back(rows->column_int64(0), rows->column_int64(1) != 0);
-    }
+        [](sqlite_statement const& row) { return conversation_audience::value_type{row.column_int64(0), row.column_int64(1) != 0}; },
+        conversation,
+        excluded_user,
+        message,
+        quoted_message);
 }

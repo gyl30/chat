@@ -32,8 +32,10 @@ request_params text_params(pending_text const& item)
 
 std::expected<std::vector<pending_text>, error> text_outbox::read_pending()
 {
-    return read_rows(journal().prepare(
+    return pending_rows(query_rows(
+        journal(),
         "SELECT client,conversation,COALESCE(reply,0),created,body,rejection,markdown,mention_all FROM text_outbox WHERE user=? ORDER BY rowid",
+        [this](sqlite_statement const& row) { return read_row(row); },
         local_user_));
 }
 
@@ -54,7 +56,9 @@ std::expected<std::vector<pending_text>, error> text_outbox::read_ready()
     append_conversations(sending_);
     append_conversations(deferred_);
     blocked += ']';
-    return read_rows(journal().prepare(R"SQL(
+    return pending_rows(query_rows(
+        journal(),
+        R"SQL(
         SELECT client,conversation,COALESCE(reply,0),created,body,rejection,markdown,mention_all
         FROM text_outbox
         WHERE rowid IN (
@@ -64,49 +68,35 @@ std::expected<std::vector<pending_text>, error> text_outbox::read_ready()
         )
         ORDER BY rowid
     )SQL",
-                                       local_user_,
-                                       std::string_view(blocked)));
+        [this](sqlite_statement const& row) { return read_row(row); },
+        local_user_,
+        std::string_view(blocked)));
 }
 
-std::expected<std::vector<pending_text>, error> text_outbox::read_rows(std::expected<sqlite_statement, sqlite_error> query)
+pending_text text_outbox::read_row(sqlite_statement const& row) const
 {
-    if (!query)
-    {
-        return std::unexpected(local_storage_error("无法读取本地待发送消息"));
-    }
-    std::vector<pending_text> items;
-    for (;;)
-    {
-        auto row = query->step();
-        if (!row)
-        {
-            return std::unexpected(local_storage_error("无法读取本地待发送消息"));
-        }
-        if (!*row)
-        {
-            return items;
-        }
-        auto const id = query->column_int64(0);
-        auto const conversation = query->column_int64(1);
-        auto const active = sending_.find(conversation);
-        bool const sending = active != sending_.end() && active->second == id;
-        auto const rejection = static_cast<int>(query->column_int64(5));
-        auto state = sending ? outbox_state::kSending : outbox_state::kQueued;
-        if (rejection != 0)
-        {
-            state = outbox_state::kFailed;
-        }
-        items.push_back({
-            .client_id = id,
-            .conversation = conversation,
-            .reply_to = query->column_int64(2),
-            .created = query->column_int64(3),
-            .text = std::string(query->column_text(4)),
-            .state = state,
-            .rejection = rejection,
-            .options = {query->column_int64(6) != 0, query->column_int64(7) != 0},
-        });
-    }
+    auto const id = row.column_int64(0);
+    auto const conversation = row.column_int64(1);
+    auto const active = sending_.find(conversation);
+    auto const rejection = static_cast<int>(row.column_int64(5));
+    auto const state = rejection != 0                                     ? outbox_state::kFailed
+                       : active != sending_.end() && active->second == id ? outbox_state::kSending
+                                                                          : outbox_state::kQueued;
+    return {
+        .client_id = id,
+        .conversation = conversation,
+        .reply_to = row.column_int64(2),
+        .created = row.column_int64(3),
+        .text = std::string(row.column_text(4)),
+        .state = state,
+        .rejection = rejection,
+        .options = {row.column_int64(6) != 0, row.column_int64(7) != 0},
+    };
+}
+
+std::expected<std::vector<pending_text>, error> text_outbox::pending_rows(std::expected<std::vector<pending_text>, sqlite_error> rows)
+{
+    return std::move(rows).transform_error([](auto const&) { return local_storage_error("无法读取本地待发送消息"); });
 }
 
 void text_outbox::flush()
@@ -258,32 +248,19 @@ void text_outbox::load_drafts(std::int64_t user, result_handler<std::vector<comp
         done(std::unexpected(local_storage_error("无法读取草稿")));
         return;
     }
-    auto query = journal().prepare("SELECT conversation,revision,reply,body,markdown,mention_all FROM compose_drafts WHERE user=?", user);
-    if (!query)
-    {
-        done(std::unexpected(local_storage_error("无法读取草稿")));
-        return;
-    }
-    std::vector<compose_draft> drafts;
-    for (;;)
-    {
-        auto row = query->step();
-        if (!row)
+    auto drafts = query_rows(
+        journal(),
+        "SELECT conversation,revision,reply,body,markdown,mention_all FROM compose_drafts WHERE user=?",
+        [](sqlite_statement const& row)
         {
-            done(std::unexpected(local_storage_error("无法读取草稿")));
-            return;
-        }
-        if (!*row)
-        {
-            done(std::move(drafts));
-            return;
-        }
-        drafts.push_back({query->column_int64(0),
-                          query->column_int64(1),
-                          query->column_int64(2),
-                          std::string(query->column_text(3)),
-                          {query->column_int64(4) != 0, query->column_int64(5) != 0}});
-    }
+            return compose_draft{row.column_int64(0),
+                                 row.column_int64(1),
+                                 row.column_int64(2),
+                                 std::string(row.column_text(3)),
+                                 {row.column_int64(4) != 0, row.column_int64(5) != 0}};
+        },
+        user);
+    done(std::move(drafts).transform_error([](auto const&) { return local_storage_error("无法读取草稿"); }));
 }
 
 void text_outbox::queue(pending_text item, std::int64_t draft_revision, result_handler<void> handler)

@@ -554,14 +554,15 @@ struct client::impl final : detail::session_host
         {
             if ((login_username != username || login_token.empty()) && journal.is_open())
             {
-                auto saved = journal.prepare("SELECT token FROM login_credentials WHERE username=?", username);
-                if (saved)
+                auto saved = query_row(
+                    journal,
+                    "SELECT token FROM login_credentials WHERE username=?",
+                    [](sqlite_statement const& row) { return std::string(row.column_text(0)); },
+                    username);
+                if (saved && *saved)
                 {
-                    if (auto row = saved->step(); row && *row)
-                    {
-                        login_token = saved->column_text(0);
-                        login_username = username;
-                    }
+                    login_token = std::move(**saved);
+                    login_username = username;
                 }
             }
             if (login_username != username || login_token.empty())

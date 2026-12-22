@@ -356,12 +356,7 @@ sqlite_error initialize_schema(sqlite_database& database)
         return transaction.error();
     }
     {
-        auto retired = database.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='conversation_files'");
-        if (!retired)
-        {
-            return retired.error();
-        }
-        auto found = retired->step();
+        auto found = row_exists(database, "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='conversation_files'");
         if (!found)
         {
             return found.error();

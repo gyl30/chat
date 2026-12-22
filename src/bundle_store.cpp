@@ -51,16 +51,12 @@ std::expected<std::optional<chat::forwarded_page>, sqlite_error> read_bundle(sql
     {
         return std::unexpected(snapshot.error());
     }
-    auto visible = db.prepare(R"SQL(SELECT 1 FROM messages m JOIN conversation_members own ON own.conversation_id=m.conversation_id
+    auto found = row_exists(db,
+                            R"SQL(SELECT 1 FROM messages m JOIN conversation_members own ON own.conversation_id=m.conversation_id
         WHERE own.user_id=? AND m.conversation_id=? AND m.id=? AND m.id>own.visible_after AND NOT m.deleted AND m.content='bundle')SQL",
-                              user,
-                              p.conversation,
-                              p.message);
-    if (!visible)
-    {
-        return std::unexpected(visible.error());
-    }
-    auto found = visible->step();
+                            user,
+                            p.conversation,
+                            p.message);
     if (!found)
     {
         return std::unexpected(found.error());

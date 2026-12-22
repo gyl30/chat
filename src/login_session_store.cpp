@@ -78,41 +78,28 @@ std::expected<std::optional<active_login>, sqlite_error> find_login(sqlite_datab
                                                                     std::string_view installation,
                                                                     std::int64_t now)
 {
-    auto query = db.prepare(R"SQL(
+    return query_row(
+        db,
+        R"SQL(
         SELECT s.id,s.created_at,u.id,u.username,u.avatar_revision,a.user_id IS NOT NULL
         FROM login_sessions s JOIN users u ON u.id=s.user_id
         LEFT JOIN user_avatars a ON a.user_id=u.id
         WHERE s.token_hash=?1 AND s.installation=?2 AND s.revoked_at IS NULL AND s.created_at>?3
     )SQL",
-                            digest,
-                            installation,
-                            now - kLoginLifetimeMs);
-    if (!query)
-    {
-        return std::unexpected(query.error());
-    }
-    auto row = query->step();
-    if (!row)
-    {
-        return std::unexpected(row.error());
-    }
-    if (!*row)
-    {
-        return std::nullopt;
-    }
-    return active_login{query->column_int64(0),
-                        query->column_int64(1),
-                        {query->column_int64(2), std::string(query->column_text(3)), {query->column_int64(4), query->column_int64(5) != 0}}};
+        [](sqlite_statement const& row)
+        {
+            return active_login{row.column_int64(0),
+                                row.column_int64(1),
+                                {row.column_int64(2), std::string(row.column_text(3)), {row.column_int64(4), row.column_int64(5) != 0}}};
+        },
+        digest,
+        installation,
+        now - kLoginLifetimeMs);
 }
 
 std::expected<bool, sqlite_error> login_active(sqlite_database& db, std::int64_t id, std::int64_t now)
 {
-    auto query = db.prepare("SELECT 1 FROM login_sessions WHERE id=?1 AND revoked_at IS NULL AND created_at>?2", id, now - kLoginLifetimeMs);
-    if (!query)
-    {
-        return std::unexpected(query.error());
-    }
-    return query->step();
+    return row_exists(db, "SELECT 1 FROM login_sessions WHERE id=?1 AND revoked_at IS NULL AND created_at>?2", id, now - kLoginLifetimeMs);
 }
 
 std::expected<void, sqlite_error> touch_login(sqlite_database& db, std::int64_t id, std::int64_t now)
@@ -134,69 +121,42 @@ std::expected<std::vector<chat::login_session>, sqlite_error> list_logins(sqlite
                                                                           std::int64_t current,
                                                                           std::int64_t now)
 {
-    auto query = db.prepare(R"SQL(
+    return query_rows(
+        db,
+        R"SQL(
         SELECT id,device_name,client_type,created_at,last_seen,id=?2
         FROM login_sessions WHERE user_id=?1 AND revoked_at IS NULL AND created_at>?3
         ORDER BY id=?2 DESC,last_seen DESC,id DESC
     )SQL",
-                            user,
-                            current,
-                            now - kLoginLifetimeMs);
-    if (!query)
-    {
-        return std::unexpected(query.error());
-    }
-    std::vector<chat::login_session> result;
-    for (;;)
-    {
-        auto row = query->step();
-        if (!row)
+        [](sqlite_statement const& row)
         {
-            return std::unexpected(row.error());
-        }
-        if (!*row)
-        {
-            return result;
-        }
-        result.push_back({query->column_int64(0),
-                          std::string(query->column_text(1)),
-                          std::string(query->column_text(2)),
-                          query->column_int64(3),
-                          query->column_int64(4),
-                          query->column_int64(5) != 0});
-    }
+            return chat::login_session{row.column_int64(0),
+                                       std::string(row.column_text(1)),
+                                       std::string(row.column_text(2)),
+                                       row.column_int64(3),
+                                       row.column_int64(4),
+                                       row.column_int64(5) != 0};
+        },
+        user,
+        current,
+        now - kLoginLifetimeMs);
 }
 
 std::expected<std::vector<std::int64_t>, sqlite_error> revoke_logins(
     sqlite_database& db, std::int64_t user, std::int64_t current, std::optional<std::int64_t> target, std::int64_t now)
 {
-    auto query = db.prepare(R"SQL(
+    return query_rows(
+        db,
+        R"SQL(
         UPDATE login_sessions SET revoked_at=?4 WHERE user_id=?1 AND revoked_at IS NULL AND created_at>?5
           AND CASE WHEN ?3 IS NULL THEN id<>?2 ELSE id=?3 END RETURNING id
     )SQL",
-                            user,
-                            current,
-                            target,
-                            now,
-                            now - kLoginLifetimeMs);
-    if (!query)
-    {
-        return std::unexpected(query.error());
-    }
-    std::vector<std::int64_t> result;
-    for (;;)
-    {
-        auto row = query->step();
-        if (!row)
-        {
-            return std::unexpected(row.error());
-        }
-        if (!*row)
-        {
-            return result;
-        }
-        result.push_back(query->column_int64(0));
-    }
+        [](sqlite_statement const& row) { return row.column_int64(0); },
+        user,
+        current,
+        target,
+        now,
+        now - kLoginLifetimeMs);
 }
 
 std::expected<std::optional<std::vector<std::int64_t>>, sqlite_error> change_login_password(

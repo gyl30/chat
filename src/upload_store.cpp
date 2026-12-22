@@ -7,53 +7,46 @@
 
 upload_lookup read_upload(sqlite_database& db, std::int64_t user, std::string const& device, std::int64_t client_id)
 {
-    auto q = db.prepare(
+    auto upload = query_row(
+        db,
         "SELECT id,conversation,filename,media_type,size,checksum,object_key,multipart,part_size,state FROM attachment_uploads WHERE user_id=? AND "
         "device=? AND client_id=? AND touched>? AND state<>'discarding'",
+        [client_id](sqlite_statement const& row)
+        {
+            multipart_upload t;
+            t.id = row.column_int64(0);
+            t.conversation = row.column_int64(1);
+            t.filename = row.column_text(2);
+            t.media_type = row.column_text(3);
+            t.size = row.column_int64(4);
+            t.checksum = row.column_text(5);
+            t.key = row.column_text(6);
+            t.multipart = row.column_text(7);
+            t.part_size = row.column_int64(8);
+            t.state = row.column_text(9);
+            t.client_id = client_id;
+            return t;
+        },
         user,
         device,
         client_id,
         epoch_milliseconds() - chat::kUploadRetentionSeconds * 1000);
-    if (!q)
+    if (!upload || !*upload)
     {
-        return std::unexpected(q.error());
+        return upload;
     }
-    auto row = q->step();
-    if (!row)
-    {
-        return std::unexpected(row.error());
-    }
-    if (!*row)
-    {
-        return std::nullopt;
-    }
-    multipart_upload t;
-    t.id = q->column_int64(0);
-    t.conversation = q->column_int64(1);
-    t.filename = q->column_text(2);
-    t.media_type = q->column_text(3);
-    t.size = q->column_int64(4);
-    t.checksum = q->column_text(5);
-    t.key = q->column_text(6);
-    t.multipart = q->column_text(7);
-    t.part_size = q->column_int64(8);
-    t.state = q->column_text(9);
-    t.client_id = client_id;
-    auto parts = db.prepare("SELECT number,offset,length,etag FROM attachment_parts WHERE upload=? ORDER BY number", t.id);
+    auto& t = **upload;
+    auto parts = for_each_row(
+        db,
+        "SELECT number,offset,length,etag FROM attachment_parts WHERE upload=? ORDER BY number",
+        [&t](sqlite_statement const& row)
+        { t.parts.emplace_back(static_cast<int>(row.column_int64(0)), row.column_int64(1), row.column_int64(2), std::string(row.column_text(3))); },
+        t.id);
     if (!parts)
     {
         return std::unexpected(parts.error());
     }
-    while ((row = parts->step()) && *row)
-    {
-        t.parts.emplace_back(
-            static_cast<int>(parts->column_int64(0)), parts->column_int64(1), parts->column_int64(2), std::string(parts->column_text(3)));
-    }
-    if (!row)
-    {
-        return std::unexpected(row.error());
-    }
-    return t;
+    return upload;
 }
 
 upload_lookup begin_upload(sqlite_database& db, std::int64_t user, std::string const& device, upload_description const& input)
@@ -161,12 +154,7 @@ std::expected<bool, sqlite_error> register_uploaded_file(sqlite_database& db, st
 
 std::expected<send_access, sqlite_error> active_upload(sqlite_database& db, multipart_upload const& upload, std::int64_t user)
 {
-    auto row = db.prepare("SELECT 1 FROM attachment_uploads WHERE id=? AND state='active' AND multipart=?", upload.id, upload.multipart);
-    if (!row)
-    {
-        return std::unexpected(row.error());
-    }
-    auto found = row->step();
+    auto found = row_exists(db, "SELECT 1 FROM attachment_uploads WHERE id=? AND state='active' AND multipart=?", upload.id, upload.multipart);
     if (!found)
     {
         return std::unexpected(found.error());
@@ -241,12 +229,8 @@ std::expected<bool, sqlite_error> save_multipart_id(sqlite_database& db, std::in
 
 std::expected<bool, sqlite_error> upload_discarding(sqlite_database& db, std::int64_t upload)
 {
-    auto current = db.prepare("SELECT 1 FROM attachment_uploads WHERE id=? AND state<>'discarding'", upload);
-    if (!current)
-    {
-        return std::unexpected(current.error());
-    }
-    return current->step().transform([](bool active) { return !active; });
+    return row_exists(db, "SELECT 1 FROM attachment_uploads WHERE id=? AND state<>'discarding'", upload)
+        .transform([](bool active) { return !active; });
 }
 
 std::expected<bool, sqlite_error> pause_device_uploads(sqlite_database& db, std::int64_t user, std::string_view device)

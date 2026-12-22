@@ -9,7 +9,9 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
+#include <vector>
 
 struct sqlite3;
 struct sqlite3_stmt;
@@ -162,6 +164,70 @@ std::expected<bool, sqlite_error> exec_changed_unless_conflict(sqlite_database& 
         return false;
     }
     return changed;
+}
+
+template <class TRead>
+using sqlite_row_t = std::invoke_result_t<TRead&, sqlite_statement const&>;
+
+template <class TVisit, class... TArgs>
+std::expected<void, sqlite_error> for_each_row(sqlite_database& db, std::string_view sql, TVisit visit, TArgs const&... args)
+{
+    auto statement = db.prepare(sql, args...);
+    if (!statement)
+    {
+        return std::unexpected(std::move(statement.error()));
+    }
+    for (;;)
+    {
+        auto row = statement->step();
+        if (!row)
+        {
+            return std::unexpected(std::move(row.error()));
+        }
+        if (!*row)
+        {
+            return {};
+        }
+        visit(std::as_const(*statement));
+    }
+}
+
+template <class TRead, class... TArgs>
+std::expected<std::vector<sqlite_row_t<TRead>>, sqlite_error> query_rows(sqlite_database& db, std::string_view sql, TRead read, TArgs const&... args)
+{
+    std::vector<sqlite_row_t<TRead>> rows;
+    return for_each_row(db, sql, [&](sqlite_statement const& row) { rows.push_back(read(row)); }, args...).transform([&] { return std::move(rows); });
+}
+
+template <class TRead, class... TArgs>
+std::expected<std::optional<sqlite_row_t<TRead>>, sqlite_error> query_row(sqlite_database& db, std::string_view sql, TRead read, TArgs const&... args)
+{
+    auto statement = db.prepare(sql, args...);
+    if (!statement)
+    {
+        return std::unexpected(std::move(statement.error()));
+    }
+    auto row = statement->step();
+    if (!row)
+    {
+        return std::unexpected(std::move(row.error()));
+    }
+    if (!*row)
+    {
+        return std::nullopt;
+    }
+    auto value = read(std::as_const(*statement));
+    if (auto done = statement->step(); !done)
+    {
+        return std::unexpected(std::move(done.error()));
+    }
+    return value;
+}
+
+template <class... TArgs>
+std::expected<bool, sqlite_error> row_exists(sqlite_database& db, std::string_view sql, TArgs const&... args)
+{
+    return query_row(db, sql, [](sqlite_statement const&) { return true; }, args...).transform([](auto const& row) { return row.has_value(); });
 }
 
 class sqlite_transaction

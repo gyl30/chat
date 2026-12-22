@@ -54,7 +54,6 @@ void dialog_intro::set_message(QString text, QString hint, bool error)
 
 void dialog_intro::reset() { set_message(text_, hint_); }
 
-QString dialog_intro::text() const { return message_->text(); }
 
 void dialog_intro::refresh_icon()
 {
