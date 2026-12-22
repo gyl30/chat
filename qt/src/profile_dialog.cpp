@@ -42,7 +42,7 @@ profile_dialog::profile_dialog(chat_widget& chat, client_bridge* client, qint64 
     setObjectName(QStringLiteral("profileDialog"));
     setWindowTitle(username);
     setModal(true);
-    resize(456, 478);
+    resize(chat_theme::kDialogMediumWidth, 478);
     auto* layout = new QVBoxLayout(this);
     frame_dialog(*this);
     toast_ = new toast(*this);
@@ -142,6 +142,7 @@ profile_dialog::profile_dialog(chat_widget& chat, client_bridge* client, qint64 
     copy_username->setObjectName(QStringLiteral("profileCopyUsername"));
     copy_username->setProperty("navigationTool", true);
     copy_username->setAccessibleName(QStringLiteral("复制用户名"));
+    copy_username->setToolTip(QStringLiteral("复制用户名"));
     copy_username->setIconSize(chat_theme::kActionIcon);
     copy_username->setFixedSize(34, 34);
     auto copy_icon = [copy_username] { copy_username->setIcon(svg_icon(u"copy", themed("text_secondary"), chat_theme::kActionIcon)); };

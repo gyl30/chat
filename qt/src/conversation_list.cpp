@@ -220,7 +220,14 @@ void conversation_list::set_status(QString text)
 {
     const bool empty = model_.items().empty() && !text.isEmpty();
     auto const settled = text == QStringLiteral("暂无会话");
-    empty_->set_message(empty ? text : QString{}, settled ? u"chat" : QStringView{}, {}, settled);
+    if (empty && text == QStringLiteral("正在加载…"))
+    {
+        empty_->set_loading(text);
+    }
+    else
+    {
+        empty_->set_message(empty ? text : QString{}, settled ? u"chat" : QStringView{}, {}, settled);
+    }
     status_->setText(text);
     status_->setVisible(!text.isEmpty() && !empty);
 }

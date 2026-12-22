@@ -25,7 +25,7 @@ join_group_dialog::join_group_dialog(QWidget* parent) : QDialog(parent)
     input_->setPlaceholderText(QStringLiteral("粘贴或输入邀请码"));
     input_->setAccessibleName(QStringLiteral("邀请码"));
     input_->setAlignment(Qt::AlignCenter);
-    input_->setMinimumWidth(chat_theme::kDialogSmallWidth - 2 * chat_theme::kDialogPadding);
+    input_->setMinimumWidth(chat_theme::kDialogNarrowWidth - 2 * chat_theme::kDialogPadding);
     layout->addWidget(input_);
     problem_ = new QLabel(QStringLiteral(" "), this);
     problem_->setObjectName(QStringLiteral("joinGroupProblem"));

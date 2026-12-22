@@ -29,10 +29,13 @@ namespace chat_theme
 {
 
 inline constexpr int kWindowResizeBorder = 5;
-inline constexpr int kWindowRadius = 10;
-inline constexpr int kDialogRadius = 12;
-inline constexpr int kMenuRadius = 8;
-inline constexpr int kPopupRadius = 10;
+inline constexpr int kRadiusSmall = 4;
+inline constexpr int kRadiusMedium = 8;
+inline constexpr int kRadiusLarge = 12;
+inline constexpr int kWindowRadius = kRadiusMedium;
+inline constexpr int kDialogRadius = kRadiusLarge;
+inline constexpr int kMenuRadius = kRadiusMedium;
+inline constexpr int kPopupRadius = kRadiusMedium;
 inline constexpr QSize kLoginWindowSize{380, 540};
 inline constexpr int kAuthCardWidth = kLoginWindowSize.width() - 2 * kWindowResizeBorder;
 inline constexpr int kAuthPadding = 36;
@@ -41,8 +44,9 @@ inline constexpr int kLoginAvatarSize = 88;
 
 inline constexpr int kDialogPadding = 24;
 inline constexpr int kDialogSpacing = 12;
-inline constexpr int kDialogSmallWidth = 480;
-inline constexpr int kDialogNormalWidth = 520;
+inline constexpr int kDialogNarrowWidth = 420;
+inline constexpr int kDialogMediumWidth = 480;
+inline constexpr int kDialogWideWidth = 720;
 
 inline constexpr int kDialogRowHeight = 66;
 inline constexpr int kDialogAvatarSize = 46;
@@ -53,6 +57,8 @@ inline constexpr int kDialogNameTop = 12;
 inline constexpr int kDialogPreviewTop = 36;
 inline constexpr int kDialogRight = 15;
 inline constexpr int kDialogUnreadHeight = 19;
+inline constexpr int kDialogUnreadPadding = 5;
+inline constexpr int kDialogUnreadGap = 4;
 inline constexpr int kUserRowHeight = 56;
 inline constexpr int kMemberRowHeight = 62;
 
@@ -85,6 +91,7 @@ inline constexpr int kMessageNameGap = 3;
 inline constexpr int kMessageDateHeight = 24;
 inline constexpr int kMessageDateMarginTop = 14;
 inline constexpr int kMessageDateMarginBottom = 8;
+inline constexpr int kMessageHoverAlpha = 12;
 
 inline constexpr QSize kToolbarIcon{24, 24};
 inline constexpr QSize kActionIcon{20, 20};
@@ -94,6 +101,18 @@ inline constexpr int kMenuAvatarSize = 28;
 inline constexpr int kComposeButtonWidth = 40;
 inline constexpr int kComposeButtonHeight = 40;
 inline constexpr int kComposeFieldMinHeight = 44;
+
+inline constexpr int kRadiusScrollHandle = 3;
+inline constexpr int kRadiusRadio = 9;
+inline constexpr int kRadiusRemoveButton = 11;
+inline constexpr int kRadiusStatusPill = 13;
+inline constexpr int kRadiusRequestPill = 15;
+inline constexpr int kRadiusPill = 18;
+inline constexpr int kRadiusRoundButton = 18;
+inline constexpr int kRadiusRowAvatar = kDialogAvatarSize / 2;
+inline constexpr int kRadiusGroupBadge = 24;
+inline constexpr int kRadiusIntroIcon = 28;
+inline constexpr int kRadiusLoginAvatar = kLoginAvatarSize / 2;
 
 }
 

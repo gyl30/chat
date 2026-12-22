@@ -76,6 +76,7 @@ void compose_images::rebuild()
         auto* remove_button = new QToolButton(preview);
         remove_button->setObjectName(QStringLiteral("removeComposeImage"));
         remove_button->setAccessibleName(QStringLiteral("移除图片 %1").arg(i + 1));
+        remove_button->setToolTip(remove_button->accessibleName());
         remove_button->setIcon(svg_icon(u"close", themed("text"), QSize(14, 14)));
         remove_button->setIconSize(QSize(14, 14));
         remove_button->setFixedSize(kRemoveButton, kRemoveButton);

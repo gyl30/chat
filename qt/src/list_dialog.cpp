@@ -6,11 +6,6 @@
 
 #include "theme.hpp"
 
-namespace
-{
-constexpr int kWidth = 420;
-}
-
 list_dialog::list_dialog(QString const& title, QString const& name, QWidget& host) : QDialog(&host), host_(host)
 {
     setObjectName(name);
@@ -59,6 +54,6 @@ void list_dialog::present()
         activateWindow();
         return;
     }
-    setFixedSize(kWidth, list_dialog_height(host_));
+    setFixedSize(chat_theme::kDialogNarrowWidth, list_dialog_height(host_));
     open();
 }

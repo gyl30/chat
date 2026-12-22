@@ -35,7 +35,6 @@ class theme_manager final : public QObject
     QColor color(QString const& role) const;
     QColor on_accent() const { return color(QStringLiteral("on_accent")); }
     QColor avatar_text() const { return color(QStringLiteral("avatar_text")); }
-    QColor highlight() const { return color(QStringLiteral("highlight")); }
     QColor avatar_background(quint64 seed) const;
     QString style_sheet() const { return sheet_; }
    signals:

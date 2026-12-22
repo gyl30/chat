@@ -83,6 +83,7 @@ class reading_navigator final : public QObject
     void forget_through(qint64 conversation, qint64 floor);
 
    signals:
+    void loading_changed(bool loading);
     void history_requested(qint64 conversation, history_page page, qint64 cursor);
     void read_requested(qint64 conversation, qint64 message);
     void scrolled();

@@ -66,7 +66,7 @@ group_dialog::group_dialog(client_bridge& client,
 {
     setObjectName(QStringLiteral("groupDialog"));
     setWindowTitle(QStringLiteral("群资料"));
-    resize(464, 650);
+    resize(chat_theme::kDialogMediumWidth, 650);
     setMinimumSize(360, 360);
     auto* outer = new QVBoxLayout(this);
     frame_dialog(*this);
@@ -77,6 +77,7 @@ group_dialog::group_dialog(client_bridge& client,
     back_ = new QToolButton(title_bar);
     back_->setObjectName(QStringLiteral("groupProfileBack"));
     back_->setAccessibleName(QStringLiteral("返回群资料"));
+    back_->setToolTip(QStringLiteral("返回群资料"));
     back_->setFixedSize(32, 32);
     back_->setIconSize(chat_theme::kActionIcon);
     back_->setProperty("navigationTool", true);
@@ -276,7 +277,7 @@ void group_dialog::setup_overview(client_bridge& client)
                 QDialog dialog(this);
                 dialog.setObjectName(QStringLiteral("groupAnnouncementDialog"));
                 dialog.setWindowTitle(QStringLiteral("群公告"));
-                dialog.resize(480, 400);
+                dialog.resize(chat_theme::kDialogMediumWidth, 400);
                 auto* layout = new QVBoxLayout(&dialog);
                 frame_dialog(dialog);
                 layout->setContentsMargins(
@@ -496,6 +497,7 @@ void group_dialog::setup_members(QVBoxLayout* members_layout)
     auto* search = new QToolButton(overview);
     search->setObjectName(QStringLiteral("groupMemberSearchButton"));
     search->setAccessibleName(QStringLiteral("搜索成员"));
+    search->setToolTip(QStringLiteral("搜索成员"));
     search->setCheckable(true);
     search->setProperty("navigationTool", true);
     search->setFixedSize(32, 32);
@@ -507,6 +509,7 @@ void group_dialog::setup_members(QVBoxLayout* members_layout)
     invite_button_ = new QToolButton(overview);
     invite_button_->setObjectName(QStringLiteral("groupInviteButton"));
     invite_button_->setAccessibleName(QStringLiteral("邀请好友"));
+    invite_button_->setToolTip(QStringLiteral("邀请好友"));
     invite_button_->setProperty("navigationTool", true);
     invite_button_->setFixedSize(32, 32);
     invite_button_->setIconSize(chat_theme::kActionIcon);

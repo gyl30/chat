@@ -104,6 +104,7 @@ emoji_panel::emoji_panel(QWidget* parent) : QFrame(parent, Qt::Popup)
         tab->setObjectName(QStringLiteral("emojiCategory"));
         tab->setText(icon);
         tab->setAccessibleName(name);
+        tab->setToolTip(name);
         tab->setFont(font);
         tab->setCheckable(true);
         tab->setAutoRaise(true);

@@ -301,7 +301,7 @@ void join_requests_view::update_state()
     }
     if (loading)
     {
-        empty_->set_message(QStringLiteral("正在加载申请…"), u"groups", {});
+        empty_->set_loading(QStringLiteral("正在加载申请…"));
         return;
     }
     empty_->set_message(error.isEmpty() ? QStringLiteral("暂无待处理的入群申请") : error,

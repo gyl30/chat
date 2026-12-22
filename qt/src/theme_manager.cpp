@@ -83,23 +83,37 @@ bool read_file(QString const& path, QByteArray& contents, QString& error)
     return true;
 }
 
-void expand_fonts(QString& text)
+void expand_metrics(QString& text)
 {
     using namespace chat_theme;
     auto const px = [](int size) { return QStringLiteral("%1px").arg(size); };
-    for (auto const& [name, value] : {std::pair{QStringLiteral("small"), px(kFontSmall)},
-                                      std::pair{QStringLiteral("meta"), px(kFontMeta)},
-                                      std::pair{QStringLiteral("body"), px(kFontBody)},
-                                      std::pair{QStringLiteral("title"), px(kFontTitle)},
-                                      std::pair{QStringLiteral("large"), px(kFontLarge)},
-                                      std::pair{QStringLiteral("display"), px(kFontDisplay)},
-                                      std::pair{QStringLiteral("emoji"), px(kFontEmoji)}})
+    for (auto const& [name, value] : {std::pair{QStringLiteral("font.small"), px(kFontSmall)},
+                                      std::pair{QStringLiteral("font.meta"), px(kFontMeta)},
+                                      std::pair{QStringLiteral("font.body"), px(kFontBody)},
+                                      std::pair{QStringLiteral("font.title"), px(kFontTitle)},
+                                      std::pair{QStringLiteral("font.large"), px(kFontLarge)},
+                                      std::pair{QStringLiteral("font.display"), px(kFontDisplay)},
+                                      std::pair{QStringLiteral("font.emoji"), px(kFontEmoji)},
+                                      std::pair{QStringLiteral("font.family"), QString::fromLatin1(kFontFamilies)},
+                                      std::pair{QStringLiteral("weight.regular"), QString::number(kWeightRegular)},
+                                      std::pair{QStringLiteral("weight.semibold"), QString::number(kWeightSemibold)},
+                                      std::pair{QStringLiteral("radius.small"), px(kRadiusSmall)},
+                                      std::pair{QStringLiteral("radius.medium"), px(kRadiusMedium)},
+                                      std::pair{QStringLiteral("radius.large"), px(kRadiusLarge)},
+                                      std::pair{QStringLiteral("radius.scroll_handle"), px(kRadiusScrollHandle)},
+                                      std::pair{QStringLiteral("radius.radio"), px(kRadiusRadio)},
+                                      std::pair{QStringLiteral("radius.remove_button"), px(kRadiusRemoveButton)},
+                                      std::pair{QStringLiteral("radius.status_pill"), px(kRadiusStatusPill)},
+                                      std::pair{QStringLiteral("radius.request_pill"), px(kRadiusRequestPill)},
+                                      std::pair{QStringLiteral("radius.pill"), px(kRadiusPill)},
+                                      std::pair{QStringLiteral("radius.round_button"), px(kRadiusRoundButton)},
+                                      std::pair{QStringLiteral("radius.row_avatar"), px(kRadiusRowAvatar)},
+                                      std::pair{QStringLiteral("radius.group_badge"), px(kRadiusGroupBadge)},
+                                      std::pair{QStringLiteral("radius.intro_icon"), px(kRadiusIntroIcon)},
+                                      std::pair{QStringLiteral("radius.login_avatar"), px(kRadiusLoginAvatar)}})
     {
-        text.replace(QStringLiteral("${font.%1}").arg(name), value);
+        text.replace(QStringLiteral("${%1}").arg(name), value);
     }
-    text.replace(QStringLiteral("${font.family}"), QString::fromLatin1(kFontFamilies));
-    text.replace(QStringLiteral("${weight.regular}"), QString::number(kWeightRegular));
-    text.replace(QStringLiteral("${weight.semibold}"), QString::number(kWeightSemibold));
 }
 
 bool expand(QString& text, QHash<QString, QColor> const& colors, QString& error)
@@ -221,7 +235,7 @@ bool load(QString const& key, bool overrides, theme_data& data, QString& error)
         output.close();
         data.sheet.replace(QString::fromLatin1(token), QDir::fromNativeSeparators(icon_path));
     }
-    expand_fonts(data.sheet);
+    expand_metrics(data.sheet);
     if (!expand(data.sheet, data.colors, error))
     {
         return false;

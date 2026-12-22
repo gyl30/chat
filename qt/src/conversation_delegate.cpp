@@ -47,6 +47,41 @@ QString timestamp_text(qint64 timestamp)
     return QStringLiteral("%1/%2/%3").arg(date.year()).arg(date.month()).arg(date.day());
 }
 
+enum class badge_tone
+{
+    kAccent,
+    kMuted
+};
+
+QString count_text(qulonglong count) { return count > 99 ? QStringLiteral("99+") : QString::number(count); }
+
+int badge_width(QFont const& font, QString const& text)
+{
+    return std::max(chat_theme::kDialogUnreadHeight, QFontMetrics(font).horizontalAdvance(text) + 2 * chat_theme::kDialogUnreadPadding);
+}
+
+void paint_badge(QPainter& painter, QRect const& area, QFont const& font, QString const& text, badge_tone tone, bool selected)
+{
+    auto const muted = tone == badge_tone::kMuted;
+    auto background = themed(muted ? "border_strong" : "accent");
+    auto foreground = themed("on_accent");
+    if (selected && theme_manager::instance().is_dark())
+    {
+        background = themed("text");
+        foreground = themed("selected");
+    }
+    else if (selected && muted)
+    {
+        background = themed("text_secondary");
+    }
+    painter.setFont(font);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(background);
+    painter.drawRoundedRect(area, area.height() / 2.0, area.height() / 2.0);
+    painter.setPen(foreground);
+    painter.drawText(area, Qt::AlignCenter, text);
+}
+
 }
 
 conversation_delegate::conversation_delegate(QObject* parent) : QStyledItemDelegate(parent)
@@ -97,6 +132,7 @@ void conversation_delegate::paint_row(QPainter* painter, QStyleOptionViewItem co
     if (index.data(conversation_model::kFolderHeaderRole).toBool())
     {
         painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
         auto const row = option.rect;
         if (option.state & (QStyle::State_MouseOver | QStyle::State_HasFocus))
         {
@@ -109,9 +145,17 @@ void conversation_delegate::paint_row(QPainter* painter, QStyleOptionViewItem co
         painter->setPen(themed("text_secondary"));
         if (auto const unread = index.data(conversation_model::kUnreadRole).toULongLong())
         {
-            auto const badge = unread > 99 ? QStringLiteral("99+") : QString::number(unread);
-            painter->drawText(label, Qt::AlignRight | Qt::AlignVCenter, badge);
-            label.adjust(0, 0, -option.fontMetrics.horizontalAdvance(badge) - 8, 0);
+            auto const font = chat_font(option.font, chat_theme::kFontSmall, true);
+            auto const text = count_text(unread);
+            auto const width = badge_width(font, text);
+            QRect const area(row.right() - chat_theme::kDialogRight + 1 - width,
+                             row.top() + (row.height() - chat_theme::kDialogUnreadHeight) / 2,
+                             width,
+                             chat_theme::kDialogUnreadHeight);
+            painter->save();
+            paint_badge(*painter, area, font, text, badge_tone::kAccent, false);
+            painter->restore();
+            label.setRight(area.left() - 8);
         }
         painter->drawText(
             label, Qt::AlignLeft | Qt::AlignVCenter, option.fontMetrics.elidedText(index.data().toString(), Qt::ElideRight, label.width()));
@@ -204,21 +248,22 @@ void conversation_delegate::paint_row(QPainter* painter, QStyleOptionViewItem co
     }
     if (unread > 0)
     {
-        badges.push_back(unread > 99 ? QStringLiteral("99+") : QString::number(unread));
+        badges.push_back(count_text(unread));
     }
     else if (index.data(conversation_model::kMarkedRole).toBool())
     {
         badges.push_back(QStringLiteral("•"));
     }
     std::vector<int> badge_widths;
-    auto badge_width = 0;
+    auto badges_width = 0;
     for (auto const& text : badges)
     {
-        badge_widths.push_back(std::max(chat_theme::kDialogUnreadHeight, QFontMetrics(badge_font).horizontalAdvance(text) + 10));
-        badge_width += badge_widths.back() + (badge_width > 0 ? 4 : 0);
+        badges_width += (badges_width > 0 ? chat_theme::kDialogUnreadGap : 0);
+        badge_widths.push_back(badge_width(badge_font, text));
+        badges_width += badge_widths.back();
     }
 
-    auto const preview_right = content_right - (badge_width > 0 ? badge_width + 8 : 0);
+    auto const preview_right = content_right - (badges_width > 0 ? badges_width + 8 : 0);
     QRect preview_rect(
         content_left, rect.top() + chat_theme::kDialogPreviewTop, std::max(0, preview_right - content_left), QFontMetrics(preview_font).height());
     auto const preview_padding =
@@ -226,18 +271,12 @@ void conversation_delegate::paint_row(QPainter* painter, QStyleOptionViewItem co
     preview_rect.adjust(0, -preview_padding, 0, preview_padding);
     paint_emoji_line(*painter, preview_rect, last_text, preview_font, themed("text_muted"));
 
-    painter->setFont(badge_font);
-    painter->setPen(Qt::NoPen);
-    auto badge_left = content_right - badge_width;
+    auto badge_left = content_right - badges_width;
     for (std::size_t i = 0; i < badges.size(); ++i)
     {
-        QRect badge_rect(badge_left, rect.top() + chat_theme::kDialogPreviewTop, badge_widths[i], chat_theme::kDialogUnreadHeight);
-        badge_left += badge_widths[i] + 4;
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(muted ? themed("accent_disabled") : theme_manager::instance().highlight());
-        painter->drawRoundedRect(badge_rect, chat_theme::kDialogUnreadHeight / 2.0, chat_theme::kDialogUnreadHeight / 2.0);
-        painter->setPen(muted ? themed("text") : themed("badge_text"));
-        painter->drawText(badge_rect, Qt::AlignCenter, badges[i]);
+        QRect const area(badge_left, rect.top() + chat_theme::kDialogPreviewTop, badge_widths[i], chat_theme::kDialogUnreadHeight);
+        badge_left += badge_widths[i] + chat_theme::kDialogUnreadGap;
+        paint_badge(*painter, area, badge_font, badges[i], muted ? badge_tone::kMuted : badge_tone::kAccent, state.testFlag(QStyle::State_Selected));
     }
 
     if (state.testFlag(QStyle::State_HasFocus) && !state.testFlag(QStyle::State_Selected))

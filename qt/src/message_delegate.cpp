@@ -788,10 +788,17 @@ void message_delegate::paint(QPainter* painter, QStyleOptionViewItem const& opti
         painter->drawText(band, Qt::AlignCenter, label);
     }
     auto const bubble = layout.bubble_rect(option.rect);
-    if (layout.gutter && index.flags().testFlag(Qt::ItemIsSelectable))
+    auto const selectable = index.flags().testFlag(Qt::ItemIsSelectable);
+    auto const selected = option.state.testFlag(QStyle::State_Selected);
+    auto const area = option.rect.adjusted(0, layout.day_height + layout.unread_height, 0, 0);
+    if (option.state.testFlag(QStyle::State_MouseOver) && !(layout.gutter && selected))
     {
-        const bool selected = option.state.testFlag(QStyle::State_Selected);
-        auto area = option.rect.adjusted(0, layout.day_height + layout.unread_height, 0, 0);
+        auto hover = themed("text");
+        hover.setAlpha(chat_theme::kMessageHoverAlpha);
+        painter->fillRect(area, hover);
+    }
+    if (layout.gutter && selectable)
+    {
         if (selected)
         {
             painter->fillRect(area, themed("selected"));

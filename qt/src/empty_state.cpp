@@ -1,5 +1,6 @@
 #include "empty_state.hpp"
 #include "icons.hpp"
+#include "loading_indicator.hpp"
 #include "theme_manager.hpp"
 
 #include <QEvent>
@@ -7,6 +8,11 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QVBoxLayout>
+
+namespace
+{
+constexpr QSize kGlyphSize{48, 48};
+}
 
 empty_state::empty_state(QWidget& viewport, QString name) : QWidget(&viewport)
 {
@@ -34,6 +40,8 @@ empty_state::empty_state(QWidget& viewport, QString name) : QWidget(&viewport)
     slot_->hide();
     layout->addSpacing(8);
     layout->addWidget(slot_);
+    loading_ = new loading_indicator(this);
+    layout->addWidget(loading_);
     layout->addStretch(3);
     actions_ = new QWidget(&viewport);
     actions_->setObjectName(QStringLiteral("emptyStateActions"));
@@ -76,7 +84,9 @@ void empty_state::place_actions()
 
 void empty_state::set_message(QString const& text, QStringView icon, QString const& hint, bool actions)
 {
+    loading_->stop();
     text_->setText(text);
+    text_->show();
     setAccessibleName(text);
     hint_->setText(hint);
     hint_->setVisible(!hint.isEmpty());
@@ -97,11 +107,23 @@ void empty_state::set_message(QString const& text, QStringView icon, QString con
     }
 }
 
+void empty_state::set_loading(QString const& text)
+{
+    for (QWidget* part : {static_cast<QWidget*>(icon_), static_cast<QWidget*>(text_), static_cast<QWidget*>(hint_), slot_, actions_})
+    {
+        part->hide();
+    }
+    setAccessibleName(text);
+    loading_->start(text);
+    show();
+    raise();
+}
+
 void empty_state::refresh_icon()
 {
     if (!glyph_.isEmpty())
     {
-        icon_->setPixmap(svg_icon(glyph_, themed("text_muted"), {32, 32}).pixmap(QSize(32, 32), devicePixelRatioF()));
+        icon_->setPixmap(svg_icon(glyph_, themed("text_muted"), kGlyphSize).pixmap(kGlyphSize, devicePixelRatioF()));
     }
 }
 

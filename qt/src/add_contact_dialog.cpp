@@ -15,11 +15,6 @@
 #include "user_model.hpp"
 #include "smooth_scroll.hpp"
 
-namespace
-{
-constexpr int kWidth = 440;
-}
-
 add_contact_dialog::add_contact_dialog(QWidget* host, avatar_cache& avatars, std::function<QString(qint64)> relation_note) : QDialog(host)
 {
     setObjectName(QStringLiteral("addContactDialog"));
@@ -129,7 +124,7 @@ void add_contact_dialog::open_under(QWidget* parent)
     {
         set_status(QStringLiteral("当前离线"), QStringLiteral("恢复连接后即可查找用户"));
     }
-    setFixedSize(kWidth, list_dialog_height(*parent));
+    setFixedSize(chat_theme::kDialogNarrowWidth, list_dialog_height(*parent));
     open();
     search_->setFocus();
 }

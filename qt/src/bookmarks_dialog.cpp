@@ -36,7 +36,7 @@ bookmarks_dialog::bookmarks_dialog(client_bridge& client, chat_widget& chat, QWi
 {
     setObjectName(QStringLiteral("bookmarksDialog"));
     setWindowTitle(QStringLiteral("消息收藏"));
-    resize(780, 480);
+    resize(chat_theme::kDialogWideWidth, 480);
     query_->setObjectName(QStringLiteral("bookmarkQuery"));
     style_search_field(*query_);
     query_->setPlaceholderText(QStringLiteral("搜索收藏"));
@@ -170,9 +170,7 @@ void bookmarks_dialog::refresh()
     request_ = 0;
     before_ = 0;
     results_->clear();
-    empty_->set_message();
-    status_->setText(QStringLiteral("正在加载…"));
-    status_->show();
+    show_loading();
     update_actions();
     refresh_->start();
 }
@@ -180,10 +178,23 @@ void bookmarks_dialog::refresh()
 void bookmarks_dialog::fetch(qint64 before)
 {
     request_ = client_.list_message_bookmarks(query_->text(), before);
-    empty_->set_message();
-    status_->setText(QStringLiteral("正在加载…"));
-    status_->show();
+    show_loading();
     update_actions();
+}
+
+void bookmarks_dialog::show_loading()
+{
+    auto const text = QStringLiteral("正在加载…");
+    status_->setText(text);
+    status_->setVisible(results_->count() != 0);
+    if (results_->count())
+    {
+        empty_->set_message();
+    }
+    else
+    {
+        empty_->set_loading(text);
+    }
 }
 
 void bookmarks_dialog::set_page(quint64 request, chat::bookmark_page const& page, QString const& error)
@@ -195,6 +206,7 @@ void bookmarks_dialog::set_page(quint64 request, chat::bookmark_page const& page
     if (!error.isEmpty())
     {
         request_ = 0;
+        empty_->set_message();
         status_->setText(error);
         status_->show();
         update_actions();

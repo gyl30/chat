@@ -33,7 +33,7 @@ edit_message_dialog::edit_message_dialog(QPersistentModelIndex target,
     editor_ = new QPlainTextEdit(original_text_, this);
     editor_->setObjectName(QStringLiteral("editMessageText"));
     editor_->setAccessibleName(label->text());
-    editor_->setMinimumWidth(chat_theme::kDialogNormalWidth - 2 * chat_theme::kDialogPadding);
+    editor_->setMinimumWidth(chat_theme::kDialogNarrowWidth - 2 * chat_theme::kDialogPadding);
     editor_->setMinimumHeight(200);
     editor_->setTabChangesFocus(true);
     new emoji_highlighter(editor_);

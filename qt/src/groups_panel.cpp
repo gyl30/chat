@@ -280,7 +280,9 @@ void groups_panel::refresh()
     empty_->set_message(list_->count()    ? QString{}
                         : query.isEmpty() ? QStringLiteral("暂无群聊")
                                           : QStringLiteral("未找到群聊"),
-                        query.isEmpty() ? u"groups" : u"search");
+                        query.isEmpty() ? u"groups" : u"search",
+                        {},
+                        query.isEmpty());
 }
 
 void groups_panel::open(QListWidgetItem* row)

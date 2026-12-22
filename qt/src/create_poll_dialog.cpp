@@ -136,7 +136,7 @@ class poll_form final : public QDialog
         connect_inputs();
         connect_session();
         question_->setFocus();
-        resize(440, list_dialog_height(chat));
+        resize(chat_theme::kDialogNarrowWidth, list_dialog_height(chat));
     }
 
     void reject() override
@@ -495,6 +495,7 @@ class poll_form final : public QDialog
         auto* remove = new QToolButton;
         remove->setObjectName("pollRemove");
         remove->setAccessibleName(QStringLiteral("删除选项"));
+        remove->setToolTip(QStringLiteral("删除选项"));
         remove->setIcon(svg_icon(u"close", themed("text_secondary"), {16, 16}));
         remove->setIconSize({16, 16});
         remove->setAutoRaise(true);

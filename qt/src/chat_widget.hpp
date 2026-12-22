@@ -54,6 +54,7 @@ class QToolButton;
 class QTimer;
 class conversation_model;
 class empty_state;
+class loading_indicator;
 class navigation_drawer;
 class message_model;
 class message_list_view;
@@ -222,7 +223,6 @@ class chat_widget final : public QWidget
 
     void update_author(qint64 user, QString const& name);
     void update_request_banner();
-    void show_loading_status();
     void open_chat(qint64 user, QString username);
     bool can_send() const;
     void keyPressEvent(QKeyEvent* event) override;
@@ -262,7 +262,6 @@ class chat_widget final : public QWidget
     navigation_drawer* drawer_ = nullptr;
     QLabel* file_drop_hint_ = nullptr;
     toast* toast_ = nullptr;
-    QTimer* loading_status_timer_ = nullptr;
     chat_header* header_ = nullptr;
     pinned_message_bar* pinned_bar_ = nullptr;
     struct peer_typing
@@ -273,6 +272,7 @@ class chat_widget final : public QWidget
     QHash<qint64, peer_typing> typing_users_;
     QToolButton* connection_status_ = nullptr;
     QLabel* message_status_ = nullptr;
+    loading_indicator* message_loading_ = nullptr;
     QLabel* empty_conversation_hint_ = nullptr;
     QStackedWidget* chat_headers_ = nullptr;
     message_selection_bar* selection_ = nullptr;

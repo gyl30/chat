@@ -50,6 +50,8 @@ async def run(root, probe, baseline):
                 await ui.call("history", open=True, conv=conv, category=3)
                 await rows(50)
                 await edit(ids[-1], "命中 https://example.test/新正文")
+                if not baseline:
+                    await ui.wait("history", lambda r: r["rows"] and r["rows"][0]["text"].endswith("新正文"))
                 state = await ui.call("history", copy=0)
                 if baseline:
                     assert state["rows"][0]["text"].endswith("/53"), state

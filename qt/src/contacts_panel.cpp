@@ -468,10 +468,20 @@ void contacts_panel::update_status()
 {
     const bool empty = !friends_->rowCount();
     const auto text = status_->text();
-    empty_->set_message(empty ? text : QString{},
-                        text == QStringLiteral("暂无好友")     ? u"contacts"
-                        : text == QStringLiteral("未找到好友") ? u"search"
-                                                               : QStringView{});
+    if (empty && text == QStringLiteral("正在加载好友…"))
+    {
+        empty_->set_loading(text);
+    }
+    else
+    {
+        auto const no_friends = text == QStringLiteral("暂无好友");
+        empty_->set_message(empty ? text : QString{},
+                            no_friends                             ? u"contacts"
+                            : text == QStringLiteral("未找到好友") ? u"search"
+                                                                   : QStringView{},
+                            {},
+                            no_friends);
+    }
     status_->setVisible(!text.isEmpty() && !empty);
 }
 

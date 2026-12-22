@@ -52,6 +52,7 @@ sidebar_search::sidebar_search(client_bridge& client,
     auto* leave_scope = new QToolButton(scope_bar_);
     leave_scope->setObjectName(QStringLiteral("sidebarSearchScopeClose"));
     leave_scope->setAccessibleName(QStringLiteral("退出会话内搜索"));
+    leave_scope->setToolTip(QStringLiteral("退出会话内搜索"));
     leave_scope->setAutoRaise(true);
     leave_scope->setCursor(Qt::PointingHandCursor);
     auto recolor = [leave_scope] { leave_scope->setIcon(svg_icon(u"close", themed("text_secondary"), chat_theme::kActionIcon)); };
@@ -510,7 +511,7 @@ void sidebar_search::refresh_status()
     }
     else if (loading)
     {
-        empty_->set_message(QStringLiteral("正在搜索…"));
+        empty_->set_loading(QStringLiteral("正在搜索…"));
     }
     else
     {

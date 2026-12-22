@@ -101,8 +101,10 @@
 #include "profile_media.hpp"
 #include "client_bridge.hpp"
 #include "empty_state.hpp"
+#include "loading_indicator.hpp"
 #include "navigation_drawer.hpp"
 #include "theme.hpp"
+#include "tool_tips.hpp"
 #include "user_delegate.hpp"
 #include "user_model.hpp"
 #include "smooth_scroll.hpp"
@@ -308,6 +310,7 @@ QWidget* chat_widget::create_sidebar()
     message_search_action_ = new QAction(QStringLiteral("当前会话搜索"), this);
     message_search_action_->setObjectName(QStringLiteral("messageSearchAction"));
     message_search_action_->setShortcut(QKeySequence::Find);
+    message_search_action_->setToolTip(shortcut_tool_tip(QStringLiteral("当前会话搜索"), message_search_action_->shortcut()));
     message_search_action_->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     message_search_action_->setEnabled(false);
     addAction(message_search_action_);
@@ -317,19 +320,6 @@ QWidget* chat_widget::create_sidebar()
     contacts_ = new contacts_panel(*this, avatars_);
     groups_ = new groups_panel(*this, avatars_, *conversations_);
     toast_ = new toast(*this);
-    loading_status_timer_ = new QTimer(this);
-    loading_status_timer_->setSingleShot(true);
-    loading_status_timer_->setInterval(400);
-    connect(loading_status_timer_,
-            &QTimer::timeout,
-            this,
-            [this]
-            {
-                if (active_conversation_ > 0 && reading_->loading() && !reading_->loaded())
-                {
-                    set_message_status(QStringLiteral("正在加载消息…"));
-                }
-            });
     request_banner_ = new request_banner(avatars_, home);
     conversation_layout->addWidget(request_banner_);
     conversation_layout->addWidget(conversation_list_, 1);
@@ -594,6 +584,22 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
     connect(reading_, &reading_navigator::history_requested, this, &chat_widget::history_requested);
     connect(reading_, &reading_navigator::read_requested, this, &chat_widget::read_requested);
     connect(reading_, &reading_navigator::status, this, &chat_widget::set_message_status);
+    message_loading_ = new loading_indicator(list->viewport());
+    hint_layout->addWidget(message_loading_, 0, 0, Qt::AlignCenter);
+    connect(reading_,
+            &reading_navigator::loading_changed,
+            this,
+            [this](bool loading)
+            {
+                if (loading && active_conversation_ > 0)
+                {
+                    message_loading_->start(QStringLiteral("正在加载消息…"));
+                }
+                else
+                {
+                    message_loading_->stop();
+                }
+            });
     connect(reading_, &reading_navigator::status, this, &chat_widget::update_empty_hint);
     for (auto signal : {&QAbstractItemModel::rowsInserted, &QAbstractItemModel::rowsRemoved})
     {
@@ -1693,12 +1699,6 @@ void chat_widget::update_request_banner()
     request_banner_->set_join_requests(join_requests);
 }
 
-void chat_widget::show_loading_status()
-{
-    set_message_status({});
-    loading_status_timer_->start();
-}
-
 void chat_widget::open_chat(qint64 user, QString username)
 {
     if (connection_available_ && contacts_->is_contact(user))
@@ -1746,7 +1746,7 @@ void chat_widget::open_conversation(conversation_data conversation)
         if (!reading_->loaded() && !reading_->loading())
         {
             reading_->set_loading(true);
-            show_loading_status();
+            set_message_status({});
             if (connection_available_)
             {
                 reading_->request_entry_history();
@@ -1775,7 +1775,7 @@ void chat_widget::open_conversation(conversation_data conversation)
     show_outgoing();
     update_pinned_message();
     reading_->set_loading(true);
-    show_loading_status();
+    set_message_status({});
     composer_->update_state();
     composer_->focus_editor();
     if (connection_available_)
@@ -2247,6 +2247,10 @@ void chat_widget::clear_avatar()
 
 void chat_widget::set_message_status(QString message)
 {
+    if (!message.isEmpty())
+    {
+        message_loading_->stop();
+    }
     message_status_->setText(std::move(message));
     message_status_->setVisible(active_conversation_ > 0 && !message_status_->text().isEmpty());
 }

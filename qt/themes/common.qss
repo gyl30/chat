@@ -14,7 +14,7 @@ QMainWindow {
             background: ${panel};
             color: ${text};
             border: 1px solid ${border};
-            border-radius: 8px;
+            border-radius: ${radius.medium};
             padding: 6px 10px;
         }
         QAbstractItemView {
@@ -40,7 +40,7 @@ QMainWindow {
             background: transparent;
             color: ${text};
             border: 2px solid transparent;
-            border-radius: 6px;
+            border-radius: ${radius.medium};
             padding: 2px;
         }
         QFileDialog QToolButton:hover {
@@ -56,7 +56,7 @@ QMainWindow {
             background: ${panel};
             color: ${text};
             border: 0;
-            border-radius: 8px;
+            border-radius: ${radius.medium};
             padding: 6px 0;
         }
         QMenu[shadowed="true"] {
@@ -65,7 +65,7 @@ QMainWindow {
         QMenu::item {
             padding: 7px 24px 7px 16px;
             margin: 0 6px;
-            border-radius: 5px;
+            border-radius: ${radius.small};
         }
         QMenu::item:selected {
             background: ${selected};
@@ -116,7 +116,7 @@ QMainWindow {
         QTextEdit, QPlainTextEdit {
             background: ${surface};
             border: 1px solid ${input_border};
-            border-radius: 8px;
+            border-radius: ${radius.medium};
             padding: 6px;
         }
         QDialog QPushButton, QWidget#sidebarSearchPanel QPushButton, QToolButton#unpinMessageButton {
@@ -125,7 +125,7 @@ QMainWindow {
             background: ${surface};
             color: ${text};
             border: 1px solid ${input_border};
-            border-radius: 8px;
+            border-radius: ${radius.medium};
         }
         QDialog QPushButton:hover:enabled, QWidget#sidebarSearchPanel QPushButton:hover:enabled, QToolButton#unpinMessageButton:hover:enabled {
             background: ${canvas_hover};
@@ -198,7 +198,7 @@ QMainWindow {
             border: 0;
         }
         QLabel#loginAvatar {
-            border-radius: 44px;
+            border-radius: ${radius.login_avatar};
             background: transparent;
         }
         QLabel#loginAvatar[empty="true"] {
@@ -218,7 +218,7 @@ QMainWindow {
             padding: 0 12px;
             background: ${surface};
             border: 1px solid ${input_border};
-            border-radius: 10px;
+            border-radius: ${radius.medium};
             selection-background-color: ${accent};
             selection-color: ${on_accent};
         }
@@ -227,14 +227,14 @@ QMainWindow {
         }
         QPushButton#loginButton, QPushButton#registrationSubmitButton {
             min-height: 44px;
-            border-radius: 10px;
+            border-radius: ${radius.medium};
         }
         QPushButton#registerButton, QPushButton#registrationCancelButton {
             min-height: 28px;
             background: transparent;
             color: ${accent};
             border: 2px solid transparent;
-            border-radius: 8px;
+            border-radius: ${radius.medium};
         }
         QPushButton#registerButton:hover, QPushButton#registrationCancelButton:hover {
             background: ${subtle};
@@ -254,7 +254,7 @@ QMainWindow {
             background: transparent;
             color: ${text_secondary};
             border: 2px solid transparent;
-            border-radius: 8px;
+            border-radius: ${radius.medium};
             font-size: ${font.meta};
         }
         QToolButton#serverSettingsButton:hover {
@@ -283,7 +283,7 @@ QMainWindow {
         }
         QFrame#toast {
             background: rgba(28, 28, 32, 232);
-            border-radius: 12px;
+            border-radius: ${radius.large};
         }
         QFrame#toast[error="true"] {
             background: ${danger};
@@ -317,7 +317,7 @@ QMainWindow {
         QPushButton#chatHeaderButton {
             padding: 0;
             border: 1px solid transparent;
-            border-radius: 12px;
+            border-radius: ${radius.large};
             background: transparent;
         }
         QPushButton#chatHeaderButton:hover:enabled {
@@ -360,7 +360,7 @@ QMainWindow {
             background: ${surface};
             color: ${text};
             border: 1px solid ${input_border};
-            border-radius: 18px;
+            border-radius: ${radius.pill};
             min-height: 34px;
             padding: 0 8px;
         }
@@ -374,7 +374,7 @@ QMainWindow {
             min-height: 26px;
             padding: 0 10px;
             border: 0;
-            border-radius: 13px;
+            border-radius: ${radius.status_pill};
             background: ${canvas_hover};
             color: ${text_secondary};
             font-size: ${font.small};
@@ -394,7 +394,7 @@ QMainWindow {
         }
         QDialog#profileDialog {
             border: 1px solid ${border};
-            border-radius: 12px;
+            border-radius: ${radius.large};
         }
         QWidget#profileContent { background: ${canvas}; }
         QFrame#profileHeaderSection { background: ${surface}; border: 0; }
@@ -407,7 +407,7 @@ QMainWindow {
             background: ${surface};
             color: ${text};
             border: 1px solid ${input_border};
-            border-radius: 8px;
+            border-radius: ${radius.medium};
         }
         QComboBox::drop-down, QDateTimeEdit::drop-down {
             subcontrol-origin: padding;
@@ -446,10 +446,10 @@ QMainWindow {
         QCheckBox, QRadioButton { spacing: 8px; color: ${text}; }
         QCheckBox::indicator, QRadioButton::indicator {
             width: 16px; height: 16px; background: ${surface};
-            border: 1px solid ${border_strong}; border-radius: 4px;
+            border: 1px solid ${border_strong}; border-radius: ${radius.small};
         }
         QCheckBox::indicator:checked { image: url("${check_icon}"); background: ${accent}; border-color: ${accent}; }
-        QRadioButton::indicator { border-radius: 9px; }
+        QRadioButton::indicator { border-radius: ${radius.radio}; }
         QRadioButton::indicator:checked { background: ${on_accent}; border: 5px solid ${accent}; width: 8px; height: 8px; }
         QCheckBox[keyboardFocus="true"]::indicator, QRadioButton[keyboardFocus="true"]::indicator { border-color: ${focus}; }
         QCheckBox::indicator:disabled, QRadioButton::indicator:disabled { border-color: ${border}; }
@@ -492,7 +492,7 @@ QMainWindow {
         QLabel#emptyConversationHint {
             background: rgba(${scrim.rgb}, 0.68);
             color: ${badge_text};
-            border-radius: 18px;
+            border-radius: ${radius.pill};
             padding: 6px 14px;
             font-size: ${font.large};
             font-weight: ${weight.semibold};
@@ -509,7 +509,7 @@ QMainWindow {
         }
         QScrollBar::handle {
             background: rgba(128, 128, 128, 110);
-            border-radius: 3px;
+            border-radius: ${radius.scroll_handle};
         }
         QScrollBar::handle:vertical {
             min-height: 32px;
@@ -522,12 +522,12 @@ QMainWindow {
         QScrollBar::handle:vertical:hover, QScrollBar::handle:vertical:pressed {
             background: rgba(128, 128, 128, 170);
             margin: 2px 0;
-            border-radius: 4px;
+            border-radius: ${radius.small};
         }
         QScrollBar::handle:horizontal:hover, QScrollBar::handle:horizontal:pressed {
             background: rgba(128, 128, 128, 170);
             margin: 0 2px;
-            border-radius: 4px;
+            border-radius: ${radius.small};
         }
         QScrollBar::add-line, QScrollBar::sub-line {
             width: 0;
@@ -553,11 +553,11 @@ QMainWindow {
         }
         QLabel#composeImage {
             border: 1px solid ${border};
-            border-radius: 6px;
+            border-radius: ${radius.medium};
         }
         QToolButton#removeComposeImage {
             border: 0;
-            border-radius: 11px;
+            border-radius: ${radius.remove_button};
             background: rgba(${surface.rgb}, 0.85);
         }
         QToolButton#removeComposeImage:hover, QToolButton#removeComposeImage[keyboardFocus="true"] {
@@ -565,7 +565,7 @@ QMainWindow {
         }
         QToolButton#cancelReplyButton {
             border: 1px solid transparent;
-            border-radius: 18px;
+            border-radius: ${radius.round_button};
             background: transparent;
         }
         QToolButton#cancelReplyButton:hover {
@@ -579,7 +579,7 @@ QMainWindow {
             padding: 0 12px 0 6px;
             background: ${surface};
             border: 1px solid ${border};
-            border-radius: 12px;
+            border-radius: ${radius.large};
             font-size: ${font.meta};
         }
         QLineEdit[searchField="true"]:hover:!focus {
@@ -593,14 +593,14 @@ QMainWindow {
         QToolButton#screenshotButton, QToolButton#emojiButton, QToolButton#chatHistoryButton {
             padding: 0;
             border: 0;
-            border-radius: 18px;
+            border-radius: ${radius.round_button};
             background: transparent;
         }
         QWidget#pollResults { background: ${surface}; border-left: 1px solid ${border}; }
         QWidget#pollResultsBar { background: ${chat_title_bar}; border-bottom: 1px solid ${border}; }
         QWidget#pollResultsBody { background: ${surface}; }
         QLabel#pollResultsTitle { color: ${text}; font-size: ${font.title}; font-weight: ${weight.semibold}; }
-        QToolButton#pollBack { background: transparent; border: 1px solid transparent; border-radius: 18px; }
+        QToolButton#pollBack { background: transparent; border: 1px solid transparent; border-radius: ${radius.round_button}; }
         QToolButton#pollBack:hover { background: ${canvas_hover}; }
         QToolButton#pollBack[keyboardFocus="true"] { border-color: ${focus}; }
         QWidget#pollResults QPushButton {
@@ -628,7 +628,7 @@ QMainWindow {
             background: transparent;
             color: ${text};
             border: 1px solid transparent;
-            border-radius: 6px;
+            border-radius: ${radius.medium};
             padding: 2px 1px;
         }
         QToolButton#mentionMemberButton { font-size: ${font.large}; font-weight: ${weight.semibold}; }
@@ -650,18 +650,18 @@ QMainWindow {
         QFrame#emojiPicker {
             background: ${surface};
             border: 1px solid ${border};
-            border-radius: 10px;
+            border-radius: ${radius.medium};
         }
         QToolButton#emojiChoice {
             border: 0;
-            border-radius: 8px;
+            border-radius: ${radius.medium};
             background: transparent;
             font-family: "Noto Color Emoji";
             font-size: ${font.emoji};
         }
         QToolButton#emojiCategory {
             border: 0;
-            border-radius: 8px;
+            border-radius: ${radius.medium};
             background: transparent;
             font-family: "Noto Color Emoji";
         }
@@ -676,7 +676,7 @@ QMainWindow {
         }
         QToolButton#sendButton {
             border: 1px solid transparent;
-            border-radius: 18px;
+            border-radius: ${radius.round_button};
             background: transparent;
         }
         QToolButton#sendButton:hover:enabled {
@@ -732,7 +732,7 @@ QScrollArea#attachmentViewport, QScrollArea#attachmentViewport > QWidget > QWidg
 QToolButton[navigationTool="true"] {
     padding: 0;
     border: 1px solid transparent;
-    border-radius: 8px;
+    border-radius: ${radius.medium};
     background: transparent;
     color: ${text_secondary};
 }
@@ -741,7 +741,7 @@ QToolButton[navigationTool="true"]:pressed, QToolButton[navigationTool="true"]:o
 QToolButton[navigationTool="true"][keyboardFocus="true"] { border-color: ${focus}; }
 QToolButton[navigationTool="true"]::menu-indicator { image: none; width: 0; }
 QToolButton#attachmentDownloadState {
-    background: ${subtle}; color: ${text}; border: 1px solid ${border}; border-radius: 5px; padding: 3px 9px;
+    background: ${subtle}; color: ${text}; border: 1px solid ${border}; border-radius: ${radius.small}; padding: 3px 9px;
 }
 QToolButton#attachmentDownloadState:hover { background: ${selected}; }
 QMenu#mainNavigationMenu { min-width: 184px; }
@@ -763,7 +763,7 @@ QPushButton[primary="true"]:disabled, QDialog#profileDialog QPushButton[primary=
 QPushButton[primary="true"][keyboardFocus="true"], QDialog#profileDialog QPushButton[primary="true"][keyboardFocus="true"] { border-color: ${on_accent}; }
 
 QDialog#settingsDialog {
-    background: ${panel}; border: 1px solid ${border}; border-radius: 12px;
+    background: ${panel}; border: 1px solid ${border}; border-radius: ${radius.large};
 }
 QDialog#settingsDialog QScrollArea, QStackedWidget#settingsPages {
     background: ${panel}; border: 0;
@@ -778,7 +778,7 @@ QLabel#settingsAccountCaption, QLabel#settingsHint, QLabel#settingsTrayUnavailab
 QLabel#settingsSectionHeading { color: ${text_secondary}; font-size: ${font.body}; font-weight: ${weight.semibold}; }
 QToolButton#settingsAccountButton {
     background: transparent; color: ${text}; border: 1px solid transparent;
-    border-radius: 8px; text-align: left;
+    border-radius: ${radius.medium}; text-align: left;
 }
 QToolButton#settingsAccountButton:hover { background: ${subtle}; }
 QToolButton#settingsAccountButton:pressed { background: ${selected}; }
@@ -787,7 +787,7 @@ QPushButton#settingsLogoutButton:hover, QPushButton#settingsLogoutButton:pressed
 QPushButton#settingsLogoutButton[keyboardFocus="true"] { border-color: ${danger}; }
 QDialog#settingsDialog QCheckBox {
     color: ${text}; font-size: ${font.body}; spacing: 12px; padding: 10px 6px;
-    border: 1px solid transparent; border-radius: 6px;
+    border: 1px solid transparent; border-radius: ${radius.medium};
 }
 QDialog#settingsDialog QCheckBox:hover:enabled { background: ${subtle}; }
 QDialog#settingsDialog QCheckBox[keyboardFocus="true"] { border-color: ${focus}; }
@@ -799,7 +799,7 @@ QFrame[requestRow="true"]:hover { background: ${canvas_hover}; }
 QLabel#requestName { color: ${text}; font-size: ${font.body}; font-weight: ${weight.semibold}; background: transparent; }
 QLabel#requestDetail { color: ${text_secondary}; font-size: ${font.small}; background: transparent; }
 QLabel#requestOutcome { color: ${text_secondary}; font-size: ${font.meta}; background: transparent; }
-QPushButton[requestButton="true"] { min-width: 52px; padding: 0 12px; border-radius: 15px; font-size: ${font.meta}; }
+QPushButton[requestButton="true"] { min-width: 52px; padding: 0 12px; border-radius: ${radius.request_pill}; font-size: ${font.meta}; }
 QPushButton[requestButton="true"][primary="false"] { background: ${subtle}; color: ${text}; border: 1px solid transparent; }
 QPushButton[requestButton="true"][primary="false"]:hover:enabled { background: ${selected}; }
 QPushButton[requestButton="true"][primary="false"][keyboardFocus="true"] { border-color: ${focus}; }
@@ -824,7 +824,7 @@ QPushButton[requestSummary="true"] {
 QPushButton[requestSummary="true"]:hover { background: ${canvas_hover}; }
 QPushButton[requestSummary="true"][keyboardFocus="true"] { border-color: ${focus}; }
 QPushButton[requestSummary="true"] QLabel { background: transparent; border: none; }
-QLabel#requestSummaryIcon { background: ${subtle}; border-radius: 23px; }
+QLabel#requestSummaryIcon { background: ${subtle}; border-radius: ${radius.row_avatar}; }
 QLabel#requestSummaryText { color: ${text}; font-size: ${font.title}; font-weight: ${weight.semibold}; }
 QLabel#requestSummaryDetail { color: ${text_muted}; font-size: ${font.meta}; }
 QLabel#requestSummaryTag { color: ${accent}; font-size: ${font.small}; }
@@ -850,7 +850,7 @@ QDialog#pollForm QPlainTextEdit[underline="true"] { border-bottom: 1px solid rgb
 QDialog#pollForm QPlainTextEdit[underline="true"]:focus { border-bottom: 2px solid ${accent}; }
 QWidget#pollOptionRow { background: transparent; border-bottom: 1px solid rgba(${border_strong.rgb}, 0.25); }
 QDialog#pollForm QLineEdit#pollOption { background: transparent; border: 0; padding: 4px 0; min-height: 0; font-size: ${font.title}; }
-QDialog#pollForm QToolButton#pollRemove { background: transparent; border: 1px solid transparent; border-radius: 11px; padding: 2px; }
+QDialog#pollForm QToolButton#pollRemove { background: transparent; border: 1px solid transparent; border-radius: ${radius.remove_button}; padding: 2px; }
 QDialog#pollForm QToolButton#pollRemove:hover { background: ${canvas_hover}; }
 QDialog#pollForm QToolButton#pollRemove[keyboardFocus="true"] { border-color: ${focus}; }
 QWidget#settingRow { background: transparent; }
@@ -860,8 +860,8 @@ QLabel#settingIcon { background: transparent; }
 QLabel#settingTitle { color: ${text}; font-size: ${font.title}; }
 QLabel#settingAbout { color: ${text_secondary}; font-size: ${font.meta}; }
 
-QLabel#dialogIntroIcon { background: ${subtle}; border-radius: 28px; }
-QLabel#newGroupBadge { background: ${subtle}; border-radius: 24px; }
+QLabel#dialogIntroIcon { background: ${subtle}; border-radius: ${radius.intro_icon}; }
+QLabel#newGroupBadge { background: ${subtle}; border-radius: ${radius.group_badge}; }
 QLabel#dialogIntroText { color: ${text}; font-size: ${font.title}; font-weight: ${weight.semibold}; }
 QLabel#dialogIntroText[error="true"] { color: ${danger}; }
 QLabel#dialogIntroHint { color: ${text_secondary}; font-size: ${font.meta}; }
@@ -870,17 +870,17 @@ QLabel#groupSelectedCount { color: ${accent}; font-size: ${font.meta}; font-weig
 QLineEdit#joinGroupInput { min-height: 40px; font-size: ${font.large}; }
 
 QDialog[chatPopup="true"] {
-    background: ${panel}; border: 1px solid ${border}; border-radius: 12px;
+    background: ${panel}; border: 1px solid ${border}; border-radius: ${radius.large};
 }
 QWidget#listDialogFooter { background: transparent; }
-QPushButton[dialogFooterButton="true"] { background: transparent; color: ${accent}; border: 1px solid transparent; border-radius: 8px; padding: 6px 14px; font-weight: ${weight.semibold}; }
+QPushButton[dialogFooterButton="true"] { background: transparent; color: ${accent}; border: 1px solid transparent; border-radius: ${radius.medium}; padding: 6px 14px; font-weight: ${weight.semibold}; }
 QPushButton[dialogFooterButton="true"]:hover:enabled { background: ${canvas_hover}; }
 QPushButton[dialogFooterButton="true"]:pressed { background: ${selected}; }
 QPushButton[dialogFooterButton="true"][keyboardFocus="true"] { border-color: ${focus}; }
 QPushButton[dialogFooterButton="true"]:disabled { color: ${text_muted}; }
 QListWidget#joinedGroupsList { background: transparent; border: 0; outline: 0; }
 QToolButton#popupCloseButton, QToolButton#settingsCloseButton, QToolButton#settingsBackButton {
-    background: transparent; border: 1px solid transparent; border-radius: 8px; padding: 0;
+    background: transparent; border: 1px solid transparent; border-radius: ${radius.medium}; padding: 0;
 }
 QToolButton#popupCloseButton:hover, QToolButton#settingsCloseButton:hover, QToolButton#settingsBackButton:hover {
     background: ${canvas_hover};
@@ -902,7 +902,7 @@ QPushButton[forwardMode="true"]:checked {
 QToolButton[backgroundPreview="true"] {
     padding: 4px;
     border: 2px solid ${border};
-    border-radius: 8px;
+    border-radius: ${radius.medium};
 }
 QToolButton[backgroundPreview="true"]:hover {
     background: ${canvas_hover};
@@ -930,7 +930,7 @@ QLabel#emptyStateHint {
 QToolButton[profileAction="true"] {
     background: ${subtle};
     border: 1px solid ${border};
-    border-radius: 9px;
+    border-radius: ${radius.medium};
     color: ${text};
     font-size: ${font.body};
     font-weight: ${weight.regular};
@@ -943,3 +943,6 @@ QToolButton[profileAction="true"]:disabled { color: ${text_muted}; }
 QLabel#profileFieldCaption { color: ${text_secondary}; font-size: ${font.meta}; }
 
 QLabel#groupMembersTitle { font-size: ${font.body}; font-weight: ${weight.semibold}; color: ${text}; }
+
+QLabel#emptyStateText { font-size: ${font.title}; }
+QWidget#loadingIndicator { color: ${text_secondary}; font-size: ${font.meta}; }

@@ -42,6 +42,7 @@ login_page::login_page(QString server_url, QWidget* parent) : QWidget(parent)
     server_settings_->setObjectName(QStringLiteral("serverSettingsButton"));
     server_settings_->setIcon(svg_icon(u"settings", themed("text_secondary")));
     server_settings_->setAccessibleName(QStringLiteral("服务器设置"));
+    server_settings_->setToolTip(QStringLiteral("服务器设置"));
     server_settings_->setToolButtonStyle(Qt::ToolButtonIconOnly);
     server_settings_->setCheckable(true);
     layout->addStretch(2);
@@ -81,6 +82,8 @@ login_page::login_page(QString server_url, QWidget* parent) : QWidget(parent)
     password_edit_->setAlignment(Qt::AlignCenter);
     recent_accounts_action_ =
         username_edit_->addAction(svg_icon(u"chevron-down", themed("text_secondary"), QSize(18, 18)), QLineEdit::TrailingPosition);
+    recent_accounts_action_->setText(QStringLiteral("选择最近账号"));
+    recent_accounts_action_->setToolTip(QStringLiteral("选择最近账号"));
     connect(recent_accounts_action_, &QAction::triggered, this, &login_page::choose_recent_account);
     layout->addWidget(username_edit_);
     layout->addWidget(password_edit_);

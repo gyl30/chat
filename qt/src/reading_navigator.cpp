@@ -177,6 +177,7 @@ void reading_navigator::set_loading(bool loading)
     {
         messages_.end_page();
     }
+    emit loading_changed(loading && !loaded_);
 }
 
 reading_navigator::position reading_navigator::capture(bool live_anchor) const

@@ -17,6 +17,7 @@
 #include "reading_navigator.hpp"
 #include "theme.hpp"
 #include "theme_manager.hpp"
+#include "tool_tips.hpp"
 
 message_selection_bar::message_selection_bar(message_list_view& view, message_model& messages, reading_navigator& reading, QWidget* parent)
     : QWidget(parent), view_(view), messages_(messages), reading_(reading)
@@ -25,10 +26,12 @@ message_selection_bar::message_selection_bar(message_list_view& view, message_mo
     auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(chat_theme::kMessageSideMargin, 8, 16, 8);
     auto* cancel = add_button(QStringLiteral("cancelSelection"), QStringLiteral("取消选择"), QStringLiteral("back"));
+    cancel->setToolTip(shortcut_tool_tip(cancel->accessibleName(), Qt::Key_Escape));
     count_ = new QLabel(this);
     count_->setObjectName(QStringLiteral("selectedMessageCount"));
     layout->addWidget(count_, 1);
     copy_ = add_button(QStringLiteral("copySelection"), QStringLiteral("复制所选消息"), QStringLiteral("copy"));
+    copy_->setToolTip(shortcut_tool_tip(copy_->accessibleName(), QKeySequence::Copy));
     forward_ = add_button(QStringLiteral("forwardSelection"), QStringLiteral("转发所选消息"), QStringLiteral("send"));
     retract_ = add_button(QStringLiteral("retractSelection"), QStringLiteral("撤回所选消息"), QStringLiteral("trash"), true);
 
@@ -60,6 +63,7 @@ QToolButton* message_selection_bar::add_button(QString const& name, QString cons
     button->setObjectName(name);
     button->setText(text);
     button->setAccessibleName(text);
+    button->setToolTip(text);
     button->setProperty("navigationTool", true);
     button->setFixedSize(38, 38);
     button->setIconSize(chat_theme::kActionIcon);

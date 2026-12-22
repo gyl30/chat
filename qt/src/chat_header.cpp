@@ -20,6 +20,7 @@ chat_header::chat_header(QAction* search_action, QWidget* parent) : QFrame(paren
 
     title_ = new QPushButton(this);
     title_->setObjectName(QStringLiteral("chatHeaderButton"));
+    title_->setToolTip(QStringLiteral("查看资料"));
     title_->setFlat(true);
     title_->setFocusPolicy(Qt::TabFocus);
     title_->setEnabled(false);
@@ -43,6 +44,7 @@ chat_header::chat_header(QAction* search_action, QWidget* parent) : QFrame(paren
     auto* search = new QToolButton(this);
     search->setDefaultAction(search_action);
     search->setObjectName(QStringLiteral("searchChatButton"));
+    search->setAccessibleName(search_action->text());
     search->setProperty("navigationTool", true);
     auto search_icon = [search_action] { search_action->setIcon(svg_icon(u"search", themed("text"), chat_theme::kToolbarIcon)); };
     search_icon();

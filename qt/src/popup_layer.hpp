@@ -1,6 +1,7 @@
 #ifndef CHAT_QT_SRC_POPUP_LAYER_HPP
 #define CHAT_QT_SRC_POPUP_LAYER_HPP
 
+#include <QAbstractAnimation>
 #include <QHash>
 #include <QList>
 #include <QPointer>
@@ -30,6 +31,9 @@ class popup_layer final : public QWidget
     void opened(QDialog& dialog);
     void closed(QDialog* dialog);
     void restack();
+    void dismiss();
+    void leave(QDialog& dialog);
+    void fade_shade(QAbstractAnimation::Direction direction, qreal from, int duration);
     void place(QDialog& dialog);
     bool blocks_shortcut(QObject* receiver) const;
     void focus_moved(QWidget* old, QWidget* now);

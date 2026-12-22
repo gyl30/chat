@@ -64,6 +64,8 @@ add_executable(client
     src/groups_panel.cpp
     src/groups_panel.hpp
     src/toast.cpp
+    src/popup_effect.cpp
+    src/popup_effect.hpp
     src/popup_layer.cpp
     src/popup_layer.hpp
     src/setting_row.cpp
@@ -105,6 +107,8 @@ add_executable(client
     src/list_dialog.hpp
     src/list_search.cpp
     src/list_search.hpp
+    src/motion.cpp
+    src/motion.hpp
     src/navigation_drawer.cpp
     src/navigation_drawer.hpp
     src/request_banner.cpp
@@ -118,6 +122,8 @@ add_executable(client
     src/icons.hpp
     src/keyboard_focus.cpp
     src/keyboard_focus.hpp
+    src/loading_indicator.cpp
+    src/loading_indicator.hpp
     src/desktop_notifier.cpp
     src/desktop_notifier.hpp
     src/login_page.cpp
@@ -158,6 +164,8 @@ add_executable(client
     src/theme_manager.hpp
     src/title_bar.cpp
     src/title_bar.hpp
+    src/tool_tips.cpp
+    src/tool_tips.hpp
     src/ui_scale.cpp
     src/ui_scale.hpp
     src/window_frame.cpp

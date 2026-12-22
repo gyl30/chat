@@ -9,12 +9,11 @@
 #include <QStyle>
 #include <QTimer>
 
+#include "motion.hpp"
 #include "theme.hpp"
 
 namespace
 {
-constexpr int kFadeInMs = 160;
-constexpr int kFadeOutMs = 320;
 constexpr int kInfoHoldMs = 2000;
 constexpr int kErrorHoldMs = 4000;
 constexpr int kHoldPerCharacterMs = 40;
@@ -90,7 +89,7 @@ void toast::place()
 void toast::fade(qreal target)
 {
     animation_->stop();
-    animation_->setDuration(target > 0 ? kFadeInMs : kFadeOutMs);
+    animation_->setDuration(motion::duration(target > 0 ? motion::kStandardMs : motion::kSlowMs));
     animation_->setStartValue(opacity_->opacity());
     animation_->setEndValue(target);
     animation_->start();

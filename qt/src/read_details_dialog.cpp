@@ -15,7 +15,7 @@ read_details_dialog::read_details_dialog(
 {
     setObjectName(QStringLiteral("readDetailsDialog"));
     setWindowTitle(QStringLiteral("已读成员"));
-    resize(chat_theme::kDialogSmallWidth, 360);
+    resize(chat_theme::kDialogMediumWidth, 360);
     auto* layout = new QVBoxLayout(this);
     frame_dialog(*this);
     layout->setContentsMargins(chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding);

@@ -6,6 +6,7 @@
 #include "message_model.hpp"
 #include "icons.hpp"
 #include "theme_manager.hpp"
+#include "tool_tips.hpp"
 #include <QLabel>
 #include <QListView>
 #include <QPushButton>
@@ -64,7 +65,7 @@ class results_page final : public QWidget
         auto* previous = new QToolButton;
         previous->setObjectName("pollBack");
         previous->setAccessibleName(QStringLiteral("返回"));
-        previous->setToolTip(QStringLiteral("返回"));
+        previous->setToolTip(shortcut_tool_tip(QStringLiteral("返回"), Qt::Key_Escape));
         previous->setFixedSize(36, 36);
         previous->setIconSize({20, 20});
         previous->setAutoRaise(true);

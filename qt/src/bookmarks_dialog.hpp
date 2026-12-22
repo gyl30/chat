@@ -23,6 +23,7 @@ class bookmarks_dialog final : public QDialog
 
    private:
     void refresh();
+    void show_loading();
     void fetch(qint64 before);
     void set_page(quint64 request, chat::bookmark_page const& page, QString const& error);
     void update_actions();

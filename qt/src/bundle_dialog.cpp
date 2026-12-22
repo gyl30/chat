@@ -321,7 +321,7 @@ void show_bundle(client_bridge& client, chat_widget& chat, qint64 room, qint64 m
 {
     QDialog dialog(parent);
     dialog.setWindowTitle(QStringLiteral("聊天记录"));
-    dialog.resize(560, 540);
+    dialog.resize(chat_theme::kDialogWideWidth, 540);
     auto* layout = new QVBoxLayout(&dialog);
     frame_dialog(dialog);
     auto* scroller = new QScrollArea;

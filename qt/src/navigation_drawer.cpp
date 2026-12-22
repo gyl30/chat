@@ -18,6 +18,7 @@
 
 #include "avatar.hpp"
 #include "icons.hpp"
+#include "motion.hpp"
 #include "theme.hpp"
 #include "theme_manager.hpp"
 #include "toggle_switch.hpp"
@@ -25,7 +26,6 @@
 namespace
 {
 constexpr int kAvatarSize = 56;
-constexpr int kAnimationMs = 180;
 constexpr qreal kScrimOpacity = 0.35;
 
 }
@@ -113,7 +113,6 @@ navigation_drawer::navigation_drawer(QWidget& host, QWidget const& covered) : QW
             [](bool dark) { theme_manager::instance().set_appearance(dark ? chat_appearance::kDark : chat_appearance::kLight); });
 
     animation_ = new QVariantAnimation(this);
-    animation_->setDuration(kAnimationMs);
     animation_->setEasingCurve(QEasingCurve::OutCubic);
     connect(animation_,
             &QVariantAnimation::valueChanged,
@@ -186,6 +185,7 @@ void navigation_drawer::open()
     raise();
     setFocus(Qt::PopupFocusReason);
     animation_->stop();
+    animation_->setDuration(motion::duration(motion::kStandardMs));
     animation_->setStartValue(progress_);
     animation_->setEndValue(1.0);
     animation_->start();
@@ -199,6 +199,7 @@ void navigation_drawer::close()
     }
     open_ = false;
     animation_->stop();
+    animation_->setDuration(motion::duration(motion::kStandardMs));
     animation_->setStartValue(progress_);
     animation_->setEndValue(0.0);
     animation_->start();

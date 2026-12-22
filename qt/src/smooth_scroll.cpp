@@ -7,9 +7,10 @@
 #include <QWheelEvent>
 #include <algorithm>
 
+#include "motion.hpp"
+
 namespace
 {
-constexpr int kDurationMs = 180;
 constexpr int kWheelStep = 120;
 }
 
@@ -24,7 +25,7 @@ void smooth_scroll::attach(QAbstractScrollArea& area)
 
 smooth_scroll::smooth_scroll(QAbstractScrollArea& area) : QObject(&area), area_(area)
 {
-    animation_.setDuration(kDurationMs);
+    animation_.setDuration(motion::kStandardMs);
     animation_.setEasingCurve(QEasingCurve::OutCubic);
     connect(&animation_,
             &QVariantAnimation::valueChanged,
@@ -49,7 +50,7 @@ bool smooth_scroll::eventFilter(QObject* object, QEvent* event)
 bool smooth_scroll::wheel(QWheelEvent const& event)
 {
     auto* bar = area_.verticalScrollBar();
-    if (event.source() != Qt::MouseEventNotSynthesized || !event.pixelDelta().isNull() || event.modifiers() != Qt::NoModifier || event.angleDelta().x() != 0
+    if (motion::reduced() || event.source() != Qt::MouseEventNotSynthesized || !event.pixelDelta().isNull() || event.modifiers() != Qt::NoModifier || event.angleDelta().x() != 0
         || event.angleDelta().y() == 0 || bar->maximum() <= bar->minimum())
     {
         return false;

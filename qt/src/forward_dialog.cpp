@@ -27,7 +27,7 @@ forward_dialog::forward_dialog(sources const& sources, QList<QPersistentModelInd
     setWindowTitle(QStringLiteral("选择转发目标"));
     build_form();
     frame_dialog(*this);
-    resize(428, list_dialog_height(*parent));
+    resize(chat_theme::kDialogNarrowWidth, list_dialog_height(*parent));
     connect_sources();
     populate();
     search_->setFocus();

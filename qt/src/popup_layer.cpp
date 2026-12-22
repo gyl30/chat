@@ -3,8 +3,8 @@
 #include <QAction>
 #include <QApplication>
 #include <QDialog>
+#include <QEasingCurve>
 #include <QEvent>
-#include <QGraphicsDropShadowEffect>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
@@ -14,12 +14,13 @@
 #include <algorithm>
 #include <functional>
 
+#include "motion.hpp"
+#include "popup_effect.hpp"
 #include "theme_manager.hpp"
 
 namespace
 {
 constexpr qreal kScrimOpacity = 0.35;
-constexpr int kFadeMs = 150;
 constexpr int kMargin = 16;
 
 class layer_shade final : public QWidget
@@ -56,6 +57,48 @@ class layer_shade final : public QWidget
     std::function<void()> dismiss_;
 };
 
+class popup_ghost final : public QWidget
+{
+   public:
+    popup_ghost(QWidget& parent, QPixmap frame, QPoint position, qreal progress, int duration) : QWidget(&parent), frame_(std::move(frame))
+    {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        auto const margins = popup_shadow_margins();
+        origin_ = QPoint(margins.left(), margins.top());
+        setGeometry(QRect(position, frame_.deviceIndependentSize().toSize()).marginsAdded(margins));
+        animation_.setDuration(duration);
+        animation_.setStartValue(progress);
+        animation_.setEndValue(0.0);
+        animation_.setEasingCurve(QEasingCurve::InCubic);
+        connect(&animation_,
+                &QVariantAnimation::valueChanged,
+                this,
+                [this](QVariant const& value)
+                {
+                    progress_ = value.toReal();
+                    update();
+                });
+        connect(&animation_, &QVariantAnimation::finished, this, &QObject::deleteLater);
+        progress_ = progress;
+        show();
+        raise();
+        animation_.start();
+    }
+
+   protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        paint_popup(painter, frame_, origin_, progress_);
+    }
+
+   private:
+    QPixmap frame_;
+    QPoint origin_;
+    qreal progress_ = 1.0;
+    QVariantAnimation animation_;
+};
+
 bool inside(QWidget const& outer, QWidget const* widget) { return widget && (widget == &outer || outer.isAncestorOf(widget)); }
 }
 
@@ -63,9 +106,18 @@ popup_layer::popup_layer(QWidget& host) : QWidget(&host), host_(host)
 {
     setObjectName(QStringLiteral("popupLayer"));
     fade_ = new QVariantAnimation(this);
-    fade_->setDuration(kFadeMs);
     fade_->setStartValue(0.0);
     fade_->setEndValue(1.0);
+    connect(fade_,
+            &QVariantAnimation::finished,
+            this,
+            [this]
+            {
+                if (fade_->direction() == QAbstractAnimation::Backward && !top())
+                {
+                    hide();
+                }
+            });
     shade_ = new layer_shade(*this,
                              *fade_,
                              [this]
@@ -127,11 +179,7 @@ void popup_layer::present(QDialog& dialog)
     dialog.setParent(this, Qt::SubWindow);
     dialog.hide();
     dialog.setAttribute(Qt::WA_StyledBackground);
-    auto* shadow = new QGraphicsDropShadowEffect(&dialog);
-    shadow->setBlurRadius(32);
-    shadow->setOffset(0, 6);
-    shadow->setColor(QColor(0, 0, 0, 70));
-    dialog.setGraphicsEffect(shadow);
+    dialog.setGraphicsEffect(new popup_effect(&dialog));
     dialog.installEventFilter(this);
     if (auto* focused = window()->focusWidget(); focused && !isAncestorOf(focused))
     {
@@ -226,8 +274,15 @@ bool popup_layer::eventFilter(QObject* watched, QEvent* event)
             opened(*dialog);
             break;
         case QEvent::HideToParent:
+        {
+            auto const was_open = stack_.contains(dialog);
             closed(dialog);
+            if (was_open)
+            {
+                leave(*dialog);
+            }
             break;
+        }
         case QEvent::Resize:
         case QEvent::Move:
             if (stack_.contains(dialog))
@@ -250,6 +305,7 @@ void popup_layer::opened(QDialog& dialog)
         return;
     }
     auto const first = top() == nullptr;
+    auto const shade = isVisible() ? fade_->currentValue().toReal() : 0.0;
     auto* focused = QApplication::focusWidget();
     auto const nested = focused && focused->isVisible() && isAncestorOf(focused) && !inside(dialog, focused);
     auto const outside = focused && !isAncestorOf(focused);
@@ -270,8 +326,11 @@ void popup_layer::opened(QDialog& dialog)
     place(dialog);
     if (first)
     {
-        fade_->stop();
-        fade_->start();
+        fade_shade(QAbstractAnimation::Forward, shade, motion::duration(motion::kStandardMs));
+    }
+    if (auto* effect = qobject_cast<popup_effect*>(dialog.graphicsEffect()))
+    {
+        effect->enter(motion::duration(motion::kStandardMs));
     }
     if (!inside(dialog, QApplication::focusWidget()))
     {
@@ -310,7 +369,7 @@ void popup_layer::restack()
     auto* current = top();
     if (!current)
     {
-        hide();
+        dismiss();
         return;
     }
     for (auto const& dialog : stack_)
@@ -322,6 +381,44 @@ void popup_layer::restack()
     }
     shade_->raise();
     current->raise();
+}
+
+void popup_layer::fade_shade(QAbstractAnimation::Direction direction, qreal from, int duration)
+{
+    auto const closing = direction == QAbstractAnimation::Backward;
+    setAttribute(Qt::WA_TransparentForMouseEvents, closing);
+    shade_->setAttribute(Qt::WA_TransparentForMouseEvents, closing);
+    fade_->stop();
+    fade_->setDirection(direction);
+    fade_->setDuration(duration);
+    fade_->start();
+    fade_->setCurrentTime(qRound(from * duration));
+}
+
+void popup_layer::dismiss()
+{
+    auto const duration = motion::duration(motion::kFastMs);
+    if (!isVisible() || duration == 0)
+    {
+        fade_->stop();
+        hide();
+        return;
+    }
+    if (fade_->direction() != QAbstractAnimation::Backward || fade_->state() != QAbstractAnimation::Running)
+    {
+        fade_shade(QAbstractAnimation::Backward, fade_->currentValue().toReal(), duration);
+    }
+}
+
+void popup_layer::leave(QDialog& dialog)
+{
+    auto const duration = motion::duration(motion::kFastMs);
+    auto const* effect = qobject_cast<popup_effect*>(dialog.graphicsEffect());
+    if (duration == 0 || !effect || effect->last_frame().isNull())
+    {
+        return;
+    }
+    new popup_ghost(*this, effect->last_frame(), dialog.pos(), effect->progress(), duration);
 }
 
 void popup_layer::place(QDialog& dialog)

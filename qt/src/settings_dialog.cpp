@@ -4,6 +4,8 @@
 
 #include "icons.hpp"
 #include "theme_manager.hpp"
+#include "motion.hpp"
+#include "tool_tips.hpp"
 #include "ui_scale.hpp"
 #include <QButtonGroup>
 #include <QPainter>
@@ -77,7 +79,7 @@ settings_dialog::settings_dialog(QWidget* parent) : QDialog(parent)
     setAccessibleName(QStringLiteral("设置"));
     setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
     setWindowModality(Qt::WindowModal);
-    resize(520, 530);
+    resize(chat_theme::kDialogMediumWidth, 530);
     setMinimumSize(420, 400);
 
     auto* outer = new QVBoxLayout(this);
@@ -103,6 +105,7 @@ void settings_dialog::build_header(QVBoxLayout& outer)
     back_ = new QToolButton(this);
     back_->setObjectName(QStringLiteral("settingsBackButton"));
     back_->setAccessibleName(QStringLiteral("返回设置首页"));
+    back_->setToolTip(shortcut_tool_tip(QStringLiteral("返回设置首页"), Qt::Key_Escape));
     back_->setFixedSize(40, 40);
     back_->setIconSize(chat_theme::kActionIcon);
     back_->setFocusPolicy(Qt::TabFocus);
@@ -114,6 +117,7 @@ void settings_dialog::build_header(QVBoxLayout& outer)
     close_ = new QToolButton(this);
     close_->setObjectName(QStringLiteral("settingsCloseButton"));
     close_->setAccessibleName(QStringLiteral("关闭设置"));
+    close_->setToolTip(QStringLiteral("关闭设置"));
     close_->setFixedSize(40, 40);
     close_->setIconSize(chat_theme::kActionIcon);
     close_->setFocusPolicy(Qt::TabFocus);
@@ -220,6 +224,10 @@ void settings_dialog::build_chat_page()
     control_enter_ = checkbox(chat, QStringLiteral("按 Ctrl+Enter 发送消息"), QStringLiteral("settingsControlEnter"));
     hint(chat, QStringLiteral("聊天窗口：Ctrl+Shift+F 打开高级搜索，Ctrl+F 搜索当前会话。"));
     hint(chat, QStringLiteral("默认按 Enter 发送，Shift+Enter 换行。启用后按 Ctrl+Enter 发送，Enter 换行。"));
+    auto* reduce_motion = checkbox(chat, QStringLiteral("减少动态效果"), QStringLiteral("settingsReduceMotion"));
+    reduce_motion->setChecked(motion::reduce_saved());
+    connect(reduce_motion, &QCheckBox::toggled, this, [](bool reduce) { motion::save_reduce(reduce); });
+    hint(chat, QStringLiteral("关闭弹窗、侧栏和滚动的过渡动画。系统开启减少动态效果时也会自动关闭。"));
     chat->addStretch();
     connect(control_enter_, &QCheckBox::toggled, this, &settings_dialog::control_enter_changed);
 }

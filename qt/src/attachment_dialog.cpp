@@ -60,7 +60,7 @@ attachment_dialog::attachment_dialog(
 {
     setObjectName(QStringLiteral("attachmentDialog"));
     setWindowTitle(preview ? QStringLiteral("图片预览") : QStringLiteral("附件详情"));
-    resize(preview ? QSize(700, 600) : QSize(500, 180));
+    resize(preview ? QSize(chat_theme::kDialogWideWidth, 600) : QSize(chat_theme::kDialogMediumWidth, 180));
     auto* layout = new QVBoxLayout(this);
     frame_dialog(*this);
     layout->setContentsMargins(chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding);

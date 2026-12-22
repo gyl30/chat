@@ -201,7 +201,7 @@ void create_group_dialog::set_candidates(QList<user_data> const& candidates, ava
     if (!sized_)
     {
         sized_ = true;
-        resize(460, list_dialog_height(*parentWidget()));
+        resize(chat_theme::kDialogMediumWidth, list_dialog_height(*parentWidget()));
     }
 }
 

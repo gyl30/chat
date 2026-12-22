@@ -199,7 +199,7 @@ chat_history_dialog::chat_history_dialog(
 {
     setObjectName(QStringLiteral("chatHistoryDialog"));
     setWindowTitle(QStringLiteral("共享内容 · %1").arg(title));
-    resize(560, 640);
+    resize(chat_theme::kDialogWideWidth, 640);
     auto* layout = new QVBoxLayout(this);
     frame_dialog(*this);
     layout->setContentsMargins(chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding);
@@ -399,6 +399,7 @@ void chat_history_dialog::interrupt_loading()
     status_->show();
     more_->setText(QStringLiteral("重新加载"));
     more_->setVisible(has_more_);
+    update_empty();
 }
 
 void chat_history_dialog::reload()
@@ -564,15 +565,19 @@ void chat_history_dialog::update_message(qint64 conversation, message_data messa
 
 void chat_history_dialog::update_status()
 {
-    auto const loading = loading_ && list_->count() == 0;
-    status_->setText(loading ? QStringLiteral("正在加载…") : QString{});
-    status_->setVisible(loading);
+    status_->clear();
+    status_->hide();
     more_->setVisible(has_more_ && !loading_);
     update_empty();
 }
 
 void chat_history_dialog::update_empty()
 {
+    if (loading_ && list_->count() == 0)
+    {
+        empty_->set_loading(QStringLiteral("正在加载…"));
+        return;
+    }
     if (loading_ || !messages_.isEmpty() || status_->isVisible())
     {
         empty_->set_message();
