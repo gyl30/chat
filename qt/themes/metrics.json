@@ -27,7 +27,9 @@
     "intro_icon": 28,
     "row_avatar": 23,
     "login_avatar": 44,
-    "setting_tile": 9
+    "setting_tile": 9,
+    "avatar_percent": 50,
+    "avatar_frame": 0
   },
   "font": {
     "families": ["Noto Sans", "Noto Sans CJK SC"],
@@ -45,9 +47,10 @@
     "semibold": 600
   },
   "title_bar": {
-    "height": 34,
-    "button_width": 46,
-    "icon": 18,
+    "show_title": false,
+    "height": 30,
+    "button_width": 42,
+    "icon": 16,
     "margins": [14, 0, 0, 0]
   },
   "auth": {
@@ -56,7 +59,8 @@
     "avatar": 88,
     "avatar_gap": 12,
     "server_button": 34,
-    "form_spacing": 8
+    "form_spacing": 8,
+    "control": 42
   },
   "dialog": {
     "padding": 24,
@@ -66,8 +70,8 @@
     "wide_width": 720,
     "list_min_height": 360,
     "list_max_height": 720,
-    "title_margins": [16, 6, 8, 4],
-    "close_button": 32,
+    "title_margins": [16, 6, 6, 2],
+    "close_button": 28,
     "list_margins": [0, 0, 0, 8],
     "list_footer_margins": [12, 8, 12, 0],
     "list_footer_spacing": 4,
@@ -83,8 +87,14 @@
     "loading_stroke": 2,
     "loading_gap": 8,
     "loading_margin": 6,
+    "toggle_checkbox": false,
     "toggle_width": 38,
-    "toggle_height": 22
+    "toggle_height": 22,
+    "checkbox": 13
+  },
+  "control": {
+    "input": 36,
+    "button": 32
   },
   "popup": {
     "margin": 16,
@@ -133,7 +143,6 @@
     "request_margins": [16, 8, 16, 8],
     "request_spacing": 12,
     "request_text_spacing": 2,
-    "request_button_height": 30,
     "request_avatar": 40,
     "join_requests_margins": [0, 4, 0, 12],
     "join_requests_heading_margins": [16, 14, 16, 6],
@@ -141,10 +150,9 @@
   },
   "drawer": {
     "margins": [0, 0, 0, 12],
-    "account_height": 128,
-    "identity_margins": [20, 20, 20, 14],
-    "identity_spacing": 4,
-    "avatar": 56,
+    "identity_margins": [16, 0, 16, 0],
+    "identity_spacing": 12,
+    "avatar": 40,
     "divider_gap": 6,
     "row_height": 48,
     "row_margins": [20, 0, 20, 0],
@@ -265,9 +273,9 @@
     "page_spacing": 16,
     "min_width": 420,
     "min_height": 400,
-    "header_margins": [12, 12, 12, 8],
+    "header_margins": [8, 6, 6, 2],
     "header_spacing": 8,
-    "header_button": 40,
+    "header_button": 28,
     "account_min_height": 80,
     "identity_margins": [12, 12, 12, 12],
     "identity_spacing": 16,
@@ -292,7 +300,6 @@
     "shared_margins": [16, 0, 16, 0],
     "decision_margins": [0, 2, 0, 4],
     "decision_spacing": 10,
-    "decision_button_height": 32,
     "decision_button_min_width": 88,
     "action_icon": 24,
     "action_height": 60,
@@ -307,8 +314,8 @@
     "min_width": 360,
     "min_height": 360,
     "margins": [0, 0, 0, 8],
-    "header_button": 32,
-    "title_height": 42,
+    "header_button": 28,
+    "title_height": 28,
     "identity_margins": [20, 18, 20, 16],
     "identity_spacing": 8,
     "quick_spacing": 9,

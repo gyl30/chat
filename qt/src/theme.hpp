@@ -29,6 +29,7 @@ class feedback_label final : public QLabel
 
 QString chat_style_sheet();
 QFont chat_font(QFont base, int pixel_size, bool semibold = false);
+QWidget* popup_title_bar(QDialog& dialog);
 QLabel* dialog_title(QDialog& dialog, QString title);
 void round_window(QWidget& window, int radius);
 void round_popups();

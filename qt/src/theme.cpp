@@ -108,6 +108,14 @@ class draggable_title final : public QLabel
 };
 }
 
+QWidget* popup_title_bar(QDialog& dialog)
+{
+    auto* bar = new QWidget(&dialog);
+    bar->setObjectName(QStringLiteral("popupTitleBar"));
+    bar->setAttribute(Qt::WA_StyledBackground);
+    return bar;
+}
+
 QLabel* dialog_title(QDialog& dialog, QString title)
 {
     auto* label = new draggable_title(std::move(title), &dialog);
@@ -316,9 +324,8 @@ QHBoxLayout* frame_dialog(QDialog& dialog, bool resizable)
 {
     dialog.setWindowFlag(Qt::FramelessWindowHint);
     dialog.setProperty("chatPopup", true);
-    auto* bar = new QWidget(&dialog);
+    auto* bar = popup_title_bar(dialog);
     auto* row = new QHBoxLayout(bar);
-    row->setContentsMargins(chat_theme::metrics().dialog.title_margins);
     auto* title = dialog_title(dialog, dialog.windowTitle());
     row->addWidget(title, 1);
     QObject::connect(&dialog, &QWidget::windowTitleChanged, title, &QLabel::setText);
@@ -326,13 +333,18 @@ QHBoxLayout* frame_dialog(QDialog& dialog, bool resizable)
     close->setObjectName(QStringLiteral("popupCloseButton"));
     close->setAccessibleName(QStringLiteral("关闭"));
     close->setToolTip(QStringLiteral("关闭"));
-    close->setFixedSize(chat_theme::metrics().dialog.close_button, chat_theme::metrics().dialog.close_button);
-    close->setIconSize(chat_theme::metrics().icon.action_size());
     close->setAutoRaise(true);
     close->setFocusPolicy(Qt::TabFocus);
-    auto recolor = [close] { close->setIcon(svg_icon(u"close", themed("text_secondary"), chat_theme::metrics().icon.action_size())); };
-    recolor();
-    QObject::connect(&theme_manager::instance(), &theme_manager::changed, close, recolor);
+    auto refresh = [row, close]
+    {
+        auto const& sizes = chat_theme::metrics();
+        row->setContentsMargins(sizes.dialog.title_margins);
+        close->setFixedSize(sizes.dialog.close_button, sizes.dialog.close_button);
+        close->setIconSize(sizes.icon.action_size());
+        close->setIcon(svg_icon(u"close", themed("popup_title_icon"), sizes.icon.action_size()));
+    };
+    refresh();
+    QObject::connect(&theme_manager::instance(), &theme_manager::changed, close, refresh);
     QObject::connect(close, &QToolButton::clicked, &dialog, &QWidget::close);
     row->addWidget(close);
     dialog.layout()->setMenuBar(bar);

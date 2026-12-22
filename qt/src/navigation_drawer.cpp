@@ -26,6 +26,7 @@
 namespace
 {
 
+constexpr int kDividerHeight = 1;
 }
 
 navigation_drawer::navigation_drawer(QWidget& host, QWidget const& covered) : QWidget(&host), covered_(covered)
@@ -48,14 +49,12 @@ navigation_drawer::navigation_drawer(QWidget& host, QWidget const& covered) : QW
     account_->setAccessibleName(QStringLiteral("我的资料"));
     account_->setCursor(Qt::PointingHandCursor);
     account_->setAutoDefault(false);
-    account_->setFixedHeight(chat_theme::metrics().drawer.account_height);
-    auto* identity = new QVBoxLayout(account_);
-    identity->setContentsMargins(chat_theme::metrics().drawer.identity_margins);
-    identity->setSpacing(chat_theme::metrics().drawer.identity_spacing);
+    identity_ = new QHBoxLayout(account_);
     avatar_ = new QLabel(account_);
-    avatar_->setFixedSize(chat_theme::metrics().drawer.avatar, chat_theme::metrics().drawer.avatar);
-    identity->addWidget(avatar_);
-    identity->addStretch();
+    identity_->addWidget(avatar_);
+    auto* text = new QVBoxLayout;
+    text->setSpacing(0);
+    text->addStretch();
     name_ = new QLabel(account_);
     name_->setObjectName(QStringLiteral("drawerAccountName"));
     name_->setTextFormat(Qt::PlainText);
@@ -66,14 +65,16 @@ navigation_drawer::navigation_drawer(QWidget& host, QWidget const& covered) : QW
     {
         label->setAttribute(Qt::WA_TransparentForMouseEvents);
     }
-    identity->addWidget(name_);
-    identity->addWidget(username_);
+    text->addWidget(name_);
+    text->addWidget(username_);
+    text->addStretch();
+    identity_->addLayout(text, 1);
     layout->addWidget(account_);
     connect(account_, &QPushButton::clicked, this, [this] { choose(&navigation_drawer::account_requested); });
 
     auto* divider = new QFrame(sheet_);
     divider->setObjectName(QStringLiteral("drawerDivider"));
-    divider->setFixedHeight(1);
+    divider->setFixedHeight(kDividerHeight);
     layout->addWidget(divider);
     layout->addSpacing(chat_theme::metrics().drawer.divider_gap);
 
@@ -90,10 +91,7 @@ navigation_drawer::navigation_drawer(QWidget& host, QWidget const& covered) : QW
 
     auto* night_row = new QWidget(sheet_);
     night_row->setObjectName(QStringLiteral("drawerNightRow"));
-    night_row->setFixedHeight(chat_theme::metrics().drawer.row_height);
     auto* night_layout = new QHBoxLayout(night_row);
-    night_layout->setContentsMargins(chat_theme::metrics().drawer.row_margins);
-    night_layout->setSpacing(chat_theme::metrics().drawer.row_spacing);
     night_icon_ = new QLabel(night_row);
     night_icon_->setFixedSize(chat_theme::metrics().icon.action_size());
     night_layout->addWidget(night_icon_);
@@ -142,10 +140,7 @@ QPushButton* navigation_drawer::add_item(QString const& text, QString const& nam
     item->setAccessibleName(text);
     item->setCursor(Qt::PointingHandCursor);
     item->setAutoDefault(false);
-    item->setFixedHeight(chat_theme::metrics().drawer.row_height);
     auto* row = new QHBoxLayout(item);
-    row->setContentsMargins(chat_theme::metrics().drawer.row_margins);
-    row->setSpacing(chat_theme::metrics().drawer.row_spacing);
     auto* glyph = new QLabel(item);
     glyph->setFixedSize(chat_theme::metrics().icon.action_size());
     auto* label = new QLabel(text, item);
@@ -225,13 +220,27 @@ void navigation_drawer::refresh_avatar()
 
 void navigation_drawer::refresh_theme()
 {
+    auto const& sizes = chat_theme::metrics().drawer;
+    account_->setFixedHeight(chat_theme::metrics().sidebar.header_height() - kDividerHeight);
+    identity_->setContentsMargins(sizes.identity_margins);
+    identity_->setSpacing(sizes.identity_spacing);
+    avatar_->setFixedSize(sizes.avatar, sizes.avatar);
+    for (auto* row : sheet_->findChildren<QWidget*>(Qt::FindDirectChildrenOnly))
+    {
+        if (row->property("drawerItem").toBool() || row->objectName() == QStringLiteral("drawerNightRow"))
+        {
+            row->setFixedHeight(sizes.row_height);
+            row->layout()->setContentsMargins(sizes.row_margins);
+            row->layout()->setSpacing(sizes.row_spacing);
+        }
+    }
     for (auto const& [glyph, icon] : items_)
     {
         glyph->setPixmap(
-            svg_icon(icon, themed("text_secondary"), chat_theme::metrics().icon.action_size()).pixmap(chat_theme::metrics().icon.action_size()));
+            svg_icon(icon, themed("navigation_icon"), chat_theme::metrics().icon.action_size()).pixmap(chat_theme::metrics().icon.action_size()));
     }
     night_icon_->setPixmap(
-        svg_icon(u"moon", themed("text_secondary"), chat_theme::metrics().icon.action_size()).pixmap(chat_theme::metrics().icon.action_size()));
+        svg_icon(u"moon", themed("navigation_icon"), chat_theme::metrics().icon.action_size()).pixmap(chat_theme::metrics().icon.action_size()));
     {
         QSignalBlocker const blocker(night_);
         night_->setChecked(theme_manager::instance().is_dark());

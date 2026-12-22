@@ -348,7 +348,7 @@ void profile_dialog::setup_friendship(
         button->setProperty("primary", primary);
         button->setAutoDefault(false);
         button->setCursor(Qt::PointingHandCursor);
-        button->setFixedHeight(chat_theme::metrics().profile.decision_button_height);
+        button->setFixedHeight(chat_theme::metrics().control.button);
         button->setMinimumWidth(chat_theme::metrics().profile.decision_button_min_width);
         decision_layout->addWidget(button);
         return button;

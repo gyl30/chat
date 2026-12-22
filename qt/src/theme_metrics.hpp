@@ -3,6 +3,7 @@
 
 #include <QByteArray>
 #include <QFont>
+#include <QJsonObject>
 #include <QMargins>
 #include <QSize>
 #include <QString>
@@ -42,6 +43,8 @@ struct radius_metrics
     int intro_icon = 0;
     int row_avatar = 0;
     int login_avatar = 0;
+    int avatar_percent = 0;
+    int avatar_frame = 0;
     int setting_tile = 0;
 };
 
@@ -66,6 +69,7 @@ struct weight_metrics
 
 struct title_bar_metrics
 {
+    bool show_title = false;
     int height = 0;
     int button_width = 0;
     int icon = 0;
@@ -80,6 +84,7 @@ struct auth_metrics
     int avatar_gap = 0;
     int server_button = 0;
     int form_spacing = 0;
+    int control = 0;
 };
 
 struct dialog_metrics
@@ -108,8 +113,16 @@ struct dialog_metrics
     int loading_stroke = 0;
     int loading_gap = 0;
     int loading_margin = 0;
+    bool toggle_checkbox = false;
     int toggle_width = 0;
     int toggle_height = 0;
+    int checkbox = 0;
+};
+
+struct control_metrics
+{
+    int input = 0;
+    int button = 0;
 };
 
 struct popup_metrics
@@ -137,6 +150,8 @@ struct sidebar_metrics
     QMargins contacts_status_margins;
     int request_spacing = 0;
     int request_column_spacing = 0;
+
+    int header_height() const { return header_margins.top() + menu_button + header_margins.bottom(); }
 };
 
 struct conversation_metrics
@@ -167,7 +182,6 @@ struct list_metrics
     QMargins request_margins;
     int request_spacing = 0;
     int request_text_spacing = 0;
-    int request_button_height = 0;
     int request_avatar = 0;
     QMargins join_requests_margins;
     QMargins join_requests_heading_margins;
@@ -177,7 +191,6 @@ struct list_metrics
 struct drawer_metrics
 {
     QMargins margins;
-    int account_height = 0;
     QMargins identity_margins;
     int identity_spacing = 0;
     int avatar = 0;
@@ -346,7 +359,6 @@ struct profile_metrics
     QMargins shared_margins;
     QMargins decision_margins;
     int decision_spacing = 0;
-    int decision_button_height = 0;
     int decision_button_min_width = 0;
     int action_icon = 0;
     int action_height = 0;
@@ -389,6 +401,7 @@ struct theme_metrics
     title_bar_metrics title_bar;
     auth_metrics auth;
     dialog_metrics dialog;
+    control_metrics control;
     popup_metrics popup;
     sidebar_metrics sidebar;
     conversation_metrics conversation;
@@ -407,6 +420,7 @@ struct theme_metrics
 };
 
 bool parse_metrics(QByteArray const& json, theme_metrics& metrics, QString& error);
+bool override_metrics(QJsonObject const& overrides, theme_metrics& metrics, QString& error);
 void expand_metrics(QString& text, theme_metrics const& metrics);
 
 namespace chat_theme

@@ -28,6 +28,7 @@ class popup_layer final : public QWidget
     void keyPressEvent(QKeyEvent* event) override;
 
    private:
+    static void mark_active(QDialog& dialog, bool active);
     void opened(QDialog& dialog);
     void closed(QDialog* dialog);
     void restack();

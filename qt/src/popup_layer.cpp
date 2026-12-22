@@ -9,6 +9,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QShortcut>
+#include <QStyle>
 #include <QVariantAnimation>
 
 #include <algorithm>
@@ -372,6 +373,10 @@ void popup_layer::restack()
     }
     for (auto const& dialog : stack_)
     {
+        if (dialog)
+        {
+            mark_active(*dialog, dialog == current);
+        }
         if (dialog && dialog != current)
         {
             dialog->raise();
@@ -379,6 +384,26 @@ void popup_layer::restack()
     }
     shade_->raise();
     current->raise();
+}
+
+void popup_layer::mark_active(QDialog& dialog, bool active)
+{
+    if (dialog.property("popupActive").isValid() && dialog.property("popupActive").toBool() == active)
+    {
+        return;
+    }
+    dialog.setProperty("popupActive", active);
+    for (auto* bar : dialog.findChildren<QWidget*>(QStringLiteral("popupTitleBar")))
+    {
+        bar->style()->unpolish(bar);
+        bar->style()->polish(bar);
+        for (auto* child : bar->findChildren<QWidget*>())
+        {
+            child->style()->unpolish(child);
+            child->style()->polish(child);
+        }
+        bar->update();
+    }
 }
 
 void popup_layer::fade_shade(QAbstractAnimation::Direction direction, qreal from, int duration)

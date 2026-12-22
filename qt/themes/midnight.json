@@ -53,7 +53,13 @@
     "background_night_start": "#192534",
     "background_night_end": "#2D3A52",
     "media_overlay_text": "#FFFFFF",
-    "tile_glyph": "#FFFFFF"
+    "tile_glyph": "#FFFFFF",
+    "check_mark": "#0E1621",
+    "title_bar_icon": "#F5F5F5",
+    "popup_title_icon": "#AAB9C9",
+    "toolbar_icon": "#F5F5F5",
+    "navigation_icon": "#AAB9C9",
+    "avatar_frame": "#2A3846"
   },
   "opacity": {
     "scrim": 0.35,

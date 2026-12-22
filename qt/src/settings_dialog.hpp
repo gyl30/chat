@@ -6,6 +6,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QHBoxLayout;
 class QKeyEvent;
 class QLabel;
 class QPushButton;
@@ -44,11 +45,12 @@ class settings_dialog final : public QDialog
     void build_desktop_page();
     void connect_navigation();
     void show_page(int page);
-    void refresh_icons();
+    void refresh_header();
 
     QStackedWidget* pages_ = nullptr;
     QLabel* title_ = nullptr;
     QToolButton* back_ = nullptr;
+    QHBoxLayout* header_ = nullptr;
     QToolButton* close_ = nullptr;
     QToolButton* account_ = nullptr;
     QLabel* account_avatar_ = nullptr;

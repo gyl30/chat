@@ -36,16 +36,12 @@ sidebar_header::sidebar_header(QWidget* parent) : QFrame(parent)
 {
     setObjectName(QStringLiteral("conversationHeader"));
     auto* layout = new QHBoxLayout(this);
-    layout->setContentsMargins(chat_theme::metrics().sidebar.header_margins);
-    layout->setSpacing(chat_theme::metrics().sidebar.header_spacing);
 
     menu_button_ = new QToolButton(this);
     menu_button_->setObjectName(QStringLiteral("mainMenuButton"));
     menu_button_->setProperty("navigationTool", true);
     menu_button_->setAccessibleName(QStringLiteral("主菜单"));
     menu_button_->setToolTip(QStringLiteral("主菜单"));
-    menu_button_->setIconSize(chat_theme::metrics().icon.toolbar_size());
-    menu_button_->setFixedSize(chat_theme::metrics().sidebar.menu_button, chat_theme::metrics().sidebar.menu_button);
     menu_button_->setCursor(Qt::PointingHandCursor);
     menu_button_->installEventFilter(this);
     connect(menu_button_, &QToolButton::clicked, this, &sidebar_header::menu_requested);
@@ -63,8 +59,6 @@ sidebar_header::sidebar_header(QWidget* parent) : QFrame(parent)
     add_button_->setProperty("navigationTool", true);
     add_button_->setAccessibleName(QStringLiteral("创建或添加"));
     add_button_->setToolTip(QStringLiteral("创建或添加"));
-    add_button_->setFixedSize(chat_theme::metrics().sidebar.add_button, chat_theme::metrics().sidebar.add_button);
-    add_button_->setIconSize(chat_theme::metrics().icon.toolbar_size());
     add_button_->setPopupMode(QToolButton::InstantPopup);
     auto* add_menu = new QMenu(add_button_);
     style_menu_icons(*add_menu, chat_theme::metrics().icon.menu);
@@ -90,8 +84,18 @@ void sidebar_header::set_online(bool online)
 
 void sidebar_header::refresh_theme()
 {
-    menu_button_->setIcon(svg_icon(u"menu", themed("text_secondary"), chat_theme::metrics().icon.toolbar_size()));
-    add_button_->setIcon(svg_icon(u"plus", themed("text_secondary"), chat_theme::metrics().icon.toolbar_size()));
+    auto const& sizes = chat_theme::metrics();
+    setFixedHeight(sizes.sidebar.header_height());
+    layout()->setContentsMargins(sizes.sidebar.header_margins);
+    layout()->setSpacing(sizes.sidebar.header_spacing);
+    menu_button_->setFixedSize(sizes.sidebar.menu_button, sizes.sidebar.menu_button);
+    add_button_->setFixedSize(sizes.sidebar.add_button, sizes.sidebar.add_button);
+    for (auto* button : {menu_button_, add_button_})
+    {
+        button->setIconSize(sizes.icon.toolbar_size());
+    }
+    menu_button_->setIcon(svg_icon(u"menu", themed("navigation_icon"), chat_theme::metrics().icon.toolbar_size()));
+    add_button_->setIcon(svg_icon(u"plus", themed("navigation_icon"), chat_theme::metrics().icon.toolbar_size()));
     create_group_->setIcon(create_menu_icon(u"groups"));
     add_friend_->setIcon(create_menu_icon(u"user-plus"));
     join_group_->setIcon(create_menu_icon(u"groups"));

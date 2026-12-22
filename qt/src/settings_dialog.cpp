@@ -99,31 +99,28 @@ settings_dialog::settings_dialog(QWidget* parent) : QDialog(parent)
 
 void settings_dialog::build_header(QVBoxLayout& outer)
 {
-    auto* header = new QHBoxLayout;
-    header->setContentsMargins(chat_theme::metrics().setting.header_margins);
-    header->setSpacing(chat_theme::metrics().setting.header_spacing);
-    back_ = new QToolButton(this);
+    auto* bar = popup_title_bar(*this);
+    header_ = new QHBoxLayout(bar);
+    auto* header = header_;
+    back_ = new QToolButton(bar);
     back_->setObjectName(QStringLiteral("settingsBackButton"));
     back_->setAccessibleName(QStringLiteral("返回设置首页"));
     back_->setToolTip(shortcut_tool_tip(QStringLiteral("返回设置首页"), Qt::Key_Escape));
-    back_->setFixedSize(chat_theme::metrics().setting.header_button, chat_theme::metrics().setting.header_button);
-    back_->setIconSize(chat_theme::metrics().icon.action_size());
     back_->setFocusPolicy(Qt::TabFocus);
     back_->setCursor(Qt::PointingHandCursor);
     header->addWidget(back_);
     title_ = dialog_title(*this, QStringLiteral("设置"));
+    title_->setParent(bar);
     title_->setObjectName(QStringLiteral("settingsTitle"));
     header->addWidget(title_, 1);
-    close_ = new QToolButton(this);
+    close_ = new QToolButton(bar);
     close_->setObjectName(QStringLiteral("settingsCloseButton"));
     close_->setAccessibleName(QStringLiteral("关闭设置"));
     close_->setToolTip(QStringLiteral("关闭设置"));
-    close_->setFixedSize(chat_theme::metrics().setting.header_button, chat_theme::metrics().setting.header_button);
-    close_->setIconSize(chat_theme::metrics().icon.action_size());
     close_->setFocusPolicy(Qt::TabFocus);
     close_->setCursor(Qt::PointingHandCursor);
     header->addWidget(close_);
-    outer.addLayout(header);
+    outer.addWidget(bar);
 }
 
 void settings_dialog::build_home_page()
@@ -211,6 +208,7 @@ void settings_dialog::build_chat_page()
     appearance_->addItem(QStringLiteral("跟随系统"), static_cast<int>(chat_appearance::kSystem));
     appearance_->addItem(QStringLiteral("浅色 · Daylight"), static_cast<int>(chat_appearance::kLight));
     appearance_->addItem(QStringLiteral("深色 · Midnight"), static_cast<int>(chat_appearance::kDark));
+    appearance_->addItem(QStringLiteral("经典 · XP"), static_cast<int>(chat_appearance::kXp));
     appearance_label->setBuddy(appearance_);
     chat->addWidget(appearance_);
     auto& themes = theme_manager::instance();
@@ -314,9 +312,9 @@ void settings_dialog::connect_navigation()
             {
                 QSignalBlocker blocker(appearance_);
                 appearance_->setCurrentIndex(appearance_->findData(static_cast<int>(theme_manager::instance().appearance())));
-                refresh_icons();
+                refresh_header();
             });
-    refresh_icons();
+    refresh_header();
     show_page(0);
 }
 
@@ -352,10 +350,18 @@ void settings_dialog::show_page(int page)
     setFocus(Qt::OtherFocusReason);
 }
 
-void settings_dialog::refresh_icons()
+void settings_dialog::refresh_header()
 {
-    close_->setIcon(svg_icon(u"close", themed("text_secondary"), chat_theme::metrics().icon.action_size()));
-    back_->setIcon(svg_icon(u"back", themed("text_secondary"), chat_theme::metrics().icon.action_size()));
+    auto const& sizes = chat_theme::metrics().setting;
+    header_->setContentsMargins(sizes.header_margins);
+    header_->setSpacing(sizes.header_spacing);
+    for (auto* button : {back_, close_})
+    {
+        button->setFixedSize(sizes.header_button, sizes.header_button);
+        button->setIconSize(chat_theme::metrics().icon.action_size());
+    }
+    close_->setIcon(svg_icon(u"close", themed("popup_title_icon"), chat_theme::metrics().icon.action_size()));
+    back_->setIcon(svg_icon(u"back", themed("popup_title_icon"), chat_theme::metrics().icon.action_size()));
 }
 
 void settings_dialog::keyPressEvent(QKeyEvent* event)

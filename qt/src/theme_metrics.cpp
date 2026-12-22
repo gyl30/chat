@@ -28,7 +28,23 @@ bool read_integer(QJsonValue const& value, int minimum, int maximum, int& result
     return true;
 }
 
+enum class metric_scope
+{
+    kComplete,
+    kOverride
+};
+
 bool read_value(QJsonValue const& value, int& result) { return read_integer(value, 0, kMaximumMetric, result); }
+
+bool read_value(QJsonValue const& value, bool& result)
+{
+    if (!value.isBool())
+    {
+        return false;
+    }
+    result = value.toBool();
+    return true;
+}
 
 bool read_value(QJsonValue const& value, QFont::Weight& result)
 {
@@ -103,6 +119,10 @@ QString expected_format()
     {
         return QStringLiteral("非空字体名数组");
     }
+    else if constexpr (std::is_same_v<T, bool>)
+    {
+        return QStringLiteral("true 或 false");
+    }
     else
     {
         return QStringLiteral("0 到 %1 的整数").arg(kMaximumMetric);
@@ -124,7 +144,7 @@ QString unknown_key(QJsonObject const& object, QStringList const& names)
 }
 
 template <class TGroup>
-bool read_group(QJsonObject const& object, QString const& group, TGroup& result, QString& error)
+bool read_group(QJsonObject const& object, QString const& group, metric_scope scope, TGroup& result, QString& error)
 {
     QStringList names;
     auto valid = true;
@@ -138,6 +158,10 @@ bool read_group(QJsonObject const& object, QString const& group, TGroup& result,
                 return;
             }
             names.push_back(key);
+            if (scope == metric_scope::kOverride && !object.contains(key))
+            {
+                return;
+            }
             if (!read_value(object.value(key), field))
             {
                 using field_type = std::remove_cvref_t<decltype(field)>;
@@ -169,18 +193,8 @@ QString family_list(QStringList const& families)
     return quoted.join(QStringLiteral(", "));
 }
 
-}
-
-bool parse_metrics(QByteArray const& json, theme_metrics& metrics, QString& error)
+bool read_metrics(QJsonObject const& root, metric_scope scope, theme_metrics& metrics, QString& error)
 {
-    QJsonParseError parse_error;
-    auto const document = QJsonDocument::fromJson(json, &parse_error);
-    if (parse_error.error != QJsonParseError::NoError || !document.isObject())
-    {
-        error = QStringLiteral("尺寸配置 JSON 无效：%1").arg(parse_error.errorString());
-        return false;
-    }
-    auto const root = document.object();
     QStringList names;
     auto valid = true;
     boost::pfr::for_each_field_with_name(metrics,
@@ -188,7 +202,11 @@ bool parse_metrics(QByteArray const& json, theme_metrics& metrics, QString& erro
                                          {
                                              auto const key = name_of(name);
                                              names.push_back(key);
-                                             valid = valid && read_group(root.value(key).toObject(), key, group, error);
+                                             if (scope == metric_scope::kOverride && !root.contains(key))
+                                             {
+                                                 return;
+                                             }
+                                             valid = valid && read_group(root.value(key).toObject(), key, scope, group, error);
                                          });
     if (!valid)
     {
@@ -201,6 +219,25 @@ bool parse_metrics(QByteArray const& json, theme_metrics& metrics, QString& erro
         return false;
     }
     return true;
+}
+
+}
+
+bool parse_metrics(QByteArray const& json, theme_metrics& metrics, QString& error)
+{
+    QJsonParseError parse_error;
+    auto const document = QJsonDocument::fromJson(json, &parse_error);
+    if (parse_error.error != QJsonParseError::NoError || !document.isObject())
+    {
+        error = QStringLiteral("尺寸配置 JSON 无效：%1").arg(parse_error.errorString());
+        return false;
+    }
+    return read_metrics(document.object(), metric_scope::kComplete, metrics, error);
+}
+
+bool override_metrics(QJsonObject const& overrides, theme_metrics& metrics, QString& error)
+{
+    return read_metrics(overrides, metric_scope::kOverride, metrics, error);
 }
 
 void expand_metrics(QString& text, theme_metrics const& metrics)

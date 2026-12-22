@@ -3,6 +3,7 @@
 
 #include <QEvent>
 #include <QHBoxLayout>
+#include <QLabel>
 #include <QMouseEvent>
 #include <QToolButton>
 #include <QWindow>
@@ -19,8 +20,6 @@ QToolButton* make_button(QWidget* parent, QString const& name, QString const& ac
     button->setAccessibleName(accessible_name);
     button->setToolTip(accessible_name);
     button->setToolButtonStyle(Qt::ToolButtonIconOnly);
-    button->setIconSize(QSize(chat_theme::metrics().title_bar.icon, chat_theme::metrics().title_bar.icon));
-    button->setFixedSize(chat_theme::metrics().title_bar.button_width, chat_theme::metrics().title_bar.height);
     button->setFocusPolicy(Qt::NoFocus);
     return button;
 }
@@ -31,17 +30,15 @@ title_bar::title_bar(QWidget* parent) : QWidget(parent)
 {
     setObjectName(QStringLiteral("windowTitleBar"));
     setAttribute(Qt::WA_StyledBackground);
-    setFixedHeight(chat_theme::metrics().title_bar.height);
     auto* layout = new QHBoxLayout(this);
-    layout->setContentsMargins(chat_theme::metrics().title_bar.margins);
     layout->setSpacing(0);
+    title_ = new QLabel(this);
+    title_->setObjectName(QStringLiteral("windowTitleLabel"));
+    layout->addWidget(title_);
     layout->addStretch();
-    auto const icon_color = themed("text");
     minimize_ = make_button(this, QStringLiteral("windowMinimizeButton"), QStringLiteral("最小化"));
-    minimize_->setIcon(svg_icon(u"window-minimize", icon_color, QSize(18, 18)));
     maximize_ = make_button(this, QStringLiteral("windowMaximizeButton"), QStringLiteral("最大化"));
     close_ = make_button(this, QStringLiteral("windowCloseButton"), QStringLiteral("关闭"));
-    close_->setIcon(svg_icon(u"close", icon_color, QSize(18, 18)));
     layout->addWidget(minimize_);
     layout->addWidget(maximize_);
     layout->addWidget(close_);
@@ -52,22 +49,35 @@ title_bar::title_bar(QWidget* parent) : QWidget(parent)
     {
         parent->window()->installEventFilter(this);
     }
-    update_maximize_button();
+    refresh_theme();
 }
 
 void title_bar::add_tool_button(QToolButton* button)
 {
     button->setParent(this);
-    button->setFixedSize(chat_theme::metrics().title_bar.button_width, chat_theme::metrics().title_bar.height);
     auto* row = static_cast<QHBoxLayout*>(layout());
     row->insertWidget(row->indexOf(minimize_), button);
+    refresh_theme();
 }
 
 void title_bar::refresh_theme()
 {
-    auto const icon_color = themed("text");
-    minimize_->setIcon(svg_icon(u"window-minimize", icon_color, QSize(18, 18)));
-    close_->setIcon(svg_icon(u"close", icon_color, QSize(18, 18)));
+    auto const& sizes = chat_theme::metrics().title_bar;
+    setFixedHeight(sizes.height);
+    layout()->setContentsMargins(sizes.margins);
+    title_->setText(window()->windowTitle());
+    title_->setVisible(sizes.show_title);
+    for (auto* button : {minimize_, maximize_, close_})
+    {
+        button->setIconSize(QSize(sizes.icon, sizes.icon));
+    }
+    for (auto* button : findChildren<QToolButton*>(Qt::FindDirectChildrenOnly))
+    {
+        button->setFixedSize(sizes.button_width, sizes.height);
+    }
+    auto const icon_color = themed("title_bar_icon");
+    minimize_->setIcon(svg_icon(u"window-minimize", icon_color, QSize(sizes.icon, sizes.icon)));
+    close_->setIcon(svg_icon(u"close", icon_color, QSize(sizes.icon, sizes.icon)));
     update_maximize_button();
 }
 
@@ -101,6 +111,10 @@ bool title_bar::eventFilter(QObject* object, QEvent* event)
     {
         update_maximize_button();
     }
+    if (object == window() && event->type() == QEvent::WindowTitleChange)
+    {
+        title_->setText(window()->windowTitle());
+    }
     return QWidget::eventFilter(object, event);
 }
 
@@ -119,7 +133,8 @@ void title_bar::toggle_maximized()
 void title_bar::update_maximize_button()
 {
     auto const maximized = window()->isMaximized();
-    maximize_->setIcon(svg_icon(maximized ? u"window-restore" : u"window-maximize", themed("text"), QSize(18, 18)));
+    auto const icon = chat_theme::metrics().title_bar.icon;
+    maximize_->setIcon(svg_icon(maximized ? u"window-restore" : u"window-maximize", themed("title_bar_icon"), QSize(icon, icon)));
     auto const name = maximized ? QStringLiteral("还原") : QStringLiteral("最大化");
     maximize_->setAccessibleName(name);
     maximize_->setToolTip(name);

@@ -3,6 +3,7 @@
 
 #include <QWidget>
 
+class QLabel;
 class QToolButton;
 
 class title_bar final : public QWidget
@@ -24,6 +25,7 @@ class title_bar final : public QWidget
     void toggle_maximized();
     void update_maximize_button();
 
+    QLabel* title_ = nullptr;
     QToolButton* minimize_ = nullptr;
     QToolButton* maximize_ = nullptr;
     QToolButton* close_ = nullptr;

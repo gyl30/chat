@@ -78,14 +78,18 @@ group_dialog::group_dialog(client_bridge& client,
     back_->setObjectName(QStringLiteral("groupProfileBack"));
     back_->setAccessibleName(QStringLiteral("返回群资料"));
     back_->setToolTip(QStringLiteral("返回群资料"));
-    back_->setFixedSize(chat_theme::metrics().group.header_button, chat_theme::metrics().group.header_button);
-    back_->setIconSize(chat_theme::metrics().icon.action_size());
     back_->setProperty("navigationTool", true);
-    auto back_icon = [this] { back_->setIcon(svg_icon(u"back", themed("text_secondary"), chat_theme::metrics().icon.action_size())); };
-    back_icon();
-    connect(&theme_manager::instance(), &theme_manager::changed, this, back_icon);
     title_row->insertWidget(0, back_);
-    findChild<QLabel*>(QStringLiteral("dialogTitle"))->setFixedHeight(chat_theme::metrics().group.title_height);
+    auto refresh_header = [this]
+    {
+        auto const& sizes = chat_theme::metrics();
+        back_->setFixedSize(sizes.group.header_button, sizes.group.header_button);
+        back_->setIconSize(sizes.icon.action_size());
+        back_->setIcon(svg_icon(u"back", themed("popup_title_icon"), sizes.icon.action_size()));
+        findChild<QLabel*>(QStringLiteral("dialogTitle"))->setFixedHeight(sizes.group.title_height);
+    };
+    refresh_header();
+    connect(&theme_manager::instance(), &theme_manager::changed, this, refresh_header);
 
     pages_ = new QStackedWidget(this);
     pages_->setObjectName(QStringLiteral("groupProfilePages"));

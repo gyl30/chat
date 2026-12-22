@@ -120,7 +120,7 @@ QMainWindow {
             padding: 6px;
         }
         QDialog QPushButton, QWidget#sidebarSearchPanel QPushButton, QToolButton#unpinMessageButton {
-            min-height: 32px;
+            min-height: ${control.button};
             padding: 0 12px;
             background: ${surface};
             color: ${text};
@@ -205,7 +205,8 @@ QMainWindow {
             background: ${accent};
         }
         QFrame#loginCard QLineEdit {
-            min-height: 42px;
+            min-height: ${auth.control};
+            max-height: ${auth.control};
             border-color: ${input_border};
             font-size: ${font.title};
         }
@@ -214,7 +215,8 @@ QMainWindow {
             font-size: ${font.meta};
         }
         QLineEdit {
-            min-height: 38px;
+            min-height: ${control.input};
+            max-height: ${control.input};
             padding: 0 12px;
             background: ${surface};
             border: 1px solid ${input_border};
@@ -225,8 +227,8 @@ QMainWindow {
         QFrame#loginCard QLineEdit:focus, QDialog#registrationDialog QLineEdit:focus {
             border-color: ${focus};
         }
-        QPushButton#loginButton, QPushButton#registrationSubmitButton {
-            min-height: 44px;
+        QPushButton#loginButton {
+            min-height: ${auth.control};
             border-radius: ${radius.medium};
         }
         QPushButton#registerButton, QPushButton#registrationCancelButton {
@@ -402,7 +404,8 @@ QMainWindow {
         QLabel#profileDialogName { color: ${text}; font-size: ${font.display}; font-weight: ${weight.semibold}; }
         QLabel#profileRelationship { color: ${text_secondary}; font-size: ${font.body}; }
         QComboBox, QAbstractSpinBox {
-            min-height: 34px;
+            min-height: ${control.input};
+            max-height: ${control.input};
             padding: 0 30px 0 10px;
             background: ${surface};
             color: ${text};
@@ -575,7 +578,7 @@ QMainWindow {
             border-color: ${focus};
         }
         QLineEdit[searchField="true"] {
-            min-height: 36px;
+            min-height: ${control.input};
             padding: 0 12px 0 6px;
             background: ${surface};
             border: 1px solid ${border};
@@ -848,7 +851,7 @@ QDialog#pollForm QPlainTextEdit#pollQuestion, QDialog#pollForm QPlainTextEdit#po
 QDialog#pollForm QPlainTextEdit[underline="true"] { border-bottom: 1px solid rgba(${border_strong.rgb}, 0.25); }
 QDialog#pollForm QPlainTextEdit[underline="true"]:focus { border-bottom: 2px solid ${accent}; }
 QWidget#pollOptionRow { background: transparent; border-bottom: 1px solid rgba(${border_strong.rgb}, 0.25); }
-QDialog#pollForm QLineEdit#pollOption { background: transparent; border: 0; padding: 4px 0; min-height: 0; font-size: ${font.title}; }
+QDialog#pollForm QLineEdit#pollOption { background: transparent; border: 0; padding: 4px 0; min-height: 0; max-height: 16777215px; font-size: ${font.title}; }
 QDialog#pollForm QToolButton#pollRemove { background: transparent; border: 1px solid transparent; border-radius: ${radius.remove_button}; padding: 2px; }
 QDialog#pollForm QToolButton#pollRemove:hover { background: ${canvas_hover}; }
 QDialog#pollForm QToolButton#pollRemove[keyboardFocus="true"] { border-color: ${focus}; }
@@ -866,13 +869,13 @@ QLabel#dialogIntroText[error="true"] { color: ${danger}; }
 QLabel#dialogIntroHint { color: ${text_secondary}; font-size: ${font.meta}; }
 QLabel#joinGroupProblem { color: ${danger}; font-size: ${font.small}; }
 QLabel#groupSelectedCount { color: ${accent}; font-size: ${font.meta}; font-weight: ${weight.semibold}; }
-QLineEdit#joinGroupInput { min-height: 40px; font-size: ${font.large}; }
+QLineEdit#joinGroupInput { min-height: ${control.input}; font-size: ${font.large}; }
 
 QDialog[chatPopup="true"] {
     background: ${panel}; border: 1px solid ${border}; border-radius: ${radius.large};
 }
 QWidget#listDialogFooter { background: transparent; }
-QPushButton[dialogFooterButton="true"] { background: transparent; color: ${accent}; border: 1px solid transparent; border-radius: ${radius.medium}; padding: 6px 14px; font-weight: ${weight.semibold}; }
+QPushButton[dialogFooterButton="true"] { min-height: ${control.button}; background: transparent; color: ${accent}; border: 1px solid transparent; border-radius: ${radius.medium}; padding: 0 14px; font-weight: ${weight.semibold}; }
 QPushButton[dialogFooterButton="true"]:hover:enabled { background: ${canvas_hover}; }
 QPushButton[dialogFooterButton="true"]:pressed { background: ${selected}; }
 QPushButton[dialogFooterButton="true"][keyboardFocus="true"] { border-color: ${focus}; }
@@ -939,6 +942,7 @@ QToolButton[profileAction="true"]:pressed:enabled { background: ${selected}; }
 QToolButton[profileAction="true"][keyboardFocus="true"] { border-color: ${focus}; }
 QToolButton[profileAction="true"][danger="true"]:enabled { color: ${danger}; }
 QToolButton[profileAction="true"]:disabled { color: ${text_muted}; }
+QToolButton[profileAction="true"]::menu-indicator { image: none; width: 0; }
 QLabel#profileFieldCaption { color: ${text_secondary}; font-size: ${font.meta}; }
 
 QLabel#groupMembersTitle { font-size: ${font.body}; font-weight: ${weight.semibold}; color: ${text}; }

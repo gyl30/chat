@@ -3,6 +3,8 @@
 
 #include <QAbstractButton>
 
+class QPainter;
+
 class toggle_switch final : public QAbstractButton
 {
    public:
@@ -10,6 +12,9 @@ class toggle_switch final : public QAbstractButton
 
    protected:
     void paintEvent(QPaintEvent* event) override;
+
+   private:
+    void paint_checkbox(QPainter& painter);
 };
 
 #endif

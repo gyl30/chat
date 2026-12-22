@@ -99,7 +99,13 @@ constexpr char const* kRequiredRoles[]{"canvas",
                                        "background_sand_start",
                                        "background_sand_end",
                                        "background_night_start",
-                                       "background_night_end"};
+                                       "background_night_end",
+                                       "check_mark",
+                                       "title_bar_icon",
+                                       "popup_title_icon",
+                                       "toolbar_icon",
+                                       "navigation_icon",
+                                       "avatar_frame"};
 
 constexpr char const* kRequiredOpacities[]{"scrim", "background_pattern", "popup_shadow", "window_shadow", "media_overlay", "message_hover"};
 
@@ -113,7 +119,21 @@ QString appearance_key(chat_appearance value)
     {
         return QStringLiteral("dark");
     }
+    if (value == chat_appearance::kXp)
+    {
+        return QStringLiteral("xp");
+    }
     return QStringLiteral("system");
+}
+
+QString theme_key(chat_appearance value, bool system_dark)
+{
+    if (value == chat_appearance::kXp)
+    {
+        return QStringLiteral("xp");
+    }
+    auto const night = value == chat_appearance::kDark || (value == chat_appearance::kSystem && system_dark);
+    return night ? QStringLiteral("midnight") : QStringLiteral("daylight");
 }
 
 QString packaged_directory() { return QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("themes")); }
@@ -190,6 +210,11 @@ bool load(QString const& key, bool overrides, theme_data& data, QString& error)
         return false;
     }
     auto const object = document.object();
+    if (!override_metrics(object.value(QStringLiteral("metrics")).toObject(), data.metrics, error))
+    {
+        error += QStringLiteral("：%1").arg(path(key + QStringLiteral(".json")));
+        return false;
+    }
     auto const colors = object.value(QStringLiteral("colors")).toObject();
     auto valid_color = [](QJsonValue const& value)
     {
@@ -251,7 +276,7 @@ bool load(QString const& key, bool overrides, theme_data& data, QString& error)
         error = QStringLiteral("无法创建主题图标目录");
         return false;
     }
-    for (auto const& [name, role, token] : {std::tuple{"check", "on_accent", "${check_icon}"},
+    for (auto const& [name, role, token] : {std::tuple{"check", "check_mark", "${check_icon}"},
                                             std::tuple{"chevron-down", "text_secondary", "${chevron_icon}"},
                                             std::tuple{"chevron-up", "text_secondary", "${up_icon}"}})
     {
@@ -365,6 +390,7 @@ void theme_manager::load_settings()
     auto const mode = settings.value(QStringLiteral("appearance/mode"), QStringLiteral("system")).toString();
     auto const appearance = mode == QStringLiteral("light")  ? chat_appearance::kLight
                             : mode == QStringLiteral("dark") ? chat_appearance::kDark
+                            : mode == QStringLiteral("xp")   ? chat_appearance::kXp
                                                              : chat_appearance::kSystem;
     if (apply(appearance))
     {
@@ -387,8 +413,7 @@ bool theme_manager::reload() { return apply(appearance_); }
 
 bool theme_manager::apply(chat_appearance appearance)
 {
-    auto const night = appearance == chat_appearance::kDark || (appearance == chat_appearance::kSystem && system_dark_);
-    auto const key = night ? QStringLiteral("midnight") : QStringLiteral("daylight");
+    auto const key = theme_key(appearance, system_dark_);
     theme_data data;
     QString error;
     bool loaded = load(key, true, data, error);
@@ -420,7 +445,7 @@ bool theme_manager::apply(chat_appearance appearance)
     avatars_ = std::move(data.avatars);
     sheet_ = std::move(data.sheet);
     appearance_ = appearance;
-    dark_ = night;
+    dark_ = key == QStringLiteral("midnight");
     if (auto* application = qobject_cast<QApplication*>(QCoreApplication::instance()))
     {
         QPalette palette(original_palette_);

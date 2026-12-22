@@ -7,6 +7,7 @@ class QAction;
 class QIcon;
 class QLabel;
 class QPushButton;
+class QToolButton;
 
 class chat_header final : public QFrame
 {
@@ -17,11 +18,14 @@ class chat_header final : public QFrame
 
     void show_conversation(QString const& name, QIcon const& icon);
     void set_status(QString const& text);
+    void refresh_theme();
 
    signals:
     void title_clicked();
 
    private:
+    QAction* search_action_ = nullptr;
+    QToolButton* search_ = nullptr;
     QPushButton* title_ = nullptr;
     QLabel* name_ = nullptr;
     QLabel* status_ = nullptr;

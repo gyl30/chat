@@ -496,7 +496,7 @@ void chat_widget::setup_chat_header(QVBoxLayout* chat_layout)
             });
     chat_headers_ = new QStackedWidget(chat_panel);
     chat_headers_->addWidget(header_);
-    chat_headers_->setFixedHeight(header_->sizeHint().height());
+    chat_headers_->setFixedHeight(chat_theme::metrics().sidebar.header_height());
     chat_layout->addWidget(chat_headers_);
 
     connection_status_ = new QToolButton(chat_panel);
@@ -1671,6 +1671,8 @@ void chat_widget::update_drawer_account()
 void chat_widget::refresh_theme()
 {
     header_bar_->refresh_theme();
+    header_->refresh_theme();
+    chat_headers_->setFixedHeight(chat_theme::metrics().sidebar.header_height());
     drawer_->refresh_theme();
     request_banner_->refresh_theme();
     groups_->refresh_theme();
@@ -1683,6 +1685,7 @@ void chat_widget::refresh_theme()
     contacts_->refresh_theme();
     for (auto* view : findChildren<QAbstractItemView*>())
     {
+        view->doItemsLayout();
         view->viewport()->update();
     }
 }
@@ -2277,7 +2280,8 @@ void chat_widget::update_chat_header(QString const& username)
     auto const item = conversation(active_conversation_);
     const auto name = item ? item->display_name() : username;
     auto const image = avatars_.image(active_group_ ? -active_conversation_ : active_peer_);
-    header_->show_conversation(name, avatar_icon(active_group_ ? name : username, 38, image, active_group_ ? active_conversation_ : 0));
+    header_->show_conversation(
+        name, avatar_icon(active_group_ ? name : username, chat_theme::metrics().chat.title_icon, image, active_group_ ? active_conversation_ : 0));
     update_chat_status();
 }
 

@@ -14,6 +14,8 @@
 #include <QBuffer>
 #include <QImageReader>
 #include <QPainterPath>
+#include <QPen>
+#include <QTransform>
 
 QString avatar_initial(QString const& username)
 {
@@ -21,24 +23,59 @@ QString avatar_initial(QString const& username)
     return value.isEmpty() ? QStringLiteral("?") : value.left(grapheme_ends(value).front()).toUpper();
 }
 
+namespace
+{
+
+void paint_avatar_frame(QPainter& painter, QPainterPath const& shape)
+{
+    auto const width = chat_theme::metrics().radius.avatar_frame;
+    if (width <= 0)
+    {
+        return;
+    }
+    painter.setPen(QPen(themed("avatar_frame"), width));
+    painter.setBrush(Qt::NoBrush);
+    auto const inset = width / 2.0;
+    auto const bounds = shape.boundingRect();
+    QTransform shrink;
+    shrink.translate(bounds.center().x(), bounds.center().y());
+    shrink.scale((bounds.width() - 2 * inset) / bounds.width(), (bounds.height() - 2 * inset) / bounds.height());
+    shrink.translate(-bounds.center().x(), -bounds.center().y());
+    painter.drawPath(shrink.map(shape));
+}
+
+}
+
 void paint_avatar(QPainter& painter, QRect const& rect, QString const& username, int font_size, QPixmap const& image, quint64 color_key)
 {
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing);
+    auto const& radius = chat_theme::metrics().radius;
+    QPainterPath shape;
+    if (radius.avatar_percent * 2 >= 100)
+    {
+        shape.addEllipse(rect);
+    }
+    else
+    {
+        auto const corner = rect.width() * radius.avatar_percent / 100.0;
+        shape.addRoundedRect(rect, corner, corner);
+    }
     if (!image.isNull())
     {
         painter.setRenderHint(QPainter::SmoothPixmapTransform);
-        QPainterPath clip;
-        clip.addEllipse(rect);
-        painter.setClipPath(clip);
+        painter.setClipPath(shape);
         auto const side = std::min(image.width(), image.height());
         painter.drawPixmap(rect, image, QRect((image.width() - side) / 2, (image.height() - side) / 2, side, side));
+        painter.setClipping(false);
+        paint_avatar_frame(painter, shape);
         painter.restore();
         return;
     }
     painter.setPen(Qt::NoPen);
     painter.setBrush(theme_manager::instance().avatar_background(color_key ? color_key : qHash(username.trimmed())));
-    painter.drawEllipse(rect);
+    painter.drawPath(shape);
+    paint_avatar_frame(painter, shape);
 
     auto font = painter.font();
     font = chat_font(font, font_size > 0 ? font_size : rect.height() * 9 / 22, true);

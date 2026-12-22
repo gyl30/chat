@@ -366,12 +366,13 @@ QWidget* message_composer::create_input_bar()
             }
         }
         auto const minimum = chat_theme::metrics().compose.field_min_height;
-        auto const centered = std::max<qreal>(0, (minimum - 1 - first_line) / 2);
+        auto const frame = 2 * editor_->frameWidth();
+        auto const centered = std::max<qreal>(0, (minimum - frame - 1 - first_line) / 2);
         if (std::abs(document->documentMargin() - centered) > 0.01)
         {
             document->setDocumentMargin(centered);
         }
-        editor_->setFixedHeight(qMax(minimum, qCeil(2 * centered + 1 + content)));
+        editor_->setFixedHeight(qMax(minimum, qCeil(2 * centered + 1 + content) + frame));
     };
     connect(editor_->document()->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged, this, resize_editor, Qt::QueuedConnection);
     connect(editor_, &QPlainTextEdit::updateRequest, this, resize_editor, Qt::QueuedConnection);
@@ -379,7 +380,7 @@ QWidget* message_composer::create_input_bar()
     attachment_button_->setObjectName(QStringLiteral("sendAttachmentButton"));
     attachment_button_->setAccessibleName(QStringLiteral("选择文件"));
     attachment_button_->setToolTip(QStringLiteral("选择文件"));
-    attachment_button_->setIcon(svg_icon(u"attach", themed("text"), chat_theme::metrics().icon.toolbar_size()));
+    attachment_button_->setIcon(svg_icon(u"attach", themed("toolbar_icon"), chat_theme::metrics().icon.toolbar_size()));
     attachment_button_->setIconSize(chat_theme::metrics().icon.toolbar_size());
     attachment_button_->setToolButtonStyle(Qt::ToolButtonIconOnly);
     attachment_button_->setFixedSize(chat_theme::metrics().compose.button_width, chat_theme::metrics().compose.button_height);
@@ -393,7 +394,7 @@ QWidget* message_composer::create_input_bar()
         button->setObjectName(name);
         button->setAccessibleName(label);
         button->setToolTip(label);
-        button->setIcon(svg_icon(icon, themed("text"), chat_theme::metrics().icon.toolbar_size()));
+        button->setIcon(svg_icon(icon, themed("toolbar_icon"), chat_theme::metrics().icon.toolbar_size()));
         button->setIconSize(chat_theme::metrics().icon.toolbar_size());
         button->setToolButtonStyle(Qt::ToolButtonIconOnly);
         button->setFixedSize(chat_theme::metrics().compose.button_width, chat_theme::metrics().compose.button_height);
@@ -643,11 +644,15 @@ void message_composer::refresh_theme()
     cancel_reply_button_->setIcon(
         svg_icon(QStringLiteral("close"), themed("text"), QSize(chat_theme::metrics().compose.reply_icon, chat_theme::metrics().compose.reply_icon)));
     send_button_->setIcon(send_icon());
-    attachment_button_->setIcon(svg_icon(u"attach", themed("text"), chat_theme::metrics().icon.toolbar_size()));
-    screenshot_button_->setIcon(svg_icon(u"screenshot", themed("text"), chat_theme::metrics().icon.toolbar_size()));
-    mention_button_->setIcon(svg_icon(u"at", themed("text"), chat_theme::metrics().icon.toolbar_size()));
+    attachment_button_->setIcon(svg_icon(u"attach", themed("toolbar_icon"), chat_theme::metrics().icon.toolbar_size()));
+    screenshot_button_->setIcon(svg_icon(u"screenshot", themed("toolbar_icon"), chat_theme::metrics().icon.toolbar_size()));
+    mention_button_->setIcon(svg_icon(u"at", themed("toolbar_icon"), chat_theme::metrics().icon.toolbar_size()));
     image_strip_->refresh_theme();
-    emoji_button_->setIcon(svg_icon(u"emoji", themed("text"), chat_theme::metrics().icon.toolbar_size()));
+    emoji_button_->setIcon(svg_icon(u"emoji", themed("toolbar_icon"), chat_theme::metrics().icon.toolbar_size()));
+    for (auto* button : {attachment_button_, screenshot_button_, mention_button_, emoji_button_, send_button_})
+    {
+        button->setIconSize(chat_theme::metrics().icon.toolbar_size());
+    }
 }
 
 void message_composer::update_state()

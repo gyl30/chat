@@ -9,6 +9,7 @@
 
 class QAbstractButton;
 class QFrame;
+class QHBoxLayout;
 class QLabel;
 class QPushButton;
 class QVariantAnimation;
@@ -51,6 +52,7 @@ class navigation_drawer final : public QWidget
     QFrame* sheet_ = nullptr;
     QPushButton* account_ = nullptr;
     QLabel* avatar_ = nullptr;
+    QHBoxLayout* identity_ = nullptr;
     QLabel* name_ = nullptr;
     QLabel* username_ = nullptr;
     QList<std::pair<QLabel*, QString>> items_;

@@ -60,7 +60,7 @@ QPushButton* request_row::make_button(QString const& text, QString const& name, 
     button->setAutoDefault(false);
     button->setProperty("primary", primary);
     button->setProperty("requestButton", true);
-    button->setFixedHeight(chat_theme::metrics().list.request_button_height);
+    button->setFixedHeight(chat_theme::metrics().control.button);
     button->setCursor(Qt::PointingHandCursor);
     return button;
 }

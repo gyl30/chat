@@ -15,8 +15,6 @@ chat_header::chat_header(QAction* search_action, QWidget* parent) : QFrame(paren
 {
     setObjectName(QStringLiteral("chatHeader"));
     auto* layout = new QHBoxLayout(this);
-    layout->setContentsMargins(chat_theme::metrics().message.side_margin, 7, 16, 7);
-    layout->setSpacing(chat_theme::metrics().chat.header_spacing);
 
     title_ = new QPushButton(this);
     title_->setObjectName(QStringLiteral("chatHeaderButton"));
@@ -24,9 +22,7 @@ chat_header::chat_header(QAction* search_action, QWidget* parent) : QFrame(paren
     title_->setFlat(true);
     title_->setFocusPolicy(Qt::TabFocus);
     title_->setEnabled(false);
-    title_->setFixedSize(chat_theme::metrics().chat.title_button, chat_theme::metrics().chat.title_button);
     title_->setCursor(Qt::PointingHandCursor);
-    title_->setIconSize(QSize(chat_theme::metrics().chat.title_icon, chat_theme::metrics().chat.title_icon));
     layout->addWidget(title_);
     auto* text_layout = new QVBoxLayout;
     text_layout->setSpacing(0);
@@ -41,19 +37,28 @@ chat_header::chat_header(QAction* search_action, QWidget* parent) : QFrame(paren
     layout->addLayout(text_layout, 1);
     layout->setAlignment(text_layout, Qt::AlignVCenter);
 
-    auto* search = new QToolButton(this);
-    search->setDefaultAction(search_action);
-    search->setObjectName(QStringLiteral("searchChatButton"));
-    search->setAccessibleName(search_action->text());
-    search->setProperty("navigationTool", true);
-    auto search_icon = [search_action] { search_action->setIcon(svg_icon(u"search", themed("text"), chat_theme::metrics().icon.toolbar_size())); };
-    search_icon();
-    connect(&theme_manager::instance(), &theme_manager::changed, search, search_icon);
-    search->setFixedSize(chat_theme::metrics().chat.search_button, chat_theme::metrics().chat.search_button);
-    search->setIconSize(chat_theme::metrics().icon.toolbar_size());
-    layout->addWidget(search);
+    search_action_ = search_action;
+    search_ = new QToolButton(this);
+    search_->setDefaultAction(search_action);
+    search_->setObjectName(QStringLiteral("searchChatButton"));
+    search_->setAccessibleName(search_action->text());
+    search_->setProperty("navigationTool", true);
+    layout->addWidget(search_);
 
     connect(title_, &QPushButton::clicked, this, &chat_header::title_clicked);
+    refresh_theme();
+}
+
+void chat_header::refresh_theme()
+{
+    auto const& sizes = chat_theme::metrics();
+    layout()->setContentsMargins(sizes.message.side_margin, 0, 16, 0);
+    layout()->setSpacing(sizes.chat.header_spacing);
+    title_->setFixedSize(sizes.chat.title_button, sizes.chat.title_button);
+    title_->setIconSize(QSize(sizes.chat.title_icon, sizes.chat.title_icon));
+    search_->setFixedSize(sizes.chat.search_button, sizes.chat.search_button);
+    search_->setIconSize(sizes.icon.toolbar_size());
+    search_action_->setIcon(svg_icon(u"search", themed("toolbar_icon"), sizes.icon.toolbar_size()));
 }
 
 void chat_header::show_conversation(QString const& name, QIcon const& icon)
