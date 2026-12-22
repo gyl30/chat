@@ -33,7 +33,6 @@ enum device_role
     kPlaceholderRole,
 };
 
-constexpr int kPlaceholderHeight = 140;
 
 class device_delegate final : public QStyledItemDelegate
 {
@@ -42,7 +41,10 @@ class device_delegate final : public QStyledItemDelegate
 
     QSize sizeHint(QStyleOptionViewItem const&, QModelIndex const& index) const override
     {
-        return {0, index.data(kIdRole).isValid() ? 58 : index.data(kPlaceholderRole).toBool() ? kPlaceholderHeight : 34};
+        return {0,
+                index.data(kIdRole).isValid()           ? 58
+                : index.data(kPlaceholderRole).toBool() ? chat_theme::metrics().list.sessions_placeholder_height
+                                                        : 34};
     }
 
     void paint(QPainter* painter, QStyleOptionViewItem const& option, QModelIndex const& index) const override
@@ -52,7 +54,7 @@ class device_delegate final : public QStyledItemDelegate
             painter->save();
             auto const icon = QRect(option.rect.center().x() - 16, option.rect.center().y() - 30, 32, 32);
             svg_icon(u"monitor", themed("text_muted"), icon.size()).paint(painter, icon);
-            auto const font = chat_font(option.font, chat_theme::kFontBody);
+            auto const font = chat_font(option.font, chat_theme::metrics().font.body);
             painter->setFont(font);
             painter->setPen(themed("text_secondary"));
             painter->drawText(QRect(option.rect.left(), icon.bottom() + 10, option.rect.width(), 22), Qt::AlignCenter, index.data().toString());
@@ -77,13 +79,13 @@ class device_delegate final : public QStyledItemDelegate
         svg_icon(u"monitor", themed("accent"), icon.size()).paint(painter, icon);
         auto const left = icon.right() + 12;
         auto const width = option.rect.right() - left - 8;
-        auto font = chat_font(option.font, chat_theme::kFontTitle, true);
+        auto font = chat_font(option.font, chat_theme::metrics().font.title, true);
         painter->setFont(font);
         painter->setPen(themed("text"));
         painter->drawText(QRect(left, option.rect.top() + 7, width, 24),
                           Qt::AlignVCenter,
                           QFontMetrics(font).elidedText(index.data().toString(), Qt::ElideRight, width));
-        font = chat_font(font, chat_theme::kFontMeta);
+        font = chat_font(font, chat_theme::metrics().font.meta);
         painter->setFont(font);
         painter->setPen(themed("text_secondary"));
         painter->drawText(
@@ -97,7 +99,7 @@ login_sessions_dialog::login_sessions_dialog(client_bridge& client, QWidget* par
 {
     setObjectName(QStringLiteral("loginSessionsDialog"));
     setWindowTitle(QStringLiteral("账号安全与登录设备"));
-    resize(chat_theme::kDialogMediumWidth, 470);
+    resize(chat_theme::metrics().dialog.medium_width, 470);
     auto* layout = new QVBoxLayout(this);
     frame_dialog(*this);
     build_device_list(*layout);

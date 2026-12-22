@@ -369,10 +369,10 @@ static void check_message_avatars(QListView& view, message_delegate& delegate)
             option.widget = &view;
             option.rect = QRect(0, 0, 420, 1);
             option.rect.setHeight(delegate.sizeHint(option, index).height());
-            const int half = chat_theme::kMessageAvatarSize / 2;
-            const int left = chat_theme::kMessageSideMargin + half;
+            const int half = chat_theme::metrics().message.avatar / 2;
+            const int left = chat_theme::metrics().message.side_margin + half;
             const QPoint point(index.data(message_model::kOutgoingRole).toBool() ? option.rect.right() - left : left,
-                               option.rect.bottom() - chat_theme::kMessageMarginBottom - half);
+                               option.rect.bottom() - chat_theme::metrics().message.margin_bottom - half);
             const bool visible = i == 1 || i == 3;
             const auto before = clicks;
             QMouseEvent release(QEvent::MouseButtonRelease, point, view.viewport()->mapToGlobal(point), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);

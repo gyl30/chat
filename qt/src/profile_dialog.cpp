@@ -42,11 +42,11 @@ profile_dialog::profile_dialog(chat_widget& chat, client_bridge* client, qint64 
     setObjectName(QStringLiteral("profileDialog"));
     setWindowTitle(username);
     setModal(true);
-    resize(chat_theme::kDialogMediumWidth, 478);
+    resize(chat_theme::metrics().dialog.medium_width, 478);
     auto* layout = new QVBoxLayout(this);
     frame_dialog(*this);
     toast_ = new toast(*this);
-    layout->setContentsMargins(0, 0, 0, 8);
+    layout->setContentsMargins(chat_theme::metrics().profile.margins);
     layout->setSpacing(0);
     findChild<QLabel*>(QStringLiteral("dialogTitle"))->clear();
 
@@ -57,22 +57,22 @@ profile_dialog::profile_dialog(chat_widget& chat, client_bridge* client, qint64 
     auto* content = new QWidget(scroll);
     content->setObjectName(QStringLiteral("profileContent"));
     auto* body = new QVBoxLayout(content);
-    body->setContentsMargins(0, 0, 0, 14);
-    body->setSpacing(8);
+    body->setContentsMargins(chat_theme::metrics().profile.body_margins);
+    body->setSpacing(chat_theme::metrics().profile.body_spacing);
     scroll->setWidget(content);
     layout->addWidget(scroll, 1);
 
     auto* header = new QFrame(content);
     header->setObjectName(QStringLiteral("profileHeaderSection"));
     auto* header_layout = new QVBoxLayout(header);
-    header_layout->setContentsMargins(20, 16, 20, 16);
-    header_layout->setSpacing(8);
+    header_layout->setContentsMargins(chat_theme::metrics().profile.header_margins);
+    header_layout->setSpacing(chat_theme::metrics().profile.header_spacing);
 
     auto* avatar = new QLabel(header);
     avatar->setObjectName(QStringLiteral("profileDialogAvatar"));
     avatar->setAlignment(Qt::AlignCenter);
-    avatar->setFixedSize(kProfileAvatarSize, kProfileAvatarSize);
-    avatar->setPixmap(avatar_icon(username, kProfileAvatarSize, avatars_.image(user)).pixmap(kProfileAvatarSize));
+    avatar->setFixedSize(chat_theme::metrics().profile.avatar, chat_theme::metrics().profile.avatar);
+    avatar->setPixmap(avatar_icon(username, chat_theme::metrics().profile.avatar, avatars_.image(user)).pixmap(chat_theme::metrics().profile.avatar));
     connect(&avatars_,
             &avatar_cache::changed,
             this,
@@ -80,7 +80,8 @@ profile_dialog::profile_dialog(chat_widget& chat, client_bridge* client, qint64 
             {
                 if (changed == user)
                 {
-                    avatar->setPixmap(avatar_icon(username, kProfileAvatarSize, avatars_.image(user)).pixmap(kProfileAvatarSize));
+                    avatar->setPixmap(avatar_icon(username, chat_theme::metrics().profile.avatar, avatars_.image(user))
+                                          .pixmap(chat_theme::metrics().profile.avatar));
                 }
             });
     header_layout->addWidget(avatar, 0, Qt::AlignHCenter);
@@ -99,7 +100,7 @@ profile_dialog::profile_dialog(chat_widget& chat, client_bridge* client, qint64 
     header_layout->addWidget(relationship);
 
     auto* actions = new QHBoxLayout;
-    actions->setSpacing(9);
+    actions->setSpacing(chat_theme::metrics().profile.actions_spacing);
     auto* message_button = profile_action(header, QStringLiteral("消息"), {});
     message_button->setObjectName(QStringLiteral("profileMessageButton"));
     auto* mute = profile_action(header, QStringLiteral("静音"), {});
@@ -112,15 +113,15 @@ profile_dialog::profile_dialog(chat_widget& chat, client_bridge* client, qint64 
     auto* info = new QFrame(content);
     info->setObjectName(QStringLiteral("profileInfoSection"));
     auto* info_layout = new QVBoxLayout(info);
-    info_layout->setContentsMargins(22, 8, 22, 8);
-    info_layout->setSpacing(12);
+    info_layout->setContentsMargins(chat_theme::metrics().profile.info_margins);
+    info_layout->setSpacing(chat_theme::metrics().profile.info_spacing);
     auto field = [info, info_layout](QString const& caption, QToolButton* accessory = nullptr)
     {
         auto* row = new QWidget(info);
         auto* line = new QHBoxLayout(row);
         line->setContentsMargins(0, 0, 0, 0);
         auto* labels = new QVBoxLayout;
-        labels->setSpacing(2);
+        labels->setSpacing(chat_theme::metrics().profile.label_spacing);
         auto* value = new QLabel(row);
         value->setTextFormat(Qt::PlainText);
         value->setWordWrap(true);
@@ -143,9 +144,10 @@ profile_dialog::profile_dialog(chat_widget& chat, client_bridge* client, qint64 
     copy_username->setProperty("navigationTool", true);
     copy_username->setAccessibleName(QStringLiteral("复制用户名"));
     copy_username->setToolTip(QStringLiteral("复制用户名"));
-    copy_username->setIconSize(chat_theme::kActionIcon);
-    copy_username->setFixedSize(34, 34);
-    auto copy_icon = [copy_username] { copy_username->setIcon(svg_icon(u"copy", themed("text_secondary"), chat_theme::kActionIcon)); };
+    copy_username->setIconSize(chat_theme::metrics().icon.action_size());
+    copy_username->setFixedSize(chat_theme::metrics().profile.copy_button, chat_theme::metrics().profile.copy_button);
+    auto copy_icon = [copy_username]
+    { copy_username->setIcon(svg_icon(u"copy", themed("text_secondary"), chat_theme::metrics().icon.action_size())); };
     copy_icon();
     connect(&theme_manager::instance(), &theme_manager::changed, copy_username, copy_icon);
     auto* account = field(QStringLiteral("用户名"), copy_username);
@@ -296,7 +298,7 @@ profile_dialog::profile_dialog(chat_widget& chat, client_bridge* client, qint64 
     body->addWidget(info);
     if (shared)
     {
-        shared->layout()->setContentsMargins(16, 0, 16, 0);
+        shared->layout()->setContentsMargins(chat_theme::metrics().profile.shared_margins);
         body->addWidget(shared);
     }
     if (auto* remove = findChild<QPushButton*>(QStringLiteral("removeContactButton")))
@@ -336,8 +338,8 @@ void profile_dialog::setup_friendship(
     auto* decision = new QWidget(header);
     decision->setObjectName(QStringLiteral("profileRequestActions"));
     auto* decision_layout = new QHBoxLayout(decision);
-    decision_layout->setContentsMargins(0, 2, 0, 4);
-    decision_layout->setSpacing(10);
+    decision_layout->setContentsMargins(chat_theme::metrics().profile.decision_margins);
+    decision_layout->setSpacing(chat_theme::metrics().profile.decision_spacing);
     auto request_button = [decision, decision_layout](QString const& text, QString const& name, bool primary)
     {
         auto* button = new QPushButton(text, decision);
@@ -346,8 +348,8 @@ void profile_dialog::setup_friendship(
         button->setProperty("primary", primary);
         button->setAutoDefault(false);
         button->setCursor(Qt::PointingHandCursor);
-        button->setFixedHeight(32);
-        button->setMinimumWidth(88);
+        button->setFixedHeight(chat_theme::metrics().profile.decision_button_height);
+        button->setMinimumWidth(chat_theme::metrics().profile.decision_button_min_width);
         decision_layout->addWidget(button);
         return button;
     };

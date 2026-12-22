@@ -172,7 +172,7 @@ void message_list_view::paintEvent(QPaintEvent* event)
         QPainter painter(viewport());
         painter.setClipRegion(event->region());
         const auto& themes = theme_manager::instance();
-        paint_chat_background(painter, viewport()->rect(), themes.background(), themes.is_dark());
+        paint_chat_background(painter, viewport()->rect(), themes.background());
     }
     QListView::paintEvent(event);
 }
@@ -196,9 +196,9 @@ void message_list_view::resizeEvent(QResizeEvent* event)
     {
         QListView::resizeEvent(event);
     }
-    constexpr int kWidth = 8;
+    auto const width = chat_theme::metrics().chat.scroll_overlay_width;
     auto const area = viewport()->geometry();
-    overlay_.setGeometry(area.right() + 1 - kWidth, area.top(), kWidth, area.height());
+    overlay_.setGeometry(area.right() + 1 - width, area.top(), width, area.height());
 }
 
 void message_list_view::select_range(QModelIndex end)

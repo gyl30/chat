@@ -40,11 +40,11 @@ sidebar_search::sidebar_search(client_bridge& client,
 {
     setObjectName(QStringLiteral("sidebarSearchPanel"));
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 4, 0, 0);
+    layout->setContentsMargins(chat_theme::metrics().sidebar.search_margins);
     scope_bar_ = new QWidget(this);
     scope_bar_->setObjectName(QStringLiteral("sidebarSearchScope"));
     auto* scope_layout = new QHBoxLayout(scope_bar_);
-    scope_layout->setContentsMargins(12, 2, 6, 2);
+    scope_layout->setContentsMargins(chat_theme::metrics().sidebar.search_scope_margins);
     scope_label_ = new QLabel(scope_bar_);
     scope_label_->setObjectName(QStringLiteral("sidebarSearchScopeLabel"));
     scope_label_->setTextFormat(Qt::PlainText);
@@ -55,7 +55,7 @@ sidebar_search::sidebar_search(client_bridge& client,
     leave_scope->setToolTip(QStringLiteral("退出会话内搜索"));
     leave_scope->setAutoRaise(true);
     leave_scope->setCursor(Qt::PointingHandCursor);
-    auto recolor = [leave_scope] { leave_scope->setIcon(svg_icon(u"close", themed("text_secondary"), chat_theme::kActionIcon)); };
+    auto recolor = [leave_scope] { leave_scope->setIcon(svg_icon(u"close", themed("text_secondary"), chat_theme::metrics().icon.action_size())); };
     recolor();
     connect(&theme_manager::instance(), &theme_manager::changed, leave_scope, recolor);
     connect(leave_scope, &QToolButton::clicked, this, &sidebar_search::clear_scope);

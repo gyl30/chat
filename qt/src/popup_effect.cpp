@@ -8,14 +8,11 @@
 #include <vector>
 
 #include "theme.hpp"
+#include "theme_manager.hpp"
 
 namespace
 {
-constexpr int kBlurRadius = 8;
 constexpr int kBlurPasses = 3;
-constexpr int kSpread = kBlurRadius * kBlurPasses;
-constexpr int kShadowOffset = 6;
-constexpr int kShadowAlpha = 70;
 constexpr qreal kStartScale = 0.96;
 constexpr qsizetype kShadowCacheLimit = 8;
 
@@ -63,19 +60,23 @@ void blur(QImage& image, int radius)
     }
 }
 
-QImage make_shadow(QSize size, qreal scale)
+int shadow_spread() { return chat_theme::metrics().popup.shadow_blur * kBlurPasses; }
+
+QImage make_shadow(QSize size, qreal scale, QColor color)
 {
-    QImage image((size.grownBy({kSpread, kSpread, kSpread, kSpread}).toSizeF() * scale).toSize(), QImage::Format_Alpha8);
+    auto const spread = shadow_spread();
+    QImage image((size.grownBy({spread, spread, spread, spread}).toSizeF() * scale).toSize(), QImage::Format_Alpha8);
     image.fill(0);
     {
         QPainter painter(&image);
         painter.setRenderHint(QPainter::Antialiasing);
         painter.scale(scale, scale);
         painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor(0, 0, 0, kShadowAlpha));
-        painter.drawRoundedRect(QRectF(QPointF(kSpread, kSpread), size.toSizeF()), chat_theme::kDialogRadius, chat_theme::kDialogRadius);
+        painter.setBrush(color);
+        painter.drawRoundedRect(
+            QRectF(QPointF(spread, spread), size.toSizeF()), chat_theme::metrics().radius.dialog, chat_theme::metrics().radius.dialog);
     }
-    blur(image, qRound(kBlurRadius * scale));
+    blur(image, qRound(chat_theme::metrics().popup.shadow_blur * scale));
     image.setDevicePixelRatio(scale);
     return image;
 }
@@ -83,7 +84,8 @@ QImage make_shadow(QSize size, qreal scale)
 QImage const& shadow_for(QSize size, qreal scale)
 {
     static QHash<QString, QImage> cache;
-    auto const key = QStringLiteral("%1x%2@%3").arg(size.width()).arg(size.height()).arg(scale);
+    auto const color = themed("shadow", "popup_shadow");
+    auto const key = QStringLiteral("%1x%2@%3#%4").arg(size.width()).arg(size.height()).arg(scale).arg(color.alpha());
     auto it = cache.find(key);
     if (it == cache.end())
     {
@@ -91,7 +93,7 @@ QImage const& shadow_for(QSize size, qreal scale)
         {
             cache.clear();
         }
-        it = cache.insert(key, make_shadow(size, scale));
+        it = cache.insert(key, make_shadow(size, scale, color));
     }
     return *it;
 }
@@ -145,7 +147,11 @@ void popup_effect::draw(QPainter* painter)
     paint_popup(*painter, content, offset, progress_);
 }
 
-QMargins popup_shadow_margins() { return {kSpread, kSpread, kSpread, kSpread + kShadowOffset}; }
+QMargins popup_shadow_margins()
+{
+    auto const spread = shadow_spread();
+    return {spread, spread, spread, spread + chat_theme::metrics().popup.shadow_offset};
+}
 
 void paint_popup(QPainter& painter, QPixmap const& content, QPointF origin, qreal progress)
 {
@@ -161,12 +167,14 @@ void paint_popup(QPainter& painter, QPixmap const& content, QPointF origin, qrea
         painter.scale(scale, scale);
         painter.translate(-center);
     }
-    painter.drawImage(box.topLeft() + QPointF(-kSpread, kShadowOffset - kSpread), shadow_for(box.size().toSize(), content.devicePixelRatio()));
+    auto const spread = shadow_spread();
+    painter.drawImage(box.topLeft() + QPointF(-spread, chat_theme::metrics().popup.shadow_offset - spread),
+                      shadow_for(box.size().toSize(), content.devicePixelRatio()));
     QBrush surface(content);
     surface.setTransform(QTransform::fromTranslate(box.left(), box.top()));
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setPen(Qt::NoPen);
     painter.setBrush(surface);
-    painter.drawRoundedRect(box, chat_theme::kDialogRadius, chat_theme::kDialogRadius);
+    painter.drawRoundedRect(box, chat_theme::metrics().radius.dialog, chat_theme::metrics().radius.dialog);
     painter.restore();
 }

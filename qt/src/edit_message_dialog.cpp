@@ -25,16 +25,19 @@ edit_message_dialog::edit_message_dialog(QPersistentModelIndex target,
     setObjectName(QStringLiteral("editMessageDialog"));
     setWindowTitle(QStringLiteral("编辑消息"));
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding);
-    layout->setSpacing(chat_theme::kDialogSpacing);
+    layout->setContentsMargins(chat_theme::metrics().dialog.padding,
+                               chat_theme::metrics().dialog.padding,
+                               chat_theme::metrics().dialog.padding,
+                               chat_theme::metrics().dialog.padding);
+    layout->setSpacing(chat_theme::metrics().dialog.spacing);
 
     auto* label = new QLabel(QStringLiteral("消息内容"), this);
     layout->addWidget(label);
     editor_ = new QPlainTextEdit(original_text_, this);
     editor_->setObjectName(QStringLiteral("editMessageText"));
     editor_->setAccessibleName(label->text());
-    editor_->setMinimumWidth(chat_theme::kDialogNarrowWidth - 2 * chat_theme::kDialogPadding);
-    editor_->setMinimumHeight(200);
+    editor_->setMinimumWidth(chat_theme::metrics().dialog.narrow_width - 2 * chat_theme::metrics().dialog.padding);
+    editor_->setMinimumHeight(chat_theme::metrics().compose.edit_min_height);
     editor_->setTabChangesFocus(true);
     new emoji_highlighter(editor_);
     layout->addWidget(editor_);

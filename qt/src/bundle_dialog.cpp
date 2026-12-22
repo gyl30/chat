@@ -69,7 +69,7 @@ class snapshot_file_row final : public QPushButton
     }
 
     QPixmap thumbnail() const { return thumbnail_; }
-    QSize sizeHint() const override { return {0, kFileRowHeight + 8 + thumbnail_.height()}; }
+    QSize sizeHint() const override { return {0, chat_theme::metrics().list.file_row_height + 8 + thumbnail_.height()}; }
     QSize minimumSizeHint() const override { return sizeHint(); }
 
    protected:
@@ -167,8 +167,8 @@ void append_entry(QVBoxLayout& stream, chat::forwarded_item const& item, QDialog
     auto* entry = new QWidget;
     entry->setObjectName(QStringLiteral("bundleEntry"));
     auto* layout = new QVBoxLayout(entry);
-    layout->setContentsMargins(0, 6, 0, 8);
-    layout->setSpacing(4);
+    layout->setContentsMargins(chat_theme::metrics().profile.bundle_margins);
+    layout->setSpacing(chat_theme::metrics().profile.bundle_spacing);
     auto* heading = new QHBoxLayout;
     auto* author = new QLabel(QString::fromStdString(item.author));
     author->setTextFormat(Qt::PlainText);
@@ -321,7 +321,7 @@ void show_bundle(client_bridge& client, chat_widget& chat, qint64 room, qint64 m
 {
     QDialog dialog(parent);
     dialog.setWindowTitle(QStringLiteral("聊天记录"));
-    dialog.resize(chat_theme::kDialogWideWidth, 540);
+    dialog.resize(chat_theme::metrics().dialog.wide_width, 540);
     auto* layout = new QVBoxLayout(&dialog);
     frame_dialog(dialog);
     auto* scroller = new QScrollArea;
@@ -330,7 +330,7 @@ void show_bundle(client_bridge& client, chat_widget& chat, qint64 room, qint64 m
     scroller->setFrameShape(QFrame::NoFrame);
     auto* contents = new QWidget;
     auto* stream = new QVBoxLayout(contents);
-    stream->setContentsMargins(8, 0, 8, 0);
+    stream->setContentsMargins(chat_theme::metrics().profile.bundle_stream_margins);
     stream->setAlignment(Qt::AlignTop);
     scroller->setWidget(contents);
     layout->addWidget(scroller);

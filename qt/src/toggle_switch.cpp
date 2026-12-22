@@ -9,7 +9,7 @@ toggle_switch::toggle_switch(QWidget* parent) : QAbstractButton(parent)
 {
     setCheckable(true);
     setCursor(Qt::PointingHandCursor);
-    setFixedSize(38, 22);
+    setFixedSize(chat_theme::metrics().dialog.toggle_width, chat_theme::metrics().dialog.toggle_height);
 }
 
 void toggle_switch::paintEvent(QPaintEvent*)

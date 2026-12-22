@@ -274,7 +274,7 @@ QWidget* chat_widget::create_sidebar()
 {
     auto* conversation_panel = new QFrame(this);
     conversation_panel->setObjectName(QStringLiteral("conversationPanel"));
-    conversation_panel->setFixedWidth(332);
+    conversation_panel->setFixedWidth(chat_theme::metrics().sidebar.width);
     auto* panel_layout = new QVBoxLayout(conversation_panel);
     panel_layout->setContentsMargins(0, 0, 0, 0);
     panel_layout->setSpacing(0);
@@ -534,7 +534,7 @@ void chat_widget::setup_chat_header(QVBoxLayout* chat_layout)
     message_status_->setObjectName(QStringLiteral("subtleText"));
     message_status_->setTextFormat(Qt::PlainText);
     message_status_->setAlignment(Qt::AlignCenter);
-    message_status_->setContentsMargins(0, 6, 0, 6);
+    message_status_->setContentsMargins(chat_theme::metrics().chat.status_margins);
     message_status_->hide();
     chat_layout->addWidget(message_status_);
     connect(header_,

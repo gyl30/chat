@@ -36,7 +36,7 @@ bookmarks_dialog::bookmarks_dialog(client_bridge& client, chat_widget& chat, QWi
 {
     setObjectName(QStringLiteral("bookmarksDialog"));
     setWindowTitle(QStringLiteral("消息收藏"));
-    resize(chat_theme::kDialogWideWidth, 480);
+    resize(chat_theme::metrics().dialog.wide_width, 480);
     query_->setObjectName(QStringLiteral("bookmarkQuery"));
     style_search_field(*query_);
     query_->setPlaceholderText(QStringLiteral("搜索收藏"));

@@ -17,7 +17,6 @@ namespace
 constexpr int kInfoHoldMs = 2000;
 constexpr int kErrorHoldMs = 4000;
 constexpr int kHoldPerCharacterMs = 40;
-constexpr int kMaxWidth = 420;
 }
 
 toast::toast(QWidget& host) : QFrame(&host), host_(host)
@@ -25,7 +24,7 @@ toast::toast(QWidget& host) : QFrame(&host), host_(host)
     setObjectName(QStringLiteral("toast"));
     setAttribute(Qt::WA_StyledBackground);
     auto* layout = new QHBoxLayout(this);
-    layout->setContentsMargins(18, 10, 18, 10);
+    layout->setContentsMargins(chat_theme::metrics().popup.toast_margins);
     label_ = new feedback_label(this);
     label_->setObjectName(QStringLiteral("toastText"));
     label_->setWordWrap(true);
@@ -81,7 +80,7 @@ QString toast::text() const { return label_->text(); }
 
 void toast::place()
 {
-    label_->setMaximumWidth(std::min(kMaxWidth, host_.width() - 64));
+    label_->setMaximumWidth(std::min(chat_theme::metrics().popup.toast_max_width, host_.width() - 64));
     adjustSize();
     move((host_.width() - width()) / 2, (host_.height() - height()) / 2);
 }

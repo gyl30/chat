@@ -30,17 +30,18 @@ QPushButton* make_entry(QString const& name, QWidget* parent)
     entry->setProperty("requestSummary", true);
     entry->setAutoDefault(false);
     entry->setCursor(Qt::PointingHandCursor);
-    entry->setFixedHeight(chat_theme::kDialogRowHeight);
+    entry->setFixedHeight(chat_theme::metrics().conversation.row_height);
     return entry;
 }
 
 QHBoxLayout* entry_layout(QPushButton& entry, QLabel& avatar)
 {
-    avatar.setFixedSize(chat_theme::kDialogAvatarSize, chat_theme::kDialogAvatarSize);
+    avatar.setFixedSize(chat_theme::metrics().conversation.avatar, chat_theme::metrics().conversation.avatar);
     avatar.setAlignment(Qt::AlignCenter);
     auto* row = new QHBoxLayout(&entry);
-    row->setContentsMargins(chat_theme::kDialogLeft, 0, chat_theme::kDialogRight, 0);
-    row->setSpacing(chat_theme::kDialogTextLeft - chat_theme::kDialogLeft - chat_theme::kDialogAvatarSize);
+    row->setContentsMargins(chat_theme::metrics().conversation.left, 0, chat_theme::metrics().conversation.right, 0);
+    row->setSpacing(chat_theme::metrics().conversation.text_left - chat_theme::metrics().conversation.left -
+                    chat_theme::metrics().conversation.avatar);
     row->addWidget(&avatar);
     return row;
 }
@@ -49,12 +50,12 @@ QVBoxLayout* text_column(QLabel& title, QLabel& tag, QLabel* detail)
 {
     auto* top = new QHBoxLayout;
     top->setContentsMargins(0, 0, 0, 0);
-    top->setSpacing(8);
+    top->setSpacing(chat_theme::metrics().sidebar.request_spacing);
     top->addWidget(&title, 1);
     top->addWidget(&tag);
     auto* column = new QVBoxLayout;
     column->setContentsMargins(0, 0, 0, 0);
-    column->setSpacing(4);
+    column->setSpacing(chat_theme::metrics().sidebar.request_column_spacing);
     column->addStretch();
     column->addLayout(top);
     if (detail)
@@ -107,8 +108,9 @@ QPushButton* request_banner::make_request(pending_request const& request)
     auto const name = request.user.display_name();
     auto* entry = make_entry(QStringLiteral("friendRequestEntry"), this);
     auto* avatar = make_label({}, QStringLiteral("friendRequestEntryAvatar"), entry);
-    avatar->setPixmap(avatar_icon(name, chat_theme::kDialogAvatarSize, avatars_.image(request.user.id), static_cast<quint64>(request.user.id))
-                          .pixmap(chat_theme::kDialogAvatarSize, chat_theme::kDialogAvatarSize));
+    avatar->setPixmap(
+        avatar_icon(name, chat_theme::metrics().conversation.avatar, avatars_.image(request.user.id), static_cast<quint64>(request.user.id))
+            .pixmap(chat_theme::metrics().conversation.avatar, chat_theme::metrics().conversation.avatar));
     auto* title = make_label(name, QStringLiteral("requestSummaryText"), entry);
     auto* tag = make_label(QStringLiteral("好友申请"), QStringLiteral("requestSummaryTag"), entry);
     entry_layout(*entry, *avatar)->addLayout(text_column(*title, *tag, nullptr), 1);

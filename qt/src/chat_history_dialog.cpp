@@ -79,7 +79,7 @@ class history_media_delegate final : public QStyledItemDelegate
                 return index.data(kDateRole).isValid() ? QSize(width, 38) : QSize(tile_side(width), tile_side(width));
             }
             case int(chat::message_category::kFiles):
-                return {0, kFileRowHeight + 8};
+                return {0, chat_theme::metrics().list.file_row_height + 8};
             default:
                 return {0, 72};
         }
@@ -199,11 +199,14 @@ chat_history_dialog::chat_history_dialog(
 {
     setObjectName(QStringLiteral("chatHistoryDialog"));
     setWindowTitle(QStringLiteral("共享内容 · %1").arg(title));
-    resize(chat_theme::kDialogWideWidth, 640);
+    resize(chat_theme::metrics().dialog.wide_width, 640);
     auto* layout = new QVBoxLayout(this);
     frame_dialog(*this);
-    layout->setContentsMargins(chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding);
-    layout->setSpacing(chat_theme::kDialogSpacing);
+    layout->setContentsMargins(chat_theme::metrics().dialog.padding,
+                               chat_theme::metrics().dialog.padding,
+                               chat_theme::metrics().dialog.padding,
+                               chat_theme::metrics().dialog.padding);
+    layout->setSpacing(chat_theme::metrics().dialog.spacing);
     tabs_ = new QTabBar(this);
     tabs_->setObjectName(QStringLiteral("historyTabs"));
     tabs_->setDrawBase(false);

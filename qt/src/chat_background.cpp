@@ -5,45 +5,43 @@
 #include <QSvgRenderer>
 #include <QtMath>
 
-void paint_chat_background(QPainter& painter, const QRect& area, chat_background choice, bool dark)
+void paint_chat_background(QPainter& painter, const QRect& area, chat_background choice)
 {
     if (choice == chat_background::kSolid)
     {
         painter.fillRect(area, themed("canvas"));
         return;
     }
-    struct gradient_colors
+    struct gradient_roles
     {
-        QColor light_start;
-        QColor light_end;
-        QColor dark_start;
-        QColor dark_end;
+        char const* start;
+        char const* end;
     };
-    static const gradient_colors schemes[]{
-        {QColor(0xdcebd2), QColor(0xb0d8c1), QColor(0x1d372e), QColor(0x254b43)},
-        {QColor(0xe4f0fa), QColor(0xbccff0), QColor(0x1b2c41), QColor(0x2d4560)},
-        {QColor(0xf5eadd), QColor(0xe4c9ad), QColor(0x352a24), QColor(0x514033)},
-        {QColor(0xd8e1ef), QColor(0xb4c1d9), QColor(0x192534), QColor(0x2d3a52)},
+    static constexpr gradient_roles kSchemes[]{
+        {"background_jade_start", "background_jade_end"},
+        {"background_sky_start", "background_sky_end"},
+        {"background_sand_start", "background_sand_end"},
+        {"background_night_start", "background_night_end"},
     };
-    const auto& colors = schemes[static_cast<int>(choice) - 1];
+    const auto& roles = kSchemes[static_cast<int>(choice) - 1];
     QLinearGradient gradient(area.topLeft(), area.bottomRight());
-    gradient.setColorAt(0, dark ? colors.dark_start : colors.light_start);
-    gradient.setColorAt(1, dark ? colors.dark_end : colors.light_end);
+    gradient.setColorAt(0, themed(roles.start));
+    gradient.setColorAt(1, themed(roles.end));
     painter.fillRect(area, gradient);
     static QSvgRenderer pattern(QStringLiteral(":/chat-background/linework.svg"));
-    constexpr int kTileSize = 192;
+    auto const tile_size = chat_theme::metrics().chat.pattern_tile;
     static QPixmap tile;
     const auto scale = painter.device()->devicePixelRatioF();
-    if (tile.isNull() || tile.devicePixelRatio() != scale)
+    if (tile.isNull() || tile.devicePixelRatio() != scale || tile.width() != qCeil(tile_size * scale))
     {
-        tile = QPixmap(qCeil(kTileSize * scale), qCeil(kTileSize * scale));
+        tile = QPixmap(qCeil(tile_size * scale), qCeil(tile_size * scale));
         tile.setDevicePixelRatio(scale);
         tile.fill(Qt::transparent);
         QPainter texture(&tile);
-        pattern.render(&texture, QRectF(0, 0, kTileSize, kTileSize));
+        pattern.render(&texture, QRectF(0, 0, tile_size, tile_size));
     }
     painter.save();
-    painter.setOpacity(dark ? 0.22 : 0.13);
+    painter.setOpacity(themed_opacity("background_pattern"));
     painter.drawTiledPixmap(area, tile);
     painter.restore();
 }

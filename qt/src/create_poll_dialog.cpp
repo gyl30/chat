@@ -36,18 +36,18 @@ constexpr int kWarnExplanation = 60;
 
 QPixmap add_badge()
 {
-    constexpr int kSize = 22;
-    QPixmap badge(QSize(kSize, kSize) * 2);
+    auto const size = chat_theme::metrics().poll.add_badge;
+    QPixmap badge(QSize(size, size) * 2);
     badge.setDevicePixelRatio(2);
     badge.fill(Qt::transparent);
     QPainter painter(&badge);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setPen(Qt::NoPen);
     painter.setBrush(themed("accent"));
-    painter.drawEllipse(QRectF(0, 0, kSize, kSize));
+    painter.drawEllipse(QRectF(0, 0, size, size));
     painter.setPen(QPen(themed("on_accent"), 2, Qt::SolidLine, Qt::RoundCap));
-    painter.drawLine(QPointF(kSize / 2., 6), QPointF(kSize / 2., kSize - 6));
-    painter.drawLine(QPointF(6, kSize / 2.), QPointF(kSize - 6, kSize / 2.));
+    painter.drawLine(QPointF(size / 2., 6), QPointF(size / 2., size - 6));
+    painter.drawLine(QPointF(6, size / 2.), QPointF(size - 6, size / 2.));
     return badge;
 }
 
@@ -85,7 +85,7 @@ class option_handle final : public QLabel
     {
         setObjectName("pollHandle");
         setCursor(Qt::SizeVerCursor);
-        setFixedSize(24, 24);
+        setFixedSize(chat_theme::metrics().poll.handle, chat_theme::metrics().poll.handle);
         setAlignment(Qt::AlignCenter);
         setToolTip(QStringLiteral("拖动调整顺序"));
     }
@@ -136,7 +136,7 @@ class poll_form final : public QDialog
         connect_inputs();
         connect_session();
         question_->setFocus();
-        resize(chat_theme::kDialogNarrowWidth, list_dialog_height(chat));
+        resize(chat_theme::metrics().dialog.narrow_width, list_dialog_height(chat));
     }
 
     void reject() override
@@ -151,7 +151,7 @@ class poll_form final : public QDialog
     QLabel* add_section(QString text)
     {
         auto* line = new QHBoxLayout;
-        line->setContentsMargins(22, 14, 22, 4);
+        line->setContentsMargins(chat_theme::metrics().poll.question_margins);
         auto* label = new QLabel(text);
         label->setObjectName("pollSection");
         line->addWidget(label, 1);
@@ -186,12 +186,13 @@ class poll_form final : public QDialog
         {
             auto const line = edit->fontMetrics().lineSpacing();
             auto const content = static_cast<int>(edit->document()->size().height()) * line + 12;
-            edit->setFixedHeight(std::clamp(content, line + 16, line * 4 + 16));
+            auto const padding = chat_theme::metrics().poll.edit_padding;
+            edit->setFixedHeight(std::clamp(content, line + padding, line * 4 + padding));
         };
         connect(edit, &QPlainTextEdit::textChanged, edit, grow);
         grow();
         auto* line = new QHBoxLayout;
-        line->setContentsMargins(20, 8, 22, 8);
+        line->setContentsMargins(chat_theme::metrics().poll.option_margins);
         line->addWidget(edit);
         form_->addLayout(line);
         return edit;
@@ -200,7 +201,7 @@ class poll_form final : public QDialog
     void build_form()
     {
         auto* outer = new QVBoxLayout(this);
-        outer->setContentsMargins(0, 0, 0, 14);
+        outer->setContentsMargins(chat_theme::metrics().poll.form_margins);
         outer->setSpacing(0);
         frame_dialog(*this);
         scroll_ = new QScrollArea;
@@ -218,7 +219,7 @@ class poll_form final : public QDialog
         outer->addWidget(scroll_, 1);
         question_warning_ = add_section(QStringLiteral("问题"));
         question_ = add_editor("pollQuestion", QStringLiteral("请输入问题"), false);
-        form_->addSpacing(6);
+        form_->addSpacing(chat_theme::metrics().poll.section_gap);
         add_divider();
         add_section(QStringLiteral("投票选项"));
         options_ = new QWidget;
@@ -237,24 +238,21 @@ class poll_form final : public QDialog
             return &row->toggle();
         };
         show_voters_ = add_setting(
-            u"eye", QColor(0x4D, 0xA8, 0xEC), QStringLiteral("显示投票人"), QStringLiteral("在每个选项上显示投票人的名字。"), "pollShowVoters");
+            u"eye", themed("tile_blue"), QStringLiteral("显示投票人"), QStringLiteral("在每个选项上显示投票人的名字。"), "pollShowVoters");
         multiple_ = add_setting(
-            u"list-checks", QColor(0xF0, 0x9E, 0x2C), QStringLiteral("允许多选"), QStringLiteral("投票人可以选择多个选项。"), "pollMultiple");
-        quiz_ = add_setting(u"circle-check",
-                            QColor(0x48, 0xBD, 0x62),
-                            QStringLiteral("设置正确答案"),
-                            QStringLiteral("标记一个正确选项，投票后不能更改。"),
-                            "pollQuiz");
+            u"list-checks", themed("tile_orange"), QStringLiteral("允许多选"), QStringLiteral("投票人可以选择多个选项。"), "pollMultiple");
+        quiz_ = add_setting(
+            u"circle-check", themed("tile_green"), QStringLiteral("设置正确答案"), QStringLiteral("标记一个正确选项，投票后不能更改。"), "pollQuiz");
         solution_ = new QWidget;
         auto* solution_column = new QVBoxLayout(solution_);
         solution_column->setContentsMargins(0, 0, 0, 0);
         solution_column->setSpacing(0);
         auto* outer_form = std::exchange(form_, solution_column);
-        form_->addSpacing(8);
+        form_->addSpacing(chat_theme::metrics().poll.setting_gap);
         add_divider();
         explanation_warning_ = add_section(QStringLiteral("解析"));
         explanation_ = add_editor("pollExplanation", QStringLiteral("添加说明（可选）"), true);
-        form_->addSpacing(8);
+        form_->addSpacing(chat_theme::metrics().poll.setting_gap);
         add_divider(QStringLiteral("选错答案的用户会看到这段说明，适合用于讲解。"));
         form_ = outer_form;
         form_->addWidget(solution_);
@@ -262,15 +260,15 @@ class poll_form final : public QDialog
         feedback_ = new QLabel;
         feedback_->setWordWrap(true);
         feedback_->setObjectName("pollFeedback");
-        feedback_->setContentsMargins(22, 8, 22, 0);
+        feedback_->setContentsMargins(chat_theme::metrics().poll.feedback_margins);
         feedback_->hide();
         outer->addWidget(feedback_);
         auto* footer = new QWidget;
         footer->setObjectName("pollFooter");
         footer->setAttribute(Qt::WA_StyledBackground);
         auto* actions = new QHBoxLayout(footer);
-        actions->setContentsMargins(12, 8, 12, 0);
-        actions->setSpacing(4);
+        actions->setContentsMargins(chat_theme::metrics().poll.actions_margins);
+        actions->setSpacing(chat_theme::metrics().poll.actions_spacing);
         actions->addStretch();
         auto make_button = [footer, actions](QString text, char const* name)
         {
@@ -467,19 +465,19 @@ class poll_form final : public QDialog
     {
         auto* row = new QWidget(options_);
         auto* inset = new QHBoxLayout(row);
-        inset->setContentsMargins(22, 0, 0, 0);
+        inset->setContentsMargins(chat_theme::metrics().poll.solution_margins);
         auto* body = new QWidget(row);
         body->setObjectName("pollOptionRow");
         body->setAttribute(Qt::WA_StyledBackground);
         inset->addWidget(body);
         auto* line = new QHBoxLayout(body);
-        line->setContentsMargins(0, 11, 14, 11);
-        line->setSpacing(10);
+        line->setContentsMargins(chat_theme::metrics().poll.solution_line_margins);
+        line->setSpacing(chat_theme::metrics().poll.solution_line_spacing);
         auto* handle = new option_handle(row, rows_, [this] { refresh_tab_order(); });
         line->addWidget(handle);
         auto* correct = new QRadioButton(body);
         correct->setObjectName("pollCorrect");
-        correct->setFixedWidth(24);
+        correct->setFixedWidth(chat_theme::metrics().poll.correct_width);
         correct->setToolTip(QStringLiteral("设为正确答案"));
         correct->setAccessibleName(QStringLiteral("设为正确答案"));
         answers_.addButton(correct);
@@ -497,7 +495,7 @@ class poll_form final : public QDialog
         remove->setAccessibleName(QStringLiteral("删除选项"));
         remove->setToolTip(QStringLiteral("删除选项"));
         remove->setIcon(svg_icon(u"close", themed("text_secondary"), {16, 16}));
-        remove->setIconSize({16, 16});
+        remove->setIconSize({chat_theme::metrics().poll.remove_icon, chat_theme::metrics().poll.remove_icon});
         remove->setAutoRaise(true);
         line->addWidget(remove);
         rows_->addWidget(row);

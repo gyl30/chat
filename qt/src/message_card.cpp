@@ -11,7 +11,7 @@ namespace
 {
 QFont title_font(QFont font)
 {
-    font.setWeight(static_cast<QFont::Weight>(chat_theme::kWeightSemibold));
+    font.setWeight(static_cast<QFont::Weight>(chat_theme::metrics().weight.semibold));
     return font;
 }
 
@@ -132,7 +132,7 @@ int layout_poll_card(QPainter* painter,
 {
     auto const title = title_font(font);
     QFontMetrics const metrics(font);
-    auto const small = chat_font(font, chat_theme::kFontMeta);
+    auto const small = chat_font(font, chat_theme::metrics().font.meta);
     QFontMetrics const small_metrics(small);
     auto text_row = [&](int y, int x, int available, QFont const& face, QString text, QColor ink)
     {
@@ -203,16 +203,16 @@ int layout_poll_card(QPainter* painter,
     y += std::max(18, type_height) + 8;
     const auto percents = poll_percentages(poll);
     auto percent_font = font;
-    percent_font.setWeight(static_cast<QFont::Weight>(chat_theme::kWeightSemibold));
+    percent_font.setWeight(static_cast<QFont::Weight>(chat_theme::metrics().weight.semibold));
     const QFontMetrics percent_metrics(percent_font);
     const int result_left = percent_metrics.horizontalAdvance(QStringLiteral("100%")) + 12;
-    constexpr int kBarHeight = 4, min_bar = 4, bar_right = 4, bar_gap = 6, kAnswerLeft = 32, kRadio = 18;
+    auto const& sizes = chat_theme::metrics().poll;
     for (const auto& option : poll.options)
     {
         auto bit = chat::poll_bit(option.position);
         bool chosen = (poll.selection & bit) != 0;
         bool correct = poll.correct == option.position;
-        int left = results ? result_left : kAnswerLeft;
+        int left = results ? result_left : sizes.answer_left;
         int h = text_row(y + 5, left, width - left, font, QString::fromStdString(option.label), themed("text"));
         QRect row(0, y, width, h + (results ? 18 : 20));
         auto ink = themed(correct ? "online" : poll.quiz && chosen ? "danger" : "accent");
@@ -225,19 +225,19 @@ int layout_poll_card(QPainter* painter,
                 painter->setFont(percent_font);
                 painter->setPen(themed("text_secondary"));
                 painter->drawText(QRect(0, y + 5, left - 5, percent_metrics.height()), Qt::AlignRight, QString::number(percent) + u'%');
-                const auto bar_y = y + 5 + std::max(h, percent_metrics.height()) + bar_gap;
-                const auto available = width - left - bar_right;
+                const auto bar_y = y + 5 + std::max(h, percent_metrics.height()) + sizes.bar_gap;
+                const auto available = width - left - sizes.bar_right;
                 auto track = ink;
                 track.setAlphaF(0.15f);
                 painter->setPen(Qt::NoPen);
                 painter->setBrush(track);
-                painter->drawRoundedRect(QRectF(left, bar_y, available, kBarHeight), 2, 2);
+                painter->drawRoundedRect(QRectF(left, bar_y, available, sizes.bar_height), 2, 2);
                 painter->setBrush(ink);
-                const auto length = min_bar + (available - min_bar) * percent / 100.;
-                painter->drawRoundedRect(QRectF(left, bar_y, length, kBarHeight), 2, 2);
+                const auto length = sizes.bar_min_width + (available - sizes.bar_min_width) * percent / 100.;
+                painter->drawRoundedRect(QRectF(left, bar_y, length, sizes.bar_height), 2, 2);
                 if (chosen || correct)
                 {
-                    QPoint p(left - 16, bar_y + kBarHeight / 2);
+                    QPoint p(left - 16, bar_y + sizes.bar_height / 2);
                     painter->setPen(Qt::NoPen);
                     painter->setBrush(ink);
                     painter->drawEllipse(p, 7, 7);
@@ -256,7 +256,7 @@ int layout_poll_card(QPainter* painter,
             }
             else
             {
-                QRectF box(1, y + 5 + (metrics.height() - kRadio) / 2. + 1, kRadio - 2, kRadio - 2);
+                QRectF box(1, y + 5 + (metrics.height() - sizes.radio) / 2. + 1, sizes.radio - 2, sizes.radio - 2);
                 auto const center = box.center();
                 auto const marked = (draft & bit) != 0;
                 auto const shape = [&](QRectF const& area)

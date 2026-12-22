@@ -24,7 +24,6 @@ struct category
 constexpr int kColumns = 8;
 constexpr int kRows = 5;
 constexpr int kRecentLimit = 16;
-constexpr int kButtonSize = 38;
 
 QList<category> const& categories()
 {
@@ -89,13 +88,13 @@ emoji_panel::emoji_panel(QWidget* parent) : QFrame(parent, Qt::Popup)
     recent_ = QSettings().value(recent_key()).toStringList();
 
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(8, 8, 8, 8);
-    layout->setSpacing(6);
+    layout->setContentsMargins(chat_theme::metrics().emoji.margins);
+    layout->setSpacing(chat_theme::metrics().emoji.spacing);
 
     auto font = emoji_input_font(this->font());
-    font.setPixelSize(chat_theme::kFontLarge);
+    font.setPixelSize(chat_theme::metrics().font.large);
     auto* tab_row = new QHBoxLayout;
-    tab_row->setSpacing(2);
+    tab_row->setSpacing(chat_theme::metrics().emoji.tab_spacing);
     auto* group = new QButtonGroup(this);
     group->setExclusive(true);
     auto const add_tab = [&](QString const& icon, QString const& name)
@@ -108,7 +107,7 @@ emoji_panel::emoji_panel(QWidget* parent) : QFrame(parent, Qt::Popup)
         tab->setFont(font);
         tab->setCheckable(true);
         tab->setAutoRaise(true);
-        tab->setFixedSize(kButtonSize, 32);
+        tab->setFixedSize(chat_theme::metrics().emoji.button, chat_theme::metrics().emoji.tab_height);
         tab->setCursor(Qt::PointingHandCursor);
         group->addButton(tab, static_cast<int>(tabs_.size()));
         tab_row->addWidget(tab);
@@ -123,10 +122,11 @@ emoji_panel::emoji_panel(QWidget* parent) : QFrame(parent, Qt::Popup)
     layout->addLayout(tab_row);
 
     grid_host_ = new QWidget(this);
-    grid_host_->setFixedSize(kColumns * kButtonSize + (kColumns - 1) * 2, kRows * kButtonSize + (kRows - 1) * 2);
+    auto const& sizes = chat_theme::metrics().emoji;
+    grid_host_->setFixedSize(kColumns * sizes.button + (kColumns - 1) * sizes.grid_spacing, kRows * sizes.button + (kRows - 1) * sizes.grid_spacing);
     grid_ = new QGridLayout(grid_host_);
     grid_->setContentsMargins(0, 0, 0, 0);
-    grid_->setSpacing(2);
+    grid_->setSpacing(sizes.grid_spacing);
     grid_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     layout->addWidget(grid_host_);
 
@@ -145,7 +145,7 @@ void emoji_panel::show_category(int index)
     }
     auto const& list = index == 0 ? recent_ : categories()[index - 1].emoji;
     auto font = emoji_input_font(this->font());
-    font.setPixelSize(chat_theme::kFontEmoji);
+    font.setPixelSize(chat_theme::metrics().font.emoji);
     for (int i = 0; i < list.size() && i < kColumns * kRows; ++i)
     {
         auto* button = new QToolButton(grid_host_);
@@ -153,7 +153,7 @@ void emoji_panel::show_category(int index)
         button->setText(list[i]);
         button->setAccessibleName(list[i]);
         button->setFont(font);
-        button->setFixedSize(kButtonSize, kButtonSize);
+        button->setFixedSize(chat_theme::metrics().emoji.button, chat_theme::metrics().emoji.button);
         button->setAutoRaise(true);
         button->setCursor(Qt::PointingHandCursor);
         connect(button,

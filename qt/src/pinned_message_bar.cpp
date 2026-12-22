@@ -5,13 +5,14 @@
 #include <QToolButton>
 
 #include "pinned_message_button.hpp"
+#include "theme_metrics.hpp"
 
 pinned_message_bar::pinned_message_bar(QWidget* parent) : QWidget(parent)
 {
     setObjectName(QStringLiteral("pinnedMessageBar"));
     setAttribute(Qt::WA_StyledBackground);
     auto* layout = new QHBoxLayout(this);
-    layout->setContentsMargins(16, 0, 12, 0);
+    layout->setContentsMargins(chat_theme::metrics().chat.pinned_margins);
     message_ = new pinned_message_button(this);
     message_->setObjectName(QStringLiteral("pinnedMessageButton"));
     message_->setFlat(true);

@@ -24,23 +24,22 @@ class profile_row final : public QPushButton
         initStyleOption(&option);
         QPainter painter(this);
         style()->drawControl(QStyle::CE_PushButtonBevel, &option, &painter, this);
-        constexpr int kInset = 14;
-        constexpr int kTextColumn = 60;
+        auto const& sizes = chat_theme::metrics().profile;
         auto const size = iconSize();
         icon().paint(&painter,
-                     {kInset, (height() - size.height()) / 2, size.width(), size.height()},
+                     {sizes.action_inset, (height() - size.height()) / 2, size.width(), size.height()},
                      Qt::AlignCenter,
                      isEnabled() ? QIcon::Normal : QIcon::Disabled);
-        int const right = navigation_ ? 40 : kInset;
-        auto const available = width() - kTextColumn - right;
+        int const right = navigation_ ? 40 : sizes.action_inset;
+        auto const available = width() - sizes.action_text_column - right;
         painter.setPen(themed(!isEnabled() ? "text_muted" : danger_ ? "danger" : "text"));
-        painter.drawText(QRect{kTextColumn, 0, available, height()},
+        painter.drawText(QRect{sizes.action_text_column, 0, available, height()},
                          Qt::AlignVCenter | Qt::AlignLeft,
                          fontMetrics().elidedText(text(), Qt::ElideRight, available));
         if (navigation_)
         {
             auto const arrow = svg_icon(u"chevron-right", themed("text_muted"), {16, 16});
-            arrow.paint(&painter, {width() - kInset - 16, (height() - 16) / 2, 16, 16});
+            arrow.paint(&painter, {width() - sizes.action_inset - 16, (height() - 16) / 2, 16, 16});
         }
     }
 
@@ -69,9 +68,9 @@ QToolButton* profile_action(QWidget* parent, QString const& text, QStringView ic
     button->setProperty("profileAction", true);
     button->setProperty("danger", danger);
     button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-    button->setIconSize({24, 24});
+    button->setIconSize({chat_theme::metrics().profile.action_icon, chat_theme::metrics().profile.action_icon});
     button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    button->setFixedHeight(60);
+    button->setFixedHeight(chat_theme::metrics().profile.action_height);
     profile_icon(*button, icon, danger);
     return button;
 }
@@ -82,7 +81,7 @@ QPushButton* profile_entry(QWidget* parent, QString const& text, QStringView ico
     button->setAutoDefault(false);
     button->setProperty("profileEntry", true);
     button->setProperty("danger", danger);
-    button->setIconSize({24, 24});
+    button->setIconSize({chat_theme::metrics().profile.action_icon, chat_theme::metrics().profile.action_icon});
     button->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     profile_icon(*button, icon, danger);
     return button;

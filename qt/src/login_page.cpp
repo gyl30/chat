@@ -20,7 +20,7 @@
 
 void login_page::dock_server_settings()
 {
-    server_settings_->setFixedSize(34, 34);
+    server_settings_->setFixedSize(chat_theme::metrics().auth.server_button, chat_theme::metrics().auth.server_button);
     card_layout_->insertWidget(card_layout_->indexOf(server_edit_), server_settings_, 0, Qt::AlignHCenter);
 }
 
@@ -32,11 +32,11 @@ login_page::login_page(QString server_url, QWidget* parent) : QWidget(parent)
 
     auto* card = new QFrame(this);
     card->setObjectName(QStringLiteral("loginCard"));
-    card->setFixedWidth(chat_theme::kAuthCardWidth);
+    card->setFixedWidth(chat_theme::metrics().auth_card_width());
     auto* layout = new QVBoxLayout(card);
     card_layout_ = layout;
-    layout->setContentsMargins(chat_theme::kAuthPadding, 8, chat_theme::kAuthPadding, 20);
-    layout->setSpacing(chat_theme::kAuthSpacing);
+    layout->setContentsMargins(chat_theme::metrics().auth.padding, 8, chat_theme::metrics().auth.padding, 20);
+    layout->setSpacing(chat_theme::metrics().auth.spacing);
 
     server_settings_ = new QToolButton(this);
     server_settings_->setObjectName(QStringLiteral("serverSettingsButton"));
@@ -49,10 +49,10 @@ login_page::login_page(QString server_url, QWidget* parent) : QWidget(parent)
 
     avatar_ = new QLabel(card);
     avatar_->setObjectName(QStringLiteral("loginAvatar"));
-    avatar_->setFixedSize(chat_theme::kLoginAvatarSize, chat_theme::kLoginAvatarSize);
+    avatar_->setFixedSize(chat_theme::metrics().auth.avatar, chat_theme::metrics().auth.avatar);
     avatar_->setAlignment(Qt::AlignCenter);
     layout->addWidget(avatar_, 0, Qt::AlignHCenter);
-    layout->addSpacing(12);
+    layout->addSpacing(chat_theme::metrics().auth.avatar_gap);
 
     if (server_url.isEmpty())
     {
@@ -202,7 +202,7 @@ QStringList login_page::recent_accounts()
 void login_page::update_identity()
 {
     auto const username = username_edit_->text();
-    auto const size = chat_theme::kLoginAvatarSize;
+    auto const size = chat_theme::metrics().auth.avatar;
     avatar_->setPixmap(username.isEmpty() ? svg_icon(u"chat", themed("on_accent"), QSize(size / 2, size / 2)).pixmap(size / 2, size / 2)
                                           : avatar_icon(username, size).pixmap(size, size));
     avatar_->setProperty("empty", username.isEmpty());

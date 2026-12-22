@@ -66,11 +66,11 @@ group_dialog::group_dialog(client_bridge& client,
 {
     setObjectName(QStringLiteral("groupDialog"));
     setWindowTitle(QStringLiteral("群资料"));
-    resize(chat_theme::kDialogMediumWidth, 650);
-    setMinimumSize(360, 360);
+    resize(chat_theme::metrics().dialog.medium_width, 650);
+    setMinimumSize(chat_theme::metrics().group.min_width, chat_theme::metrics().group.min_height);
     auto* outer = new QVBoxLayout(this);
     frame_dialog(*this);
-    outer->setContentsMargins(0, 0, 0, 8);
+    outer->setContentsMargins(chat_theme::metrics().group.margins);
     outer->setSpacing(0);
     auto* title_bar = outer->menuBar();
     auto* title_row = qobject_cast<QHBoxLayout*>(title_bar->layout());
@@ -78,14 +78,14 @@ group_dialog::group_dialog(client_bridge& client,
     back_->setObjectName(QStringLiteral("groupProfileBack"));
     back_->setAccessibleName(QStringLiteral("返回群资料"));
     back_->setToolTip(QStringLiteral("返回群资料"));
-    back_->setFixedSize(32, 32);
-    back_->setIconSize(chat_theme::kActionIcon);
+    back_->setFixedSize(chat_theme::metrics().group.header_button, chat_theme::metrics().group.header_button);
+    back_->setIconSize(chat_theme::metrics().icon.action_size());
     back_->setProperty("navigationTool", true);
-    auto back_icon = [this] { back_->setIcon(svg_icon(u"back", themed("text_secondary"), chat_theme::kActionIcon)); };
+    auto back_icon = [this] { back_->setIcon(svg_icon(u"back", themed("text_secondary"), chat_theme::metrics().icon.action_size())); };
     back_icon();
     connect(&theme_manager::instance(), &theme_manager::changed, this, back_icon);
     title_row->insertWidget(0, back_);
-    findChild<QLabel*>(QStringLiteral("dialogTitle"))->setFixedHeight(42);
+    findChild<QLabel*>(QStringLiteral("dialogTitle"))->setFixedHeight(chat_theme::metrics().group.title_height);
 
     pages_ = new QStackedWidget(this);
     pages_->setObjectName(QStringLiteral("groupProfilePages"));
@@ -170,12 +170,13 @@ void group_dialog::setup_overview(client_bridge& client)
     auto* identity = new QFrame(overview);
     identity->setObjectName(QStringLiteral("profileHeaderSection"));
     auto* identity_layout = new QVBoxLayout(identity);
-    identity_layout->setContentsMargins(20, 18, 20, 16);
-    identity_layout->setSpacing(8);
+    identity_layout->setContentsMargins(chat_theme::metrics().group.identity_margins);
+    identity_layout->setSpacing(chat_theme::metrics().group.identity_spacing);
     overview_avatar_ = new QLabel(identity);
     overview_avatar_->setObjectName(QStringLiteral("groupOverviewAvatar"));
-    overview_avatar_->setFixedSize(kProfileAvatarSize, kProfileAvatarSize);
-    overview_avatar_->setPixmap(avatar_icon(title_, kProfileAvatarSize, {}, conversation_).pixmap(kProfileAvatarSize));
+    overview_avatar_->setFixedSize(chat_theme::metrics().profile.avatar, chat_theme::metrics().profile.avatar);
+    overview_avatar_->setPixmap(
+        avatar_icon(title_, chat_theme::metrics().profile.avatar, {}, conversation_).pixmap(chat_theme::metrics().profile.avatar));
     identity_layout->addWidget(overview_avatar_, 0, Qt::AlignHCenter);
     overview_title_ = new QLabel(title_, identity);
     overview_title_->setObjectName(QStringLiteral("groupOverviewTitle"));
@@ -189,7 +190,7 @@ void group_dialog::setup_overview(client_bridge& client)
     identity_layout->addWidget(overview_count_);
 
     auto* quick = new QHBoxLayout;
-    quick->setSpacing(9);
+    quick->setSpacing(chat_theme::metrics().group.quick_spacing);
     notification_ = profile_action(identity, QStringLiteral("静音"), {});
     notification_->setObjectName(QStringLiteral("groupNotificationButton"));
     leave_button_ = profile_action(identity, QStringLiteral("退出群聊"), u"logout", true);
@@ -204,8 +205,8 @@ void group_dialog::setup_overview(client_bridge& client)
     page_layout->addWidget(identity);
     auto* body = new QWidget(overview);
     auto* overview_layout = new QVBoxLayout(body);
-    overview_layout->setContentsMargins(16, 8, 16, 16);
-    overview_layout->setSpacing(8);
+    overview_layout->setContentsMargins(chat_theme::metrics().group.overview_margins);
+    overview_layout->setSpacing(chat_theme::metrics().group.overview_spacing);
     page_layout->addWidget(body, 1);
     connect(notification_,
             &QToolButton::clicked,
@@ -224,8 +225,8 @@ void group_dialog::setup_overview(client_bridge& client)
     details_ = new QFrame(body);
     details_->setObjectName(QStringLiteral("profileInfoSection"));
     auto* details_layout = new QVBoxLayout(details_);
-    details_layout->setContentsMargins(6, 6, 6, 6);
-    details_layout->setSpacing(8);
+    details_layout->setContentsMargins(chat_theme::metrics().group.details_margins);
+    details_layout->setSpacing(chat_theme::metrics().group.details_spacing);
     overview_layout->addWidget(details_);
     description_ = new QLabel(details_);
     description_->setObjectName(QStringLiteral("groupDescription"));
@@ -246,8 +247,8 @@ void group_dialog::setup_overview(client_bridge& client)
                 {
                     if (key == -conversation_)
                     {
-                        overview_avatar_->setPixmap(
-                            avatar_icon(title_, kProfileAvatarSize, avatars_->image(key), conversation_).pixmap(kProfileAvatarSize));
+                        overview_avatar_->setPixmap(avatar_icon(title_, chat_theme::metrics().profile.avatar, avatars_->image(key), conversation_)
+                                                        .pixmap(chat_theme::metrics().profile.avatar));
                     }
                 });
     }
@@ -261,7 +262,7 @@ void group_dialog::setup_overview(client_bridge& client)
     overview_announcement_->setTextFormat(Qt::PlainText);
     overview_announcement_->setWordWrap(true);
     overview_announcement_->setMinimumWidth(1);
-    overview_announcement_->setMaximumHeight(120);
+    overview_announcement_->setMaximumHeight(chat_theme::metrics().group.announcement_max_height);
     overview_announcement_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     details_layout->addWidget(overview_announcement_);
     read_announcement_button_ = new QPushButton(QStringLiteral("查看完整公告"), details_);
@@ -277,12 +278,14 @@ void group_dialog::setup_overview(client_bridge& client)
                 QDialog dialog(this);
                 dialog.setObjectName(QStringLiteral("groupAnnouncementDialog"));
                 dialog.setWindowTitle(QStringLiteral("群公告"));
-                dialog.resize(chat_theme::kDialogMediumWidth, 400);
+                dialog.resize(chat_theme::metrics().dialog.medium_width, 400);
                 auto* layout = new QVBoxLayout(&dialog);
                 frame_dialog(dialog);
-                layout->setContentsMargins(
-                    chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding);
-                layout->setSpacing(chat_theme::kDialogSpacing);
+                layout->setContentsMargins(chat_theme::metrics().dialog.padding,
+                                           chat_theme::metrics().dialog.padding,
+                                           chat_theme::metrics().dialog.padding,
+                                           chat_theme::metrics().dialog.padding);
+                layout->setSpacing(chat_theme::metrics().dialog.spacing);
                 auto* text = new QPlainTextEdit(announcement_, &dialog);
                 text->setReadOnly(true);
                 text->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
@@ -311,7 +314,7 @@ void group_dialog::setup_overview(client_bridge& client)
     overview_invite_->setWordWrap(true);
     overview_invite_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     auto* invite_overview_row = new QHBoxLayout;
-    invite_overview_row->setSpacing(chat_theme::kDialogSpacing);
+    invite_overview_row->setSpacing(chat_theme::metrics().dialog.spacing);
     invite_overview_row->addWidget(overview_invite_);
     overview_copy_invite_ = new QPushButton(QStringLiteral("复制邀请码"), details_);
     overview_copy_invite_->setObjectName(QStringLiteral("groupOverviewCopyInvite"));
@@ -350,8 +353,11 @@ void group_dialog::setup_management(bool join_approval)
     auto* management = new QWidget(management_scroll_);
     management_scroll_->setWidget(management);
     auto* layout = new QVBoxLayout(management);
-    layout->setContentsMargins(chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding);
-    layout->setSpacing(chat_theme::kDialogSpacing);
+    layout->setContentsMargins(chat_theme::metrics().dialog.padding,
+                               chat_theme::metrics().dialog.padding,
+                               chat_theme::metrics().dialog.padding,
+                               chat_theme::metrics().dialog.padding);
+    layout->setSpacing(chat_theme::metrics().dialog.spacing);
     auto* name_heading = new QLabel(QStringLiteral("群资料"), management);
     name_heading->setObjectName(QStringLiteral("groupSectionHeading"));
     layout->addWidget(name_heading);
@@ -420,10 +426,10 @@ void group_dialog::setup_management(bool join_approval)
     announcement_edit_->setObjectName(QStringLiteral("groupAnnouncementEdit"));
     announcement_edit_->setPlaceholderText(QStringLiteral("暂无公告"));
     announcement_edit_->setAccessibleName(QStringLiteral("群公告"));
-    announcement_edit_->setFixedHeight(112);
+    announcement_edit_->setFixedHeight(chat_theme::metrics().group.announcement_edit_height);
     layout->addWidget(announcement_edit_);
     auto* announcement_row = new QHBoxLayout;
-    announcement_row->setSpacing(chat_theme::kDialogSpacing);
+    announcement_row->setSpacing(chat_theme::metrics().dialog.spacing);
     announcement_row->addStretch();
     announcement_button_ = new QPushButton(QStringLiteral("保存公告"), this);
     announcement_button_->setObjectName(QStringLiteral("groupAnnouncementButton"));
@@ -438,7 +444,7 @@ void group_dialog::setup_management(bool join_approval)
     invite_controls_ = new QWidget(this);
     auto* invite_layout = new QVBoxLayout(invite_controls_);
     invite_layout->setContentsMargins(0, 0, 0, 0);
-    invite_layout->setSpacing(chat_theme::kDialogSpacing);
+    invite_layout->setSpacing(chat_theme::metrics().dialog.spacing);
     auto* invite_heading = new QLabel(QStringLiteral("邀请码"), invite_controls_);
     invite_heading->setObjectName(QStringLiteral("groupSectionHeading"));
     invite_layout->addWidget(invite_heading);
@@ -453,7 +459,7 @@ void group_dialog::setup_management(bool join_approval)
     invite_edit_->setAccessibleName(QStringLiteral("群邀请码"));
     invite_layout->addWidget(invite_edit_);
     auto* invite_row = new QHBoxLayout;
-    invite_row->setSpacing(chat_theme::kDialogSpacing);
+    invite_row->setSpacing(chat_theme::metrics().dialog.spacing);
     invite_row->addStretch();
     create_invite_button_ = new QPushButton(QStringLiteral("生成邀请码"), invite_controls_);
     create_invite_button_->setObjectName(QStringLiteral("groupCreateInviteButton"));
@@ -500,9 +506,9 @@ void group_dialog::setup_members(QVBoxLayout* members_layout)
     search->setToolTip(QStringLiteral("搜索成员"));
     search->setCheckable(true);
     search->setProperty("navigationTool", true);
-    search->setFixedSize(32, 32);
-    search->setIconSize(chat_theme::kActionIcon);
-    auto search_icon = [search] { search->setIcon(svg_icon(u"search", themed("text_secondary"), chat_theme::kActionIcon)); };
+    search->setFixedSize(chat_theme::metrics().group.header_button, chat_theme::metrics().group.header_button);
+    search->setIconSize(chat_theme::metrics().icon.action_size());
+    auto search_icon = [search] { search->setIcon(svg_icon(u"search", themed("text_secondary"), chat_theme::metrics().icon.action_size())); };
     search_icon();
     connect(&theme_manager::instance(), &theme_manager::changed, search, search_icon);
     header->addWidget(search);
@@ -511,9 +517,10 @@ void group_dialog::setup_members(QVBoxLayout* members_layout)
     invite_button_->setAccessibleName(QStringLiteral("邀请好友"));
     invite_button_->setToolTip(QStringLiteral("邀请好友"));
     invite_button_->setProperty("navigationTool", true);
-    invite_button_->setFixedSize(32, 32);
-    invite_button_->setIconSize(chat_theme::kActionIcon);
-    auto invite_icon = [this] { invite_button_->setIcon(svg_icon(u"user-plus", themed("text_secondary"), chat_theme::kActionIcon)); };
+    invite_button_->setFixedSize(chat_theme::metrics().group.header_button, chat_theme::metrics().group.header_button);
+    invite_button_->setIconSize(chat_theme::metrics().icon.action_size());
+    auto invite_icon = [this]
+    { invite_button_->setIcon(svg_icon(u"user-plus", themed("text_secondary"), chat_theme::metrics().icon.action_size())); };
     invite_icon();
     connect(&theme_manager::instance(), &theme_manager::changed, invite_button_, invite_icon);
     header->addWidget(invite_button_);
@@ -614,7 +621,7 @@ void group_dialog::setup_members(QVBoxLayout* members_layout)
                 if (item && list_->hasFocus())
                 {
                     auto const point = list_->mapTo(overview_scroll_->widget(), list_->visualItemRect(item).center());
-                    overview_scroll_->ensureVisible(point.x(), point.y(), 0, chat_theme::kMemberRowHeight / 2);
+                    overview_scroll_->ensureVisible(point.x(), point.y(), 0, chat_theme::metrics().list.member_row_height / 2);
                 }
             });
     admin_button_ = new QPushButton(QStringLiteral("设为管理员"), this);
@@ -1120,7 +1127,7 @@ void group_dialog::filter_members()
         count += !list_->item(i)->isHidden();
     }
     const bool empty_search = !query.isEmpty() && !count;
-    list_->setFixedHeight(empty_search ? 70 : count * chat_theme::kMemberRowHeight);
+    list_->setFixedHeight(empty_search ? 70 : count * chat_theme::metrics().list.member_row_height);
     members_empty_->set_message(empty_search ? QStringLiteral("未找到成员") : QString{});
     update_actions();
 }
@@ -1175,8 +1182,8 @@ void group_dialog::set_conversations(QList<conversation_data> conversations, QSt
         avatars_->observe(-conversation_, found->avatar);
     }
     overview_avatar_->setPixmap(
-        avatar_icon(found->username, kProfileAvatarSize, avatars_ ? avatars_->image(-conversation_) : QPixmap{}, conversation_)
-            .pixmap(kProfileAvatarSize));
+        avatar_icon(found->username, chat_theme::metrics().profile.avatar, avatars_ ? avatars_->image(-conversation_) : QPixmap{}, conversation_)
+            .pixmap(chat_theme::metrics().profile.avatar));
     if (title_ != found->username)
     {
         auto const modified = title_edit_->text() != title_;

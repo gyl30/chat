@@ -23,12 +23,12 @@ add_contact_dialog::add_contact_dialog(QWidget* host, avatar_cache& avatars, std
     setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
     setWindowModality(Qt::WindowModal);
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 16);
+    layout->setContentsMargins(chat_theme::metrics().profile.add_contact_margins);
     layout->setSpacing(0);
     frame_dialog(*this, false);
     auto* top = new QVBoxLayout;
-    top->setContentsMargins(chat_theme::kDialogPadding, 4, chat_theme::kDialogPadding, 8);
-    top->setSpacing(chat_theme::kDialogSpacing);
+    top->setContentsMargins(chat_theme::metrics().dialog.padding, 4, chat_theme::metrics().dialog.padding, 8);
+    top->setSpacing(chat_theme::metrics().dialog.spacing);
     search_ = new QLineEdit(this);
     search_->setObjectName(QStringLiteral("userSearchEdit"));
     search_->setPlaceholderText(QStringLiteral("用户名或昵称，按回车查找"));
@@ -42,7 +42,7 @@ add_contact_dialog::add_contact_dialog(QWidget* host, avatar_cache& avatars, std
     body_layout->setSpacing(0);
     intro_ = new dialog_intro(
         u"user-plus", QStringLiteral("查找想添加的人"), QStringLiteral("输入对方的用户名或昵称后按回车查找，找到后点击查看资料并添加"), body);
-    intro_->setContentsMargins(chat_theme::kDialogPadding, 0, chat_theme::kDialogPadding, 0);
+    intro_->setContentsMargins(chat_theme::metrics().dialog.padding, 0, chat_theme::metrics().dialog.padding, 0);
     body_layout->addWidget(intro_, 1, Qt::AlignVCenter);
     layout->addWidget(body, 1);
 
@@ -124,7 +124,7 @@ void add_contact_dialog::open_under(QWidget* parent)
     {
         set_status(QStringLiteral("当前离线"), QStringLiteral("恢复连接后即可查找用户"));
     }
-    setFixedSize(chat_theme::kDialogNarrowWidth, list_dialog_height(*parent));
+    setFixedSize(chat_theme::metrics().dialog.narrow_width, list_dialog_height(*parent));
     open();
     search_->setFocus();
 }

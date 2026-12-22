@@ -18,14 +18,16 @@ namespace
 QRect user_avatar_rect(QRect const& row, user_delegate::layout mode)
 {
     auto const avatar_size = mode == user_delegate::layout::kCompact ? 40 : 48;
-    return {row.left() + chat_theme::kDialogLeft, row.top() + (row.height() - avatar_size) / 2, avatar_size, avatar_size};
+    return {row.left() + chat_theme::metrics().conversation.left, row.top() + (row.height() - avatar_size) / 2, avatar_size, avatar_size};
 }
 
-constexpr int kMenuButton = 28;
 
 QRect user_menu_rect(QRect const& row)
 {
-    return {row.right() - chat_theme::kDialogRight - kMenuButton + 1, row.center().y() - kMenuButton / 2, kMenuButton, kMenuButton};
+    return {row.right() - chat_theme::metrics().conversation.right - chat_theme::metrics().list.menu_button + 1,
+            row.center().y() - chat_theme::metrics().list.menu_button / 2,
+            chat_theme::metrics().list.menu_button,
+            chat_theme::metrics().list.menu_button};
 }
 }
 
@@ -86,7 +88,7 @@ void user_delegate::paint(QPainter* painter, QStyleOptionViewItem const& option,
     }
 
     auto const left = avatar_rect.right() + 12;
-    auto right = rect.right() - chat_theme::kDialogRight + 1;
+    auto right = rect.right() - chat_theme::metrics().conversation.right + 1;
     if (index.data(kMenuRole).toBool())
     {
         if (selected || hovered)
@@ -94,14 +96,15 @@ void user_delegate::paint(QPainter* painter, QStyleOptionViewItem const& option,
             auto const area = user_menu_rect(rect);
             svg_icon(u"more", themed("text_secondary"), {20, 20}).paint(painter, area.adjusted(4, 4, -4, -4));
         }
-        right -= kMenuButton + 8;
+        right -= chat_theme::metrics().list.menu_button + 8;
     }
     auto const badge = index.data(kBadgeRole).toString();
     const auto request_status = index.data(Qt::StatusTipRole);
     const auto status = status_ ? status_(index) : request_status.isValid() ? request_status.toString() : presence_text(online);
 
-    QFont const username_font = chat_font(option.font, mode_ == layout::kCompact ? chat_theme::kFontBody : chat_theme::kFontTitle, true);
-    QFont const status_font = chat_font(option.font, chat_theme::kFontMeta);
+    QFont const username_font =
+        chat_font(option.font, mode_ == layout::kCompact ? chat_theme::metrics().font.body : chat_theme::metrics().font.title, true);
+    QFont const status_font = chat_font(option.font, chat_theme::metrics().font.meta);
     if (!badge.isEmpty())
     {
         auto const width = QFontMetrics(status_font).horizontalAdvance(badge);
@@ -146,5 +149,5 @@ QSize user_delegate::sizeHint(QStyleOptionViewItem const& option, QModelIndex co
 {
     (void)option;
     (void)index;
-    return {314, mode_ == layout::kCompact ? chat_theme::kUserRowHeight : chat_theme::kMemberRowHeight};
+    return {314, mode_ == layout::kCompact ? chat_theme::metrics().list.user_row_height : chat_theme::metrics().list.member_row_height};
 }

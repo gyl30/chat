@@ -20,7 +20,6 @@ namespace
 {
 constexpr int kFirstPage = 15;
 constexpr int kCollapsedRows = 10;
-constexpr int kVoterAvatar = 36;
 
 struct voter_group
 {
@@ -60,14 +59,14 @@ class results_page final : public QWidget
         header->setObjectName("pollResultsBar");
         header->setAttribute(Qt::WA_StyledBackground);
         auto* bar = new QHBoxLayout(header);
-        bar->setContentsMargins(8, 8, 16, 8);
-        bar->setSpacing(8);
+        bar->setContentsMargins(chat_theme::metrics().poll.results_bar_margins);
+        bar->setSpacing(chat_theme::metrics().poll.results_bar_spacing);
         auto* previous = new QToolButton;
         previous->setObjectName("pollBack");
         previous->setAccessibleName(QStringLiteral("返回"));
         previous->setToolTip(shortcut_tool_tip(QStringLiteral("返回"), Qt::Key_Escape));
-        previous->setFixedSize(36, 36);
-        previous->setIconSize({20, 20});
+        previous->setFixedSize(chat_theme::metrics().poll.results_nav_button, chat_theme::metrics().poll.results_nav_button);
+        previous->setIconSize({chat_theme::metrics().poll.results_nav_icon, chat_theme::metrics().poll.results_nav_icon});
         previous->setAutoRaise(true);
         auto recolor = [previous] { previous->setIcon(svg_icon(u"back", themed("text_secondary"), {20, 20})); };
         recolor();
@@ -89,18 +88,18 @@ class results_page final : public QWidget
         auto* body = new QWidget;
         body->setObjectName("pollResultsBody");
         column_ = new QVBoxLayout(body);
-        column_->setContentsMargins(0, 0, 0, 12);
+        column_->setContentsMargins(chat_theme::metrics().poll.results_column_margins);
         column_->setSpacing(0);
         column_->setAlignment(Qt::AlignTop);
         auto* heading = new QLabel(question);
         heading->setTextFormat(Qt::PlainText);
         heading->setWordWrap(true);
         heading->setObjectName("pollQuestionHeading");
-        heading->setContentsMargins(22, 14, 22, 2);
+        heading->setContentsMargins(chat_theme::metrics().poll.results_heading_margins);
         column_->addWidget(heading);
         status_ = new QLabel;
         status_->setObjectName("pollStatus");
-        status_->setContentsMargins(22, 0, 22, 14);
+        status_->setContentsMargins(chat_theme::metrics().poll.results_status_margins);
         column_->addWidget(status_);
         scroll_->setWidget(body);
         connect(&client,
@@ -231,8 +230,10 @@ class results_page final : public QWidget
                 row->setObjectName("pollVoter");
                 row->setProperty("choice", choice);
                 row->setProperty("user", qint64(person.id));
-                row->setIconSize({kVoterAvatar + 12, kVoterAvatar});
-                auto refresh = [this, row, id = person.id] { row->setIcon(avatar_icon(row->text(), kVoterAvatar, chat_.avatars().image(id))); };
+                row->setIconSize(
+                    {chat_theme::metrics().poll.voter_avatar + chat_theme::metrics().poll.voter_gap, chat_theme::metrics().poll.voter_avatar});
+                auto refresh = [this, row, id = person.id]
+                { row->setIcon(avatar_icon(row->text(), chat_theme::metrics().poll.voter_avatar, chat_.avatars().image(id))); };
 
                 connect(&chat_.avatars(),
                         &avatar_cache::changed,
@@ -248,7 +249,7 @@ class results_page final : public QWidget
             }
             row->setText(name);
             chat_.avatars().observe(person.id, person.avatar);
-            row->setIcon(avatar_icon(name, kVoterAvatar, chat_.avatars().image(person.id)));
+            row->setIcon(avatar_icon(name, chat_theme::metrics().poll.voter_avatar, chat_.avatars().image(person.id)));
             g.rows->addWidget(row);
         }
         for (auto* removed : existing)
@@ -269,13 +270,13 @@ class results_page final : public QWidget
         auto* section = new QWidget;
         section->setProperty("choice", choice);
         auto* box = new QVBoxLayout(section);
-        box->setContentsMargins(0, 0, 0, 8);
+        box->setContentsMargins(chat_theme::metrics().poll.results_option_margins);
         box->setSpacing(0);
         auto* band = new QWidget;
         band->setObjectName("pollGroupHeader");
         band->setAttribute(Qt::WA_StyledBackground);
         auto* line = new QHBoxLayout(band);
-        line->setContentsMargins(22, 7, 14, 7);
+        line->setContentsMargins(chat_theme::metrics().poll.results_option_line_margins);
         auto* title = new QLabel;
         title->setObjectName("pollGroup");
         title->setWordWrap(true);
@@ -291,7 +292,7 @@ class results_page final : public QWidget
         line->addWidget(collapse);
         box->addWidget(band);
         auto* rows = new QVBoxLayout;
-        rows->setContentsMargins(0, 6, 0, 0);
+        rows->setContentsMargins(chat_theme::metrics().poll.results_rows_margins);
         rows->setSpacing(0);
         box->addLayout(rows);
         auto* more = new QPushButton;
@@ -472,8 +473,8 @@ void chat_widget::layout_poll_results()
     }
     bool wide = width() >= 1100;
     timeline_->setVisible(wide);
-    poll_page_->setMinimumWidth(wide ? 300 : 0);
-    poll_page_->setMaximumWidth(wide ? 320 : QWIDGETSIZE_MAX);
+    poll_page_->setMinimumWidth(wide ? chat_theme::metrics().poll.results_side_min_width : 0);
+    poll_page_->setMaximumWidth(wide ? chat_theme::metrics().poll.results_side_max_width : QWIDGETSIZE_MAX);
     static_cast<QHBoxLayout*>(layout())->setStretchFactor(poll_page_, wide ? 0 : 1);
 }
 

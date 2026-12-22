@@ -146,11 +146,12 @@ void contacts_panel::friend_menu(QPoint point)
     auto const display = item->display_name();
     auto const current_remark = item->remark;
     QMenu menu(page_);
-    style_menu_icons(menu, chat_theme::kMenuIconSize);
-    auto* chat =
-        menu.addAction(svg_icon(u"chat", themed("text_secondary"), {chat_theme::kMenuIconSize, chat_theme::kMenuIconSize}), QStringLiteral("发消息"));
-    auto* profile = menu.addAction(svg_icon(u"contacts", themed("text_secondary"), {chat_theme::kMenuIconSize, chat_theme::kMenuIconSize}),
-                                   QStringLiteral("查看资料"));
+    style_menu_icons(menu, chat_theme::metrics().icon.menu);
+    auto* chat = menu.addAction(svg_icon(u"chat", themed("text_secondary"), {chat_theme::metrics().icon.menu, chat_theme::metrics().icon.menu}),
+                                QStringLiteral("发消息"));
+    auto* profile =
+        menu.addAction(svg_icon(u"contacts", themed("text_secondary"), {chat_theme::metrics().icon.menu, chat_theme::metrics().icon.menu}),
+                       QStringLiteral("查看资料"));
     menu.addSeparator();
     auto* remark = menu.addAction(QStringLiteral("编辑备注"));
     auto* move = menu.addMenu(QStringLiteral("移动到分组"));
@@ -169,8 +170,8 @@ void contacts_panel::friend_menu(QPoint point)
         menu.addAction(QStringLiteral("移出分组"))->setData(QString{});
     }
     menu.addSeparator();
-    auto* remove =
-        menu.addAction(svg_icon(u"user-minus", themed("danger"), {chat_theme::kMenuIconSize, chat_theme::kMenuIconSize}), QStringLiteral("删除好友"));
+    auto* remove = menu.addAction(svg_icon(u"user-minus", themed("danger"), {chat_theme::metrics().icon.menu, chat_theme::metrics().icon.menu}),
+                                  QStringLiteral("删除好友"));
     auto* action = menu.exec(view_->viewport()->mapToGlobal(point));
     if (!action || !connection_available_ || !is_contact(user))
     {
@@ -233,7 +234,7 @@ void contacts_panel::setup_home()
     search_->setAccessibleName(QStringLiteral("搜索好友"));
     style_search_field(*search_);
     auto* contact_search_layout = new QHBoxLayout;
-    contact_search_layout->setContentsMargins(16, 4, 16, 8);
+    contact_search_layout->setContentsMargins(chat_theme::metrics().sidebar.list_search_margins);
     contact_search_layout->addWidget(search_, 1);
     add_button_ = dialog_->add_button(QStringLiteral("添加好友"), QStringLiteral("contactsAddButton"));
     connect(add_button_, &QPushButton::clicked, this, [this] { show_add_dialog(); });
@@ -244,7 +245,7 @@ void contacts_panel::setup_home()
     contacts_layout->addLayout(friends_layout, 1);
     status_ = new QLabel(QStringLiteral("暂无好友"), page_);
     status_->setObjectName(QStringLiteral("contactsStatus"));
-    status_->setContentsMargins(18, 8, 14, 8);
+    status_->setContentsMargins(chat_theme::metrics().sidebar.contacts_status_margins);
     status_->setWordWrap(true);
     friends_layout->addWidget(status_);
 

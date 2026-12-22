@@ -30,7 +30,7 @@ reading_navigator::reading_navigator(message_list_view& view,
 {
     down_ = new QPushButton(view_.viewport());
     down_->setObjectName(QStringLiteral("historyDownButton"));
-    down_->setIconSize(chat_theme::kActionIcon);
+    down_->setIconSize(chat_theme::metrics().icon.action_size());
     down_->setAutoDefault(false);
     down_->hide();
     refresh_theme();
@@ -338,8 +338,8 @@ void reading_navigator::update()
     down_->setToolTip(returning ? QStringLiteral("返回上次阅读位置") : pending ? QStringLiteral("前往未读消息") : QStringLiteral("返回最新消息"));
     down_->setAccessibleName(down_->toolTip());
     down_->adjustSize();
-    constexpr int kInset = 12;
-    down_->move(viewport->width() - down_->width() - kInset, viewport->height() - down_->height() - kInset);
+    auto const inset = chat_theme::metrics().chat.navigator_inset;
+    down_->move(viewport->width() - down_->width() - inset, viewport->height() - down_->height() - inset);
     down_->setVisible(conversation_ > 0 && loaded_ && away);
     down_->setEnabled(connection_available_ && !loading_);
 }

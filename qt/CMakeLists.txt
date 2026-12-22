@@ -162,6 +162,8 @@ add_executable(client
     src/theme.hpp
     src/theme_manager.cpp
     src/theme_manager.hpp
+    src/theme_metrics.cpp
+    src/theme_metrics.hpp
     src/title_bar.cpp
     src/title_bar.hpp
     src/tool_tips.cpp
@@ -270,7 +272,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     configure_file(io.github.gyl30.Chat.desktop.in io.github.gyl30.Chat.desktop @ONLY)
 endif()
 
-set(chat_theme_files common.qss daylight.qss daylight.json midnight.qss midnight.json)
+set(chat_theme_files common.qss metrics.json daylight.qss daylight.json midnight.qss midnight.json)
 foreach(theme_file IN LISTS chat_theme_files)
     configure_file("${CMAKE_CURRENT_SOURCE_DIR}/themes/${theme_file}"
                    "${CMAKE_CURRENT_BINARY_DIR}/themes/${theme_file}" COPYONLY)

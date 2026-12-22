@@ -15,8 +15,8 @@ chat_header::chat_header(QAction* search_action, QWidget* parent) : QFrame(paren
 {
     setObjectName(QStringLiteral("chatHeader"));
     auto* layout = new QHBoxLayout(this);
-    layout->setContentsMargins(chat_theme::kMessageSideMargin, 7, 16, 7);
-    layout->setSpacing(8);
+    layout->setContentsMargins(chat_theme::metrics().message.side_margin, 7, 16, 7);
+    layout->setSpacing(chat_theme::metrics().chat.header_spacing);
 
     title_ = new QPushButton(this);
     title_->setObjectName(QStringLiteral("chatHeaderButton"));
@@ -24,9 +24,9 @@ chat_header::chat_header(QAction* search_action, QWidget* parent) : QFrame(paren
     title_->setFlat(true);
     title_->setFocusPolicy(Qt::TabFocus);
     title_->setEnabled(false);
-    title_->setFixedSize(42, 42);
+    title_->setFixedSize(chat_theme::metrics().chat.title_button, chat_theme::metrics().chat.title_button);
     title_->setCursor(Qt::PointingHandCursor);
-    title_->setIconSize(QSize(38, 38));
+    title_->setIconSize(QSize(chat_theme::metrics().chat.title_icon, chat_theme::metrics().chat.title_icon));
     layout->addWidget(title_);
     auto* text_layout = new QVBoxLayout;
     text_layout->setSpacing(0);
@@ -46,11 +46,11 @@ chat_header::chat_header(QAction* search_action, QWidget* parent) : QFrame(paren
     search->setObjectName(QStringLiteral("searchChatButton"));
     search->setAccessibleName(search_action->text());
     search->setProperty("navigationTool", true);
-    auto search_icon = [search_action] { search_action->setIcon(svg_icon(u"search", themed("text"), chat_theme::kToolbarIcon)); };
+    auto search_icon = [search_action] { search_action->setIcon(svg_icon(u"search", themed("text"), chat_theme::metrics().icon.toolbar_size())); };
     search_icon();
     connect(&theme_manager::instance(), &theme_manager::changed, search, search_icon);
-    search->setFixedSize(40, 40);
-    search->setIconSize(chat_theme::kToolbarIcon);
+    search->setFixedSize(chat_theme::metrics().chat.search_button, chat_theme::metrics().chat.search_button);
+    search->setIconSize(chat_theme::metrics().icon.toolbar_size());
     layout->addWidget(search);
 
     connect(title_, &QPushButton::clicked, this, &chat_header::title_clicked);

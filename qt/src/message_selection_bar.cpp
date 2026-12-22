@@ -24,7 +24,7 @@ message_selection_bar::message_selection_bar(message_list_view& view, message_mo
 {
     setObjectName(QStringLiteral("messageSelectionBar"));
     auto* layout = new QHBoxLayout(this);
-    layout->setContentsMargins(chat_theme::kMessageSideMargin, 8, 16, 8);
+    layout->setContentsMargins(chat_theme::metrics().message.side_margin, 8, 16, 8);
     auto* cancel = add_button(QStringLiteral("cancelSelection"), QStringLiteral("取消选择"), QStringLiteral("back"));
     cancel->setToolTip(shortcut_tool_tip(cancel->accessibleName(), Qt::Key_Escape));
     count_ = new QLabel(this);
@@ -65,8 +65,8 @@ QToolButton* message_selection_bar::add_button(QString const& name, QString cons
     button->setAccessibleName(text);
     button->setToolTip(text);
     button->setProperty("navigationTool", true);
-    button->setFixedSize(38, 38);
-    button->setIconSize(chat_theme::kActionIcon);
+    button->setFixedSize(chat_theme::metrics().chat.selection_button, chat_theme::metrics().chat.selection_button);
+    button->setIconSize(chat_theme::metrics().icon.action_size());
     auto refresh = [button, icon, danger] { button->setIcon(svg_icon(icon, themed(danger ? "danger" : "text"))); };
     refresh();
     connect(&theme_manager::instance(), &theme_manager::changed, button, refresh);

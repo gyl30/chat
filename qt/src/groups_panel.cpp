@@ -26,15 +26,13 @@
 namespace
 {
 constexpr int kDetailRole = Qt::UserRole + 1;
-constexpr int kRowHeight = 60;
-constexpr int kAvatarSize = 42;
 
 class group_row_delegate final : public QStyledItemDelegate
 {
    public:
     using QStyledItemDelegate::QStyledItemDelegate;
 
-    QSize sizeHint(QStyleOptionViewItem const&, QModelIndex const&) const override { return {0, kRowHeight}; }
+    QSize sizeHint(QStyleOptionViewItem const&, QModelIndex const&) const override { return {0, chat_theme::metrics().list.group_row_height}; }
 
     void paint(QPainter* painter, QStyleOptionViewItem const& option, QModelIndex const& index) const override
     {
@@ -46,17 +44,22 @@ class group_row_delegate final : public QStyledItemDelegate
         {
             painter->fillRect(rect, themed(option.state.testFlag(QStyle::State_Selected) ? "selected" : "canvas_hover"));
         }
-        QRect const avatar{rect.left() + 16, rect.center().y() - kAvatarSize / 2, kAvatarSize, kAvatarSize};
-        painter->drawPixmap(avatar, index.data(Qt::DecorationRole).value<QIcon>().pixmap(kAvatarSize, kAvatarSize));
-        auto const text = rect.adjusted(16 + kAvatarSize + 12, 0, -16, 0);
-        font = chat_font(font, chat_theme::kFontTitle, true);
+        QRect const avatar{rect.left() + 16,
+                           rect.center().y() - chat_theme::metrics().list.group_avatar / 2,
+                           chat_theme::metrics().list.group_avatar,
+                           chat_theme::metrics().list.group_avatar};
+        painter->drawPixmap(
+            avatar,
+            index.data(Qt::DecorationRole).value<QIcon>().pixmap(chat_theme::metrics().list.group_avatar, chat_theme::metrics().list.group_avatar));
+        auto const text = rect.adjusted(16 + chat_theme::metrics().list.group_avatar + 12, 0, -16, 0);
+        font = chat_font(font, chat_theme::metrics().font.title, true);
         painter->setFont(font);
         painter->setPen(themed("text"));
         QFontMetrics const name_metrics(font);
         painter->drawText(QRect(text.left(), rect.center().y() - name_metrics.height() - 1, text.width(), name_metrics.height()),
                           Qt::AlignLeft | Qt::AlignVCenter,
                           name_metrics.elidedText(index.data().toString(), Qt::ElideRight, text.width()));
-        auto const small = chat_font(option.font, chat_theme::kFontMeta);
+        auto const small = chat_font(option.font, chat_theme::metrics().font.meta);
         painter->setFont(small);
         painter->setPen(themed("text_secondary"));
         QFontMetrics const detail_metrics(small);
@@ -114,7 +117,7 @@ groups_panel::groups_panel(QWidget& host, avatar_cache& avatars, conversation_mo
     search_->setAccessibleName(QStringLiteral("搜索群聊"));
     style_search_field(*search_);
     auto* search_row = new QHBoxLayout;
-    search_row->setContentsMargins(16, 4, 16, 8);
+    search_row->setContentsMargins(chat_theme::metrics().sidebar.list_search_margins);
     search_row->addWidget(search_, 1);
     layout->addLayout(search_row);
 
@@ -268,7 +271,8 @@ void groups_panel::refresh()
             continue;
         }
         auto const detail = room_detail(room);
-        auto* row = new QListWidgetItem(avatar_icon(room.username, kAvatarSize, avatars_.image(room.avatar_key()), room.id), room.username, list_);
+        auto* row = new QListWidgetItem(
+            avatar_icon(room.username, chat_theme::metrics().list.group_avatar, avatars_.image(room.avatar_key()), room.id), room.username, list_);
         row->setData(Qt::UserRole, room.id);
         row->setData(kDetailRole, detail);
         row->setData(Qt::AccessibleDescriptionRole, detail);

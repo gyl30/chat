@@ -9,10 +9,10 @@
 #include <QVBoxLayout>
 
 #include "avatar.hpp"
+#include "theme_metrics.hpp"
 
 namespace
 {
-constexpr int kAvatarSize = 40;
 }
 
 request_row::request_row(pending_request request, QList<request_choice> const& choices, QWidget* parent)
@@ -23,14 +23,14 @@ request_row::request_row(pending_request request, QList<request_choice> const& c
     setCursor(Qt::PointingHandCursor);
     setAttribute(Qt::WA_Hover);
     auto* layout = new QHBoxLayout(this);
-    layout->setContentsMargins(16, 8, 16, 8);
-    layout->setSpacing(12);
+    layout->setContentsMargins(chat_theme::metrics().list.request_margins);
+    layout->setSpacing(chat_theme::metrics().list.request_spacing);
     avatar_ = new QLabel(this);
-    avatar_->setFixedSize(kAvatarSize, kAvatarSize);
+    avatar_->setFixedSize(chat_theme::metrics().list.request_avatar, chat_theme::metrics().list.request_avatar);
     layout->addWidget(avatar_);
     auto* text = new QVBoxLayout;
     text->setContentsMargins(0, 0, 0, 0);
-    text->setSpacing(2);
+    text->setSpacing(chat_theme::metrics().list.request_text_spacing);
     name_ = new QLabel(this);
     name_->setObjectName(QStringLiteral("requestName"));
     text->addWidget(name_);
@@ -60,7 +60,7 @@ QPushButton* request_row::make_button(QString const& text, QString const& name, 
     button->setAutoDefault(false);
     button->setProperty("primary", primary);
     button->setProperty("requestButton", true);
-    button->setFixedHeight(30);
+    button->setFixedHeight(chat_theme::metrics().list.request_button_height);
     button->setCursor(Qt::PointingHandCursor);
     return button;
 }
@@ -80,7 +80,8 @@ void request_row::set_avatar(QPixmap const& image)
 {
     image_ = image;
     avatar_->setPixmap(
-        avatar_icon(request_.user.display_name(), kAvatarSize, image_, static_cast<quint64>(request_.user.id)).pixmap(kAvatarSize, kAvatarSize));
+        avatar_icon(request_.user.display_name(), chat_theme::metrics().list.request_avatar, image_, static_cast<quint64>(request_.user.id))
+            .pixmap(chat_theme::metrics().list.request_avatar, chat_theme::metrics().list.request_avatar));
 }
 
 void request_row::set_busy(bool busy)

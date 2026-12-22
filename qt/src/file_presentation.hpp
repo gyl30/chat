@@ -27,7 +27,6 @@ struct file_transfer
 
 Q_DECLARE_METATYPE(file_transfer)
 
-inline constexpr int kFileRowHeight = 56;
 QString file_size(qint64 bytes);
 void paint_file_row(QPainter& painter,
                     QRect const& rect,

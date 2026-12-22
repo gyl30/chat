@@ -14,6 +14,6 @@ enum class chat_background
     kCount
 };
 
-void paint_chat_background(QPainter& painter, const QRect& area, chat_background choice, bool dark);
+void paint_chat_background(QPainter& painter, const QRect& area, chat_background choice);
 
 #endif

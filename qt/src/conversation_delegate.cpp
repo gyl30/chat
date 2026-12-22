@@ -20,7 +20,6 @@
 
 namespace
 {
-constexpr int kSectionGap = 9;
 
 QString timestamp_text(qint64 timestamp)
 {
@@ -57,7 +56,8 @@ QString count_text(qulonglong count) { return count > 99 ? QStringLiteral("99+")
 
 int badge_width(QFont const& font, QString const& text)
 {
-    return std::max(chat_theme::kDialogUnreadHeight, QFontMetrics(font).horizontalAdvance(text) + 2 * chat_theme::kDialogUnreadPadding);
+    return std::max(chat_theme::metrics().conversation.unread_height,
+                    QFontMetrics(font).horizontalAdvance(text) + 2 * chat_theme::metrics().conversation.unread_padding);
 }
 
 void paint_badge(QPainter& painter, QRect const& area, QFont const& font, QString const& text, badge_tone tone, bool selected)
@@ -112,7 +112,7 @@ QStyleOptionViewItem conversation_delegate::row_option(QStyleOptionViewItem cons
     auto shifted = option;
     if (index.row() == section_row_)
     {
-        shifted.rect.setTop(option.rect.top() + kSectionGap);
+        shifted.rect.setTop(option.rect.top() + chat_theme::metrics().conversation.section_gap);
     }
     return shifted;
 }
@@ -121,7 +121,7 @@ void conversation_delegate::paint(QPainter* painter, QStyleOptionViewItem const&
 {
     if (index.row() == section_row_)
     {
-        auto const y = option.rect.top() + kSectionGap / 2;
+        auto const y = option.rect.top() + chat_theme::metrics().conversation.section_gap / 2;
         painter->fillRect(QRect(option.rect.left(), y, option.rect.width(), 1), themed("border"));
     }
     paint_row(painter, row_option(option, index), index);
@@ -138,20 +138,23 @@ void conversation_delegate::paint_row(QPainter* painter, QStyleOptionViewItem co
         {
             painter->fillRect(row, themed("surface"));
         }
-        QRect arrow(option.rect.left() + chat_theme::kDialogLeft + (chat_theme::kDialogAvatarSize - 16) / 2, row.center().y() - 7, 16, 16);
+        QRect arrow(option.rect.left() + chat_theme::metrics().conversation.left + (chat_theme::metrics().conversation.avatar - 16) / 2,
+                    row.center().y() - 7,
+                    16,
+                    16);
         (index.data(conversation_model::kCollapsedRole).toBool() ? collapsed_ : expanded_).paint(painter, arrow);
         auto label = row.adjusted(arrow.right() + 7 - row.left(), 0, -8, 0);
         painter->setFont(option.font);
         painter->setPen(themed("text_secondary"));
         if (auto const unread = index.data(conversation_model::kUnreadRole).toULongLong())
         {
-            auto const font = chat_font(option.font, chat_theme::kFontSmall, true);
+            auto const font = chat_font(option.font, chat_theme::metrics().font.small, true);
             auto const text = count_text(unread);
             auto const width = badge_width(font, text);
-            QRect const area(row.right() - chat_theme::kDialogRight + 1 - width,
-                             row.top() + (row.height() - chat_theme::kDialogUnreadHeight) / 2,
+            QRect const area(row.right() - chat_theme::metrics().conversation.right + 1 - width,
+                             row.top() + (row.height() - chat_theme::metrics().conversation.unread_height) / 2,
                              width,
-                             chat_theme::kDialogUnreadHeight);
+                             chat_theme::metrics().conversation.unread_height);
             painter->save();
             paint_badge(*painter, area, font, text, badge_tone::kAccent, false);
             painter->restore();
@@ -184,10 +187,10 @@ void conversation_delegate::paint_row(QPainter* painter, QStyleOptionViewItem co
     auto const muted = index.data(conversation_model::kMutedRole).toBool();
     auto const pinned = index.data(conversation_model::kPinnedRole).toBool();
 
-    QRect avatar_rect(rect.left() + chat_theme::kDialogLeft,
-                      rect.top() + chat_theme::kDialogAvatarTop,
-                      chat_theme::kDialogAvatarSize,
-                      chat_theme::kDialogAvatarSize);
+    QRect avatar_rect(rect.left() + chat_theme::metrics().conversation.left,
+                      rect.top() + chat_theme::metrics().conversation.avatar_top(),
+                      chat_theme::metrics().conversation.avatar,
+                      chat_theme::metrics().conversation.avatar);
     const auto key = group ? -index.data(conversation_model::kAvatarKeyRole).toLongLong() : 0;
     paint_avatar(*painter, avatar_rect, username, 17, index.data(Qt::DecorationRole).value<QPixmap>(), key);
     if (online)
@@ -197,30 +200,34 @@ void conversation_delegate::paint_row(QPainter* painter, QStyleOptionViewItem co
         painter->drawEllipse(QPointF(avatar_rect.right() - 3, avatar_rect.bottom() - 3), 5, 5);
     }
 
-    auto const content_left = rect.left() + chat_theme::kDialogTextLeft;
-    auto const content_right = rect.right() - chat_theme::kDialogRight + 1;
+    auto const content_left = rect.left() + chat_theme::metrics().conversation.text_left;
+    auto const content_right = rect.right() - chat_theme::metrics().conversation.right + 1;
 
-    QFont const date_font = chat_font(option.font, chat_theme::kFontSmall);
+    QFont const date_font = chat_font(option.font, chat_theme::metrics().font.small);
     painter->setFont(date_font);
     auto const date = timestamp_text(last_timestamp);
     auto const date_width = date.isEmpty() ? 0 : QFontMetrics(date_font).horizontalAdvance(date);
     if (!date.isEmpty())
     {
         painter->setPen(themed("text_muted"));
-        QRect date_rect(content_right - date_width, rect.top() + chat_theme::kDialogNameTop, date_width, QFontMetrics(date_font).height());
+        QRect date_rect(
+            content_right - date_width, rect.top() + chat_theme::metrics().conversation.name_top, date_width, QFontMetrics(date_font).height());
         painter->drawText(date_rect, Qt::AlignRight | Qt::AlignVCenter, date);
     }
 
-    QFont const username_font = chat_font(option.font, chat_theme::kFontTitle, true);
+    QFont const username_font = chat_font(option.font, chat_theme::metrics().font.title, true);
     painter->setFont(username_font);
     painter->setPen(themed("text"));
     auto name_right = content_right - (date_width > 0 ? date_width + 8 : 0);
     auto paint_status = [&](QIcon const& icon)
     {
-        constexpr int kSide = 14;
-        QRect area(name_right - kSide, rect.top() + chat_theme::kDialogNameTop + (QFontMetrics(username_font).height() - kSide) / 2, kSide, kSide);
+        auto const side = chat_theme::metrics().conversation.status_icon;
+        QRect area(name_right - side,
+                   rect.top() + chat_theme::metrics().conversation.name_top + (QFontMetrics(username_font).height() - side) / 2,
+                   side,
+                   side);
         icon.paint(painter, area);
-        name_right -= kSide + 3;
+        name_right -= side + 3;
     };
     if (muted)
     {
@@ -230,17 +237,20 @@ void conversation_delegate::paint_row(QPainter* painter, QStyleOptionViewItem co
     {
         paint_status(pin_);
     }
-    QRect username_rect(
-        content_left, rect.top() + chat_theme::kDialogNameTop, std::max(0, name_right - content_left), QFontMetrics(username_font).height());
-    auto const name_padding = std::max(0, (chat_theme::kDialogPreviewTop - chat_theme::kDialogNameTop - username_rect.height()) / 2);
+    QRect username_rect(content_left,
+                        rect.top() + chat_theme::metrics().conversation.name_top,
+                        std::max(0, name_right - content_left),
+                        QFontMetrics(username_font).height());
+    auto const name_padding =
+        std::max(0, (chat_theme::metrics().conversation.preview_top - chat_theme::metrics().conversation.name_top - username_rect.height()) / 2);
     username_rect.adjust(0, -name_padding, 0, name_padding);
     paint_emoji_line(*painter, username_rect, username, username_font, themed("text"));
 
-    QFont const preview_font = chat_font(option.font, chat_theme::kFontMeta);
+    QFont const preview_font = chat_font(option.font, chat_theme::metrics().font.meta);
     painter->setFont(preview_font);
     painter->setPen(themed("text_muted"));
 
-    QFont const badge_font = chat_font(option.font, chat_theme::kFontSmall, true);
+    QFont const badge_font = chat_font(option.font, chat_theme::metrics().font.small, true);
     std::vector<QString> badges;
     if (unread > 0 && index.data(conversation_model::kUnreadMentionRole).toBool())
     {
@@ -258,24 +268,31 @@ void conversation_delegate::paint_row(QPainter* painter, QStyleOptionViewItem co
     auto badges_width = 0;
     for (auto const& text : badges)
     {
-        badges_width += (badges_width > 0 ? chat_theme::kDialogUnreadGap : 0);
+        badges_width += (badges_width > 0 ? chat_theme::metrics().conversation.unread_gap : 0);
         badge_widths.push_back(badge_width(badge_font, text));
         badges_width += badge_widths.back();
     }
 
     auto const preview_right = content_right - (badges_width > 0 ? badges_width + 8 : 0);
-    QRect preview_rect(
-        content_left, rect.top() + chat_theme::kDialogPreviewTop, std::max(0, preview_right - content_left), QFontMetrics(preview_font).height());
-    auto const preview_padding =
-        std::max(0, (chat_theme::kDialogRowHeight - chat_theme::kDialogPreviewTop - chat_theme::kDialogAvatarTop - preview_rect.height()) / 2);
+    QRect preview_rect(content_left,
+                       rect.top() + chat_theme::metrics().conversation.preview_top,
+                       std::max(0, preview_right - content_left),
+                       QFontMetrics(preview_font).height());
+    auto const preview_padding = std::max(0,
+                                          (chat_theme::metrics().conversation.row_height - chat_theme::metrics().conversation.preview_top -
+                                           chat_theme::metrics().conversation.avatar_top() - preview_rect.height()) /
+                                              2);
     preview_rect.adjust(0, -preview_padding, 0, preview_padding);
     paint_emoji_line(*painter, preview_rect, last_text, preview_font, themed("text_muted"));
 
     auto badge_left = content_right - badges_width;
     for (std::size_t i = 0; i < badges.size(); ++i)
     {
-        QRect const area(badge_left, rect.top() + chat_theme::kDialogPreviewTop, badge_widths[i], chat_theme::kDialogUnreadHeight);
-        badge_left += badge_widths[i] + chat_theme::kDialogUnreadGap;
+        QRect const area(badge_left,
+                         rect.top() + chat_theme::metrics().conversation.preview_top,
+                         badge_widths[i],
+                         chat_theme::metrics().conversation.unread_height);
+        badge_left += badge_widths[i] + chat_theme::metrics().conversation.unread_gap;
         paint_badge(*painter, area, badge_font, badges[i], muted ? badge_tone::kMuted : badge_tone::kAccent, state.testFlag(QStyle::State_Selected));
     }
 
@@ -295,7 +312,7 @@ QSize conversation_delegate::sizeHint(QStyleOptionViewItem const& option, QModel
     {
         return {314, 42};
     }
-    return {314, chat_theme::kDialogRowHeight + (index.row() == section_row_ ? kSectionGap : 0)};
+    return {314, chat_theme::metrics().conversation.row_height + (index.row() == section_row_ ? chat_theme::metrics().conversation.section_gap : 0)};
 }
 
 bool conversation_delegate::editorEvent(QEvent* event, QAbstractItemModel* model, QStyleOptionViewItem const& option, QModelIndex const& index)
@@ -317,8 +334,10 @@ bool conversation_delegate::editorEvent(QEvent* event, QAbstractItemModel* model
     {
         return true;
     }
-    QRect avatar_rect(
-        row.left() + chat_theme::kDialogLeft, row.top() + chat_theme::kDialogAvatarTop, chat_theme::kDialogAvatarSize, chat_theme::kDialogAvatarSize);
+    QRect avatar_rect(row.left() + chat_theme::metrics().conversation.left,
+                      row.top() + chat_theme::metrics().conversation.avatar_top(),
+                      chat_theme::metrics().conversation.avatar,
+                      chat_theme::metrics().conversation.avatar);
     if (!index.data(conversation_model::kFolderHeaderRole).toBool() && avatar_rect.contains(mouse->position().toPoint()))
     {
         emit avatar_clicked(index);

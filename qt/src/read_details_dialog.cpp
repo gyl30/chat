@@ -15,11 +15,14 @@ read_details_dialog::read_details_dialog(
 {
     setObjectName(QStringLiteral("readDetailsDialog"));
     setWindowTitle(QStringLiteral("已读成员"));
-    resize(chat_theme::kDialogMediumWidth, 360);
+    resize(chat_theme::metrics().dialog.medium_width, 360);
     auto* layout = new QVBoxLayout(this);
     frame_dialog(*this);
-    layout->setContentsMargins(chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding);
-    layout->setSpacing(chat_theme::kDialogSpacing);
+    layout->setContentsMargins(chat_theme::metrics().dialog.padding,
+                               chat_theme::metrics().dialog.padding,
+                               chat_theme::metrics().dialog.padding,
+                               chat_theme::metrics().dialog.padding);
+    layout->setSpacing(chat_theme::metrics().dialog.spacing);
     list_ = new QListWidget(this);
     list_->setObjectName(QStringLiteral("readMembersList"));
     list_->setAccessibleName(QStringLiteral("已读成员"));

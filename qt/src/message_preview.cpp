@@ -148,7 +148,7 @@ class preview_delegate final : public QStyledItemDelegate
             painter->fillRect(row, themed(selected ? "selected" : "canvas_hover"));
         }
 
-        auto font = chat_font(option.font, chat_theme::kFontBody);
+        auto font = chat_font(option.font, chat_theme::metrics().font.body);
         auto const needle = case_lower(input_.text().simplified());
         auto const text = index.data(Qt::DisplayRole).toString();
         if (index.data(preview_role::kMessage).isValid())
@@ -172,7 +172,7 @@ class preview_delegate final : public QStyledItemDelegate
         else
         {
             auto const more = index.data(preview_role::kMore).toBool();
-            font = chat_font(font, chat_theme::kFontMeta, more || index.data(preview_role::kHeading).toBool());
+            font = chat_font(font, chat_theme::metrics().font.meta, more || index.data(preview_role::kHeading).toBool());
             painter->setFont(font);
             painter->setPen(themed(more ? "link" : "text_secondary"));
             painter->drawText(row.adjusted(12, 0, -10, 0),
@@ -201,7 +201,7 @@ class preview_delegate final : public QStyledItemDelegate
             paint_avatar(painter, avatar, sender, compact_ ? 14 : 17, avatars_ ? avatars_->image(from) : QPixmap{}, from);
         }
 
-        QFont const small = chat_font(font, chat_theme::kFontSmall);
+        QFont const small = chat_font(font, chat_theme::metrics().font.small);
         QFontMetrics const small_metrics(small);
         auto const time_width = std::min(small_metrics.horizontalAdvance(time), std::max(0, (right - left) / 2));
         painter.setFont(small);
@@ -213,7 +213,7 @@ class preview_delegate final : public QStyledItemDelegate
         auto const name = compact_ && !title.isEmpty() ? title : sender;
         auto const source = !compact_ && !title.isEmpty() && title != name ? QStringLiteral(" · ") + title : QString{};
         auto const available = std::max(0, right - time_width - left - (time_width ? 10 : 0));
-        QFont const bold = chat_font(font, chat_theme::kFontBody, true);
+        QFont const bold = chat_font(font, chat_theme::metrics().font.body, true);
         QFontMetrics const name_metrics(bold);
         auto name_text = name_metrics.elidedText(name, Qt::ElideRight, source.isEmpty() ? available : available / 2);
         auto const name_width = name_metrics.horizontalAdvance(name_text);

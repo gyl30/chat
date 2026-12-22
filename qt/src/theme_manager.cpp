@@ -1,6 +1,7 @@
 #include "theme_manager.hpp"
 
 #include "theme.hpp"
+#include "theme_metrics.hpp"
 
 #include <tuple>
 #include <utility>
@@ -38,18 +39,69 @@ void watch_style_warnings(QtMsgType type, QMessageLogContext const& context, QSt
 
 struct theme_data
 {
+    theme_metrics metrics;
     QHash<QString, QColor> colors;
+    QHash<QString, qreal> opacities;
     QList<QColor> avatars;
     QString sheet;
     std::unique_ptr<QTemporaryDir> icons;
 };
 
-constexpr char const* kRequiredRoles[]{
-    "canvas",        "canvas_hover",   "panel",           "surface",     "subtle",         "selected",       "bubble_in",    "bubble_out",
-    "reaction_own",  "border",         "border_strong",   "focus",       "text",           "text_secondary", "text_muted",   "accent",
-    "accent_hover",  "accent_pressed", "accent_disabled", "online",      "link",           "danger",         "danger_hover", "danger_soft",
-    "on_accent",     "avatar_text",    "highlight",       "badge_text",  "message_sender", "reaction_text",  "day_pill",     "message_focus",
-    "message_muted", "read",           "input_border",    "input_hover", "chat_title_bar", "chat_sidebar"};
+constexpr char const* kRequiredRoles[]{"canvas",
+                                       "canvas_hover",
+                                       "panel",
+                                       "surface",
+                                       "subtle",
+                                       "selected",
+                                       "bubble_in",
+                                       "bubble_out",
+                                       "reaction_own",
+                                       "border",
+                                       "border_strong",
+                                       "focus",
+                                       "text",
+                                       "text_secondary",
+                                       "text_muted",
+                                       "accent",
+                                       "accent_hover",
+                                       "accent_pressed",
+                                       "accent_disabled",
+                                       "online",
+                                       "link",
+                                       "danger",
+                                       "danger_hover",
+                                       "danger_soft",
+                                       "on_accent",
+                                       "avatar_text",
+                                       "highlight",
+                                       "badge_text",
+                                       "message_sender",
+                                       "reaction_text",
+                                       "day_pill",
+                                       "message_focus",
+                                       "message_muted",
+                                       "read",
+                                       "input_border",
+                                       "input_hover",
+                                       "chat_title_bar",
+                                       "chat_sidebar",
+                                       "shadow",
+                                       "media_overlay",
+                                       "media_overlay_text",
+                                       "tile_glyph",
+                                       "tile_blue",
+                                       "tile_orange",
+                                       "tile_green",
+                                       "background_jade_start",
+                                       "background_jade_end",
+                                       "background_sky_start",
+                                       "background_sky_end",
+                                       "background_sand_start",
+                                       "background_sand_end",
+                                       "background_night_start",
+                                       "background_night_end"};
+
+constexpr char const* kRequiredOpacities[]{"scrim", "background_pattern", "popup_shadow", "window_shadow", "media_overlay", "message_hover"};
 
 QString appearance_key(chat_appearance value)
 {
@@ -81,39 +133,6 @@ bool read_file(QString const& path, QByteArray& contents, QString& error)
         return false;
     }
     return true;
-}
-
-void expand_metrics(QString& text)
-{
-    using namespace chat_theme;
-    auto const px = [](int size) { return QStringLiteral("%1px").arg(size); };
-    for (auto const& [name, value] : {std::pair{QStringLiteral("font.small"), px(kFontSmall)},
-                                      std::pair{QStringLiteral("font.meta"), px(kFontMeta)},
-                                      std::pair{QStringLiteral("font.body"), px(kFontBody)},
-                                      std::pair{QStringLiteral("font.title"), px(kFontTitle)},
-                                      std::pair{QStringLiteral("font.large"), px(kFontLarge)},
-                                      std::pair{QStringLiteral("font.display"), px(kFontDisplay)},
-                                      std::pair{QStringLiteral("font.emoji"), px(kFontEmoji)},
-                                      std::pair{QStringLiteral("font.family"), QString::fromLatin1(kFontFamilies)},
-                                      std::pair{QStringLiteral("weight.regular"), QString::number(kWeightRegular)},
-                                      std::pair{QStringLiteral("weight.semibold"), QString::number(kWeightSemibold)},
-                                      std::pair{QStringLiteral("radius.small"), px(kRadiusSmall)},
-                                      std::pair{QStringLiteral("radius.medium"), px(kRadiusMedium)},
-                                      std::pair{QStringLiteral("radius.large"), px(kRadiusLarge)},
-                                      std::pair{QStringLiteral("radius.scroll_handle"), px(kRadiusScrollHandle)},
-                                      std::pair{QStringLiteral("radius.radio"), px(kRadiusRadio)},
-                                      std::pair{QStringLiteral("radius.remove_button"), px(kRadiusRemoveButton)},
-                                      std::pair{QStringLiteral("radius.status_pill"), px(kRadiusStatusPill)},
-                                      std::pair{QStringLiteral("radius.request_pill"), px(kRadiusRequestPill)},
-                                      std::pair{QStringLiteral("radius.pill"), px(kRadiusPill)},
-                                      std::pair{QStringLiteral("radius.round_button"), px(kRadiusRoundButton)},
-                                      std::pair{QStringLiteral("radius.row_avatar"), px(kRadiusRowAvatar)},
-                                      std::pair{QStringLiteral("radius.group_badge"), px(kRadiusGroupBadge)},
-                                      std::pair{QStringLiteral("radius.intro_icon"), px(kRadiusIntroIcon)},
-                                      std::pair{QStringLiteral("radius.login_avatar"), px(kRadiusLoginAvatar)}})
-    {
-        text.replace(QStringLiteral("${%1}").arg(name), value);
-    }
 }
 
 bool expand(QString& text, QHash<QString, QColor> const& colors, QString& error)
@@ -152,10 +171,15 @@ bool load(QString const& key, bool overrides, theme_data& data, QString& error)
         auto const candidate = user.filePath(name);
         return overrides && QFile::exists(candidate) ? candidate : packaged.filePath(name);
     };
-    QByteArray json, common, sheet;
+    QByteArray json, common, sheet, sizes;
     if (!read_file(path(key + QStringLiteral(".json")), json, error) || !read_file(packaged.filePath(QStringLiteral("common.qss")), common, error) ||
-        !read_file(path(key + QStringLiteral(".qss")), sheet, error))
+        !read_file(path(key + QStringLiteral(".qss")), sheet, error) || !read_file(path(QStringLiteral("metrics.json")), sizes, error))
     {
+        return false;
+    }
+    if (!parse_metrics(sizes, data.metrics, error))
+    {
+        error += QStringLiteral("：%1").arg(path(QStringLiteral("metrics.json")));
         return false;
     }
     QJsonParseError parse_error;
@@ -192,6 +216,18 @@ bool load(QString const& key, bool overrides, theme_data& data, QString& error)
     if (!data.colors.contains(scrim))
     {
         data.colors.insert(scrim, data.colors.value(key == QStringLiteral("daylight") ? QStringLiteral("text") : QStringLiteral("on_accent")));
+    }
+    auto const opacities = object.value(QStringLiteral("opacity")).toObject();
+    for (auto const* role : kRequiredOpacities)
+    {
+        auto const name = QString::fromLatin1(role);
+        auto const value = opacities.value(name);
+        if (!value.isDouble() || value.toDouble() < 0 || value.toDouble() > 1)
+        {
+            error = QStringLiteral("主题缺少有效的透明度 %1（应为 0 到 1）：%2").arg(name, path(key + QStringLiteral(".json")));
+            return false;
+        }
+        data.opacities.insert(name, value.toDouble());
     }
     auto const avatars = object.value(QStringLiteral("avatars")).toArray();
     if (avatars.isEmpty())
@@ -235,7 +271,7 @@ bool load(QString const& key, bool overrides, theme_data& data, QString& error)
         output.close();
         data.sheet.replace(QString::fromLatin1(token), QDir::fromNativeSeparators(icon_path));
     }
-    expand_metrics(data.sheet);
+    expand_metrics(data.sheet, data.metrics);
     if (!expand(data.sheet, data.colors, error))
     {
         return false;
@@ -378,7 +414,9 @@ bool theme_manager::apply(chat_appearance appearance)
     }
     auto previous_icons = std::move(icon_directory_);
     icon_directory_ = std::move(data.icons);
+    metrics_ = std::move(data.metrics);
     colors_ = std::move(data.colors);
+    opacities_ = std::move(data.opacities);
     avatars_ = std::move(data.avatars);
     sheet_ = std::move(data.sheet);
     appearance_ = appearance;
@@ -417,9 +455,25 @@ QColor theme_manager::color(QString const& role) const
     return it != colors_.cend() ? *it : QColor();
 }
 
+qreal theme_manager::opacity(QString const& role) const
+{
+    auto const it = opacities_.constFind(role);
+    Q_ASSERT_X(it != opacities_.cend(), "theme_manager::opacity", qPrintable(role));
+    return it != opacities_.cend() ? *it : 1.0;
+}
+
 QColor theme_manager::avatar_background(quint64 seed) const
 {
     return avatars_.isEmpty() ? QColor() : avatars_.at(static_cast<qsizetype>(seed % static_cast<quint64>(avatars_.size())));
 }
 
 QColor themed(char const* role) { return theme_manager::instance().color(QString::fromLatin1(role)); }
+
+qreal themed_opacity(char const* role) { return theme_manager::instance().opacity(QString::fromLatin1(role)); }
+
+QColor themed(char const* role, char const* opacity)
+{
+    auto color = themed(role);
+    color.setAlphaF(static_cast<float>(themed_opacity(opacity)));
+    return color;
+}

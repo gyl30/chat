@@ -20,8 +20,6 @@
 
 namespace
 {
-constexpr qreal kScrimOpacity = 0.35;
-constexpr int kMargin = 16;
 
 class layer_shade final : public QWidget
 {
@@ -35,7 +33,7 @@ class layer_shade final : public QWidget
     void paintEvent(QPaintEvent*) override
     {
         auto scrim = themed("scrim");
-        scrim.setAlphaF(static_cast<float>(kScrimOpacity * fade_.currentValue().toReal()));
+        scrim.setAlphaF(static_cast<float>(themed_opacity("scrim") * fade_.currentValue().toReal()));
         QPainter(this).fillRect(rect(), scrim);
     }
 
@@ -423,7 +421,8 @@ void popup_layer::leave(QDialog& dialog)
 
 void popup_layer::place(QDialog& dialog)
 {
-    auto const area = rect().adjusted(kMargin, kMargin, -kMargin, -kMargin);
+    auto const margin = chat_theme::metrics().popup.margin;
+    auto const area = rect().adjusted(margin, margin, -margin, -margin);
     auto size = dialog.size();
     if (size.height() > area.height())
     {

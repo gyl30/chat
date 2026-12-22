@@ -38,7 +38,30 @@
     "input_border": "#4C6076",
     "input_hover": "#8FA3B8",
     "chat_title_bar": "#17212B",
-    "chat_sidebar": "#17212B"
+    "chat_sidebar": "#17212B",
+    "shadow": "#000000",
+    "media_overlay": "#000000",
+    "tile_blue": "#4DA8EC",
+    "tile_orange": "#F09E2C",
+    "tile_green": "#48BD62",
+    "background_jade_start": "#1D372E",
+    "background_jade_end": "#254B43",
+    "background_sky_start": "#1B2C41",
+    "background_sky_end": "#2D4560",
+    "background_sand_start": "#352A24",
+    "background_sand_end": "#514033",
+    "background_night_start": "#192534",
+    "background_night_end": "#2D3A52",
+    "media_overlay_text": "#FFFFFF",
+    "tile_glyph": "#FFFFFF"
+  },
+  "opacity": {
+    "scrim": 0.35,
+    "background_pattern": 0.22,
+    "popup_shadow": 0.275,
+    "window_shadow": 0.314,
+    "media_overlay": 0.55,
+    "message_hover": 0.047
   },
   "avatars": [
     "#344F6B",

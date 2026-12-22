@@ -38,8 +38,8 @@ QVBoxLayout* make_page(QStackedWidget& pages, QString name)
     auto* body = new QWidget(scroll);
     body->setObjectName(name + QStringLiteral("Page"));
     auto* layout = new QVBoxLayout(body);
-    layout->setContentsMargins(20, 12, 20, 20);
-    layout->setSpacing(16);
+    layout->setContentsMargins(chat_theme::metrics().setting.page_margins);
+    layout->setSpacing(chat_theme::metrics().setting.page_spacing);
     scroll->setWidget(body);
     pages.addWidget(scroll);
     return layout;
@@ -79,8 +79,8 @@ settings_dialog::settings_dialog(QWidget* parent) : QDialog(parent)
     setAccessibleName(QStringLiteral("设置"));
     setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
     setWindowModality(Qt::WindowModal);
-    resize(chat_theme::kDialogMediumWidth, 530);
-    setMinimumSize(420, 400);
+    resize(chat_theme::metrics().dialog.medium_width, 530);
+    setMinimumSize(chat_theme::metrics().setting.min_width, chat_theme::metrics().setting.min_height);
 
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
@@ -100,14 +100,14 @@ settings_dialog::settings_dialog(QWidget* parent) : QDialog(parent)
 void settings_dialog::build_header(QVBoxLayout& outer)
 {
     auto* header = new QHBoxLayout;
-    header->setContentsMargins(12, 12, 12, 8);
-    header->setSpacing(8);
+    header->setContentsMargins(chat_theme::metrics().setting.header_margins);
+    header->setSpacing(chat_theme::metrics().setting.header_spacing);
     back_ = new QToolButton(this);
     back_->setObjectName(QStringLiteral("settingsBackButton"));
     back_->setAccessibleName(QStringLiteral("返回设置首页"));
     back_->setToolTip(shortcut_tool_tip(QStringLiteral("返回设置首页"), Qt::Key_Escape));
-    back_->setFixedSize(40, 40);
-    back_->setIconSize(chat_theme::kActionIcon);
+    back_->setFixedSize(chat_theme::metrics().setting.header_button, chat_theme::metrics().setting.header_button);
+    back_->setIconSize(chat_theme::metrics().icon.action_size());
     back_->setFocusPolicy(Qt::TabFocus);
     back_->setCursor(Qt::PointingHandCursor);
     header->addWidget(back_);
@@ -118,8 +118,8 @@ void settings_dialog::build_header(QVBoxLayout& outer)
     close_->setObjectName(QStringLiteral("settingsCloseButton"));
     close_->setAccessibleName(QStringLiteral("关闭设置"));
     close_->setToolTip(QStringLiteral("关闭设置"));
-    close_->setFixedSize(40, 40);
-    close_->setIconSize(chat_theme::kActionIcon);
+    close_->setFixedSize(chat_theme::metrics().setting.header_button, chat_theme::metrics().setting.header_button);
+    close_->setIconSize(chat_theme::metrics().icon.action_size());
     close_->setFocusPolicy(Qt::TabFocus);
     close_->setCursor(Qt::PointingHandCursor);
     header->addWidget(close_);
@@ -133,18 +133,18 @@ void settings_dialog::build_home_page()
     account_->setObjectName(QStringLiteral("settingsAccountButton"));
     account_->setAccessibleName(QStringLiteral("我的账号"));
     account_->setCursor(Qt::PointingHandCursor);
-    account_->setMinimumHeight(80);
+    account_->setMinimumHeight(chat_theme::metrics().setting.account_min_height);
     account_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
     auto* identity = new QHBoxLayout(account_);
-    identity->setContentsMargins(12, 12, 12, 12);
-    identity->setSpacing(16);
+    identity->setContentsMargins(chat_theme::metrics().setting.identity_margins);
+    identity->setSpacing(chat_theme::metrics().setting.identity_spacing);
     account_avatar_ = new QLabel(account_);
     account_avatar_->setObjectName(QStringLiteral("settingsAccountAvatar"));
-    account_avatar_->setFixedSize(56, 56);
+    account_avatar_->setFixedSize(chat_theme::metrics().setting.account_avatar, chat_theme::metrics().setting.account_avatar);
     account_avatar_->setAttribute(Qt::WA_TransparentForMouseEvents);
     identity->addWidget(account_avatar_);
     auto* identity_text = new QVBoxLayout;
-    identity_text->setSpacing(4);
+    identity_text->setSpacing(chat_theme::metrics().setting.identity_text_spacing);
     auto* account_caption = new QLabel(QStringLiteral("我的账号"), account_);
     account_caption->setObjectName(QStringLiteral("settingsAccountCaption"));
     account_caption->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -173,7 +173,7 @@ void settings_dialog::build_home_page()
         home->addWidget(button);
         connect(button, &QPushButton::clicked, this, [this, page] { show_page(page); });
     }
-    home->addSpacing(6);
+    home->addSpacing(chat_theme::metrics().setting.home_gap);
     auto* logout = profile_entry(home->parentWidget(), QStringLiteral("退出登录"), u"logout", true);
     logout->setObjectName(QStringLiteral("settingsLogoutButton"));
     home->addWidget(logout);
@@ -247,7 +247,7 @@ void settings_dialog::add_background_choices(QVBoxLayout& chat)
         preview->setProperty("backgroundPreview", true);
         preview->setText(labels[id]);
         preview->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-        preview->setIconSize({58, 40});
+        preview->setIconSize({chat_theme::metrics().setting.background_preview_width, chat_theme::metrics().setting.background_preview_height});
         preview->setCheckable(true);
         backgrounds->addButton(preview, id);
         previews->addWidget(preview, 1);
@@ -260,7 +260,7 @@ void settings_dialog::add_background_choices(QVBoxLayout& chat)
             icon.fill(Qt::transparent);
             {
                 QPainter painter(&icon);
-                paint_chat_background(painter, QRect(QPoint{}, size), choice, themes.is_dark());
+                paint_chat_background(painter, QRect(QPoint{}, size), choice);
             }
             preview->setIcon(QIcon(icon));
             preview->setChecked(choice == themes.background());
@@ -354,8 +354,8 @@ void settings_dialog::show_page(int page)
 
 void settings_dialog::refresh_icons()
 {
-    close_->setIcon(svg_icon(u"close", themed("text_secondary"), chat_theme::kActionIcon));
-    back_->setIcon(svg_icon(u"back", themed("text_secondary"), chat_theme::kActionIcon));
+    close_->setIcon(svg_icon(u"close", themed("text_secondary"), chat_theme::metrics().icon.action_size()));
+    back_->setIcon(svg_icon(u"back", themed("text_secondary"), chat_theme::metrics().icon.action_size()));
 }
 
 void settings_dialog::keyPressEvent(QKeyEvent* event)

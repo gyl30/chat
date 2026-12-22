@@ -112,13 +112,13 @@ QString time_text(QModelIndex const& index)
     return timestamp > 0 ? QDateTime::fromMSecsSinceEpoch(timestamp).toLocalTime().toString(QStringLiteral("HH:mm")) : QString{};
 }
 
-QFont time_font(QStyleOptionViewItem const& option) { return chat_font(option.font, chat_theme::kFontSmall); }
+QFont time_font(QStyleOptionViewItem const& option) { return chat_font(option.font, chat_theme::metrics().font.small); }
 
-QFont sender_font(QStyleOptionViewItem const& option) { return chat_font(option.font, chat_theme::kFontBody, true); }
+QFont sender_font(QStyleOptionViewItem const& option) { return chat_font(option.font, chat_theme::metrics().font.body, true); }
 
-QFont date_font(QStyleOptionViewItem const& option) { return chat_font(option.font, chat_theme::kFontMeta, true); }
+QFont date_font(QStyleOptionViewItem const& option) { return chat_font(option.font, chat_theme::metrics().font.meta, true); }
 
-QFont meta_font(QStyleOptionViewItem const& option) { return chat_font(option.font, chat_theme::kFontMeta); }
+QFont meta_font(QStyleOptionViewItem const& option) { return chat_font(option.font, chat_theme::metrics().font.meta); }
 
 int choice_gutter(QStyleOptionViewItem const& option)
 {
@@ -129,8 +129,9 @@ int choice_gutter(QStyleOptionViewItem const& option)
 int maximum_bubble_width(QStyleOptionViewItem const& option, int gutter)
 {
     auto const width = std::max(320, option.rect.width());
-    constexpr auto kReserved = chat_theme::kMessageSideMargin * 2 + chat_theme::kMessageAvatarSkip;
-    return std::max(180, std::min(chat_theme::kMessageMaxWidth, width - kReserved - gutter));
+    auto const& sizes = chat_theme::metrics().message;
+    auto const reserved = sizes.side_margin * 2 + sizes.avatar_skip;
+    return std::max(180, std::min(sizes.max_width, width - reserved - gutter));
 }
 
 struct message_layout
@@ -184,8 +185,9 @@ struct message_layout
 
     QRect bubble_rect(QRect const& row) const
     {
-        constexpr int kMargin = chat_theme::kMessageSideMargin + chat_theme::kMessageAvatarSkip;
-        int const x = outgoing ? row.right() - kMargin - bubble_width + 1 : row.left() + kMargin + gutter;
+        auto const& sizes = chat_theme::metrics().message;
+        auto const margin = sizes.side_margin + sizes.avatar_skip;
+        int const x = outgoing ? row.right() - margin - bubble_width + 1 : row.left() + margin + gutter;
         return {x, row.top() + day_height + unread_height + top_margin, bubble_width, bubble_height};
     }
 
@@ -195,32 +197,32 @@ struct message_layout
         {
             return {};
         }
-        constexpr int kSize = chat_theme::kMessageAvatarSize;
-        auto const x = outgoing ? row.right() - chat_theme::kMessageSideMargin - kSize + 1 : row.left() + chat_theme::kMessageSideMargin + gutter;
-        return {x, bubble_rect(row).bottom() - kSize + 1, kSize, kSize};
+        auto const& sizes = chat_theme::metrics().message;
+        auto const x = outgoing ? row.right() - sizes.side_margin - sizes.avatar + 1 : row.left() + sizes.side_margin + gutter;
+        return {x, bubble_rect(row).bottom() - sizes.avatar + 1, sizes.avatar, sizes.avatar};
     }
 
     QRect reaction_rect(QRect const& row, int i) const
     {
         const auto bubble = bubble_rect(row);
-        return reaction_rects[i].translated(bubble.left() + chat_theme::kMessagePaddingHorizontal,
-                                            bubble.bottom() + 1 - chat_theme::kMessagePaddingVertical - reactions_height);
+        return reaction_rects[i].translated(bubble.left() + chat_theme::metrics().message.padding_horizontal,
+                                            bubble.bottom() + 1 - chat_theme::metrics().message.padding_vertical - reactions_height);
     }
 
     QRect reply_rect(QRect const& row) const
     {
         const auto bubble = bubble_rect(row);
-        return {bubble.left() + chat_theme::kMessagePaddingHorizontal,
-                bubble.top() + chat_theme::kMessagePaddingVertical + sender_height + forward_height,
-                bubble.width() - 2 * chat_theme::kMessagePaddingHorizontal,
+        return {bubble.left() + chat_theme::metrics().message.padding_horizontal,
+                bubble.top() + chat_theme::metrics().message.padding_vertical + sender_height + forward_height,
+                bubble.width() - 2 * chat_theme::metrics().message.padding_horizontal,
                 reply_height};
     }
 
     QPoint text_origin(QRect const& row) const
     {
         return bubble_rect(row).topLeft() +
-               QPoint(chat_theme::kMessagePaddingHorizontal,
-                      chat_theme::kMessagePaddingVertical + sender_height + forward_height + reply_height + image_height);
+               QPoint(chat_theme::metrics().message.padding_horizontal,
+                      chat_theme::metrics().message.padding_vertical + sender_height + forward_height + reply_height + image_height);
     }
 
     QRect chip_rect(QRect const& row, QFontMetrics const& metrics) const
@@ -297,7 +299,7 @@ message_layout calculate_layout(QStyleOptionViewItem const& option, QModelIndex 
     result.outgoing = outgoing_at(index);
     result.gutter = choice_gutter(option);
     auto const bubble_max = maximum_bubble_width(option, result.gutter);
-    auto const inner_max = std::max(80, bubble_max - chat_theme::kMessagePaddingHorizontal * 2);
+    auto const inner_max = std::max(80, bubble_max - chat_theme::metrics().message.padding_horizontal * 2);
 
     result.filename = index.data(message_model::kAttachmentNameRole).toString();
     if (!result.filename.isEmpty())
@@ -357,10 +359,10 @@ message_layout calculate_layout(QStyleOptionViewItem const& option, QModelIndex 
     {
         const QFontMetrics name_metrics(sender_font(option));
         result.sender_label = name_metrics.elidedText(result.sender, Qt::ElideRight, inner_max);
-        result.sender_height = name_metrics.height() + chat_theme::kMessageNameGap;
+        result.sender_height = name_metrics.height() + chat_theme::metrics().message.name_gap;
     }
 
-    result.top_margin = result.group_start ? chat_theme::kMessageMarginTop : chat_theme::kMessageMarginTopAttached;
+    result.top_margin = result.group_start ? chat_theme::metrics().message.margin_top : chat_theme::metrics().message.margin_top_attached;
 
     auto const time_metrics = QFontMetrics(time_font(option));
     result.time_width = result.time.isEmpty() ? 0 : time_metrics.horizontalAdvance(result.time);
@@ -446,7 +448,7 @@ message_layout calculate_layout(QStyleOptionViewItem const& option, QModelIndex 
     auto content_width = std::max(result.text_width, result.file_width);
     if (result.file_width)
     {
-        result.text_height = kFileRowHeight;
+        result.text_height = chat_theme::metrics().list.file_row_height;
     }
     auto content_height = result.text_height;
     auto const image_status = index.data(message_model::kImageStatusRole);
@@ -480,7 +482,7 @@ message_layout calculate_layout(QStyleOptionViewItem const& option, QModelIndex 
             const auto line = result.text_layout->lineAt(result.text_layout->lineCount() - 1);
             last_right = qCeil(line.naturalTextRect().right());
         }
-        const auto inline_width = last_right + chat_theme::kMessageTimeGap + metadata_width;
+        const auto inline_width = last_right + chat_theme::metrics().message.time_gap + metadata_width;
         if (inline_width <= inner_max)
         {
             content_width = std::max(content_width, inline_width);
@@ -531,16 +533,17 @@ message_layout calculate_layout(QStyleOptionViewItem const& option, QModelIndex 
     }
     content_height += result.reactions_height;
 
-    result.bubble_width = std::min(bubble_max, content_width + chat_theme::kMessagePaddingHorizontal * 2);
-    result.bubble_height = content_height + chat_theme::kMessagePaddingVertical * 2;
+    result.bubble_width = std::min(bubble_max, content_width + chat_theme::metrics().message.padding_horizontal * 2);
+    result.bubble_height = content_height + chat_theme::metrics().message.padding_vertical * 2;
     if (result.show_avatar)
     {
-        result.bubble_height = std::max(result.bubble_height, chat_theme::kMessageAvatarSize);
+        result.bubble_height = std::max(result.bubble_height, chat_theme::metrics().message.avatar);
     }
-    result.unread_height = index.data(message_model::kUnreadBoundaryRole).toBool() ? chat_theme::kMessageDateHeight : 0;
+    result.unread_height = index.data(message_model::kUnreadBoundaryRole).toBool() ? chat_theme::metrics().message.date_height : 0;
     if (result.day_start && !date_text(index).isEmpty())
     {
-        result.day_height = chat_theme::kMessageDateMarginTop + chat_theme::kMessageDateHeight + chat_theme::kMessageDateMarginBottom;
+        result.day_height = chat_theme::metrics().message.date_margin_top + chat_theme::metrics().message.date_height +
+                            chat_theme::metrics().message.date_margin_bottom;
     }
     return result;
 }
@@ -609,8 +612,8 @@ void paint_receipt(QPainter& painter, QRect const& rect, message_model::send_sta
 
 QPainterPath bubble_path(QRect const& bubble, bool outgoing, bool group_start, bool group_end)
 {
-    auto const large = static_cast<qreal>(chat_theme::kMessageRadius);
-    auto const small = static_cast<qreal>(chat_theme::kMessageAttachedRadius);
+    auto const large = static_cast<qreal>(chat_theme::metrics().message.radius);
+    auto const small = static_cast<qreal>(chat_theme::metrics().message.attached_radius);
     auto top_left = large;
     auto top_right = large;
     auto bottom_right = large;
@@ -638,15 +641,15 @@ QPainterPath bubble_path(QRect const& bubble, bool outgoing, bool group_start, b
     if (outgoing)
     {
         auto const right = static_cast<qreal>(bubble.right()) + 0.5;
-        tail.moveTo(right - 4.0, bottom - chat_theme::kMessageTailHeight);
-        tail.cubicTo(right - 1.5, bottom - 4.5, right + 0.5, bottom - 1.5, right + chat_theme::kMessageTailWidth, bottom);
+        tail.moveTo(right - 4.0, bottom - chat_theme::metrics().message.tail_height);
+        tail.cubicTo(right - 1.5, bottom - 4.5, right + 0.5, bottom - 1.5, right + chat_theme::metrics().message.tail_width, bottom);
         tail.cubicTo(right + 1.5, bottom + 0.3, right - 1.0, bottom - 0.3, right - 4.0, bottom - 2.0);
     }
     else
     {
         auto const left = static_cast<qreal>(bubble.left()) - 0.5;
-        tail.moveTo(left + 4.0, bottom - chat_theme::kMessageTailHeight);
-        tail.cubicTo(left + 1.5, bottom - 4.5, left - 0.5, bottom - 1.5, left - chat_theme::kMessageTailWidth, bottom);
+        tail.moveTo(left + 4.0, bottom - chat_theme::metrics().message.tail_height);
+        tail.cubicTo(left + 1.5, bottom - 4.5, left - 0.5, bottom - 1.5, left - chat_theme::metrics().message.tail_width, bottom);
         tail.cubicTo(left - 1.5, bottom + 0.3, left + 1.0, bottom - 0.3, left + 4.0, bottom - 2.0);
     }
     tail.closeSubpath();
@@ -769,10 +772,13 @@ void message_delegate::paint(QPainter* painter, QStyleOptionViewItem const& opti
         auto const font = date_font(option);
         auto const metrics = QFontMetrics(font);
         auto const width = metrics.horizontalAdvance(label) + 20;
-        QRect pill(option.rect.center().x() - width / 2, y + chat_theme::kMessageDateMarginTop, width, chat_theme::kMessageDateHeight);
+        QRect pill(option.rect.center().x() - width / 2,
+                   y + chat_theme::metrics().message.date_margin_top,
+                   width,
+                   chat_theme::metrics().message.date_height);
         painter->setPen(Qt::NoPen);
         painter->setBrush(themed("day_pill"));
-        painter->drawRoundedRect(pill, chat_theme::kMessageDateHeight / 2.0, chat_theme::kMessageDateHeight / 2.0);
+        painter->drawRoundedRect(pill, chat_theme::metrics().message.date_height / 2.0, chat_theme::metrics().message.date_height / 2.0);
         painter->setFont(font);
         painter->setPen(themed("text_secondary"));
         painter->drawText(pill, Qt::AlignCenter, label);
@@ -794,7 +800,7 @@ void message_delegate::paint(QPainter* painter, QStyleOptionViewItem const& opti
     if (option.state.testFlag(QStyle::State_MouseOver) && !(layout.gutter && selected))
     {
         auto hover = themed("text");
-        hover.setAlpha(chat_theme::kMessageHoverAlpha);
+        hover.setAlphaF(static_cast<float>(themed_opacity("message_hover")));
         painter->fillRect(area, hover);
     }
     if (layout.gutter && selectable)
@@ -803,7 +809,7 @@ void message_delegate::paint(QPainter* painter, QStyleOptionViewItem const& opti
         {
             painter->fillRect(area, themed("selected"));
         }
-        QPoint center(option.rect.left() + chat_theme::kMessageSideMargin + 9, std::min(bubble.center().y(), bubble.top() + 21));
+        QPoint center(option.rect.left() + chat_theme::metrics().message.side_margin + 9, std::min(bubble.center().y(), bubble.top() + 21));
         painter->setPen(QPen(themed(selected ? "accent" : "border_strong"), 1.5));
         painter->setBrush(selected ? QBrush(themed("accent")) : Qt::NoBrush);
         painter->drawEllipse(center, 9, 9);
@@ -824,17 +830,18 @@ void message_delegate::paint(QPainter* painter, QStyleOptionViewItem const& opti
     auto const path = bubble_path(bubble, layout.outgoing, layout.group_start, layout.group_end);
     painter->drawPath(path);
 
-    auto content_top = bubble.top() + chat_theme::kMessagePaddingVertical;
-    auto const content_left = bubble.left() + chat_theme::kMessagePaddingHorizontal;
-    auto const content_right = bubble.right() - chat_theme::kMessagePaddingHorizontal + 1;
+    auto content_top = bubble.top() + chat_theme::metrics().message.padding_vertical;
+    auto const content_left = bubble.left() + chat_theme::metrics().message.padding_horizontal;
+    auto const content_right = bubble.right() - chat_theme::metrics().message.padding_horizontal + 1;
 
     if (layout.sender_height)
     {
         painter->setFont(sender_font(option));
         painter->setPen(themed("message_sender"));
-        painter->drawText(QRect(content_left, content_top, content_right - content_left, layout.sender_height - chat_theme::kMessageNameGap),
-                          Qt::AlignLeft | Qt::AlignVCenter,
-                          layout.sender_label);
+        painter->drawText(
+            QRect(content_left, content_top, content_right - content_left, layout.sender_height - chat_theme::metrics().message.name_gap),
+            Qt::AlignLeft | Qt::AlignVCenter,
+            layout.sender_label);
         content_top += layout.sender_height;
     }
     if (layout.forward_height)
@@ -885,9 +892,9 @@ void message_delegate::paint(QPainter* painter, QStyleOptionViewItem const& opti
             painter->setFont(date_font(option));
             auto const rect = layout.chip_rect(option.rect, painter->fontMetrics());
             painter->setPen(Qt::NoPen);
-            painter->setBrush(QColor(0, 0, 0, 140));
+            painter->setBrush(themed("media_overlay", "media_overlay"));
             painter->drawRoundedRect(rect, rect.height() / 2.0, rect.height() / 2.0);
-            painter->setPen(Qt::white);
+            painter->setPen(themed("media_overlay_text"));
             painter->drawText(rect, Qt::AlignCenter, layout.chip);
         }
         content_top += layout.image_height;
@@ -907,8 +914,12 @@ void message_delegate::paint(QPainter* painter, QStyleOptionViewItem const& opti
     }
     if (layout.file_width)
     {
-        paint_file_row(
-            *painter, QRect(origin, QSize(layout.file_width, kFileRowHeight)), option.font, layout.filename, layout.file_details, layout.transfer);
+        paint_file_row(*painter,
+                       QRect(origin, QSize(layout.file_width, chat_theme::metrics().list.file_row_height)),
+                       option.font,
+                       layout.filename,
+                       layout.file_details,
+                       layout.transfer);
     }
     else
     {
@@ -1015,7 +1026,7 @@ QSize message_delegate::sizeHint(QStyleOptionViewItem const& option, QModelIndex
     auto const layout = calculate_layout(option, index);
     return {
         option.rect.width(),
-        layout.day_height + layout.unread_height + layout.top_margin + layout.bubble_height + chat_theme::kMessageMarginBottom,
+        layout.day_height + layout.unread_height + layout.top_margin + layout.bubble_height + chat_theme::metrics().message.margin_bottom,
     };
 }
 
@@ -1186,7 +1197,7 @@ bool message_delegate::editorEvent(QEvent* event, QAbstractItemModel* model, QSt
         emit attachment_clicked(index, layout.delivery == message_model::kSent);
         return true;
     }
-    if (layout.file_width && QRect(origin, QSize(layout.file_width, kFileRowHeight)).contains(mouse->pos()))
+    if (layout.file_width && QRect(origin, QSize(layout.file_width, chat_theme::metrics().list.file_row_height)).contains(mouse->pos()))
     {
         emit attachment_clicked(index, false);
         return true;

@@ -240,9 +240,9 @@ void shadow_menu(QMenu& menu)
     menu.style()->unpolish(&menu);
     menu.style()->polish(&menu);
     auto* shadow = new QGraphicsDropShadowEffect(&menu);
-    shadow->setBlurRadius(24);
-    shadow->setOffset(0, 3);
-    shadow->setColor(QColor(0, 0, 0, 80));
+    shadow->setBlurRadius(chat_theme::metrics().popup.menu_shadow_blur);
+    shadow->setOffset(0, chat_theme::metrics().popup.menu_shadow_offset);
+    shadow->setColor(themed("shadow", "window_shadow"));
     menu.setGraphicsEffect(shadow);
 }
 
@@ -264,7 +264,7 @@ class popup_shapes final : public QObject
                     return false;
                 }
                 auto const compact = popup->windowType() == Qt::ToolTip || qobject_cast<QMenu*>(popup);
-                round_window(*popup, compact ? chat_theme::kMenuRadius : chat_theme::kPopupRadius);
+                round_window(*popup, compact ? chat_theme::metrics().radius.menu : chat_theme::metrics().radius.popup);
             }
         }
         return false;
@@ -292,14 +292,12 @@ void round_popups()
 
 int list_dialog_height(QWidget const& anchor)
 {
-    constexpr int kMinimumHeight = 360;
-    constexpr int kMaximumHeight = 720;
     auto const* main = anchor.window();
     while (main->parentWidget())
     {
         main = main->parentWidget()->window();
     }
-    return std::clamp(main->height() * 4 / 5, kMinimumHeight, kMaximumHeight);
+    return std::clamp(main->height() * 4 / 5, chat_theme::metrics().dialog.list_min_height, chat_theme::metrics().dialog.list_max_height);
 }
 
 void dock_popup(QDialog& dialog)
@@ -310,7 +308,7 @@ void dock_popup(QDialog& dialog)
     }
     else
     {
-        round_window(dialog, chat_theme::kDialogRadius);
+        round_window(dialog, chat_theme::metrics().radius.dialog);
     }
 }
 
@@ -320,7 +318,7 @@ QHBoxLayout* frame_dialog(QDialog& dialog, bool resizable)
     dialog.setProperty("chatPopup", true);
     auto* bar = new QWidget(&dialog);
     auto* row = new QHBoxLayout(bar);
-    row->setContentsMargins(16, 6, 8, 4);
+    row->setContentsMargins(chat_theme::metrics().dialog.title_margins);
     auto* title = dialog_title(dialog, dialog.windowTitle());
     row->addWidget(title, 1);
     QObject::connect(&dialog, &QWidget::windowTitleChanged, title, &QLabel::setText);
@@ -328,11 +326,11 @@ QHBoxLayout* frame_dialog(QDialog& dialog, bool resizable)
     close->setObjectName(QStringLiteral("popupCloseButton"));
     close->setAccessibleName(QStringLiteral("关闭"));
     close->setToolTip(QStringLiteral("关闭"));
-    close->setFixedSize(32, 32);
-    close->setIconSize(chat_theme::kActionIcon);
+    close->setFixedSize(chat_theme::metrics().dialog.close_button, chat_theme::metrics().dialog.close_button);
+    close->setIconSize(chat_theme::metrics().icon.action_size());
     close->setAutoRaise(true);
     close->setFocusPolicy(Qt::TabFocus);
-    auto recolor = [close] { close->setIcon(svg_icon(u"close", themed("text_secondary"), chat_theme::kActionIcon)); };
+    auto recolor = [close] { close->setIcon(svg_icon(u"close", themed("text_secondary"), chat_theme::metrics().icon.action_size())); };
     recolor();
     QObject::connect(&theme_manager::instance(), &theme_manager::changed, close, recolor);
     QObject::connect(close, &QToolButton::clicked, &dialog, &QWidget::close);
@@ -387,9 +385,9 @@ bool confirm_action(QWidget* parent, QString const& title, QString const& text, 
     }
     dialog.setDefaultButton(QMessageBox::No);
     dialog.setEscapeButton(QMessageBox::No);
-    dialog.layout()->setContentsMargins(
-        chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding);
-    dialog.layout()->setSpacing(chat_theme::kDialogSpacing);
+    auto const& sizes = chat_theme::metrics().dialog;
+    dialog.layout()->setContentsMargins(sizes.padding, sizes.padding, sizes.padding, sizes.padding);
+    dialog.layout()->setSpacing(sizes.spacing);
     frame_dialog(dialog, false);
     return dialog.exec() == QMessageBox::Yes;
 }
@@ -399,6 +397,7 @@ QString chat_style_sheet() { return theme_manager::instance().style_sheet(); }
 QFont chat_font(QFont base, int pixel_size, bool semibold)
 {
     base.setPixelSize(pixel_size);
-    base.setWeight(semibold ? static_cast<QFont::Weight>(chat_theme::kWeightSemibold) : static_cast<QFont::Weight>(chat_theme::kWeightRegular));
+    auto const& weight = chat_theme::metrics().weight;
+    base.setWeight(static_cast<QFont::Weight>(semibold ? weight.semibold : weight.regular));
     return base;
 }

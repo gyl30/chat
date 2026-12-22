@@ -10,6 +10,7 @@
 #include "avatar.hpp"
 #include "empty_state.hpp"
 #include "request_row.hpp"
+#include "theme_metrics.hpp"
 
 namespace
 {
@@ -28,7 +29,7 @@ join_requests_view::join_requests_view(avatar_cache& avatars, bool titled, QWidg
     auto* content = new QWidget(this);
     content->setObjectName(QStringLiteral("joinRequestsContent"));
     auto* layout = new QVBoxLayout(content);
-    layout->setContentsMargins(0, 4, 0, 12);
+    layout->setContentsMargins(chat_theme::metrics().list.join_requests_margins);
     layout->setSpacing(0);
     sections_ = new QVBoxLayout;
     sections_->setContentsMargins(0, 0, 0, 0);
@@ -90,7 +91,7 @@ void join_requests_view::set_groups(QList<group> const& groups)
             box->setSpacing(0);
             part->heading = new QLabel(part->box);
             part->heading->setObjectName(QStringLiteral("requestHeading"));
-            part->heading->setContentsMargins(16, 14, 16, 6);
+            part->heading->setContentsMargins(chat_theme::metrics().list.join_requests_heading_margins);
             part->heading->setVisible(titled_);
             box->addWidget(part->heading);
             part->rows = new QVBoxLayout;

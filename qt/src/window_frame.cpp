@@ -113,8 +113,8 @@ void window_frame::resizeEvent(QResizeEvent* event)
 
 void window_frame::place_resize_grips()
 {
-    auto const border = chat_theme::kWindowResizeBorder;
-    auto const corner = chat_theme::kWindowRadius + border;
+    auto const border = chat_theme::metrics().window.resize_border;
+    auto const corner = chat_theme::metrics().window.radius + border;
     auto const total_width = width();
     auto const total_height = height();
     for (auto* grip : grips_)

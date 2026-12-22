@@ -14,14 +14,14 @@ list_dialog::list_dialog(QString const& title, QString const& name, QWidget& hos
     setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
     setWindowModality(Qt::WindowModal);
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 8);
+    layout->setContentsMargins(chat_theme::metrics().dialog.list_margins);
     layout->setSpacing(0);
     frame_dialog(*this, false);
     auto* footer = new QWidget(this);
     footer->setObjectName(QStringLiteral("listDialogFooter"));
     footer_ = new QHBoxLayout(footer);
-    footer_->setContentsMargins(12, 8, 12, 0);
-    footer_->setSpacing(4);
+    footer_->setContentsMargins(chat_theme::metrics().dialog.list_footer_margins);
+    footer_->setSpacing(chat_theme::metrics().dialog.list_footer_spacing);
     footer->hide();
     layout->addWidget(footer);
 }
@@ -54,6 +54,6 @@ void list_dialog::present()
         activateWindow();
         return;
     }
-    setFixedSize(chat_theme::kDialogNarrowWidth, list_dialog_height(host_));
+    setFixedSize(chat_theme::metrics().dialog.narrow_width, list_dialog_height(host_));
     open();
 }

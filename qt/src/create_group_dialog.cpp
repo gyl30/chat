@@ -21,7 +21,6 @@
 
 namespace
 {
-constexpr int kBadgeSize = 48;
 
 void toggle_member(QListWidgetItem& item)
 {
@@ -37,19 +36,19 @@ create_group_dialog::create_group_dialog(QWidget* parent, bool invite) : QDialog
     setWindowTitle(invite ? QStringLiteral("邀请好友") : QStringLiteral("创建群聊"));
     auto* layout = new QVBoxLayout(this);
     frame_dialog(*this);
-    layout->setContentsMargins(0, 0, 0, chat_theme::kDialogPadding);
+    layout->setContentsMargins(0, 0, 0, chat_theme::metrics().dialog.padding);
     layout->setSpacing(0);
     auto* top = new QVBoxLayout;
-    top->setContentsMargins(chat_theme::kDialogPadding, 4, chat_theme::kDialogPadding, 4);
-    top->setSpacing(chat_theme::kDialogSpacing);
+    top->setContentsMargins(chat_theme::metrics().dialog.padding, 4, chat_theme::metrics().dialog.padding, 4);
+    top->setSpacing(chat_theme::metrics().dialog.spacing);
     title_ = invite ? nullptr : new QLineEdit(this);
     if (title_)
     {
         auto* identity = new QHBoxLayout;
-        identity->setSpacing(14);
+        identity->setSpacing(chat_theme::metrics().group.create_identity_spacing);
         badge_ = new QLabel(this);
         badge_->setObjectName(QStringLiteral("newGroupBadge"));
-        badge_->setFixedSize(kBadgeSize, kBadgeSize);
+        badge_->setFixedSize(chat_theme::metrics().group.create_badge, chat_theme::metrics().group.create_badge);
         badge_->setAlignment(Qt::AlignCenter);
         identity->addWidget(badge_);
         title_->setObjectName(QStringLiteral("newGroupTitleEdit"));
@@ -57,7 +56,7 @@ create_group_dialog::create_group_dialog(QWidget* parent, bool invite) : QDialog
         title_->setAccessibleName(title_->placeholderText());
         identity->addWidget(title_, 1);
         top->addLayout(identity);
-        top->addSpacing(4);
+        top->addSpacing(chat_theme::metrics().group.create_top_gap);
         connect(&theme_manager::instance(), &theme_manager::changed, this, &create_group_dialog::refresh_badge);
         refresh_badge();
     }
@@ -69,7 +68,7 @@ create_group_dialog::create_group_dialog(QWidget* parent, bool invite) : QDialog
     layout->addLayout(top);
 
     auto* section = new QHBoxLayout;
-    section->setContentsMargins(chat_theme::kDialogPadding, 12, chat_theme::kDialogPadding, 6);
+    section->setContentsMargins(chat_theme::metrics().dialog.padding, 12, chat_theme::metrics().dialog.padding, 6);
     auto* heading = new QLabel(invite ? QStringLiteral("选择要邀请的好友") : QStringLiteral("选择成员"), this);
     heading->setObjectName(QStringLiteral("requestHeading"));
     section->addWidget(heading, 1);
@@ -85,14 +84,14 @@ create_group_dialog::create_group_dialog(QWidget* parent, bool invite) : QDialog
     list_->setFrameShape(QFrame::NoFrame);
     list_->setMouseTracking(true);
     list_->setUniformItemSizes(true);
-    list_->setMinimumHeight(110);
+    list_->setMinimumHeight(chat_theme::metrics().group.create_list_min_height);
     list_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     smooth_scroll::attach(*list_);
     list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     layout->addWidget(list_, 1);
     empty_ = new empty_state(*list_->viewport(), QStringLiteral("groupPickerEmpty"));
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-    buttons->setContentsMargins(chat_theme::kDialogPadding, 16, chat_theme::kDialogPadding, 0);
+    buttons->setContentsMargins(chat_theme::metrics().dialog.padding, 16, chat_theme::metrics().dialog.padding, 0);
     proceed_ = buttons->button(QDialogButtonBox::Ok);
     proceed_->setObjectName(invite ? QStringLiteral("groupInviteSubmitButton") : QStringLiteral("groupCreateButton"));
     proceed_->setProperty("primary", true);
@@ -201,7 +200,7 @@ void create_group_dialog::set_candidates(QList<user_data> const& candidates, ava
     if (!sized_)
     {
         sized_ = true;
-        resize(chat_theme::kDialogMediumWidth, list_dialog_height(*parentWidget()));
+        resize(chat_theme::metrics().dialog.medium_width, list_dialog_height(*parentWidget()));
     }
 }
 

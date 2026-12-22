@@ -104,7 +104,7 @@ chat_widget::message_menu::message_menu(chat_widget& owner, QModelIndex const& i
       delegate_(static_cast<message_delegate*>(owner.messages_view_->itemDelegate()))
 {
     owner_.reading_->resume_after_menu(menu_);
-    style_menu_icons(menu_, chat_theme::kMenuIconSize);
+    style_menu_icons(menu_, chat_theme::metrics().icon.menu);
     url_ = link_under_cursor(target_);
     code_ = code_under_cursor(target_);
 }

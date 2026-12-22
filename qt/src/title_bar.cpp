@@ -19,8 +19,8 @@ QToolButton* make_button(QWidget* parent, QString const& name, QString const& ac
     button->setAccessibleName(accessible_name);
     button->setToolTip(accessible_name);
     button->setToolButtonStyle(Qt::ToolButtonIconOnly);
-    button->setIconSize(QSize(18, 18));
-    button->setFixedSize(46, 34);
+    button->setIconSize(QSize(chat_theme::metrics().title_bar.icon, chat_theme::metrics().title_bar.icon));
+    button->setFixedSize(chat_theme::metrics().title_bar.button_width, chat_theme::metrics().title_bar.height);
     button->setFocusPolicy(Qt::NoFocus);
     return button;
 }
@@ -31,9 +31,9 @@ title_bar::title_bar(QWidget* parent) : QWidget(parent)
 {
     setObjectName(QStringLiteral("windowTitleBar"));
     setAttribute(Qt::WA_StyledBackground);
-    setFixedHeight(34);
+    setFixedHeight(chat_theme::metrics().title_bar.height);
     auto* layout = new QHBoxLayout(this);
-    layout->setContentsMargins(14, 0, 0, 0);
+    layout->setContentsMargins(chat_theme::metrics().title_bar.margins);
     layout->setSpacing(0);
     layout->addStretch();
     auto const icon_color = themed("text");
@@ -58,7 +58,7 @@ title_bar::title_bar(QWidget* parent) : QWidget(parent)
 void title_bar::add_tool_button(QToolButton* button)
 {
     button->setParent(this);
-    button->setFixedSize(46, 34);
+    button->setFixedSize(chat_theme::metrics().title_bar.button_width, chat_theme::metrics().title_bar.height);
     auto* row = static_cast<QHBoxLayout*>(layout());
     row->insertWidget(row->indexOf(minimize_), button);
 }

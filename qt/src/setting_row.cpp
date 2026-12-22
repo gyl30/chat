@@ -8,12 +8,11 @@
 #include <QVBoxLayout>
 
 #include "icons.hpp"
+#include "theme_manager.hpp"
 #include "toggle_switch.hpp"
 
 namespace
 {
-constexpr int kTile = 32;
-constexpr int kGlyph = 20;
 }
 
 setting_row::setting_row(QStringView icon, QColor tile, QString const& title, QString const& about, QWidget* parent)
@@ -23,15 +22,15 @@ setting_row::setting_row(QStringView icon, QColor tile, QString const& title, QS
     setAttribute(Qt::WA_StyledBackground);
     setCursor(Qt::PointingHandCursor);
     auto* line = new QHBoxLayout(this);
-    line->setContentsMargins(22, 11, 22, 11);
-    line->setSpacing(18);
+    line->setContentsMargins(chat_theme::metrics().setting.row_margins);
+    line->setSpacing(chat_theme::metrics().setting.row_spacing);
     icon_ = new QLabel(this);
     icon_->setObjectName(QStringLiteral("settingIcon"));
-    icon_->setFixedSize(kTile, kTile);
+    icon_->setFixedSize(chat_theme::metrics().setting.tile, chat_theme::metrics().setting.tile);
     icon_->setAlignment(Qt::AlignCenter);
     line->addWidget(icon_, 0, Qt::AlignTop);
     auto* text = new QVBoxLayout;
-    text->setSpacing(1);
+    text->setSpacing(chat_theme::metrics().setting.text_spacing);
     auto* heading = new QLabel(title, this);
     heading->setObjectName(QStringLiteral("settingTitle"));
     text->addWidget(heading);
@@ -48,16 +47,21 @@ setting_row::setting_row(QStringView icon, QColor tile, QString const& title, QS
 
 void setting_row::paint_tile()
 {
-    QPixmap tile(QSize(kTile, kTile) * 2);
+    QPixmap tile(QSize(chat_theme::metrics().setting.tile, chat_theme::metrics().setting.tile) * 2);
     tile.setDevicePixelRatio(2);
     tile.fill(Qt::transparent);
     QPainter painter(&tile);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setPen(Qt::NoPen);
     painter.setBrush(tile_);
-    painter.drawRoundedRect(QRectF(0, 0, kTile, kTile), 9, 9);
-    auto const glyph = (kTile - kGlyph) / 2;
-    painter.drawPixmap(glyph, glyph, svg_icon(icon_name_, Qt::white, {kGlyph, kGlyph}).pixmap(kGlyph, kGlyph));
+    painter.drawRoundedRect(QRectF(0, 0, chat_theme::metrics().setting.tile, chat_theme::metrics().setting.tile),
+                            chat_theme::metrics().radius.setting_tile,
+                            chat_theme::metrics().radius.setting_tile);
+    auto const glyph = (chat_theme::metrics().setting.tile - chat_theme::metrics().setting.glyph) / 2;
+    painter.drawPixmap(glyph,
+                       glyph,
+                       svg_icon(icon_name_, themed("tile_glyph"), {chat_theme::metrics().setting.glyph, chat_theme::metrics().setting.glyph})
+                           .pixmap(chat_theme::metrics().setting.glyph, chat_theme::metrics().setting.glyph));
     painter.end();
     icon_->setPixmap(tile);
 }

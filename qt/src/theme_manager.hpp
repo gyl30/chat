@@ -10,6 +10,7 @@
 #include <QTemporaryDir>
 #include <memory>
 #include "chat_background.hpp"
+#include "theme_metrics.hpp"
 
 enum class chat_appearance
 {
@@ -35,8 +36,10 @@ class theme_manager final : public QObject
     QColor color(QString const& role) const;
     QColor on_accent() const { return color(QStringLiteral("on_accent")); }
     QColor avatar_text() const { return color(QStringLiteral("avatar_text")); }
+    qreal opacity(QString const& role) const;
     QColor avatar_background(quint64 seed) const;
     QString style_sheet() const { return sheet_; }
+    theme_metrics const& metrics() const noexcept { return metrics_; }
    signals:
     void changed();
     void background_changed();
@@ -50,7 +53,9 @@ class theme_manager final : public QObject
     chat_background background_ = chat_background::kSolid;
     bool dark_ = false;
     bool system_dark_ = false;
+    theme_metrics metrics_;
     QHash<QString, QColor> colors_;
+    QHash<QString, qreal> opacities_;
     QList<QColor> avatars_;
     QString sheet_;
     QString error_;
@@ -58,4 +63,6 @@ class theme_manager final : public QObject
     QPalette original_palette_;
 };
 QColor themed(char const* role);
+QColor themed(char const* role, char const* opacity);
+qreal themed_opacity(char const* role);
 #endif

@@ -1,4 +1,5 @@
 #include "emoji_text.hpp"
+#include "theme_metrics.hpp"
 
 #include <algorithm>
 #include <memory>
@@ -16,7 +17,7 @@
 QFont emoji_input_font(QFont font)
 {
     auto const available = QFontDatabase::families();
-    auto const emoji = QStringLiteral("Noto Color Emoji");
+    auto const& emoji = chat_theme::metrics().font.emoji_family;
     if (!available.contains(emoji))
     {
         return font;
@@ -42,12 +43,13 @@ QFont emoji_input_font(QFont font)
 QList<QTextLayout::FormatRange> emoji_formats(QString const& text, QFont const& font)
 {
     QList<QTextLayout::FormatRange> formats;
-    if (!QFontDatabase::families().contains(QStringLiteral("Noto Color Emoji")))
+    auto const& family = chat_theme::metrics().font.emoji_family;
+    if (!QFontDatabase::families().contains(family))
     {
         return formats;
     }
     auto emoji_font = font;
-    emoji_font.setFamily(QStringLiteral("Noto Color Emoji"));
+    emoji_font.setFamily(family);
     emoji_font.setStyleStrategy(QFont::NoFontMerging);
     for (auto const& segment : emoji_segments(text))
     {
@@ -61,10 +63,10 @@ QList<QTextLayout::FormatRange> emoji_formats(QString const& text, QFont const& 
         layout.endLayout();
         auto const runs = layout.glyphRuns();
         if (runs.isEmpty() || !std::ranges::all_of(runs,
-                                                   [](auto const& run)
+                                                   [&family](auto const& run)
                                                    {
                                                        auto const glyphs = run.glyphIndexes();
-                                                       return run.rawFont().familyName() == QStringLiteral("Noto Color Emoji") && !glyphs.isEmpty() &&
+                                                       return run.rawFont().familyName() == family && !glyphs.isEmpty() &&
                                                               std::ranges::none_of(glyphs, [](auto glyph) { return glyph == 0; });
                                                    }))
         {

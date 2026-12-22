@@ -57,13 +57,13 @@ void paint_file_row(
     auto const text = rect.adjusted(52, 0, 0, 0);
     if (text.width() > 0)
     {
-        font = chat_font(font, chat_theme::kFontTitle, true);
+        font = chat_font(font, chat_theme::metrics().font.title, true);
         painter.setFont(font);
         painter.setPen(themed("text"));
         painter.drawText(QRect(text.left(), text.top() + 5, text.width(), 24),
                          Qt::AlignVCenter,
                          QFontMetrics(font).elidedText(name, Qt::ElideMiddle, text.width()));
-        font = chat_font(font, chat_theme::kFontMeta);
+        font = chat_font(font, chat_theme::metrics().font.meta);
         painter.setFont(font);
         painter.setPen(themed("text_secondary"));
         painter.drawText(QRect(text.left(), text.top() + 29, text.width(), 19),

@@ -60,11 +60,14 @@ attachment_dialog::attachment_dialog(
 {
     setObjectName(QStringLiteral("attachmentDialog"));
     setWindowTitle(preview ? QStringLiteral("图片预览") : QStringLiteral("附件详情"));
-    resize(preview ? QSize(chat_theme::kDialogWideWidth, 600) : QSize(chat_theme::kDialogMediumWidth, 180));
+    resize(preview ? QSize(chat_theme::metrics().dialog.wide_width, 600) : QSize(chat_theme::metrics().dialog.medium_width, 180));
     auto* layout = new QVBoxLayout(this);
     frame_dialog(*this);
-    layout->setContentsMargins(chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding, chat_theme::kDialogPadding);
-    layout->setSpacing(chat_theme::kDialogSpacing);
+    layout->setContentsMargins(chat_theme::metrics().dialog.padding,
+                               chat_theme::metrics().dialog.padding,
+                               chat_theme::metrics().dialog.padding,
+                               chat_theme::metrics().dialog.padding);
+    layout->setSpacing(chat_theme::metrics().dialog.spacing);
     status_ = new QLabel(preview ? QStringLiteral("正在加载预览…") : filename_, this);
     status_->setObjectName(QStringLiteral("attachmentStatus"));
     status_->setTextFormat(Qt::PlainText);
@@ -80,13 +83,13 @@ attachment_dialog::attachment_dialog(
     save_button_->setProperty("primary", !preview);
     auto* tools = new QHBoxLayout;
     tools->setContentsMargins(0, 0, 0, 0);
-    tools->setSpacing(6);
+    tools->setSpacing(chat_theme::metrics().compose.attachment_tool_spacing);
     layout->addLayout(tools);
     auto decorate = [](QPushButton& button, QStringView icon)
     {
         button.setProperty("previewTool", true);
         button.setAutoDefault(false);
-        button.setIconSize({18, 18});
+        button.setIconSize({chat_theme::metrics().compose.attachment_tool_icon, chat_theme::metrics().compose.attachment_tool_icon});
         auto refresh = [&button, name = icon.toString()] { button.setIcon(svg_icon(name, themed("text_secondary"), button.iconSize())); };
         refresh();
         QObject::connect(&theme_manager::instance(), &theme_manager::changed, &button, refresh);

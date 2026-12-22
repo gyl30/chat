@@ -9,8 +9,6 @@
 
 namespace
 {
-constexpr int kIconCircle = 56;
-constexpr int kIconSize = 28;
 }
 
 dialog_intro::dialog_intro(QStringView icon, QString text, QString hint, QWidget* parent)
@@ -18,14 +16,14 @@ dialog_intro::dialog_intro(QStringView icon, QString text, QString hint, QWidget
 {
     setObjectName(QStringLiteral("dialogIntro"));
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 12, 0, 12);
-    layout->setSpacing(6);
+    layout->setContentsMargins(chat_theme::metrics().dialog.intro_margins);
+    layout->setSpacing(chat_theme::metrics().dialog.intro_spacing);
     icon_ = new QLabel(this);
     icon_->setObjectName(QStringLiteral("dialogIntroIcon"));
-    icon_->setFixedSize(kIconCircle, kIconCircle);
+    icon_->setFixedSize(chat_theme::metrics().dialog.intro_circle, chat_theme::metrics().dialog.intro_circle);
     icon_->setAlignment(Qt::AlignCenter);
     layout->addWidget(icon_, 0, Qt::AlignHCenter);
-    layout->addSpacing(6);
+    layout->addSpacing(chat_theme::metrics().dialog.intro_spacing);
     message_ = new QLabel(this);
     message_->setObjectName(QStringLiteral("dialogIntroText"));
     message_->setAlignment(Qt::AlignCenter);
@@ -58,4 +56,8 @@ void dialog_intro::reset() { set_message(text_, hint_); }
 
 QString dialog_intro::text() const { return message_->text(); }
 
-void dialog_intro::refresh_icon() { icon_->setPixmap(svg_icon(icon_name_, themed("accent"), {kIconSize, kIconSize}).pixmap(kIconSize, kIconSize)); }
+void dialog_intro::refresh_icon()
+{
+    icon_->setPixmap(svg_icon(icon_name_, themed("accent"), {chat_theme::metrics().dialog.intro_icon, chat_theme::metrics().dialog.intro_icon})
+                         .pixmap(chat_theme::metrics().dialog.intro_icon, chat_theme::metrics().dialog.intro_icon));
+}

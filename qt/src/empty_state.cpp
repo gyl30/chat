@@ -11,7 +11,6 @@
 
 namespace
 {
-constexpr QSize kGlyphSize{48, 48};
 }
 
 empty_state::empty_state(QWidget& viewport, QString name) : QWidget(&viewport)
@@ -20,8 +19,8 @@ empty_state::empty_state(QWidget& viewport, QString name) : QWidget(&viewport)
     setAttribute(Qt::WA_TransparentForMouseEvents);
     setFocusPolicy(Qt::NoFocus);
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(12, 4, 12, 4);
-    layout->setSpacing(5);
+    layout->setContentsMargins(chat_theme::metrics().dialog.empty_margins);
+    layout->setSpacing(chat_theme::metrics().dialog.empty_spacing);
     layout->addStretch(2);
     icon_ = new QLabel(this);
     layout->addWidget(icon_, 0, Qt::AlignHCenter);
@@ -38,7 +37,7 @@ empty_state::empty_state(QWidget& viewport, QString name) : QWidget(&viewport)
     }
     slot_ = new QWidget(this);
     slot_->hide();
-    layout->addSpacing(8);
+    layout->addSpacing(chat_theme::metrics().dialog.empty_action_gap);
     layout->addWidget(slot_);
     loading_ = new loading_indicator(this);
     layout->addWidget(loading_);
@@ -47,7 +46,7 @@ empty_state::empty_state(QWidget& viewport, QString name) : QWidget(&viewport)
     actions_->setObjectName(QStringLiteral("emptyStateActions"));
     action_row_ = new QHBoxLayout(actions_);
     action_row_->setContentsMargins(0, 0, 0, 0);
-    action_row_->setSpacing(8);
+    action_row_->setSpacing(chat_theme::metrics().dialog.empty_action_gap);
     actions_->hide();
     viewport.installEventFilter(this);
     setGeometry(viewport.rect());
@@ -123,7 +122,8 @@ void empty_state::refresh_icon()
 {
     if (!glyph_.isEmpty())
     {
-        icon_->setPixmap(svg_icon(glyph_, themed("text_muted"), kGlyphSize).pixmap(kGlyphSize, devicePixelRatioF()));
+        auto const glyph = QSize(chat_theme::metrics().dialog.empty_glyph, chat_theme::metrics().dialog.empty_glyph);
+        icon_->setPixmap(svg_icon(glyph_, themed("text_muted"), glyph).pixmap(glyph, devicePixelRatioF()));
     }
 }
 

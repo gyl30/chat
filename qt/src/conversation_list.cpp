@@ -114,7 +114,7 @@ conversation_list::conversation_list(conversation_model& model, QWidget* parent)
     layout->setSpacing(0);
     status_ = new QLabel(this);
     status_->setObjectName(QStringLiteral("subtleText"));
-    status_->setContentsMargins(18, 0, 14, 6);
+    status_->setContentsMargins(chat_theme::metrics().sidebar.status_margins);
     status_->hide();
     layout->addWidget(status_);
 
@@ -453,7 +453,7 @@ void conversation_list::show_room_menu(QPoint point, conversation_data const& ro
 
     QMenu menu(this);
     emit menu_created(menu);
-    style_menu_icons(menu, chat_theme::kMenuIconSize);
+    style_menu_icons(menu, chat_theme::metrics().icon.menu);
     auto* pin = menu.addAction(menu_icon(u"pin"),
                                QString{},
                                [this, conversation, listed]

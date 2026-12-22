@@ -105,14 +105,14 @@ main_window::main_window(QString server_url, QWidget* parent) : QMainWindow(pare
 void main_window::setup_window_frame()
 {
     setWindowTitle(QStringLiteral("Chat"));
-    resize(chat_theme::kLoginWindowSize);
-    setMinimumSize(chat_theme::kLoginWindowSize);
+    resize(chat_theme::metrics().window.login_size());
+    setMinimumSize(chat_theme::metrics().window.login_size());
     setStyleSheet(chat_style_sheet());
 
     if (!native_window_frame())
     {
         setWindowFlag(Qt::FramelessWindowHint);
-        round_window(*this, chat_theme::kWindowRadius);
+        round_window(*this, chat_theme::metrics().window.radius);
     }
     frame_ = new window_frame(this);
     setCentralWidget(frame_);
@@ -350,8 +350,8 @@ void main_window::setup_pages()
                 auto const chatting = pages_->currentWidget() == chat_page_;
                 auto const policy = chatting ? QSizePolicy::Preferred : QSizePolicy::Ignored;
                 chat_page_->setSizePolicy(policy, policy);
-                auto minimum = chatting ? QSize(980, 640) : chat_theme::kLoginWindowSize;
-                auto preferred = chatting ? QSize(1180, 760) : chat_theme::kLoginWindowSize;
+                auto minimum = chatting ? chat_theme::metrics().window.chat_min_size() : chat_theme::metrics().window.login_size();
+                auto preferred = chatting ? chat_theme::metrics().window.chat_size() : chat_theme::metrics().window.login_size();
                 auto const* display = chatting ? screen() : nullptr;
                 auto const available = display != nullptr ? display->availableGeometry() : QRect{};
                 if (available.isValid() && preferred.boundedTo(available.size()) != preferred)

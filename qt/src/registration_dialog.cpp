@@ -15,16 +15,19 @@ registration_dialog::registration_dialog(std::function<QString()> precondition_e
     setObjectName(QStringLiteral("registrationDialog"));
     setWindowTitle(QStringLiteral("注册"));
     setModal(true);
-    setFixedWidth(chat_theme::kAuthCardWidth);
+    setFixedWidth(chat_theme::metrics().auth_card_width());
     auto* layout = new QVBoxLayout(this);
     frame_dialog(*this, false);
-    layout->setContentsMargins(chat_theme::kAuthPadding, chat_theme::kAuthPadding, chat_theme::kAuthPadding, chat_theme::kAuthPadding);
-    layout->setSpacing(chat_theme::kAuthSpacing);
+    layout->setContentsMargins(chat_theme::metrics().auth.padding,
+                               chat_theme::metrics().auth.padding,
+                               chat_theme::metrics().auth.padding,
+                               chat_theme::metrics().auth.padding);
+    layout->setSpacing(chat_theme::metrics().auth.spacing);
 
     auto* form = new QFormLayout;
     form->setRowWrapPolicy(QFormLayout::WrapAllRows);
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-    form->setVerticalSpacing(8);
+    form->setVerticalSpacing(chat_theme::metrics().auth.form_spacing);
     username_ = new QLineEdit(this);
     password_ = new QLineEdit(this);
     confirm_ = new QLineEdit(this);

@@ -17,7 +17,10 @@
 namespace
 {
 
-QIcon create_menu_icon(QStringView name) { return svg_icon(name, themed("text"), {chat_theme::kMenuIconSize, chat_theme::kMenuIconSize}); }
+QIcon create_menu_icon(QStringView name)
+{
+    return svg_icon(name, themed("text"), {chat_theme::metrics().icon.menu, chat_theme::metrics().icon.menu});
+}
 
 QAction* add_action(QMenu& menu, QString const& text, QString const& name, sidebar_header* receiver, void (sidebar_header::*signal)())
 {
@@ -33,16 +36,16 @@ sidebar_header::sidebar_header(QWidget* parent) : QFrame(parent)
 {
     setObjectName(QStringLiteral("conversationHeader"));
     auto* layout = new QHBoxLayout(this);
-    layout->setContentsMargins(12, 9, 13, 9);
-    layout->setSpacing(8);
+    layout->setContentsMargins(chat_theme::metrics().sidebar.header_margins);
+    layout->setSpacing(chat_theme::metrics().sidebar.header_spacing);
 
     menu_button_ = new QToolButton(this);
     menu_button_->setObjectName(QStringLiteral("mainMenuButton"));
     menu_button_->setProperty("navigationTool", true);
     menu_button_->setAccessibleName(QStringLiteral("主菜单"));
     menu_button_->setToolTip(QStringLiteral("主菜单"));
-    menu_button_->setIconSize(chat_theme::kToolbarIcon);
-    menu_button_->setFixedSize(40, 40);
+    menu_button_->setIconSize(chat_theme::metrics().icon.toolbar_size());
+    menu_button_->setFixedSize(chat_theme::metrics().sidebar.menu_button, chat_theme::metrics().sidebar.menu_button);
     menu_button_->setCursor(Qt::PointingHandCursor);
     menu_button_->installEventFilter(this);
     connect(menu_button_, &QToolButton::clicked, this, &sidebar_header::menu_requested);
@@ -60,11 +63,11 @@ sidebar_header::sidebar_header(QWidget* parent) : QFrame(parent)
     add_button_->setProperty("navigationTool", true);
     add_button_->setAccessibleName(QStringLiteral("创建或添加"));
     add_button_->setToolTip(QStringLiteral("创建或添加"));
-    add_button_->setFixedSize(36, 36);
-    add_button_->setIconSize(chat_theme::kToolbarIcon);
+    add_button_->setFixedSize(chat_theme::metrics().sidebar.add_button, chat_theme::metrics().sidebar.add_button);
+    add_button_->setIconSize(chat_theme::metrics().icon.toolbar_size());
     add_button_->setPopupMode(QToolButton::InstantPopup);
     auto* add_menu = new QMenu(add_button_);
-    style_menu_icons(*add_menu, chat_theme::kMenuIconSize);
+    style_menu_icons(*add_menu, chat_theme::metrics().icon.menu);
     add_button_->setMenu(add_menu);
     create_group_ =
         add_action(*add_menu, QStringLiteral("创建群聊"), QStringLiteral("createGroupAction"), this, &sidebar_header::create_group_requested);
@@ -87,8 +90,8 @@ void sidebar_header::set_online(bool online)
 
 void sidebar_header::refresh_theme()
 {
-    menu_button_->setIcon(svg_icon(u"menu", themed("text_secondary"), chat_theme::kToolbarIcon));
-    add_button_->setIcon(svg_icon(u"plus", themed("text_secondary"), chat_theme::kToolbarIcon));
+    menu_button_->setIcon(svg_icon(u"menu", themed("text_secondary"), chat_theme::metrics().icon.toolbar_size()));
+    add_button_->setIcon(svg_icon(u"plus", themed("text_secondary"), chat_theme::metrics().icon.toolbar_size()));
     create_group_->setIcon(create_menu_icon(u"groups"));
     add_friend_->setIcon(create_menu_icon(u"user-plus"));
     join_group_->setIcon(create_menu_icon(u"groups"));
