@@ -207,10 +207,23 @@ void text_outbox::send(pending_text item)
                            diagnostics::log(
                                "layer=sdk event=outbox_unknown user={} conversation={} client_id={}", user, item.conversation, item.client_id);
                            deferred_.emplace(item.conversation, item.client_id);
-                           item.state = outbox_state::kQueued;
-                           host_.publish_outbox(std::move(item));
+                           publish_current(item.client_id);
                            flush();
                        });
+}
+
+void text_outbox::publish_current(std::int64_t client_id)
+{
+    auto rows = read_pending();
+    if (!rows)
+    {
+        host_.report_error(rows.error());
+        return;
+    }
+    if (auto row = std::ranges::find(*rows, client_id, &pending_text::client_id); row != rows->end())
+    {
+        host_.publish_outbox(std::move(*row));
+    }
 }
 
 void text_outbox::save_draft(std::int64_t user, compose_draft value, result_handler<void> done)

@@ -32,6 +32,7 @@ class text_outbox
    private:
     sqlite_database& journal() { return host_.database(); }
     void send(pending_text item);
+    void publish_current(std::int64_t client_id);
     std::expected<std::vector<pending_text>, error> read_pending();
     std::expected<std::vector<pending_text>, error> read_ready();
     std::expected<std::vector<pending_text>, error> read_rows(std::expected<sqlite_statement, sqlite_error> query);
