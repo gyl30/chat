@@ -49,6 +49,8 @@ struct digest
     }
 };
 
+constexpr long kReceiveBufferBytes = 100 * 1024;
+
 void configure_transfer(CURL* curl, std::string const& url)
 {
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
@@ -61,6 +63,7 @@ void configure_transfer(CURL* curl, std::string const& url)
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 60L);
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, kReceiveBufferBytes);
 }
 
 struct transfer_result
