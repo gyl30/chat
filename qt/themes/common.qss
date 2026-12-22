@@ -589,7 +589,7 @@ QMainWindow {
             background: ${surface};
             border-color: rgba(${focus.rgb}, 0.65);
         }
-        QToolButton#sendAttachmentButton,
+        QToolButton#sendAttachmentButton, QToolButton#mentionMemberButton,
         QToolButton#screenshotButton, QToolButton#emojiButton, QToolButton#chatHistoryButton {
             padding: 0;
             border: 0;
@@ -621,7 +621,7 @@ QMainWindow {
         QLabel#pollTally { color: ${text_secondary}; font-size: ${font.meta}; }
         QLabel#pollQuestionHeading { color: ${text}; font-weight: ${weight.semibold}; font-size: ${font.large}; }
         QToolButton#screenshotButton:hover:enabled, QToolButton#sendAttachmentButton:hover:enabled, QToolButton#emojiButton:hover:enabled,
-        QToolButton#chatHistoryButton:hover:enabled {
+        QToolButton#chatHistoryButton:hover:enabled, QToolButton#mentionMemberButton:hover:enabled {
             background: ${canvas_hover};
         }
         QFrame QToolButton[composeText="true"] {
@@ -631,8 +631,7 @@ QMainWindow {
             border-radius: ${radius.medium};
             padding: 2px 1px;
         }
-        QToolButton#mentionMemberButton { font-size: ${font.large}; font-weight: ${weight.semibold}; }
-        QToolButton#markdownButton { font-size: ${font.body}; font-weight: ${weight.semibold}; }
+        QToolButton#markdownButton { font-size: ${font.body}; font-weight: ${weight.semibold}; padding: 0 1px 2px 1px; }
         QFrame QToolButton[composeText="true"]:hover:enabled {
             background: ${subtle};
         }

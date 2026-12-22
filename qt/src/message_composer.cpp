@@ -1,6 +1,7 @@
 #include "message_composer.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <utility>
 
@@ -13,6 +14,7 @@
 #include <QDateTime>
 #include <QFileInfo>
 #include <QFocusEvent>
+#include <QFontMetricsF>
 #include <QFrame>
 #include <QGridLayout>
 #include <QGuiApplication>
@@ -298,7 +300,8 @@ QWidget* message_composer::create_reply_bar()
     cancel_reply_button_->setObjectName(QStringLiteral("cancelReplyButton"));
     cancel_reply_button_->setAccessibleName(QStringLiteral("取消回复"));
     cancel_reply_button_->setToolTip(shortcut_tool_tip(QStringLiteral("取消回复"), Qt::Key_Escape));
-    cancel_reply_button_->setIcon(svg_icon(QStringLiteral("close"), themed("text"), QSize(20, 20)));
+    cancel_reply_button_->setIcon(
+        svg_icon(QStringLiteral("close"), themed("text"), QSize(chat_theme::metrics().compose.reply_icon, chat_theme::metrics().compose.reply_icon)));
     cancel_reply_button_->setIconSize(QSize(chat_theme::metrics().compose.reply_icon, chat_theme::metrics().compose.reply_icon));
     cancel_reply_button_->setFixedSize(chat_theme::metrics().compose.reply_button, chat_theme::metrics().compose.reply_button);
     cancel_reply_button_->setCursor(Qt::PointingHandCursor);
@@ -336,7 +339,6 @@ QWidget* message_composer::create_input_bar()
     editor_->setPlaceholderText(QStringLiteral("输入消息…"));
     editor_->setAccessibleName(QStringLiteral("消息输入"));
     editor_->setTabChangesFocus(true);
-    editor_->document()->setDocumentMargin(10);
     editor_->setFixedHeight(chat_theme::metrics().compose.field_min_height);
     editor_->installEventFilter(this);
     editor_->viewport()->setAcceptDrops(true);
@@ -348,7 +350,8 @@ QWidget* message_composer::create_input_bar()
     auto const resize_editor = [this]
     {
         auto* document = editor_->document();
-        auto height = 2 * document->documentMargin() + 1;
+        qreal content = 0;
+        qreal first_line = QFontMetricsF(editor_->font()).height();
         int lines = 0;
         for (auto block = document->begin(); block.isValid() && lines < 6; block = block.next())
         {
@@ -357,10 +360,18 @@ QWidget* message_composer::create_input_bar()
             for (int row = 0; row < text->lineCount() && lines < 6; ++row, ++lines)
             {
                 auto const line = text->lineAt(row);
-                height += line.height() + qMin(0, qCeil(line.leading()));
+                auto const line_height = line.height() + qMin(0, qCeil(line.leading()));
+                first_line = lines == 0 ? line_height : first_line;
+                content += line_height;
             }
         }
-        editor_->setFixedHeight(qMax(chat_theme::metrics().compose.field_min_height, qCeil(height)));
+        auto const minimum = chat_theme::metrics().compose.field_min_height;
+        auto const centered = std::max<qreal>(0, (minimum - 1 - first_line) / 2);
+        if (std::abs(document->documentMargin() - centered) > 0.01)
+        {
+            document->setDocumentMargin(centered);
+        }
+        editor_->setFixedHeight(qMax(minimum, qCeil(2 * centered + 1 + content)));
     };
     connect(editor_->document()->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged, this, resize_editor, Qt::QueuedConnection);
     connect(editor_, &QPlainTextEdit::updateRequest, this, resize_editor, Qt::QueuedConnection);
@@ -393,13 +404,7 @@ QWidget* message_composer::create_input_bar()
     screenshot_button_ = make_button(QStringLiteral("screenshotButton"), u"screenshot", QStringLiteral("截图"));
     input_layout->addWidget(screenshot_button_, 0, Qt::AlignVCenter);
     connect(screenshot_button_, &QToolButton::clicked, this, &message_composer::screenshot_requested);
-    mention_button_ = new QToolButton(input_bar);
-    mention_button_->setProperty("composeText", true);
-    mention_button_->setText(QStringLiteral("@"));
-    mention_button_->setObjectName(QStringLiteral("mentionMemberButton"));
-    mention_button_->setAccessibleName(QStringLiteral("提及成员"));
-    mention_button_->setToolTip(QStringLiteral("提及成员"));
-    mention_button_->setFixedSize(chat_theme::metrics().compose.button_width, chat_theme::metrics().compose.button_height);
+    mention_button_ = make_button(QStringLiteral("mentionMemberButton"), u"at", QStringLiteral("提及成员"));
     input_layout->addWidget(mention_button_, 0, Qt::AlignVCenter);
     mention_all_button_ = new QToolButton(input_bar);
     mention_all_button_->setProperty("composeText", true);
@@ -635,10 +640,12 @@ void message_composer::set_connection_available(bool available)
 
 void message_composer::refresh_theme()
 {
-    cancel_reply_button_->setIcon(svg_icon(QStringLiteral("close"), themed("text"), QSize(20, 20)));
+    cancel_reply_button_->setIcon(
+        svg_icon(QStringLiteral("close"), themed("text"), QSize(chat_theme::metrics().compose.reply_icon, chat_theme::metrics().compose.reply_icon)));
     send_button_->setIcon(send_icon());
     attachment_button_->setIcon(svg_icon(u"attach", themed("text"), chat_theme::metrics().icon.toolbar_size()));
     screenshot_button_->setIcon(svg_icon(u"screenshot", themed("text"), chat_theme::metrics().icon.toolbar_size()));
+    mention_button_->setIcon(svg_icon(u"at", themed("text"), chat_theme::metrics().icon.toolbar_size()));
     image_strip_->refresh_theme();
     emoji_button_->setIcon(svg_icon(u"emoji", themed("text"), chat_theme::metrics().icon.toolbar_size()));
 }
