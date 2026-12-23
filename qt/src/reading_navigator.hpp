@@ -95,7 +95,6 @@ class reading_navigator final : public QObject
 
    private:
     bool ready() const { return loaded_ && !loading_; }
-    bool exhausted() const { return exhausted_; }
     struct position
     {
         qint64 message = 0;

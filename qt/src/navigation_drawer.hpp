@@ -23,7 +23,6 @@ class navigation_drawer final : public QWidget
 
     void open();
     void close();
-    bool is_open() const { return open_; }
     void set_account(qint64 user, QString const& name, QString const& username, QPixmap const& avatar);
     void set_online(bool online);
     void refresh_theme();

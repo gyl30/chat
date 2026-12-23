@@ -12,6 +12,20 @@
 #include "diagnostic_log.hpp"
 #include <sqlite3.h>
 
+simdjson::error_code chat_session::message_change_failure(message_change_rejection rejection, json_rpc_request& request, std::string& response)
+{
+    switch (rejection)
+    {
+        case message_change_rejection::kMuted:
+            return serialize_json_rpc_error(chat::rpc_error::kGroupSpeechMuted, "Group speech is muted", std::move(request.id), response);
+        case message_change_rejection::kUnavailable:
+            return serialize_json_rpc_error(chat::rpc_error::kMessageUnavailable, "Message unavailable", std::move(request.id), response);
+        case message_change_rejection::kCannotSend:
+            break;
+    }
+    return serialize_json_rpc_error(chat::rpc_error::kConversationUnavailable, "Communication not allowed", std::move(request.id), response);
+}
+
 boost::capy::task<simdjson::error_code> chat_session::handle_update_message(json_rpc_request& request, std::string& response)
 {
     struct update_params
@@ -109,15 +123,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_update_message(json
                                params.conversation,
                                params.message,
                                static_cast<int>(*rejected));
-        if (*rejected == message_change_rejection::kMuted)
-        {
-            co_return serialize_json_rpc_error(chat::rpc_error::kGroupSpeechMuted, "Group speech is muted", std::move(request.id), response);
-        }
-        bool const unavailable = *rejected == message_change_rejection::kUnavailable;
-        co_return serialize_json_rpc_error(unavailable ? chat::rpc_error::kMessageUnavailable : chat::rpc_error::kConversationUnavailable,
-                                           unavailable ? "Message unavailable" : "Communication not allowed",
-                                           std::move(request.id),
-                                           response);
+        co_return message_change_failure(*rejected, request, response);
     }
     auto& result = std::get<update_result>(*update);
     if (!result.notification.json.empty())

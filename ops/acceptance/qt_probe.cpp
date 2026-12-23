@@ -301,7 +301,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         out["user"] = chat->self_user();
         out["status"] = window.login_page_->status_->text();
         out["reconnecting"] = window.reconnect_->active();
-        out["reconnectTimers"] = window.reconnect_->scheduled();
+        out["reconnectTimers"] = window.reconnect_->retry_timer_->isActive();
         auto* connection = window.findChild<QAbstractButton*>("connectionStatusButton");
         out["connectionText"] = connection->isVisible() ? connection->text() : QString{};
         out["password_empty"] = window.login_page_->password_edit_->text().isEmpty();
@@ -595,7 +595,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         out["focus"] = contacts_focus ? contacts_focus->objectName() : QString{};
         out["activePeer"] = chat->active_peer_;
         out["requestsEntry"] = static_cast<int>(chat->request_banner_->findChildren<QPushButton*>("friendRequestEntry").size());
-        out["requests"] = chat->contacts_->incoming_count();
+        out["requests"] = chat->contacts_->incoming_.size();
         out["requestBanner"] = !chat->request_banner_->isHidden();
         if (cmd["close"].toBool())
         {
@@ -652,7 +652,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         }
         out["coversChat"] = drawer->geometry() == chat->rect();
         out["coversList"] = drawer->sheet_->width() == chat->findChild<QWidget*>("conversationPanel")->width();
-        out["open"] = drawer->is_open();
+        out["open"] = drawer->open_;
         out["visible"] = drawer->isVisible();
         out["name"] = drawer->findChild<QLabel*>("drawerAccountName")->text();
         out["night"] = night->isChecked();
@@ -2666,7 +2666,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         out["topText"] = top.data(message_model::kTextRole).toString().left(40);
         out["topFailed"] = top.data(message_model::kSendStateRole).toInt() == message_model::kFailed;
         out["tailLoaded"] = chat->reading_->tail_loaded();
-        out["oldestLoaded"] = chat->reading_->exhausted();
+        out["oldestLoaded"] = chat->reading_->exhausted_;
         out["count"] = static_cast<qint64>(chat->reading_->unread());
         for (int row = 0; row < conv->model()->rowCount(); ++row)
         {

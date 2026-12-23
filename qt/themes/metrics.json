@@ -196,8 +196,7 @@
   "icon": {
     "toolbar": 24,
     "action": 20,
-    "menu": 22,
-    "menu_avatar": 28
+    "menu": 22
   },
   "compose": {
     "button_width": 40,

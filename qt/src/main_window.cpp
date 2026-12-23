@@ -326,10 +326,7 @@ void main_window::connect_conversation_preferences_and_avatar()
 void main_window::setup_pages()
 {
     reconnect_ = new reconnect_controller([this] { return connected_; }, this);
-    connect(reconnect_,
-            &reconnect_controller::status_changed,
-            this,
-            [this](QString const& text, bool retry) { chat_page_->set_connection_status(text, retry); });
+    connect(reconnect_, &reconnect_controller::status_changed, chat_page_, &chat_widget::set_connection_status);
     connect(reconnect_,
             &reconnect_controller::attempt_requested,
             this,
@@ -640,20 +637,12 @@ void main_window::connect_conversations_and_contacts()
         },
         Qt::AutoConnection);
 
-    connect(
-        client_.get(),
-        &client_bridge::presence_changed,
-        this,
-        [this](presence_data user) { chat_page_->set_presence(std::move(user)); },
-        Qt::AutoConnection);
+    connect(client_.get(), &client_bridge::presence_changed, chat_page_, &chat_widget::set_presence);
 
     connect(chat_page_, &chat_widget::settings_requested, this, &main_window::show_settings);
 
     auto& contacts = chat_page_->contacts();
-    connect(&contacts,
-            &contacts_panel::user_search_requested,
-            this,
-            [this](QString query, quint64 request) { client_->search_users(std::move(query), request); });
+    connect(&contacts, &contacts_panel::user_search_requested, client_.get(), &client_bridge::search_users);
 
     connect(
         client_.get(),
@@ -706,7 +695,7 @@ void main_window::connect_conversations_and_contacts()
         },
         Qt::AutoConnection);
 
-    connect(chat_page_, &chat_widget::contact_remove_requested, this, [this](qint64 user) { client_->remove_contact(user); });
+    connect(chat_page_, &chat_widget::contact_remove_requested, client_.get(), &client_bridge::remove_contact);
     connect(
         client_.get(),
         &client_bridge::contact_removed,
@@ -727,15 +716,9 @@ void main_window::connect_conversations_and_contacts()
 
 void main_window::connect_group_actions()
 {
-    connect(chat_page_,
-            &chat_widget::direct_conversation_requested,
-            this,
-            [this](qint64 user, QString username) { client_->open_direct_conversation(user, std::move(username)); });
-    connect(chat_page_,
-            &chat_widget::group_create_requested,
-            this,
-            [this](QString title, QList<qint64> members) { client_->create_group(std::move(title), std::move(members)); });
-    connect(chat_page_, &chat_widget::group_join_requested, this, [this](QString token) { client_->join_group(std::move(token)); });
+    connect(chat_page_, &chat_widget::direct_conversation_requested, client_.get(), &client_bridge::open_direct_conversation);
+    connect(chat_page_, &chat_widget::group_create_requested, client_.get(), &client_bridge::create_group);
+    connect(chat_page_, &chat_widget::group_join_requested, client_.get(), &client_bridge::join_group);
     connect(chat_page_, &chat_widget::members_requested, dialogs_, &conversation_dialogs::show_group_details);
     connect(chat_page_,
             &chat_widget::profile_bookmarks_requested,
@@ -943,7 +926,7 @@ void main_window::connect_messages()
             });
     connect(&composer, &message_composer::poll_requested, this, [this](qint64 room) { compose_poll(*client_, *chat_page_, room); });
     connect(chat_page_, &chat_widget::live_poll_added, client_.get(), &client_bridge::refresh_live_poll);
-    connect(client_.get(), &client_bridge::poll_changed, this, [this](chat::poll_update update) { chat_page_->update_poll(update); });
+    connect(client_.get(), &client_bridge::poll_changed, chat_page_, &chat_widget::update_poll);
     connect(chat_page_, &chat_widget::bundle_requested, client_.get(), &client_bridge::forward_bundle);
     connect(chat_page_,
             &chat_widget::content_requested,
@@ -1038,10 +1021,7 @@ void main_window::connect_messages()
         },
         Qt::AutoConnection);
 
-    connect(chat_page_,
-            &chat_widget::delete_message_requested,
-            this,
-            [this](qint64 conversation, qint64 message) { client_->delete_message(conversation, message); });
+    connect(chat_page_, &chat_widget::delete_message_requested, client_.get(), &client_bridge::delete_message);
     connect(chat_page_, &chat_widget::reaction_requested, client_.get(), &client_bridge::set_message_reaction);
     connect(
         client_.get(),
@@ -1063,10 +1043,7 @@ void main_window::connect_messages()
             }
         },
         Qt::AutoConnection);
-    connect(chat_page_,
-            &chat_widget::edit_message_requested,
-            this,
-            [this](qint64 conversation, qint64 message, QString text) { client_->edit_message(conversation, message, std::move(text)); });
+    connect(chat_page_, &chat_widget::edit_message_requested, client_.get(), &client_bridge::edit_message);
     connect(chat_page_, &chat_widget::group_message_pin_requested, client_.get(), &client_bridge::set_group_pinned_message);
     connect(client_.get(),
             &client_bridge::group_pin_finished,

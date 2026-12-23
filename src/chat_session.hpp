@@ -24,6 +24,7 @@ class invite_attempts;
 class blocking_worker;
 class database;
 class s3_objects;
+enum class message_change_rejection;
 
 namespace chat
 {
@@ -99,6 +100,7 @@ class chat_session
     }
     static std::error_code password_queue_error(blocking_worker::unavailable reason);
     static simdjson::error_code password_failure(std::error_code error, json_rpc_request& request, std::string& response);
+    static simdjson::error_code message_change_failure(message_change_rejection rejection, json_rpc_request& request, std::string& response);
     boost::capy::task<simdjson::error_code> handle_authenticate(json_rpc_request& request, std::string& response);
 
     boost::capy::task<simdjson::error_code> handle_contact_change(json_rpc_request& request, std::string& response);

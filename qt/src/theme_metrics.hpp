@@ -244,7 +244,6 @@ struct icon_metrics
     int toolbar = 0;
     int action = 0;
     int menu = 0;
-    int menu_avatar = 0;
     QSize toolbar_size() const { return {toolbar, toolbar}; }
     QSize action_size() const { return {action, action}; }
 };

@@ -352,7 +352,7 @@ QWidget* chat_widget::create_sidebar()
                 }
             });
     connect(conversation_list_, &conversation_list::notice, this, &chat_widget::show_error);
-    connect(conversation_list_, &conversation_list::menu_created, this, [this](QMenu& menu) { reading_->resume_after_menu(menu); });
+    connect(conversation_list_, &conversation_list::menu_created, reading_, &reading_navigator::resume_after_menu);
     connect(conversation_list_, &conversation_list::local_content_requested, this, &chat_widget::add_local_content);
     connect(conversation_list_, &conversation_list::notification_level_requested, this, &chat_widget::notification_level_requested);
     connect(conversation_list_, &conversation_list::unread_mark_requested, this, &chat_widget::unread_mark_requested);

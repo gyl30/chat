@@ -151,5 +151,3 @@ void reconnect_controller::stop()
     seconds_left_ = 0;
     emit status_changed({}, false);
 }
-
-bool reconnect_controller::scheduled() const { return retry_timer_->isActive(); }

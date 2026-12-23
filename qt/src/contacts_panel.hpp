@@ -41,7 +41,6 @@ class contacts_panel final : public QObject
     bool is_contact(qint64 user) const;
     chat::friendship_state state(qint64 user) const;
     QString remark(qint64 user) const;
-    qsizetype incoming_count() const { return incoming_.size(); }
     QList<pending_request> const& incoming_requests() const { return incoming_; }
     bool action_pending(qint64 user) const { return pending_.contains(user); }
     QWidget* dialog_parent() const;

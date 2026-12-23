@@ -17,7 +17,6 @@ class text_outbox
    public:
     explicit text_outbox(session_host& host) : host_(host) {}
 
-    std::int64_t local_user() const { return local_user_; }
     void set_local_user(std::int64_t user) { local_user_ = user; }
     void clear_deferred() { deferred_.clear(); }
 
