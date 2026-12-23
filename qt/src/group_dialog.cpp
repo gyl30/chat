@@ -3,6 +3,7 @@
 #include "profile_media.hpp"
 #include "empty_state.hpp"
 #include "group_dialog.hpp"
+#include "client_bridge.hpp"
 #include "join_requests_view.hpp"
 #include "toast.hpp"
 #include "pinned_message_button.hpp"
@@ -57,6 +58,7 @@ group_dialog::group_dialog(client_bridge& client,
                            QWidget* parent,
                            chat_widget& chat)
     : QDialog(parent),
+      client_(client),
       chat_(chat),
       avatars_(&chat.avatars()),
       conversation_(conversation),
@@ -95,7 +97,7 @@ group_dialog::group_dialog(client_bridge& client,
     pages_->setObjectName(QStringLiteral("groupProfilePages"));
     outer->addWidget(pages_, 1);
     setup_join_requests();
-    setup_overview(client);
+    setup_overview();
     setup_management(join_approval);
     pages_->addWidget(management_scroll_);
     connect(back_, &QToolButton::clicked, this, [this] { show_page(overview_scroll_); });
@@ -160,7 +162,7 @@ void group_dialog::update_title()
     }
 }
 
-void group_dialog::setup_overview(client_bridge& client)
+void group_dialog::setup_overview()
 {
     auto* overview_scroll = overview_scroll_ = new QScrollArea(pages_);
     overview_scroll->setObjectName(QStringLiteral("groupOverviewScroll"));
@@ -221,7 +223,8 @@ void group_dialog::setup_overview(client_bridge& client)
             {
                 if (auto const room = chat_.conversation(conversation_))
                 {
-                    emit notification_requested(!room->muted());
+                    client_.set_notification_level(
+                        conversation_, !room->muted() ? chat::notification_level::kMuted : chat::notification_level::kAll, 0);
                 }
             });
     connect(management_button_, &QToolButton::clicked, this, [this] { show_page(management_scroll_); });
@@ -329,7 +332,7 @@ void group_dialog::setup_overview(client_bridge& client)
     invite_overview_row->addStretch();
     details_layout->addLayout(invite_overview_row);
 
-    auto* history = new profile_media(client, chat_, body);
+    auto* history = new profile_media(client_, chat_, body);
     overview_layout->addWidget(history);
     connect(history, &profile_media::history_requested, this, &group_dialog::history_requested);
     history->set_conversation(conversation_);
@@ -406,7 +409,7 @@ void group_dialog::setup_management(bool join_approval)
                                         true);
                 if (ok)
                 {
-                    emit description_requested(std::move(text));
+                    client_.set_group_description(conversation_, std::move(text));
                 }
             });
     connect(change_avatar_,
@@ -421,10 +424,10 @@ void group_dialog::setup_management(bool join_approval)
                 }
                 else if (!image->isEmpty())
                 {
-                    emit group_avatar_requested(std::move(*image));
+                    client_.set_group_avatar(conversation_, std::move(*image));
                 }
             });
-    connect(clear_avatar_, &QPushButton::clicked, this, [this] { emit group_avatar_requested({}); });
+    connect(clear_avatar_, &QPushButton::clicked, this, [this] { client_.set_group_avatar(conversation_, {}); });
     auto* edit_announcement_heading = new QLabel(QStringLiteral("群公告 · 纯文本，最多 %1 KiB").arg(chat::kMaxGroupNoticeBytes / 1024), management);
     edit_announcement_heading->setObjectName(QStringLiteral("groupSectionHeading"));
     layout->addWidget(edit_announcement_heading);
@@ -656,8 +659,11 @@ void group_dialog::setup_join_requests()
     connect(requests_,
             &join_requests_view::response_requested,
             this,
-            [this](qint64, qint64 user, bool accept) { emit request_response_requested(user, accept); });
-    connect(requests_, &join_requests_view::more_requested, this, [this](qint64, qint64 before) { emit requests_requested(before); });
+            [this](qint64, qint64 user, bool accept) { client_.respond_group_join_request(conversation_, user, accept); });
+    connect(requests_,
+            &join_requests_view::more_requested,
+            this,
+            [this](qint64, qint64 before) { client_.get_group_join_requests(conversation_, before); });
 }
 
 void group_dialog::connect_member_actions()
@@ -692,7 +698,7 @@ void group_dialog::connect_member_actions()
                 }
                 pending_ = true;
                 update_actions();
-                emit admin_requested(members_[row].id, members_[row].role != chat::member_role::kAdmin);
+                client_.set_group_admin(conversation_, members_[row].id, members_[row].role != chat::member_role::kAdmin);
             });
     connect(transfer_button_,
             &QPushButton::clicked,
@@ -708,7 +714,7 @@ void group_dialog::connect_member_actions()
                 {
                     pending_ = true;
                     update_actions();
-                    emit transfer_requested(target.id);
+                    client_.transfer_group_owner(conversation_, target.id);
                 }
             });
     connect(remove_button_,
@@ -725,7 +731,7 @@ void group_dialog::connect_member_actions()
                 {
                     pending_ = true;
                     update_actions();
-                    emit remove_requested(target.id);
+                    client_.remove_group_member(conversation_, target.id);
                 }
             });
     connect(invite_button_,
@@ -757,7 +763,7 @@ void group_dialog::connect_member_actions()
                 {
                     pending_ = true;
                     update_actions();
-                    emit invite_requested(std::move(ids));
+                    client_.invite_group_members(conversation_, std::move(ids));
                 }
             });
     connect(member_mute_button_,
@@ -792,7 +798,7 @@ void group_dialog::connect_member_actions()
                 {
                     pending_ = true;
                     update_actions();
-                    emit member_mute_requested(target.id, kSeconds[choice]);
+                    client_.set_group_member_mute(conversation_, target.id, kSeconds[choice]);
                 }
             });
     connect(all_mute_,
@@ -803,7 +809,7 @@ void group_dialog::connect_member_actions()
                 all_mute_->setChecked(group_muted_);
                 pending_ = true;
                 update_actions();
-                emit group_mute_requested(muted);
+                client_.set_group_mute(conversation_, muted);
             });
     connect(dissolve_button_,
             &QPushButton::clicked,
@@ -818,7 +824,7 @@ void group_dialog::connect_member_actions()
                 {
                     pending_ = true;
                     update_actions();
-                    emit dissolve_requested();
+                    client_.dissolve_group(conversation_);
                 }
             });
     connect(
@@ -832,7 +838,7 @@ void group_dialog::connect_member_actions()
             {
                 pending_ = true;
                 update_actions();
-                emit leave_requested();
+                client_.leave_group(conversation_);
             }
         });
 }
@@ -847,7 +853,7 @@ void group_dialog::connect_approval_actions()
                 approval_->setChecked(!required);
                 pending_ = true;
                 update_actions();
-                emit approval_requested(required);
+                client_.set_group_join_approval(conversation_, required);
             });
 }
 
@@ -862,7 +868,7 @@ void group_dialog::connect_group_settings()
             {
                 pending_ = true;
                 update_actions();
-                emit invite_link_requested(true);
+                client_.group_invite(conversation_, true);
             });
     connect(revoke_invite_button_,
             &QPushButton::clicked,
@@ -871,7 +877,7 @@ void group_dialog::connect_group_settings()
             {
                 pending_ = true;
                 update_actions();
-                emit invite_link_requested(false);
+                client_.group_invite(conversation_, false);
             });
     connect(copy_invite_button_, &QPushButton::clicked, this, [this] { QGuiApplication::clipboard()->setText(invite_edit_->text()); });
     connect(overview_copy_invite_,
@@ -888,7 +894,7 @@ void group_dialog::connect_group_settings()
                 copy_after_create_ = true;
                 pending_ = true;
                 update_actions();
-                emit invite_link_requested(true);
+                client_.group_invite(conversation_, true);
             });
     connect(announcement_button_,
             &QPushButton::clicked,
@@ -901,11 +907,11 @@ void group_dialog::connect_group_settings()
                 if (chat::text_is_blank(text.toUtf8().toStdString()))
                 {
                     announcement_edit_->clear();
-                    emit announcement_requested({});
+                    client_.set_group_announcement(conversation_, {});
                 }
                 else
                 {
-                    emit announcement_requested(text);
+                    client_.set_group_announcement(conversation_, text);
                 }
             });
     connect(clear_announcement_button_,
@@ -916,7 +922,7 @@ void group_dialog::connect_group_settings()
                 announcement_edit_->clear();
                 pending_ = true;
                 update_actions();
-                emit announcement_requested({});
+                client_.set_group_announcement(conversation_, {});
             });
     connect(rename_button_,
             &QPushButton::clicked,
@@ -925,7 +931,7 @@ void group_dialog::connect_group_settings()
             {
                 pending_ = true;
                 update_actions();
-                emit rename_requested(title_edit_->text());
+                client_.rename_group(conversation_, title_edit_->text());
             });
 }
 
@@ -1034,7 +1040,7 @@ void group_dialog::set_members(qint64 conversation, QList<member_data> members, 
         {
             show_page(requests_);
         }
-        emit invite_link_requested(std::nullopt);
+        client_.group_invite(conversation_, std::nullopt);
         refresh_requests();
     }
     open_requests_ = false;
@@ -1317,7 +1323,7 @@ void group_dialog::update_request_count(bool more)
 void group_dialog::refresh_requests()
 {
     requests_->begin_loading(conversation_);
-    emit requests_requested(0);
+    client_.get_group_join_requests(conversation_, 0);
 }
 
 void group_dialog::refresh_member_status() { refresh_speech(); }

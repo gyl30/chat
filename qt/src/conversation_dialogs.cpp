@@ -66,11 +66,6 @@ void conversation_dialogs::show_group_details(qint64 conversation, qint64 self_u
                 dialog.accept();
                 chat_.locate_message(conversation, message);
             });
-    connect(&dialog,
-            &group_dialog::notification_requested,
-            &client_,
-            [this, conversation](bool mute)
-            { client_.set_notification_level(conversation, mute ? chat::notification_level::kMuted : chat::notification_level::kAll, 0); });
     connect(&client_,
             &client_bridge::notifications_changed,
             &dialog,
@@ -94,18 +89,6 @@ void conversation_dialogs::show_group_details(qint64 conversation, qint64 self_u
     connect(&client_, &client_bridge::group_action_finished, &dialog, &group_dialog::finish_action);
     connect(&client_, &client_bridge::group_invite_received, &dialog, &group_dialog::set_invite);
     connect(&client_, &client_bridge::group_join_requests_received, &dialog, &group_dialog::set_requests);
-    connect(&dialog,
-            &group_dialog::approval_requested,
-            &dialog,
-            [this, conversation](bool required) { client_.set_group_join_approval(conversation, required); });
-    connect(&dialog,
-            &group_dialog::requests_requested,
-            &dialog,
-            [this, conversation](qint64 before) { client_.get_group_join_requests(conversation, before); });
-    connect(&dialog,
-            &group_dialog::request_response_requested,
-            &dialog,
-            [this, conversation](qint64 user, bool accept) { client_.respond_group_join_request(conversation, user, accept); });
     connect(&client_, &client_bridge::group_join_response_finished, &dialog, &group_dialog::finish_response);
     connect(&client_,
             &client_bridge::group_join_request_changed,
@@ -117,23 +100,12 @@ void conversation_dialogs::show_group_details(qint64 conversation, qint64 self_u
                     dialog.refresh_requests();
                 }
             });
-    connect(&dialog,
-            &group_dialog::invite_link_requested,
-            &dialog,
-            [this, conversation](std::optional<bool> create) { client_.group_invite(conversation, create); });
     connect(
         &client_,
         &client_bridge::disconnected,
         &dialog,
         [&dialog] { dialog.set_error(QStringLiteral("连接已断开，请重连后重新打开群成员。")); },
         Qt::AutoConnection);
-    connect(&dialog,
-            &group_dialog::admin_requested,
-            this,
-            [this, conversation](qint64 user, bool admin) { client_.set_group_admin(conversation, user, admin); });
-    connect(
-        &dialog, &group_dialog::transfer_requested, this, [this, conversation](qint64 user) { client_.transfer_group_owner(conversation, user); });
-    connect(&dialog, &group_dialog::remove_requested, this, [this, conversation](qint64 user) { client_.remove_group_member(conversation, user); });
     connect(&client_,
             &client_bridge::conversation_changed,
             &dialog,
@@ -146,33 +118,6 @@ void conversation_dialogs::show_group_details(qint64 conversation, qint64 self_u
             });
     connect(&client_, &client_bridge::contacts_received, &dialog, &group_dialog::set_contacts, Qt::AutoConnection);
     connect(&client_, &client_bridge::conversations_received, &dialog, &group_dialog::set_conversations, Qt::AutoConnection);
-    connect(&dialog,
-            &group_dialog::rename_requested,
-            this,
-            [this, conversation](QString title) { client_.rename_group(conversation, std::move(title)); });
-    connect(&dialog,
-            &group_dialog::description_requested,
-            this,
-            [this, conversation](QString text) { client_.set_group_description(conversation, std::move(text)); });
-    connect(&dialog,
-            &group_dialog::group_avatar_requested,
-            this,
-            [this, conversation](QByteArray data) { client_.set_group_avatar(conversation, std::move(data)); });
-    connect(&dialog,
-            &group_dialog::announcement_requested,
-            this,
-            [this, conversation](QString text) { client_.set_group_announcement(conversation, std::move(text)); });
-    connect(&dialog,
-            &group_dialog::invite_requested,
-            this,
-            [this, conversation](QList<qint64> members) { client_.invite_group_members(conversation, std::move(members)); });
-    connect(&dialog, &group_dialog::leave_requested, this, [this, conversation] { client_.leave_group(conversation); });
-    connect(&dialog, &group_dialog::group_mute_requested, this, [this, conversation](bool muted) { client_.set_group_mute(conversation, muted); });
-    connect(&dialog,
-            &group_dialog::member_mute_requested,
-            this,
-            [this, conversation](qint64 user, qint64 seconds) { client_.set_group_member_mute(conversation, user, seconds); });
-    connect(&dialog, &group_dialog::dissolve_requested, this, [this, conversation] { client_.dissolve_group(conversation); });
     client_.get_contacts();
     client_.get_friend_requests();
     client_.get_members(conversation);

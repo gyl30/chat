@@ -58,30 +58,13 @@ class group_dialog final : public QDialog
    signals:
     void history_requested(int category);
     void pinned_requested(qint64 message);
-    void notification_requested(bool mute);
     void user_requested(qint64 user, QString username);
-    void admin_requested(qint64 user, bool admin);
-    void rename_requested(QString title);
-    void description_requested(QString text);
-    void group_avatar_requested(QByteArray data);
-    void announcement_requested(QString text);
-    void invite_requested(QList<qint64> members);
-    void invite_link_requested(std::optional<bool> create);
-    void approval_requested(bool required);
-    void requests_requested(qint64 before);
-    void request_response_requested(qint64 user, bool accept);
-    void leave_requested();
-    void transfer_requested(qint64 user);
-    void remove_requested(qint64 user);
-    void member_mute_requested(qint64 user, qint64 seconds);
-    void group_mute_requested(bool muted);
-    void dissolve_requested();
 
    protected:
     bool eventFilter(QObject* object, QEvent* event) override;
 
    private:
-    void setup_overview(client_bridge& client);
+    void setup_overview();
     void setup_management(bool join_approval);
     void setup_members(QVBoxLayout* overview);
     void setup_join_requests();
@@ -99,6 +82,7 @@ class group_dialog final : public QDialog
     void show_page(QWidget* page);
 
     bool open_requests_ = false;
+    client_bridge& client_;
     chat_widget& chat_;
     avatar_cache* avatars_;
     qint64 conversation_;
