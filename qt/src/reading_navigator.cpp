@@ -100,13 +100,8 @@ void reading_navigator::on_scrolled(int value)
 void reading_navigator::reset(qint64 self_user)
 {
     self_user_ = self_user;
-    conversation_ = 0;
     positions_.clear();
-    target_.reset();
-    returns_.clear();
-    observed_tail_ = requested_read_ = 0;
-    tail_loaded_ = false;
-    update();
+    leave();
 }
 
 void reading_navigator::enter(qint64 conversation)

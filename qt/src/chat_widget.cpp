@@ -943,12 +943,8 @@ void chat_widget::connect_chat_controls()
 
 void chat_widget::set_user(QString const& username, qint64 user, QString const& server)
 {
-    close_poll_results();
-    composer_->flush_draft();
+    deactivate_conversation();
     header_bar_->search().clear();
-    composer_->stop_typing();
-    typing_users_.clear();
-    update_chat_status();
     avatars_.clear();
     images_.clear();
     avatar_updating_ = false;
@@ -965,28 +961,16 @@ void chat_widget::set_user(QString const& username, qint64 user, QString const& 
     conversation_list_->restore_folders(folder_settings_key);
     history_floors_.clear();
     outgoing_->clear();
-    active_peer_ = 0;
-    active_group_ = false;
-    active_conversation_ = 0;
     composer_->reset(user);
     reading_->reset(user);
-    ++conversation_visit_;
-    update_pinned_message();
-    active_username_.clear();
     presence_.clear();
     conversations_->set_conversations({});
-    conversation_list_->clear_selection();
     conversation_list_->set_status(QStringLiteral("暂无会话"));
     messages_->set_self_user(user);
-    selection_->set_selecting(false);
-    messages_->reset(0);
     contacts_->reset(folder_settings_key, user);
     groups_->close();
     update_request_banner();
     header_bar_->search().setFocus();
-    update_chat_header({});
-    set_message_status({});
-    message_search_action_->setEnabled(false);
 }
 
 bool chat_widget::handle_file_drop(QEvent* event)

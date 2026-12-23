@@ -604,12 +604,7 @@ void message_composer::reset(qint64 self_user)
     drafts_.clear();
     images_.clear();
     saving_text_.reset();
-    conversation_ = 0;
-    group_ = false;
-    reset_reply();
-    editor_->clear();
-    show_images();
-    update_state();
+    leave();
 }
 
 void message_composer::open(qint64 conversation, bool group)
