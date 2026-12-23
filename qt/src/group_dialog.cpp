@@ -696,8 +696,7 @@ void group_dialog::connect_member_actions()
                 {
                     return;
                 }
-                pending_ = true;
-                update_actions();
+                begin_action();
                 client_.set_group_admin(conversation_, members_[row].id, members_[row].role != chat::member_role::kAdmin);
             });
     connect(transfer_button_,
@@ -712,8 +711,7 @@ void group_dialog::connect_member_actions()
                                    QStringLiteral("将群主转让给 %1？你将成为管理员，之后可以退出群聊。").arg(target.username),
                                    QStringLiteral("转让群主")))
                 {
-                    pending_ = true;
-                    update_actions();
+                    begin_action();
                     client_.transfer_group_owner(conversation_, target.id);
                 }
             });
@@ -729,8 +727,7 @@ void group_dialog::connect_member_actions()
                                    QStringLiteral("将 %1 移出群聊？对方将无法继续访问群，重新加入需要邀请。").arg(target.username),
                                    QStringLiteral("移除成员")))
                 {
-                    pending_ = true;
-                    update_actions();
+                    begin_action();
                     client_.remove_group_member(conversation_, target.id);
                 }
             });
@@ -761,8 +758,7 @@ void group_dialog::connect_member_actions()
                 auto ids = dialog.selected_members();
                 if (!ids.isEmpty())
                 {
-                    pending_ = true;
-                    update_actions();
+                    begin_action();
                     client_.invite_group_members(conversation_, std::move(ids));
                 }
             });
@@ -796,8 +792,7 @@ void group_dialog::connect_member_actions()
                 auto const choice = choices.indexOf(selection);
                 if (accepted && choice >= 0 && available_)
                 {
-                    pending_ = true;
-                    update_actions();
+                    begin_action();
                     client_.set_group_member_mute(conversation_, target.id, kSeconds[choice]);
                 }
             });
@@ -807,8 +802,7 @@ void group_dialog::connect_member_actions()
             [this](bool muted)
             {
                 all_mute_->setChecked(group_muted_);
-                pending_ = true;
-                update_actions();
+                begin_action();
                 client_.set_group_mute(conversation_, muted);
             });
     connect(dissolve_button_,
@@ -822,8 +816,7 @@ void group_dialog::connect_member_actions()
                                    QStringLiteral("解散群聊")) &&
                     available_)
                 {
-                    pending_ = true;
-                    update_actions();
+                    begin_action();
                     client_.dissolve_group(conversation_);
                 }
             });
@@ -836,8 +829,7 @@ void group_dialog::connect_member_actions()
             if (confirm_action(
                     this, QStringLiteral("退出群聊"), QStringLiteral("退出后将无法访问本群的聊天记录。确定退出群聊？"), QStringLiteral("退出群聊")))
             {
-                pending_ = true;
-                update_actions();
+                begin_action();
                 client_.leave_group(conversation_);
             }
         });
@@ -851,8 +843,7 @@ void group_dialog::connect_approval_actions()
             [this](bool required)
             {
                 approval_->setChecked(!required);
-                pending_ = true;
-                update_actions();
+                begin_action();
                 client_.set_group_join_approval(conversation_, required);
             });
 }
@@ -866,8 +857,7 @@ void group_dialog::connect_group_settings()
             this,
             [this]
             {
-                pending_ = true;
-                update_actions();
+                begin_action();
                 client_.group_invite(conversation_, true);
             });
     connect(revoke_invite_button_,
@@ -875,8 +865,7 @@ void group_dialog::connect_group_settings()
             this,
             [this]
             {
-                pending_ = true;
-                update_actions();
+                begin_action();
                 client_.group_invite(conversation_, false);
             });
     connect(copy_invite_button_, &QPushButton::clicked, this, [this] { QGuiApplication::clipboard()->setText(invite_edit_->text()); });
@@ -892,8 +881,7 @@ void group_dialog::connect_group_settings()
                     return;
                 }
                 copy_after_create_ = true;
-                pending_ = true;
-                update_actions();
+                begin_action();
                 client_.group_invite(conversation_, true);
             });
     connect(announcement_button_,
@@ -901,8 +889,7 @@ void group_dialog::connect_group_settings()
             this,
             [this]
             {
-                pending_ = true;
-                update_actions();
+                begin_action();
                 auto const text = announcement_edit_->toPlainText();
                 if (chat::text_is_blank(text.toUtf8().toStdString()))
                 {
@@ -920,8 +907,7 @@ void group_dialog::connect_group_settings()
             [this]
             {
                 announcement_edit_->clear();
-                pending_ = true;
-                update_actions();
+                begin_action();
                 client_.set_group_announcement(conversation_, {});
             });
     connect(rename_button_,
@@ -929,8 +915,7 @@ void group_dialog::connect_group_settings()
             this,
             [this]
             {
-                pending_ = true;
-                update_actions();
+                begin_action();
                 client_.rename_group(conversation_, title_edit_->text());
             });
 }
@@ -1382,6 +1367,12 @@ void group_dialog::refresh_speech()
     {
         speech_expiry_->start(static_cast<int>(std::min<qint64>(next - now, std::numeric_limits<int>::max())));
     }
+}
+
+void group_dialog::begin_action()
+{
+    pending_ = true;
+    update_actions();
 }
 
 void group_dialog::update_actions()

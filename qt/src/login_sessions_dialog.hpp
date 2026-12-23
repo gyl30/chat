@@ -31,6 +31,7 @@ class login_sessions_dialog final : public QDialog
     void revoke_others();
     void submit_password();
     void refresh();
+    void begin_action();
     void update_actions();
     void revoke(QListWidgetItem const& item);
 

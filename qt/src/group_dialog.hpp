@@ -75,6 +75,7 @@ class group_dialog final : public QDialog
     void show_member_menu(QPoint point, QPoint popup, bool right_aligned);
     void filter_members();
     void refresh_speech();
+    void begin_action();
     void update_actions();
     void update_announcement_preview();
     void update_title();

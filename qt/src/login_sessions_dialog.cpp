@@ -61,7 +61,6 @@ enum device_role
     kPlaceholderRole,
 };
 
-
 class device_delegate final : public QStyledItemDelegate
 {
    public:
@@ -362,8 +361,7 @@ void login_sessions_dialog::revoke_others()
 {
     if (confirm_action(this, QStringLiteral("退出其他设备"), QStringLiteral("退出所有其他会话，保留当前会话？"), QStringLiteral("退出其他设备")))
     {
-        pending_ = true;
-        update_actions();
+        begin_action();
         client_.revoke_other_login_sessions();
     }
 }
@@ -381,8 +379,7 @@ void login_sessions_dialog::submit_password()
     current_password_->clear();
     new_password_->clear();
     repeat_password_->clear();
-    pending_ = true;
-    update_actions();
+    begin_action();
     client_.change_password(current, replacement);
 }
 
@@ -397,10 +394,15 @@ void login_sessions_dialog::revoke(QListWidgetItem const& item)
     }
     if (confirm_action(this, QStringLiteral("退出设备"), QStringLiteral("退出「%1」的登录会话？").arg(item.text()), QStringLiteral("退出设备")))
     {
-        pending_ = true;
-        update_actions();
+        begin_action();
         client_.revoke_login_session(id);
     }
+}
+
+void login_sessions_dialog::begin_action()
+{
+    pending_ = true;
+    update_actions();
 }
 
 void login_sessions_dialog::update_actions()
