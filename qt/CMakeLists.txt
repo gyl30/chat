@@ -187,6 +187,20 @@ qt_add_resources(client chat_patterns
     FILES resources/chat-background/linework.svg
 )
 
+qt_add_resources(client chat_app_icon
+    PREFIX "/app"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/resources/app"
+    FILES resources/app/chat.svg
+)
+
+if(WIN32)
+    target_sources(client PRIVATE resources/app/chat.rc)
+elseif(APPLE)
+    target_sources(client PRIVATE resources/app/chat.icns)
+    set_source_files_properties(resources/app/chat.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    set_target_properties(client PROPERTIES MACOSX_BUNDLE_ICON_FILE chat.icns)
+endif()
+
 qt_add_resources(client chat_icons
     PREFIX "/icons"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons"
@@ -271,6 +285,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_compile_definitions(client PRIVATE CHAT_HAVE_XCB)
     endif()
     configure_file(io.github.gyl30.Chat.desktop.in io.github.gyl30.Chat.desktop @ONLY)
+    configure_file(resources/app/chat.svg io.github.gyl30.Chat.svg COPYONLY)
 endif()
 
 set(chat_theme_files common.qss metrics.json daylight.qss daylight.json midnight.qss midnight.json xp.qss xp.json platinum.qss platinum.json)

@@ -32,6 +32,27 @@ QIcon svg_icon(QStringView name, QColor const& color, QSize size, int inset)
     return QIcon(pixmap);
 }
 
+QIcon app_icon()
+{
+    QSvgRenderer renderer(QStringLiteral(":/app/chat.svg"));
+    if (!renderer.isValid())
+    {
+        return {};
+    }
+
+    QIcon icon;
+    for (int const size : {16, 24, 32, 48, 64, 128, 256})
+    {
+        QPixmap pixmap(size, size);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        renderer.render(&painter);
+        painter.end();
+        icon.addPixmap(pixmap);
+    }
+    return icon;
+}
+
 namespace
 {
 class menu_icon_style final : public QProxyStyle

@@ -5,6 +5,7 @@
 #include <QString>
 #include <QMessageBox>
 
+#include "icons.hpp"
 #include "main_window.hpp"
 #include "theme_manager.hpp"
 #include "ui_scale.hpp"
@@ -15,6 +16,7 @@ int main(int argc, char* argv[])
     QApplication::setApplicationName(QStringLiteral("chat_qt"));
     ui_scale::apply_saved_before_application();
     QApplication application(argc, argv);
+    QApplication::setWindowIcon(app_icon());
 #if defined(Q_OS_LINUX)
     QApplication::setDesktopFileName(QStringLiteral("io.github.gyl30.Chat"));
 #endif
