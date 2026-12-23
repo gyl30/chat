@@ -2,6 +2,7 @@
 #include <chat/text.hpp>
 
 #include <QDateTime>
+#include <QHash>
 #include <algorithm>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -23,6 +24,33 @@
 
 namespace
 {
+struct session_platform
+{
+    QString title;
+    char16_t const* icon;
+};
+
+session_platform platform_of(QString const& client_type)
+{
+    auto const words = client_type.toLower().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    if (words == QStringList{QStringLiteral("ios")})
+    {
+        return {QStringLiteral("iOS"), u"phone"};
+    }
+    if (!words.isEmpty() && words.back() == QStringLiteral("desktop"))
+    {
+        static QHash<QString, QString> const systems{
+            {QStringLiteral("linux"), QStringLiteral("Linux")},
+            {QStringLiteral("winnt"), QStringLiteral("Windows")},
+            {QStringLiteral("darwin"), QStringLiteral("macOS")},
+            {QStringLiteral("freebsd"), QStringLiteral("FreeBSD")},
+        };
+        auto const system = words.size() > 1 ? systems.value(words.front()) : QString{};
+        return {system.isEmpty() ? QStringLiteral("桌面端") : system + QStringLiteral(" 桌面端"), u"monitor"};
+    }
+    return {client_type.isEmpty() ? QStringLiteral("未知客户端") : client_type, u"monitor"};
+}
+
 enum device_role
 {
     kIdRole = Qt::UserRole,
@@ -73,10 +101,11 @@ class device_delegate final : public QStyledItemDelegate
         {
             painter->fillRect(option.rect, themed(option.state & QStyle::State_Selected ? "selected" : "canvas_hover"));
         }
-        const auto details = index.data(kClientRole).toString() + QStringLiteral(" · 最近活动 ") + index.data(kActiveRole).toString();
+        auto const platform = platform_of(index.data(kClientRole).toString());
+        const auto details = platform.title + QStringLiteral(" · 最近活动 ") + index.data(kActiveRole).toString();
         painter->save();
         auto const icon = QRect(option.rect.left() + 12, option.rect.center().y() - 12, 24, 24);
-        svg_icon(u"monitor", themed("accent"), icon.size()).paint(painter, icon);
+        svg_icon(platform.icon, themed("accent"), icon.size()).paint(painter, icon);
         auto const left = icon.right() + 12;
         auto const width = option.rect.right() - left - 8;
         auto font = chat_font(option.font, chat_theme::metrics().font.title, true);

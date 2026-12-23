@@ -226,6 +226,7 @@ qt_add_resources(client chat_icons
         resources/icons/logout.svg
         resources/icons/user-minus.svg
         resources/icons/monitor.svg
+        resources/icons/phone.svg
         resources/icons/moon.svg
         resources/icons/attach.svg
         resources/icons/bell-off.svg
