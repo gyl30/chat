@@ -811,13 +811,19 @@ void message_composer::send_current_message()
 
 void message_composer::draft_edited()
 {
-    if (conversation_ > 0 && self_user_ > 0)
+    if (conversation_ <= 0 || self_user_ <= 0)
     {
-        drafts_.insert(
-            conversation_,
-            {editor_->toPlainText(), reply_to_, chat::client::new_client_id(), {markdown_button_->isChecked(), mention_all_button_->isChecked()}});
-        draft_timer_->start();
+        return;
     }
+    draft value{editor_->toPlainText(), reply_to_, 0, {markdown_button_->isChecked(), mention_all_button_->isChecked()}};
+    auto const current = drafts_.value(conversation_);
+    if (value.text == current.text && value.reply == current.reply && value.options == current.options)
+    {
+        return;
+    }
+    value.revision = chat::client::new_client_id();
+    drafts_.insert(conversation_, std::move(value));
+    draft_timer_->start();
 }
 
 void message_composer::flush_draft()

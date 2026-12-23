@@ -142,6 +142,8 @@ struct text_options
 {
     bool markdown = false;
     bool mention_all = false;
+
+    bool operator==(text_options const&) const = default;
 };
 
 struct message

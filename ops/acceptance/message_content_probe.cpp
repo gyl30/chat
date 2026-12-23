@@ -483,6 +483,25 @@ static void check_editor_reflow(chat_widget& chat)
     QApplication::sendEvent(edit, &cancel);
 }
 
+static void check_send_clears_after_input_method(chat_widget& chat)
+{
+    auto* edit = chat.findChild<QPlainTextEdit*>("messageEdit");
+    edit->setPlainText(QStringLiteral("回车发送"));
+    edit->setFocus();
+    qint64 sent = 0;
+    auto connection = QObject::connect(&chat.composer(),
+                                       &message_composer::send_message_requested,
+                                       [&](qint64, QString, qint64, qint64 client_id) { sent = client_id; });
+    QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+    QApplication::sendEvent(edit, &enter);
+    QObject::disconnect(connection);
+    assert(sent != 0);
+    QInputMethodEvent cursor(QString{}, {QInputMethodEvent::Attribute(QInputMethodEvent::Cursor, 0, 1, QVariant())});
+    QApplication::sendEvent(edit, &cursor);
+    chat.composer().finish_text_save(sent, {});
+    assert(edit->toPlainText().isEmpty());
+}
+
 int main(int argc, char** argv)
 {
     QApplication app(argc, argv);
@@ -515,6 +534,7 @@ int main(int argc, char** argv)
     chat.activateWindow();
     app.processEvents();
     check_editor_reflow(chat);
+    check_send_clears_after_input_method(chat);
     auto* search = chat.findChild<QLineEdit*>("conversationSearchEdit");
     search->setText("needle");
     auto* editor = chat.findChild<QPlainTextEdit*>("messageEdit");
