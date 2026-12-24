@@ -136,6 +136,8 @@ add_executable(client
     src/main_window.hpp
     src/message_data.hpp
     src/message_markdown.cpp
+    src/message_text.cpp
+    src/message_text.hpp
     src/bundle_dialog.cpp
     src/create_poll_dialog.cpp
     src/poll_results.cpp

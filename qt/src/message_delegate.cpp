@@ -4,6 +4,7 @@
 #include "theme_manager.hpp"
 #include "message_links.hpp"
 #include "message_markdown.hpp"
+#include "message_text.hpp"
 #include <QAbstractTextDocumentLayout>
 #include <QHelpEvent>
 #include <QToolTip>
@@ -37,6 +38,7 @@ namespace
 {
 
 constexpr qint64 kGroupInterval = 5 * 60 * 1000;
+constexpr qsizetype kPreviewScanLength = 512;
 
 bool outgoing_at(QModelIndex const& index) { return index.data(message_model::kOutgoingRole).toBool(); }
 
@@ -177,8 +179,10 @@ struct message_layout
     int file_width = 0;
     int image_width = 0;
     int image_height = 0;
-    std::unique_ptr<QTextLayout> text_layout;
-    std::unique_ptr<message_markdown> markdown;
+    std::shared_ptr<message_text> shaped;
+
+    QTextLayout const& plain() const { return shaped->plain; }
+    message_markdown* markdown() const { return shaped->markdown.get(); }
     int prefix_height = 0;
     bool bundle = false;
     std::optional<chat::poll_summary> poll;
@@ -235,25 +239,25 @@ struct message_layout
 
     int character_at(QPoint local, bool extend) const
     {
-        if (markdown)
+        if (markdown())
         {
             local.ry() -= prefix_height;
-            if (!extend && (!QRectF(QPointF(), markdown->size()).contains(local) ||
-                            !markdown->code_for_link(QUrl(markdown->documentLayout()->anchorAt(local))).isEmpty()))
+            if (!extend && (!QRectF(QPointF(), markdown()->size()).contains(local) ||
+                            !markdown()->code_for_link(QUrl(markdown()->documentLayout()->anchorAt(local))).isEmpty()))
             {
                 return -1;
             }
-            return markdown->documentLayout()->hitTest(local, extend ? Qt::FuzzyHit : Qt::ExactHit);
+            return markdown()->documentLayout()->hitTest(local, extend ? Qt::FuzzyHit : Qt::ExactHit);
         }
-        for (int i = 0; i < text_layout->lineCount(); ++i)
+        for (int i = 0; i < plain().lineCount(); ++i)
         {
-            const auto line = text_layout->lineAt(i);
+            const auto line = plain().lineAt(i);
             if (extend ? local.y() < line.y() + line.height() : line.naturalTextRect().contains(local))
             {
                 return line.xToCursor(local.x());
             }
         }
-        return extend ? int(text_layout->text().size()) : -1;
+        return extend ? int(plain().text().size()) : -1;
     }
 
     QUrl link_at(QRect const& row, QPoint point, QModelIndex const& index) const
@@ -263,19 +267,19 @@ struct message_layout
             return {};
         }
         auto local = point - text_origin(row);
-        if (markdown)
+        if (markdown())
         {
-            return http_message_url(markdown->documentLayout()->anchorAt(local - QPoint(0, prefix_height)));
+            return http_message_url(markdown()->documentLayout()->anchorAt(local - QPoint(0, prefix_height)));
         }
-        for (int i = 0; i < text_layout->lineCount(); ++i)
+        for (int i = 0; i < plain().lineCount(); ++i)
         {
-            auto line = text_layout->lineAt(i);
+            auto line = plain().lineAt(i);
             if (!line.naturalTextRect().contains(local))
             {
                 continue;
             }
             auto character = line.xToCursor(local.x(), QTextLine::CursorOnCharacter);
-            for (auto const& range : text_layout->formats())
+            for (auto const& range : plain().formats())
             {
                 if (range.format.isAnchor() && character >= range.start && character < range.start + range.length)
                 {
@@ -330,7 +334,7 @@ message_layout calculate_layout(QStyleOptionViewItem const& option, QModelIndex 
         const QFontMetrics name_metrics(sender_font(option));
         const QFontMetrics preview_metrics(meta_font(option));
         result.reply_author = name_metrics.elidedText(reply.sliced(2, split - 2), Qt::ElideRight, inner_max - 10);
-        result.reply = preview_metrics.elidedText(reply.sliced(split + 1).simplified(), Qt::ElideRight, inner_max - 10);
+        result.reply = preview_metrics.elidedText(reply.sliced(split + 1).left(kPreviewScanLength).simplified(), Qt::ElideRight, inner_max - 10);
         result.reply_height = name_metrics.height() + preview_metrics.height() + 6;
     }
     auto const origin = index.data(message_model::kForwardedFromRole).toString();
@@ -370,75 +374,20 @@ message_layout calculate_layout(QStyleOptionViewItem const& option, QModelIndex 
     result.time_height = result.time.isEmpty() && !result.receipt_width ? 0 : time_metrics.height();
     auto const metadata_width = result.time_width + ((result.time_width > 0 && result.receipt_width > 0) ? 3 : 0) + result.receipt_width;
 
-    auto const mentions = index.data(message_model::kMentionsRole).value<QList<mention_data>>();
-    auto text = result.text;
     result.bundle = index.data(message_model::kContentRole).toString() == QStringLiteral("bundle");
-    if (result.bundle || result.poll)
-    {
-        text.clear();
-    }
-    else if (index.data(message_model::kMarkdownRole).toBool())
-    {
-        auto body = index.data(message_model::kTextRole).toString();
-        result.markdown = std::make_unique<message_markdown>(body, option.font, inner_max, mentions);
-        text.chop(body.size());
-    }
-    text.replace(QLatin1Char('\n'), QChar::LineSeparator);
-    result.text_layout = std::make_unique<QTextLayout>(text, option.font);
-    QTextOption text_option;
-    text_option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
-    result.text_layout->setTextOption(text_option);
-    auto formats = emoji_formats(text, option.font);
-    if (index.data(message_model::kContentRole).toString() == QStringLiteral("message") && !result.markdown &&
-        !index.data(message_model::kDeletedRole).toBool() && index.data(message_model::kSendStateRole).toInt() == message_model::kSent &&
-        index.data(message_model::kAttachmentNameRole).toString().isEmpty())
-    {
-        auto body = index.data(message_model::kTextRole).toString();
-        for (auto range : message_links(body))
-        {
-            range.start += static_cast<int>(text.size() - body.size());
-            formats.push_back(range);
-        }
-    }
-    if (!result.markdown && !mentions.isEmpty())
-    {
-        auto const body_start = result.text.size() - index.data(message_model::kTextRole).toString().size();
-        for (auto const& mention : mentions)
-        {
-            QRegularExpression pattern(
-                QStringLiteral("(?<![\\p{L}\\p{N}_@])@%1(?![\\p{L}\\p{N}_@])").arg(QRegularExpression::escape(mention.username)));
-            auto matches = pattern.globalMatch(result.text, body_start);
-            while (matches.hasNext())
-            {
-                auto const match = matches.next();
-                QTextCharFormat format;
-                format.setForeground(themed("link"));
-                formats.push_back({static_cast<int>(match.capturedStart()), static_cast<int>(match.capturedLength()), format});
-            }
-        }
-    }
-    result.text_layout->setFormats(formats);
-    result.text_layout->beginLayout();
-    result.text_width = 1;
-    while (true)
-    {
-        auto line = result.text_layout->createLine();
-        if (!line.isValid())
-        {
-            break;
-        }
-        line.setLineWidth(inner_max);
-        line.setPosition(QPointF(0, result.text_height));
-        result.text_height += qCeil(line.height());
-        result.text_width = std::max(result.text_width, qCeil(line.naturalTextWidth()));
-    }
-    result.text_layout->endLayout();
-    if (result.markdown)
-    {
-        result.prefix_height = text.isEmpty() ? 0 : result.text_height;
-        result.text_width = std::max(result.text_width, qCeil(result.markdown->size().width()));
-        result.text_height = result.prefix_height + qCeil(result.markdown->size().height());
-    }
+    message_text_source source;
+    source.text = result.text;
+    source.body = index.data(message_model::kTextRole).toString();
+    source.card = result.bundle || result.poll.has_value();
+    source.markdown = !source.card && index.data(message_model::kMarkdownRole).toBool();
+    source.links = index.data(message_model::kContentRole).toString() == QStringLiteral("message") &&
+                   !index.data(message_model::kDeletedRole).toBool() && index.data(message_model::kSendStateRole).toInt() == message_model::kSent &&
+                   index.data(message_model::kAttachmentNameRole).toString().isEmpty();
+    source.mentions = index.data(message_model::kMentionsRole).value<QList<mention_data>>();
+    result.shaped = shape_message_text(source, option.font, inner_max);
+    result.text_width = result.shaped->width;
+    result.text_height = result.shaped->height;
+    result.prefix_height = result.shaped->prefix_height;
     if (result.bundle || result.poll)
     {
         result.text_width = std::min(result.poll ? 350 : 320, inner_max);
@@ -465,21 +414,21 @@ message_layout calculate_layout(QStyleOptionViewItem const& option, QModelIndex 
     {
         int last_right = inner_max;
         int last_bottom = result.text_height;
-        if (result.markdown)
+        if (result.markdown())
         {
-            const auto block = result.markdown->lastBlock();
-            if (block.isValid() && QTextCursor(block).currentFrame() == result.markdown->rootFrame() &&
+            const auto block = result.markdown()->lastBlock();
+            if (block.isValid() && QTextCursor(block).currentFrame() == result.markdown()->rootFrame() &&
                 !block.blockFormat().intProperty(QTextFormat::BlockQuoteLevel) && block.layout()->lineCount() > 0)
             {
                 const auto line = block.layout()->lineAt(block.layout()->lineCount() - 1);
-                const auto rect = result.markdown->documentLayout()->blockBoundingRect(block);
+                const auto rect = result.markdown()->documentLayout()->blockBoundingRect(block);
                 last_right = qCeil(rect.x() + line.naturalTextRect().right());
                 last_bottom = result.prefix_height + qCeil(rect.y() + line.y() + line.height());
             }
         }
-        else if (!result.file_width && !result.bundle && !result.poll && result.text_layout->lineCount() > 0)
+        else if (!result.file_width && !result.bundle && !result.poll && result.plain().lineCount() > 0)
         {
-            const auto line = result.text_layout->lineAt(result.text_layout->lineCount() - 1);
+            const auto line = result.plain().lineAt(result.plain().lineCount() - 1);
             last_right = qCeil(line.naturalTextRect().right());
         }
         const auto inline_width = last_right + chat_theme::metrics().message.time_gap + metadata_width;
@@ -715,11 +664,11 @@ bool message_delegate::select_text(QAbstractItemView& view, QMouseEvent& event)
     if (kind == QEvent::MouseButtonDblClick)
     {
         QTextDocument plain;
-        if (!layout.markdown)
+        if (!layout.markdown())
         {
             plain.setPlainText(layout.text);
         }
-        QTextCursor word(layout.markdown ? static_cast<QTextDocument*>(layout.markdown.get()) : &plain);
+        QTextCursor word(layout.markdown() ? static_cast<QTextDocument*>(layout.markdown()) : &plain);
         word.setPosition(hit);
         word.select(QTextCursor::WordUnderCursor);
         anchor_ = word.selectionStart();
@@ -752,7 +701,7 @@ QString message_delegate::selected_text(QModelIndex const& index, QAbstractItemV
     option.initFrom(&view);
     option.rect = view.visualRect(index);
     const auto layout = calculate_layout(option, index);
-    QTextCursor text(layout.markdown.get());
+    QTextCursor text(layout.markdown());
     text.setPosition(start);
     text.setPosition(start + length, QTextCursor::KeepAnchor);
     return text.selectedText().replace(QChar::ParagraphSeparator, u'\n');
@@ -908,7 +857,7 @@ void message_delegate::paint(QPainter* painter, QStyleOptionViewItem const& opti
     highlight.setBackground(themed("accent"));
     highlight.setForeground(themed("on_accent"));
     QList<QTextLayout::FormatRange> selection;
-    if (length && !layout.markdown)
+    if (length && !layout.markdown())
     {
         selection.push_back({start, length, highlight});
     }
@@ -923,7 +872,7 @@ void message_delegate::paint(QPainter* painter, QStyleOptionViewItem const& opti
     }
     else
     {
-        layout.text_layout->draw(painter, origin, selection);
+        layout.plain().draw(painter, origin, selection);
     }
     if (layout.bundle || layout.poll)
     {
@@ -949,22 +898,22 @@ void message_delegate::paint(QPainter* painter, QStyleOptionViewItem const& opti
         }
         painter->restore();
     }
-    else if (layout.markdown)
+    else if (layout.markdown())
     {
         painter->save();
         painter->translate(origin + QPoint(0, layout.prefix_height));
         QAbstractTextDocumentLayout::PaintContext context;
         context.palette.setColor(QPalette::Text, themed("text"));
         context.palette.setColor(QPalette::Link, themed("link"));
-        if (length && start + length < layout.markdown->characterCount())
+        if (length && start + length < layout.markdown()->characterCount())
         {
-            QTextCursor text(layout.markdown.get());
+            QTextCursor text(layout.markdown());
             text.setPosition(start);
             text.setPosition(start + length, QTextCursor::KeepAnchor);
             context.selections.push_back({text, highlight});
         }
-        layout.markdown->documentLayout()->draw(painter, context);
-        layout.markdown->draw_quote_guides(*painter);
+        layout.markdown()->documentLayout()->draw(painter, context);
+        layout.markdown()->draw_quote_guides(*painter);
         painter->restore();
     }
 
@@ -1049,7 +998,7 @@ QString message_delegate::code_at(QStyleOptionViewItem const& option, QModelInde
         return {};
     }
     auto layout = calculate_layout(option, index);
-    return layout.markdown->code_at(point - layout.text_origin(option.rect) - QPoint(0, layout.prefix_height));
+    return layout.markdown()->code_at(point - layout.text_origin(option.rect) - QPoint(0, layout.prefix_height));
 }
 
 bool message_delegate::helpEvent(QHelpEvent* event, QAbstractItemView* view, QStyleOptionViewItem const& option, QModelIndex const& index)
@@ -1170,10 +1119,10 @@ bool message_delegate::editorEvent(QEvent* event, QAbstractItemModel* model, QSt
         emit content_clicked(index);
         return true;
     }
-    if (layout.markdown)
+    if (layout.markdown())
     {
         auto const point = mouse->position() - layout.text_origin(option.rect) - QPoint(0, layout.prefix_height);
-        auto const code = layout.markdown->code_for_link(QUrl(layout.markdown->documentLayout()->anchorAt(point)));
+        auto const code = layout.markdown()->code_for_link(QUrl(layout.markdown()->documentLayout()->anchorAt(point)));
         if (!code.isNull())
         {
             QApplication::clipboard()->setText(code);
