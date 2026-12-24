@@ -28,6 +28,7 @@ template <class T>
 using file_result = std::expected<T, error>;
 file_result<sqlite_database> open_transfer_journal(std::string const& directory, std::string const& endpoint);
 file_result<std::string> installation_secret(sqlite_database& db);
+std::string upload_filename(std::string const& path);
 file_result<std::pair<std::int64_t, std::int64_t>> file_snapshot(std::string const& path);
 file_result<inspected_file> inspect_file(std::string const& path, std::stop_token stop);
 struct part_payload

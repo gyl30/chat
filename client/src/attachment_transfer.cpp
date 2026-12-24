@@ -359,7 +359,7 @@ boost::capy::task<> attachment_transfer::restore(result_handler<std::vector<pend
         [&](sqlite_statement const& row)
         {
             auto path = std::string(row.column_text(2));
-            auto name = std::filesystem::path(path).filename().string();
+            auto name = upload_filename(path);
             if (row.column_int64(6))
             {
                 awaiting_receipts.push_back(records.size());

@@ -1334,7 +1334,7 @@ void client::get_poll_voters(
 
 void client::send_attachment(outgoing_file file, result_handler<message> handler)
 {
-    auto name = std::filesystem::path(file.path).filename().string();
+    auto name = detail::upload_filename(file.path);
     pending_attachment task{file.client_id ? file.client_id : new_client_id(),
                             file.conversation,
                             0,

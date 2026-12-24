@@ -10,6 +10,7 @@
 #include "client_bridge.hpp"
 #include "message_markdown.hpp"
 #include "message_links.hpp"
+#include "sdk_conversion.hpp"
 #include <QApplication>
 #include <QAbstractTextDocumentLayout>
 #include <QClipboard>
@@ -181,7 +182,7 @@ void append_entry(QVBoxLayout& stream, chat::forwarded_item const& item, QDialog
     auto const source = QString::fromStdString(item.body);
     if (!item.filename.empty())
     {
-        auto const name = QString::fromStdString(item.filename);
+        auto const name = to_attachment_name(item.filename);
         bool const image = item.media_type.starts_with("image/");
         download_source const source{room, message, item.position};
         auto& downloads = client.downloads();

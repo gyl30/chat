@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <string>
 #include <string_view>
 
 #include <boost/locale/utf.hpp>
@@ -27,6 +28,40 @@ inline bool text_is_blank(std::string_view text)
         }
     }
     return true;
+}
+
+inline bool directional_control(char32_t value)
+{
+    return value == 0x061c || (value >= 0x200e && value <= 0x200f) || (value >= 0x202a && value <= 0x202e) || (value >= 0x2066 && value <= 0x2069);
+}
+
+inline bool has_directional_control(std::string_view text)
+{
+    auto current = text.begin();
+    while (current != text.end())
+    {
+        if (directional_control(boost::locale::utf::utf_traits<char>::decode(current, text.end())))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+inline std::string without_directional_controls(std::string_view text)
+{
+    std::string result;
+    result.reserve(text.size());
+    auto current = text.begin();
+    while (current != text.end())
+    {
+        auto const start = current;
+        if (!directional_control(boost::locale::utf::utf_traits<char>::decode(current, text.end())))
+        {
+            result.append(start, current);
+        }
+    }
+    return result;
 }
 
 inline std::size_t code_point_count(std::string_view text)
@@ -54,11 +89,24 @@ inline constexpr std::size_t kMaxLabelLength = 32;
 inline constexpr std::string_view kDefaultFriendGroup = "我的好友";
 inline constexpr std::string_view kUngroupedFolder = "未分组";
 
-inline bool valid_label(std::string_view label) { return !label.contains('\0') && code_point_count(label) <= kMaxLabelLength; }
+inline bool valid_label(std::string_view label)
+{
+    return !label.contains('\0') && code_point_count(label) <= kMaxLabelLength && !has_directional_control(label);
+}
 
 inline bool valid_group_name(std::string_view name, std::string_view reserved)
 {
-    return !name.empty() && valid_short_text(name, kMaxLabelLength) && name != reserved;
+    return !name.empty() && valid_short_text(name, kMaxLabelLength) && name != reserved && !has_directional_control(name);
+}
+
+inline bool valid_nickname(std::string_view nickname) { return !nickname.contains('\0') && !has_directional_control(nickname); }
+
+inline constexpr std::size_t kMaxFilenameBytes = 255;
+
+inline bool valid_filename(std::string_view filename)
+{
+    return !filename.empty() && filename.size() <= kMaxFilenameBytes && filename.find_first_of("/\\") == std::string_view::npos &&
+           std::ranges::none_of(filename, [](unsigned char c) { return c < 32 || c == 127; }) && !has_directional_control(filename);
 }
 
 inline constexpr std::size_t kMaxGroupNoticeBytes = 4096;
@@ -82,8 +130,7 @@ inline bool valid_username(std::string_view username)
     {
         auto const value = boost::locale::utf::utf_traits<char>::decode(current, username.end());
         if (value == boost::locale::utf::illegal || value == boost::locale::utf::incomplete || value <= 0x001f ||
-            (value >= 0x007f && value <= 0x009f) || value == '@' || value == 0x061c || (value >= 0x200e && value <= 0x200f) ||
-            (value >= 0x2028 && value <= 0x202e) || (value >= 0x2066 && value <= 0x2069))
+            (value >= 0x007f && value <= 0x009f) || value == '@' || value == 0x2028 || value == 0x2029 || directional_control(value))
         {
             return false;
         }
@@ -99,7 +146,7 @@ inline bool valid_username(std::string_view username)
 
 inline bool valid_group_title(std::string_view title)
 {
-    return title.size() <= 256 && title.find('\0') == std::string_view::npos && !text_is_blank(title);
+    return title.size() <= 256 && title.find('\0') == std::string_view::npos && !text_is_blank(title) && !has_directional_control(title);
 }
 
 }

@@ -183,6 +183,32 @@ async def name_rules(rng, a):
     print("PASS properties: 超长、空白和保留分组名按参数错误拒绝，32 个字符可用")
 
 
+DIRECTIONAL = ["\u061c", "\u200e", "\u200f", "\u202a", "\u202b", "\u202c", "\u202d", "\u202e", "\u2066", "\u2067", "\u2068", "\u2069"]
+
+
+async def directional_rules(rng, a, direct, client_ids):
+    for _ in range(12):
+        mark = rng.choice(DIRECTIONAL)
+        cases = (
+            ("begin_attachment", dict(conversation=direct, client_id=next(client_ids), size=1, filename=f"invoice{mark}gpj.exe",
+                                      media_type="application/octet-stream", checksum="0" * 64)),
+            ("set_user_profile", dict(nickname=f"admin{mark}", signature="")),
+            ("set_friend_remark", dict(user=2, remark=f"r{mark}")),
+            ("create_friend_group", dict(name=f"g{mark}")),
+            ("create_conversation_folder", dict(name=f"f{mark}")),
+            ("create_group", dict(title=f"t{mark}", members=[2])),
+        )
+        for method, params in cases:
+            response = await a.ask(method, **params)
+            if response.get("error", {}).get("code") != -32602:
+                fail("名称中的方向控制字符没有按参数错误拒绝", method=method, mark=hex(ord(mark)), response=response)
+    body = "".join(rng.choice(DIRECTIONAL + ["ab", "عربي"]) for _ in range(40))
+    sent = await a.ok("send_message", conversation=direct, text=body, client_id=next(client_ids))
+    if sent["text"] != body:
+        fail("正文中的方向控制字符没有原样保留")
+    print("PASS properties: 文件名、昵称、备注、分组、文件夹与群名拒绝方向控制字符，正文原样保留")
+
+
 async def group_text_rules(rng, a, group):
     wide = "".join(rng.choice("群简介ab") for _ in range(256))
     cases = (
@@ -210,6 +236,7 @@ async def main(seed):
         await concurrent_client_id(rng, login, db, group, client_ids)
         await concurrent_votes(rng, login, db, b, group, client_ids)
         await name_rules(rng, a)
+        await directional_rules(rng, a, direct, client_ids)
         await group_text_rules(rng, a, group)
 
 

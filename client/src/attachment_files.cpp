@@ -1,5 +1,6 @@
 #include "attachment_files.hpp"
 #include <chat/attachment.hpp>
+#include <chat/text.hpp>
 #include "curl_handles.hpp"
 #include "curl_transfers.hpp"
 #include "diagnostic_log.hpp"
@@ -92,6 +93,8 @@ boost::capy::task<file_result<transfer_result>> perform_transfer(curl_transfers&
 
 std::size_t discard_response(char*, std::size_t size, std::size_t count, void*) { return size * count; }
 }
+
+std::string upload_filename(std::string const& path) { return without_directional_controls(std::filesystem::path(path).filename().string()); }
 
 file_result<std::pair<std::int64_t, std::int64_t>> file_snapshot(std::string const& path)
 {

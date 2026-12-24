@@ -15,6 +15,8 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include <chat/text.hpp>
+
 #include "avatar.hpp"
 #include "chat_widget.hpp"
 #include "contacts_panel.hpp"
@@ -217,6 +219,10 @@ profile_dialog::profile_dialog(chat_widget& chat, client_bridge* client, qint64 
                 layout.addWidget(&buttons);
                 connect(&buttons, &QDialogButtonBox::accepted, &editor, &QDialog::accept);
                 connect(&buttons, &QDialogButtonBox::rejected, &editor, &QDialog::reject);
+                auto* save = buttons.button(QDialogButtonBox::Save);
+                auto validate = [&nick, save] { save->setEnabled(chat::valid_nickname(nick.text().toStdString())); };
+                connect(&nick, &QLineEdit::textChanged, &editor, validate);
+                validate();
                 if (editor.exec() == QDialog::Accepted)
                 {
                     emit profile_edit_requested(nick.text(), text.text());

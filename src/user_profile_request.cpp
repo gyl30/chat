@@ -1,4 +1,5 @@
 #include "chat_session.hpp"
+#include <chat/text.hpp>
 #include "user_store.hpp"
 #include "json_codec.hpp"
 #include <chat/user.hpp>
@@ -41,7 +42,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_user_profile(json_r
         co_return serialize_json_rpc_value(**profile, std::move(request.id), response);
     }
     profile_edit edit;
-    if (json_codec::read(doc, edit) || !doc.at_end() || !edit.nickname || !edit.signature || edit.nickname->find('\0') != std::string::npos ||
+    if (json_codec::read(doc, edit) || !doc.at_end() || !edit.nickname || !edit.signature || !chat::valid_nickname(*edit.nickname) ||
         edit.signature->find('\0') != std::string::npos)
     {
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);

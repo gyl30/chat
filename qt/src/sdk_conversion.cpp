@@ -6,6 +6,7 @@
 #include <QDateTime>
 
 #include <chat/error_text.hpp>
+#include <chat/text.hpp>
 
 namespace
 {
@@ -19,7 +20,7 @@ QString conversation_preview(chat::message const& last)
     if (last.attachment)
     {
         return (last.attachment->media_type.starts_with("image/") ? QStringLiteral("[图片] ") : QStringLiteral("[文件] ")) +
-               from_utf8(last.caption.empty() ? last.attachment->filename : last.caption);
+               (last.caption.empty() ? to_attachment_name(last.attachment->filename) : from_utf8(last.caption));
     }
     auto text = from_utf8(last.text);
     return last.content == "poll" ? QStringLiteral("[投票] ") + text : text;
@@ -44,6 +45,8 @@ std::string to_utf8(QString const& value)
 }
 
 QString from_utf8(std::string const& value) { return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size())); }
+
+QString to_attachment_name(std::string const& value) { return from_utf8(chat::without_directional_controls(value)); }
 
 QString display_error(chat::error const& value) { return from_utf8(chat::error_text(value)); }
 
@@ -142,7 +145,8 @@ message_data to_message_data(chat::message const& value, remark_lookup const& re
     message.client_id = value.client_id.value_or(0);
     if (value.attachment)
     {
-        message.attachment = attachment_data{from_utf8(value.attachment->filename), from_utf8(value.attachment->media_type), value.attachment->size};
+        message.attachment =
+            attachment_data{to_attachment_name(value.attachment->filename), from_utf8(value.attachment->media_type), value.attachment->size};
         message.caption = from_utf8(value.caption);
     }
     return message;

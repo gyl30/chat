@@ -1,4 +1,5 @@
 #include "chat_session.hpp"
+#include <chat/text.hpp>
 #include "attachment_access.hpp"
 #include "attachment_io.hpp"
 #include "conversation_store.hpp"
@@ -120,8 +121,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_attachment(json_rpc
     {
         begin_params p;
         if (json_codec::read(doc, p) || !doc.at_end() || p.conversation <= 0 || p.client_id <= 0 || p.size < 0 || p.size > chat::kMaxAttachmentSize ||
-            p.filename.empty() || p.filename.size() > 255 || p.filename.find_first_of("/\\") != std::string::npos ||
-            std::ranges::any_of(p.filename, [](unsigned char c) { return c < 32 || c == 127; }) ||
+            !chat::valid_filename(p.filename) ||
             (p.media_type != "application/octet-stream" && p.media_type != "image/png" && p.media_type != "image/jpeg") || p.checksum.size() != 64 ||
             p.checksum.find_first_not_of("0123456789abcdef") != std::string::npos)
         {

@@ -27,6 +27,7 @@ using remark_lookup = std::function<QString(qint64)>;
 
 std::string to_utf8(QString const& value);
 QString from_utf8(std::string const& value);
+QString to_attachment_name(std::string const& value);
 QString display_error(chat::error const& value);
 
 QList<reaction_data> to_reactions(std::vector<chat::reaction> const& values);
