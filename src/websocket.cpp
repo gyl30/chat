@@ -1,3 +1,4 @@
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <utility>
@@ -24,6 +25,7 @@ namespace
 
 using chat::detail::websocket_heartbeat;
 constexpr std::size_t kMaxBufferedRequests = 64;
+constexpr std::chrono::seconds kCloseDrainPeriod{1};
 
 bool valid_websocket_key(std::string_view key)
 {
@@ -135,4 +137,29 @@ void websocket_connection::close() noexcept
 {
     socket_.close();
     input_interrupt_.set();
+}
+
+boost::capy::io_task<> websocket_connection::close_gracefully(std::uint16_t code)
+{
+    auto [ec] = co_await pump_.send_close(code);
+    if (!ec)
+    {
+        auto drain = [this]() -> boost::capy::io_task<>
+        {
+            for (;;)
+            {
+                auto [read_ec] = co_await pump_.advance();
+                while (pump_.take_message())
+                {
+                }
+                if (read_ec)
+                {
+                    co_return {};
+                }
+            }
+        };
+        co_await boost::corosio::timeout(drain(), std::chrono::steady_clock::now() + kCloseDrainPeriod);
+    }
+    close();
+    co_return ec;
 }

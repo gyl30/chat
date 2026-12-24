@@ -2,6 +2,7 @@
 #define CHAT_SRC_WEBSOCKET_HPP
 
 #include <span>
+#include <cstdint>
 #include <array>
 #include <deque>
 #include <memory>
@@ -37,6 +38,8 @@ class websocket_connection
     void interrupt_receive() noexcept;
 
     void close() noexcept;
+
+    boost::capy::io_task<> close_gracefully(std::uint16_t code);
 
     boost::capy::io_task<> send_text(std::string_view payload);
 

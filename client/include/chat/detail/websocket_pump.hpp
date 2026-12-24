@@ -163,6 +163,23 @@ class websocket_pump
         co_return co_await flush();
     }
 
+    boost::capy::io_task<> send_close(std::uint16_t code)
+    {
+        if (!context_)
+        {
+            co_return std::make_error_code(std::errc::not_connected);
+        }
+        if (deferred_error_)
+        {
+            co_return *deferred_error_;
+        }
+        if (wslay_event_queue_close(context_.get(), code, nullptr, 0) != 0)
+        {
+            co_return protocol_error();
+        }
+        co_return co_await flush();
+    }
+
    private:
     struct context_deleter
     {

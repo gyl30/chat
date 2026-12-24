@@ -92,11 +92,8 @@ void chat_session::publish_login_changes(std::span<std::int64_t const> revoked)
     {
         if (std::ranges::find(revoked, connection->login_id_) != revoked.end())
         {
+            connection->revoked_in_flight_ = connection != this && connection->exchanging_request_;
             connection->invalidate_login();
-            if (connection != this && connection->exchanging_request_)
-            {
-                connection->connection_.close();
-            }
         }
         else if (connection != this)
         {
@@ -258,7 +255,21 @@ boost::capy::io_task<bool> chat_session::service_connection_during_request()
             co_return {std::error_code{}, false};
         }
     }
+    if (revoked_in_flight_)
+    {
+        co_await close_revoked();
+        co_return {std::error_code{}, false};
+    }
     co_return {std::error_code{}, true};
+}
+
+boost::capy::task<void> chat_session::close_revoked()
+{
+    if (std::string json; !json_rpc_notification("login_session_revoked", json_rpc_no_params{}).get(json))
+    {
+        co_await connection_.send_text(json);
+    }
+    co_await connection_.close_gracefully(WSLAY_CODE_NORMAL_CLOSURE);
 }
 
 boost::capy::task<void> chat_session::exchange_messages()
@@ -268,11 +279,7 @@ boost::capy::task<void> chat_session::exchange_messages()
     {
         if (revoked_)
         {
-            if (std::string json; !json_rpc_notification("login_session_revoked", json_rpc_no_params{}).get(json))
-            {
-                co_await connection_.send_text(json);
-            }
-            connection_.close();
+            co_await close_revoked();
             co_return;
         }
         while (!outgoing_messages_.empty() && !revoked_)

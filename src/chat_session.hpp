@@ -50,6 +50,7 @@ class chat_session
     boost::capy::task<void> exchange_messages();
     boost::capy::io_task<> send_notification();
     boost::capy::io_task<bool> service_connection_during_request();
+    boost::capy::task<void> close_revoked();
     simdjson::error_code update_avatar_upload(simdjson::ondemand::document& document, json_rpc_request& request, std::string& response);
     boost::capy::task<simdjson::error_code> get_avatar_chunk(simdjson::ondemand::document& document,
                                                              json_rpc_request& request,
@@ -195,6 +196,7 @@ class chat_session
     std::int64_t login_expires_ = 0;
     std::int64_t next_login_touch_ = 0;
     bool revoked_ = false;
+    bool revoked_in_flight_ = false;
     bool exchanging_request_ = false;
     std::string username_;
     struct outgoing_notification
