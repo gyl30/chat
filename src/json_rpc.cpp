@@ -27,6 +27,28 @@ std::string_view trim_json_whitespace(std::string_view value)
     return value;
 }
 
+bool is_json_syntax_error(simdjson::error_code error)
+{
+    switch (error)
+    {
+        case simdjson::TAPE_ERROR:
+        case simdjson::STRING_ERROR:
+        case simdjson::T_ATOM_ERROR:
+        case simdjson::F_ATOM_ERROR:
+        case simdjson::N_ATOM_ERROR:
+        case simdjson::NUMBER_ERROR:
+        case simdjson::UTF8_ERROR:
+        case simdjson::EMPTY:
+        case simdjson::UNESCAPED_CHARS:
+        case simdjson::UNCLOSED_STRING:
+        case simdjson::INCOMPLETE_ARRAY_OR_OBJECT:
+        case simdjson::TRAILING_CONTENT:
+            return true;
+        default:
+            return false;
+    }
+}
+
 }
 
 simdjson::error_code read_id(simdjson::ondemand::value& value, json_rpc_id& id)
@@ -110,6 +132,7 @@ simdjson::error_code read_message(simdjson::ondemand::document& document, json_r
     }
     bool has_version = false;
     bool has_method = false;
+    simdjson::error_code field_error = simdjson::SUCCESS;
     for (auto entry : object)
     {
         std::string_view key;
@@ -141,10 +164,18 @@ simdjson::error_code read_message(simdjson::ondemand::document& document, json_r
         {
             error = read_id(value, message.id);
         }
-        if (error)
+        if (is_json_syntax_error(error))
         {
             return error;
         }
+        if (error && !field_error)
+        {
+            field_error = error;
+        }
+    }
+    if (field_error)
+    {
+        return field_error;
     }
     return has_version && has_method ? simdjson::SUCCESS : simdjson::NO_SUCH_FIELD;
 }
@@ -173,28 +204,6 @@ constexpr std::string_view kInvalidRequestMessage = "Invalid Request";
 constexpr std::string_view kMethodNotFoundMessage = "Method not found";
 constexpr std::string_view kInvalidParamsMessage = "Invalid params";
 constexpr std::string_view kServerErrorMessage = "Server error";
-
-bool is_json_syntax_error(simdjson::error_code error)
-{
-    switch (error)
-    {
-        case simdjson::TAPE_ERROR:
-        case simdjson::STRING_ERROR:
-        case simdjson::T_ATOM_ERROR:
-        case simdjson::F_ATOM_ERROR:
-        case simdjson::N_ATOM_ERROR:
-        case simdjson::NUMBER_ERROR:
-        case simdjson::UTF8_ERROR:
-        case simdjson::EMPTY:
-        case simdjson::UNESCAPED_CHARS:
-        case simdjson::UNCLOSED_STRING:
-        case simdjson::INCOMPLETE_ARRAY_OR_OBJECT:
-        case simdjson::TRAILING_CONTENT:
-            return true;
-        default:
-            return false;
-    }
-}
 
 json_rpc_id null_id()
 {
@@ -254,7 +263,7 @@ simdjson::error_code parse_json_rpc_request(std::string& input, json_rpc_request
         if (error == simdjson::INCORRECT_TYPE || error == simdjson::NO_SUCH_FIELD || error == simdjson::BIGINT_ERROR ||
             error == simdjson::NUMBER_OUT_OF_RANGE)
         {
-            return serialize_error(kInvalidRequest, kInvalidRequestMessage, null_id(), response);
+            return serialize_error(kInvalidRequest, kInvalidRequestMessage, message.id.present ? std::move(message.id) : null_id(), response);
         }
         return error;
     }
@@ -280,7 +289,7 @@ simdjson::error_code parse_json_rpc_request(std::string& input, json_rpc_request
 
     if (message.jsonrpc != kJsonRpcVersion)
     {
-        return serialize_error(kInvalidRequest, kInvalidRequestMessage, null_id(), response);
+        return serialize_error(kInvalidRequest, kInvalidRequestMessage, message.id.present ? std::move(message.id) : null_id(), response);
     }
 
     request.method = std::move(message.method);
