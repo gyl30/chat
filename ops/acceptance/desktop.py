@@ -111,6 +111,11 @@ class Desktop:
         platform=None,
         stderr=None,
     ):
+        await self.launch(binary, root, url, native=native, platform=platform, stderr=stderr)
+        await self.call("login", user=user, password=password)
+        await self.wait("state", lambda r: r["user"] == user_id)
+
+    async def launch(self, binary, root, url, *, native=False, platform=None, stderr=None):
         env = dict(
             os.environ,
             XDG_DATA_HOME=str(root / "data"),
@@ -140,8 +145,6 @@ class Desktop:
                 raise RuntimeError(
                     f"Qt platform mismatch: expected {platform}, got {actual}"
                 )
-        await self.call("login", user=user, password=password)
-        await self.wait("state", lambda r: r["user"] == user_id)
 
     async def call(self, op, **params):
         async with self.calls:

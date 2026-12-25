@@ -1,9 +1,13 @@
 import asyncio
+from pathlib import Path
+import sys
+import tempfile
 import time
 
 from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
 
+from desktop import Desktop
 from fixture import fixture
 
 LIMIT = 16
@@ -23,7 +27,19 @@ async def rejected(url):
         return time.monotonic() - started
 
 
-async def main():
+async def desktop_reports_busy(probe, url):
+    with tempfile.TemporaryDirectory(prefix="chat-busy-") as directory:
+        ui = Desktop()
+        await ui.launch(probe, Path(directory), url)
+        try:
+            await ui.call("login", user="a")
+            status = await ui.wait("login_status", lambda r: r["text"])
+            assert status["text"] == "服务器繁忙，请稍后重试", status
+        finally:
+            await ui.stop()
+
+
+async def main(probe):
     async with fixture() as (db, login, a, b, direct, pid):
         url = f"ws://127.0.0.1:{a.ws.remote_address[1]}/ws"
         held = []
@@ -40,6 +56,8 @@ async def main():
             assert elapsed < BUDGET, elapsed
             burst = await asyncio.gather(*(rejected(url) for _ in range(BURST)))
             assert max(burst) < BUDGET * 2, burst
+            if probe:
+                await desktop_reports_busy(probe, url)
             await held.pop().close()
             readmitted = None
             for _ in range(40):
@@ -61,4 +79,4 @@ async def main():
         )
 
 
-asyncio.run(main())
+asyncio.run(main(sys.argv[1] if len(sys.argv) > 1 else None))

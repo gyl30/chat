@@ -392,7 +392,8 @@ struct client::impl final : detail::session_host
             connection = connection_state::kDisconnected;
             if (!closing)
             {
-                report_error(make_error(error_kind::kTransport, connect_ec.message()));
+                report_error(make_error(error_kind::kTransport,
+                                        connect_ec == std::errc::resource_unavailable_try_again ? std::string("Server busy") : connect_ec.message()));
             }
             closing = false;
             co_return;

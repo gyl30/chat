@@ -226,6 +226,10 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
         window.findChild<QLineEdit*>("loginPasswordEdit")->setText(cmd["password"].toString(QStringLiteral("pass")));
         button("loginButton")->click();
     }
+    else if (op == "login_status")
+    {
+        out["text"] = window.findChild<QWidget*>("loginPage")->findChild<QLabel*>("subtleText")->text();
+    }
     else if (op == "devices")
     {
         if (cmd["open"].toBool())

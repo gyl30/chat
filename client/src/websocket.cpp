@@ -206,6 +206,10 @@ boost::capy::io_task<> websocket_client::handshake(std::string_view target, std:
     }
 
     auto const& response = parser.get();
+    if (response.status() == boost::http::status::service_unavailable)
+    {
+        co_return std::make_error_code(std::errc::resource_unavailable_try_again);
+    }
     auto const connection = std::string_view(response.value_or(boost::http::field::connection, ""));
     auto const upgrade = std::string_view(response.value_or(boost::http::field::upgrade, ""));
     auto const accept = std::string_view(response.value_or(boost::http::field::sec_websocket_accept, ""));
