@@ -32,6 +32,37 @@ namespace
 {
 
 constexpr auto kAuthenticationPeriod = std::chrono::seconds(30);
+constexpr auto kRejectionPeriod = std::chrono::seconds(5);
+constexpr std::size_t kRejectionWorkers = 4;
+
+class connection_slot
+{
+   public:
+    explicit connection_slot(chat_server::connection_slots& slots) : slots_(slots), held_(slots.used < slots.limit)
+    {
+        if (held_)
+        {
+            ++slots_.used;
+        }
+    }
+
+    connection_slot(connection_slot const&) = delete;
+    connection_slot& operator=(connection_slot const&) = delete;
+
+    ~connection_slot()
+    {
+        if (held_)
+        {
+            --slots_.used;
+        }
+    }
+
+    bool held() const noexcept { return held_; }
+
+   private:
+    chat_server::connection_slots& slots_;
+    bool held_;
+};
 
 class connection_worker final : public boost::corosio::tcp_server::worker_base
 {
@@ -46,8 +77,10 @@ class connection_worker final : public boost::corosio::tcp_server::worker_base
                       database& storage,
                       s3_objects& objects,
                       std::optional<boost::corosio::tls_context> const& tls,
-                      chat::detail::websocket_heartbeat_config heartbeat)
+                      chat::detail::websocket_heartbeat_config heartbeat,
+                      chat_server::connection_slots& slots)
         : io_context_(io_context),
+          slots_(slots),
           socket_(io_context),
           stream_(&socket_),
           heartbeat_config_(heartbeat),
@@ -82,7 +115,21 @@ class connection_worker final : public boost::corosio::tcp_server::worker_base
         params_.res.set(boost::http::field::upgrade, "websocket");
         params_.res.set(boost::http::field::connection, "Upgrade");
         params_.res.set(boost::http::field::sec_websocket_accept, accept);
+        co_return co_await send_response_head();
+    }
 
+    boost::capy::io_task<> send_unavailable()
+    {
+        params_.res.clear();
+        params_.res.set_start_line(boost::http::status::service_unavailable, boost::http::version::http_1_1);
+        params_.res.set(boost::http::field::connection, "close");
+        params_.res.set(boost::http::field::retry_after, "1");
+        params_.res.set(boost::http::field::content_length, "0");
+        co_return co_await send_response_head();
+    }
+
+    boost::capy::io_task<> send_response_head()
+    {
         serializer_.reset();
         serializer_.start();
         while (!serializer_.is_done())
@@ -112,7 +159,8 @@ class connection_worker final : public boost::corosio::tcp_server::worker_base
 
     boost::capy::task<void> run_session()
     {
-        auto const authentication_deadline = std::chrono::steady_clock::now() + kAuthenticationPeriod;
+        connection_slot const slot(slots_);
+        auto const authentication_deadline = std::chrono::steady_clock::now() + (slot.held() ? kAuthenticationPeriod : kRejectionPeriod);
         if (tls_)
         {
             tls_->reset();
@@ -127,6 +175,15 @@ class connection_worker final : public boost::corosio::tcp_server::worker_base
         parser_.reset();
         parser_.start();
         params_.session_data.clear();
+        if (!slot.held())
+        {
+            if (auto [read_ec] = co_await boost::corosio::timeout(parser_.read_header(stream_), authentication_deadline); !read_ec)
+            {
+                co_await send_unavailable();
+            }
+            socket_.close();
+            co_return;
+        }
 
         for (;;)
         {
@@ -184,6 +241,7 @@ class connection_worker final : public boost::corosio::tcp_server::worker_base
     }
 
     boost::corosio::io_context& io_context_;
+    chat_server::connection_slots& slots_;
     boost::corosio::tcp_socket socket_;
     std::optional<boost::corosio::openssl_stream> tls_;
     boost::capy::any_stream stream_;
@@ -208,16 +266,16 @@ chat_server::chat_server(boost::corosio::io_context& io_context,
                          s3_objects& objects,
                          std::optional<boost::corosio::tls_context> tls,
                          chat::detail::websocket_heartbeat_config heartbeat)
-    : server_(io_context, io_context.get_executor())
+    : slots_{worker_count, 0}, server_(io_context, io_context.get_executor())
 {
     auto parser_config = boost::http::make_parser_config(boost::http::parser_config{true});
     auto serializer_config = boost::http::make_serializer_config(boost::http::serializer_config{});
     std::vector<std::unique_ptr<boost::corosio::tcp_server::worker_base>> workers;
-    workers.reserve(worker_count);
-    for (std::size_t i = 0; i < worker_count; ++i)
+    workers.reserve(worker_count + kRejectionWorkers);
+    for (std::size_t i = 0; i < worker_count + kRejectionWorkers; ++i)
     {
         workers.push_back(std::make_unique<connection_worker>(
-            io_context, router, parser_config, serializer_config, users_, invite_attempts_, passwords_, storage, objects, tls, heartbeat));
+            io_context, router, parser_config, serializer_config, users_, invite_attempts_, passwords_, storage, objects, tls, heartbeat, slots_));
     }
     server_.set_workers(std::move(workers));
 }

@@ -38,7 +38,14 @@ class chat_server
 
     void join();
 
+    struct connection_slots
+    {
+        std::size_t limit = 0;
+        std::size_t used = 0;
+    };
+
    private:
+    connection_slots slots_;
     online_users users_;
     invite_attempts invite_attempts_;
     blocking_worker passwords_{64, 2};

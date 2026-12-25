@@ -61,6 +61,7 @@ install -Dm644 build-qt/qt/io.github.gyl30.Chat.desktop "${XDG_DATA_HOME:-$HOME/
 服务端命令行参数为 `<port> <max-connections> <sqlite-file>`，数据库由服务端打开，
 并通过文件锁防止同一个数据库文件被两个服务进程并发使用。
 `max-connections` 是并发处理 TCP 连接的槽位数。每条 WebSocket 长连接在存续期间占用一个槽位。
+槽位占满时，新连接读完请求头后立即收到 `503 Service Unavailable` 和 `Retry-After: 1`，客户端按退避重连。
 配置时为并发客户端、重连和健康检查预留余量。
 
 设置运行环境（请使用独立、私有的 S3 桶和受保护的凭据）：
