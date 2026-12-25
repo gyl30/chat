@@ -56,14 +56,20 @@ void title_bar::add_tool_button(QToolButton* button)
 {
     button->setParent(this);
     auto* row = static_cast<QHBoxLayout*>(layout());
-    row->insertWidget(row->indexOf(minimize_), button);
+    row->insertWidget(chat_theme::metrics().title_bar.controls_left ? row->count() : row->indexOf(minimize_), button);
     refresh_theme();
 }
 
 void title_bar::refresh_theme()
 {
     auto const& sizes = chat_theme::metrics().title_bar;
-    arrange_title_row(*static_cast<QHBoxLayout*>(layout()), *title_, *close_, QSizePolicy::Preferred);
+    auto& row = *static_cast<QHBoxLayout*>(layout());
+    row.removeWidget(minimize_);
+    row.removeWidget(maximize_);
+    arrange_title_row(row, *title_, *close_, QSizePolicy::Preferred);
+    auto const controls = sizes.controls_left ? row.indexOf(close_) + 1 : sizes.close_left ? row.count() : row.indexOf(close_);
+    row.insertWidget(controls, minimize_);
+    row.insertWidget(controls + 1, maximize_);
     setFixedHeight(sizes.height);
     layout()->setContentsMargins(sizes.margins);
     title_->setText(window()->windowTitle());

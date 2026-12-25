@@ -50,6 +50,7 @@
     "show_title": false,
     "center_title": false,
     "close_left": false,
+    "controls_left": false,
     "height": 30,
     "button_width": 42,
     "icon": 16,

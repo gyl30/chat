@@ -210,6 +210,7 @@ void settings_dialog::build_chat_page()
     appearance_->addItem(QStringLiteral("深色 · Midnight"), static_cast<int>(chat_appearance::kDark));
     appearance_->addItem(QStringLiteral("经典 · XP"), static_cast<int>(chat_appearance::kXp));
     appearance_->addItem(QStringLiteral("经典 · Mac OS 9"), static_cast<int>(chat_appearance::kPlatinum));
+    appearance_->addItem(QStringLiteral("经典 · Mac OS X 10.6"), static_cast<int>(chat_appearance::kAqua));
     appearance_label->setBuddy(appearance_);
     chat->addWidget(appearance_);
     auto& themes = theme_manager::instance();

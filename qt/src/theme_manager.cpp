@@ -120,7 +120,8 @@ constexpr appearance_entry kAppearances[]{{chat_appearance::kSystem, "system", "
                                           {chat_appearance::kLight, "light", "daylight"},
                                           {chat_appearance::kDark, "dark", "midnight"},
                                           {chat_appearance::kXp, "xp", "xp"},
-                                          {chat_appearance::kPlatinum, "platinum", "platinum"}};
+                                          {chat_appearance::kPlatinum, "platinum", "platinum"},
+                                          {chat_appearance::kAqua, "aqua", "aqua"}};
 
 appearance_entry const& appearance_entry_of(chat_appearance value)
 {

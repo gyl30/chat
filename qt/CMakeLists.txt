@@ -291,7 +291,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     configure_file(resources/app/chat.svg io.github.gyl30.Chat.svg COPYONLY)
 endif()
 
-set(chat_theme_files common.qss metrics.json daylight.qss daylight.json midnight.qss midnight.json xp.qss xp.json platinum.qss platinum.json)
+set(chat_theme_files common.qss metrics.json daylight.qss daylight.json midnight.qss midnight.json xp.qss xp.json platinum.qss platinum.json aqua.qss aqua.json)
 foreach(theme_file IN LISTS chat_theme_files)
     configure_file("${CMAKE_CURRENT_SOURCE_DIR}/themes/${theme_file}"
                    "${CMAKE_CURRENT_BINARY_DIR}/themes/${theme_file}" COPYONLY)
