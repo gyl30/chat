@@ -111,8 +111,6 @@ void add_contact_dialog::open_under(QWidget* parent)
         activateWindow();
         return;
     }
-    setParent(parent, Qt::Dialog | Qt::FramelessWindowHint);
-    setWindowModality(Qt::WindowModal);
     search_->clear();
     query_.clear();
     clear_results();
