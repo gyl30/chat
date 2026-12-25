@@ -10,7 +10,11 @@ from fixture import fixture
 
 
 def shown(*names):
-    return lambda r: sorted(r["visible"]) == sorted(names)
+    def check(result):
+        assert not result["detached"], result
+        return sorted(result["visible"]) == sorted(names)
+
+    return check
 
 
 async def run(root, probe):

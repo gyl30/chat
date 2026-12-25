@@ -908,7 +908,8 @@ async def contacts_cases(ui, stack, url, a, binary, root):
     await fresh.start(binary, root / "fresh", url, user="fresh", user_id=4)
     await fresh.wait("filter", lambda r: r["emptyActions"] and not r["names"])
     await fresh.call("filter", emptyAddFriend=True)
-    await fresh.wait("windows", lambda r: "addContactDialog" in r["visible"])
+    opened = await fresh.wait("windows", lambda r: "addContactDialog" in r["visible"])
+    assert not opened["detached"], opened
     await fresh.stop()
     print(
         "PASS real contact sync: request and refusal, acceptance/removal, alias search, profile, move/rename/delete group",

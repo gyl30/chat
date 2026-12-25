@@ -2306,14 +2306,21 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
     else if (op == "windows")
     {
         QJsonArray visible;
+        QJsonArray detached;
+        auto const layered = window.findChild<popup_layer*>() != nullptr;
         for (auto* dialog : window.findChildren<QDialog*>())
         {
             if (dialog->isVisible())
             {
                 visible.append(dialog->objectName());
+                if (layered && dialog->property("chatPopup").toBool() && dialog->isWindow())
+                {
+                    detached.append(dialog->objectName());
+                }
             }
         }
         out["visible"] = visible;
+        out["detached"] = detached;
         if (auto* devices = window.findChild<QPushButton*>("settingsDevicesButton"))
         {
             out["devicesEnabled"] = devices->isEnabled();
