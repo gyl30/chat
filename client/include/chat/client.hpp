@@ -74,6 +74,7 @@ struct client_events
     std::function<void()> friendship_changed{};
     std::function<void(error const&)> error_reported{};
     std::function<void(pending_text)> outbox_changed{};
+    std::function<void(compose_draft)> draft_changed{};
     std::function<void(message)> message_received{};
     std::function<void(message)> message_updated{};
     std::function<void(std::int64_t conversation, std::int64_t user, std::int64_t message)> messages_read{};

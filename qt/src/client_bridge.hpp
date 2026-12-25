@@ -205,6 +205,7 @@ class client_bridge final : public QObject
     void conversation_changed(qint64 conversation, bool removed);
     void draft_conversations_unavailable(QList<qint64> conversations);
     void drafts_restored(qint64 user, std::vector<chat::compose_draft> drafts);
+    void draft_synced(chat::compose_draft draft);
     void draft_reply_validated(qint64 conversation, qint64 anchor, qint64 revision, message_data message, bool unavailable);
     void text_saved(qint64 client_id, QString error);
     void pending_text_changed(qint64 conversation,

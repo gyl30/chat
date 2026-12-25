@@ -31,6 +31,7 @@
 #include "rpc_payload.hpp"
 #include "rpc_channel.hpp"
 #include "avatar_transfer.hpp"
+#include "draft_sync.hpp"
 #include "text_outbox.hpp"
 #include "attachment_transfer.hpp"
 #include <filesystem>
@@ -246,6 +247,11 @@ struct client::impl final : detail::session_host
             notify(method_name == "message_updated" ? events.message_updated : events.message_received, std::move(notification));
             return;
         }
+        if (method_name == "draft_changed")
+        {
+            drafts.apply(read_params<conversation_draft>(fields));
+            return;
+        }
         if (method_name == "message_bookmark_changed")
         {
             notify(events.bookmark_changed, integer_field(fields, "message").value_or(0));
@@ -377,6 +383,7 @@ struct client::impl final : detail::session_host
         if (endpoint != url)
         {
             outbox.set_local_user(0);
+            drafts.set_local_user(0);
             login_username.clear();
             login_token.clear();
         }
@@ -490,6 +497,7 @@ struct client::impl final : detail::session_host
         if (!keep_local_account)
         {
             outbox.set_local_user(0);
+            drafts.set_local_user(0);
         }
         if (connection != connection_state::kDisconnected)
         {
@@ -533,6 +541,7 @@ struct client::impl final : detail::session_host
             if (username != local_username)
             {
                 outbox.set_local_user(0);
+                drafts.set_local_user(0);
             }
             journal = {};
             auto db = detail::open_transfer_journal(transfer_directory, endpoint);
@@ -623,12 +632,14 @@ struct client::impl final : detail::session_host
                              }
                              account = value.user;
                              outbox.set_local_user(value.user);
+                             drafts.set_local_user(value.user);
                              local_username = std::move(username);
                          }
                          handler(value);
                          if (value.authenticated)
                          {
                              outbox.flush();
+                             drafts.synchronize();
                          }
                      });
         co_return;
@@ -790,6 +801,7 @@ struct client::impl final : detail::session_host
         request_page<std::vector<message_search_scope>>("message_search_scopes", {}, std::move(handler));
     }
     void publish_outbox(pending_text item) override { notify(events.outbox_changed, std::move(item)); }
+    void publish_draft(compose_draft value) override { notify(events.draft_changed, std::move(value)); }
     void deliver_message(message value) override { notify(events.message_received, std::move(value)); }
 
     client_events events;
@@ -801,7 +813,8 @@ struct client::impl final : detail::session_host
     detail::websocket_client websocket;
     boost::capy::work_guard<boost::corosio::io_context::executor_type> work;
     std::thread network_thread;
-    detail::text_outbox outbox{*this};
+    detail::draft_sync drafts{*this};
+    detail::text_outbox outbox{*this, drafts};
     detail::avatar_transfer avatars{*this};
     detail::attachment_transfer attachments{*this};
 
@@ -1259,12 +1272,12 @@ void client::discard_text(std::int64_t client_id, result_handler<void> handler)
 void client::save_draft(std::int64_t user, compose_draft draft, result_handler<void> handler)
 {
     impl_->post([this, user, draft = std::move(draft), handler = std::move(handler)] mutable
-                { impl_->outbox.save_draft(user, std::move(draft), std::move(handler)); });
+                { impl_->drafts.save(user, std::move(draft), std::move(handler)); });
 }
 
 void client::load_drafts(std::int64_t user, result_handler<std::vector<compose_draft>> handler)
 {
-    impl_->post([this, user, handler = std::move(handler)] mutable { impl_->outbox.load_drafts(user, std::move(handler)); });
+    impl_->post([this, user, handler = std::move(handler)] mutable { impl_->drafts.load(user, std::move(handler)); });
 }
 
 void client::edit_message(std::int64_t conversation, std::int64_t message_id, std::string text, result_handler<message> handler)

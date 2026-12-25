@@ -105,6 +105,7 @@ add_library(sdk STATIC
     client/src/attachment_files.cpp
     client/src/avatar_transfer.cpp
     client/src/text_outbox.cpp
+    client/src/draft_sync.cpp
     client/src/attachment_transfer.cpp
     client/src/client.cpp
     client/src/server_url.cpp
@@ -186,6 +187,8 @@ add_executable(server
     src/conversation_folder_store.cpp
     src/conversation_preference_request.cpp
     src/member_preference_store.cpp
+    src/draft_store.cpp
+    src/draft_request.cpp
     src/typing_request.cpp
     src/get_contacts_request.cpp
     src/get_conversations_request.cpp

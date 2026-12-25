@@ -60,6 +60,7 @@ class message_composer final : public QWidget
 
     void flush_draft();
     void restore_drafts(qint64 user, std::vector<chat::compose_draft> const& drafts);
+    void apply_synced_draft(chat::compose_draft const& value);
     void load_draft_reply();
     void validate_draft_reply(qint64 conversation, qint64 anchor, qint64 revision, message_data const& message, bool unavailable);
     void discard_draft_reply(qint64 conversation, qint64 through, bool exact = false);

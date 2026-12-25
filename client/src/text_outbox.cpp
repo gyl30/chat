@@ -216,53 +216,6 @@ void text_outbox::publish_current(std::int64_t client_id)
     }
 }
 
-void text_outbox::save_draft(std::int64_t user, compose_draft value, result_handler<void> done)
-{
-    if (user <= 0 || user != local_user_ || value.conversation <= 0 || value.revision <= 0 || value.reply < 0)
-    {
-        done(std::unexpected(local_storage_error("无法保存草稿")));
-        return;
-    }
-    auto const error = value.text.empty() && !value.reply && !value.options.markdown && !value.options.mention_all
-                           ? journal().exec("DELETE FROM compose_drafts WHERE user=? AND conversation=?", user, value.conversation)
-                           : journal().exec(R"SQL(
-            INSERT INTO compose_drafts(user,conversation,revision,reply,body,updated,markdown,mention_all)
-            VALUES(?,?,?,?,?,unixepoch(),?,?)
-            ON CONFLICT(user,conversation) DO UPDATE SET revision=excluded.revision,reply=excluded.reply,
-              body=excluded.body,updated=excluded.updated,markdown=excluded.markdown,mention_all=excluded.mention_all
-          )SQL",
-                                            user,
-                                            value.conversation,
-                                            value.revision,
-                                            value.reply,
-                                            std::string_view(value.text),
-                                            int(value.options.markdown),
-                                            int(value.options.mention_all));
-    done(error ? std::unexpected(local_storage_error("无法保存草稿，请检查本地存储")) : std::expected<void, chat::error>{});
-}
-
-void text_outbox::load_drafts(std::int64_t user, result_handler<std::vector<compose_draft>> done)
-{
-    if (user <= 0 || user != local_user_)
-    {
-        done(std::unexpected(local_storage_error("无法读取草稿")));
-        return;
-    }
-    auto drafts = query_rows(
-        journal(),
-        "SELECT conversation,revision,reply,body,markdown,mention_all FROM compose_drafts WHERE user=?",
-        [](sqlite_statement const& row)
-        {
-            return compose_draft{row.column_int64(0),
-                                 row.column_int64(1),
-                                 row.column_int64(2),
-                                 std::string(row.column_text(3)),
-                                 {row.column_int64(4) != 0, row.column_int64(5) != 0}};
-        },
-        user);
-    done(std::move(drafts).transform_error([](auto const&) { return local_storage_error("无法读取草稿"); }));
-}
-
 void text_outbox::queue(pending_text item, std::int64_t draft_revision, result_handler<void> handler)
 {
     if (local_user_ == 0)
@@ -293,10 +246,7 @@ void text_outbox::queue(pending_text item, std::int64_t draft_revision, result_h
                        item.created,
                        int(item.options.markdown),
                        int(item.options.mention_all)) ||
-        (draft_revision &&
-         journal().exec(
-             "DELETE FROM compose_drafts WHERE user=? AND conversation=? AND revision=?", local_user_, item.conversation, draft_revision)) ||
-        transaction->commit())
+        (draft_revision && drafts_.clear_sent(item.conversation, draft_revision)) || transaction->commit())
     {
         handler(std::unexpected(local_storage_error("无法保存待发送消息，请检查本地存储")));
         return;
@@ -310,6 +260,7 @@ void text_outbox::queue(pending_text item, std::int64_t draft_revision, result_h
     handler({});
     host_.publish_outbox(std::move(item));
     flush();
+    drafts_.push();
 }
 
 void text_outbox::list(result_handler<std::vector<pending_text>> handler)

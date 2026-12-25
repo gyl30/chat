@@ -30,6 +30,7 @@ class session_host
     virtual void spawn(boost::capy::task<> task) = 0;
     virtual void search_scopes(result_handler<std::vector<message_search_scope>> handler) = 0;
     virtual void publish_outbox(pending_text item) = 0;
+    virtual void publish_draft(compose_draft value) = 0;
     virtual void deliver_message(message value) = 0;
 };
 }

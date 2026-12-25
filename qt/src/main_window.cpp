@@ -902,6 +902,7 @@ void main_window::connect_messages()
     connect(client_.get(), &client_bridge::draft_reply_validated, &composer, &message_composer::validate_draft_reply);
     connect(client_.get(), &client_bridge::draft_conversations_unavailable, chat_page_, &chat_widget::invalidate_draft_replies);
     connect(client_.get(), &client_bridge::drafts_restored, &composer, &message_composer::restore_drafts);
+    connect(client_.get(), &client_bridge::draft_synced, &composer, &message_composer::apply_synced_draft);
     connect(client_.get(), &client_bridge::text_saved, &composer, &message_composer::finish_text_save);
     connect(client_.get(), &client_bridge::pending_text_changed, chat_page_, &chat_widget::update_pending_text);
     connect(chat_page_, &chat_widget::pending_text_action_requested, client_.get(), &client_bridge::change_pending_text);

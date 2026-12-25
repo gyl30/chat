@@ -45,6 +45,7 @@ ops/with-sqlite-runtime.sh "$SQLITE_PREFIX" ops/acceptance/linux.sh /tmp/chat-re
 | `read_receipts.py <probe>` | 完整历史翻页的 Model 通知及锚点、群成员入群与重入边界、乱序成员列表、实时已读、清空记录与私聊 |
 | `bookmarks.py [--probe 路径] [--previous-server 旧版服务端]` | 个人收藏、隐私和失效、分页顺序、附件引用、Qt 多端与保留草稿定位；可选验证旧库升级 |
 | `profile_media.py <probe>` | Qt 群资料的共享图片与文件：撤回、个人清空、新成员入群水位和退群后的列表与下载权限 |
+| `draft_sync.py` | 同一用户多台设备间的草稿按最后编辑时间同步：较旧的离线写入不覆盖新稿，清空以墓碑形式同步，超前的客户端时钟被压到服务器时间，跨会话的回复目标被丢弃，退群后草稿随成员关系删除；传入探针时验证桌面端实时显示其他设备的草稿、编辑后上传、发送后清空，未打开会话的草稿切换后可见 |
 | `connection_limit.py` | 槽位占满后新连接立即收到带 `Retry-After` 的 503，超过拒绝工作器数量的并发拒绝同样及时，释放的槽位可被新连接复用；传入探针时桌面端登录页提示服务器繁忙 |
 | `inflight_notifications.py` | 扣住附件完成回包期间 81 条通知与 80 个流水线 RPC 的顺序、编辑/撤回/已读和心跳；撤销与断线时及时结束仍在等待 Silo 的请求 |
 | `offline_compose.py <probe>` | 断线后在已打开和首次打开的会话中排队文字与回复草稿，恢复连接后按原引用发出 |

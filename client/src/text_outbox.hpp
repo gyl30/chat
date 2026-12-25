@@ -8,6 +8,7 @@
 
 #include <chat/client.hpp>
 
+#include "draft_sync.hpp"
 #include "session_host.hpp"
 
 namespace chat::detail
@@ -15,7 +16,7 @@ namespace chat::detail
 class text_outbox
 {
    public:
-    explicit text_outbox(session_host& host) : host_(host) {}
+    text_outbox(session_host& host, draft_sync& drafts) : host_(host), drafts_(drafts) {}
 
     void set_local_user(std::int64_t user) { local_user_ = user; }
     void clear_deferred() { deferred_.clear(); }
@@ -25,8 +26,6 @@ class text_outbox
     void queue(pending_text item, std::int64_t draft_revision, result_handler<void> handler);
     void list(result_handler<std::vector<pending_text>> handler);
     void change(std::int64_t id, bool discard, result_handler<void> handler);
-    void save_draft(std::int64_t user, compose_draft value, result_handler<void> done);
-    void load_drafts(std::int64_t user, result_handler<std::vector<compose_draft>> done);
 
    private:
     sqlite_database& journal() { return host_.database(); }
@@ -38,6 +37,7 @@ class text_outbox
     static std::expected<std::vector<pending_text>, error> pending_rows(std::expected<std::vector<pending_text>, sqlite_error> rows);
 
     session_host& host_;
+    draft_sync& drafts_;
     std::int64_t local_user_ = 0;
     std::unordered_map<std::int64_t, std::int64_t> sending_;
     std::unordered_map<std::int64_t, std::int64_t> deferred_;

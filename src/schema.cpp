@@ -213,6 +213,17 @@ CREATE TABLE IF NOT EXISTS message_bookmarks (
     UNIQUE(user_id,message_id)
 );
 CREATE INDEX IF NOT EXISTS message_bookmarks_page ON message_bookmarks(user_id,id DESC);
+CREATE TABLE IF NOT EXISTS conversation_drafts (
+    user_id INTEGER NOT NULL,
+    conversation_id INTEGER NOT NULL,
+    body TEXT NOT NULL,
+    reply_to INTEGER NOT NULL DEFAULT 0 CHECK(reply_to>=0),
+    markdown INTEGER NOT NULL DEFAULT 0 CHECK(markdown IN (0,1)),
+    mention_all INTEGER NOT NULL DEFAULT 0 CHECK(mention_all IN (0,1)),
+    edited_at INTEGER NOT NULL CHECK(edited_at>0),
+    PRIMARY KEY(user_id,conversation_id),
+    FOREIGN KEY(conversation_id,user_id) REFERENCES conversation_members(conversation_id,user_id) ON DELETE CASCADE
+) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS message_bookmarks_message ON message_bookmarks(message_id);
 
 CREATE TABLE IF NOT EXISTS attachment_cleanup (

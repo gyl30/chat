@@ -68,6 +68,7 @@ chat::client_events client_bridge::events()
         .friendship_changed = [this, post] { post([this] { emit friendship_changed(); }); },
         .error_reported = [this](chat::error const& value) { emit error(display_error(value)); },
         .outbox_changed = [this, post](chat::pending_text item) { post([this, item = std::move(item)] { publish_pending_text(item); }); },
+        .draft_changed = [this, post](chat::compose_draft draft) { post([this, draft = std::move(draft)] { emit draft_synced(draft); }); },
         .message_received = [this, post](chat::message message)
         { post([this, message = std::move(message)] { emit message_received(to_message_data(message, friend_remark_)); }); },
         .message_updated = [this, post](chat::message value)

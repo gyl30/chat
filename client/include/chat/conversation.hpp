@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 #include "message.hpp"
@@ -18,6 +19,17 @@ enum class notification_level
     kAll,
     kMentions,
     kMuted
+};
+
+struct conversation_draft
+{
+    static constexpr std::string_view kDefaultedFields[] = {"reply_to", "markdown", "mention_all"};
+    std::int64_t conversation = 0;
+    std::string text;
+    std::int64_t reply_to = 0;
+    bool markdown = false;
+    bool mention_all = false;
+    std::int64_t edited = 0;
 };
 
 struct conversation_view_event

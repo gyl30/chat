@@ -128,7 +128,8 @@ async def run(root, probe, baseline):
                             ).fetchone()[0]
                     with sqlite3.connect(journal) as conn:
                         conn.execute(
-                            "INSERT OR REPLACE INTO compose_drafts(user,conversation,revision,reply,body,updated) VALUES(1,?,?,?,?,CAST(strftime('%s','now') AS INTEGER))",
+                            "INSERT OR REPLACE INTO compose_drafts(user,conversation,revision,reply,body,updated,edited,synced) "
+                            "VALUES(1,?,?,?,?,CAST(strftime('%s','now') AS INTEGER),CAST(unixepoch('subsec')*1000 AS INTEGER),0)",
                             (conv, revision, reset_id, "引用失效仍留文字"),
                         )
                     if action == "clear":

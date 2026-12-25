@@ -30,7 +30,8 @@ async def run(root, probe):
             def saved(conv):
                 with sqlite3.connect(journal) as conn:
                     return conn.execute(
-                        "SELECT body,reply FROM compose_drafts WHERE user=1 AND conversation=?",
+                        "SELECT body,reply FROM compose_drafts WHERE user=1 AND conversation=? "
+                        "AND (body<>'' OR reply<>0 OR markdown<>0 OR mention_all<>0)",
                         (conv,),
                     ).fetchone()
 
@@ -161,9 +162,9 @@ async def run(root, probe):
                     alternate = f"ws://127.0.0.1:{other.sockets[0].getsockname()[1]}/ws"
                     await ui.start(probe, root, alternate)
                     await select(direct)
-                    assert (await ui.call("state"))["draft"] == ""
+                    await ui.wait("state", lambda r: r["draft"] == "第一个草稿")
                 print(
-                    "PASS Qt draft switching/restart, account/endpoint isolation, reply reauthorization and recall, local completion barrier, newer draft and forced local transaction / oversized frame failures",
+                    "PASS Qt draft switching/restart, account isolation, server drafts on a fresh endpoint, reply reauthorization and recall, local completion barrier, newer draft and forced local transaction / oversized frame failures",
                     flush=True,
                 )
             finally:

@@ -93,6 +93,8 @@ def seeds(ids):
         "set_group_announcement": dict(conversation=g, text="a"),
         "set_group_description": dict(conversation=g, text="d"),
         "get_conversations": dict(before=dict(activity=1, id=c, pinned=False), include_hidden=True),
+        "set_draft": dict(conversation=c, text="d", reply_to=m, markdown=True, mention_all=False, edited=1_700_000_000_000),
+        "get_drafts": {},
         "set_message_bookmark": dict(message=m, bookmarked=True),
         "get_message_bookmark": dict(message=m),
         "list_message_bookmarks": dict(query="q", before=m),

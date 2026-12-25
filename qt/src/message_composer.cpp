@@ -875,6 +875,33 @@ void message_composer::restore_drafts(qint64 user, std::vector<chat::compose_dra
     }
 }
 
+void message_composer::apply_synced_draft(chat::compose_draft const& value)
+{
+    if (self_user_ <= 0 || value.conversation <= 0)
+    {
+        return;
+    }
+    auto const active = value.conversation == conversation_;
+    if (active && (draft_timer_->isActive() || (saving_text_ && saving_text_->draft_conversation == value.conversation)))
+    {
+        return;
+    }
+    if (value.text.empty() && !value.reply && !value.options.markdown && !value.options.mention_all)
+    {
+        drafts_.remove(value.conversation);
+    }
+    else
+    {
+        drafts_.insert(value.conversation, {QString::fromStdString(value.text), value.reply, value.revision, value.options});
+    }
+    if (active)
+    {
+        apply_draft();
+        load_draft_reply();
+        update_state();
+    }
+}
+
 void message_composer::add_unlisted_drafts(QMenu& menu, std::function<bool(qint64)> const& listed)
 {
     for (auto it = drafts_.cbegin(); it != drafts_.cend(); ++it)
@@ -898,7 +925,7 @@ void message_composer::add_unlisted_drafts(QMenu& menu, std::function<bool(qint6
                     auto const revision = drafts_.value(id).revision;
                     if (!confirm_action(this,
                                         QStringLiteral("删除草稿"),
-                                        QStringLiteral("删除这台设备上该会话的草稿？已发送的消息会保留。"),
+                                        QStringLiteral("删除该会话的草稿？其他登录设备上的这份草稿也会删除，已发送的消息会保留。"),
                                         QStringLiteral("删除草稿")) ||
                         owner != self_user_ || !drafts_.contains(id) || drafts_.value(id).revision != revision)
                     {

@@ -180,9 +180,17 @@ file_result<sqlite_database> open_transfer_journal(std::string const& directory,
         reply INTEGER,created INTEGER NOT NULL,rejection INTEGER NOT NULL DEFAULT 0,markdown INTEGER NOT NULL DEFAULT 0,mention_all INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user,client));
     CREATE TABLE IF NOT EXISTS compose_drafts(
         user INTEGER NOT NULL,conversation INTEGER NOT NULL,revision INTEGER NOT NULL,reply INTEGER NOT NULL,
-        body TEXT NOT NULL,updated INTEGER NOT NULL,markdown INTEGER NOT NULL DEFAULT 0,mention_all INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user,conversation));)SQL"))
+        body TEXT NOT NULL,updated INTEGER NOT NULL,markdown INTEGER NOT NULL DEFAULT 0,mention_all INTEGER NOT NULL DEFAULT 0,
+        edited INTEGER NOT NULL DEFAULT 0,synced INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user,conversation));)SQL"))
     {
         return failed("无法初始化上传记录");
+    }
+    auto synced_drafts = row_exists(*db, "SELECT 1 FROM pragma_table_info('compose_drafts') WHERE name='synced'");
+    if (!synced_drafts || (!*synced_drafts && db->exec(R"SQL(ALTER TABLE compose_drafts ADD COLUMN edited INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE compose_drafts ADD COLUMN synced INTEGER NOT NULL DEFAULT 0;
+        UPDATE compose_drafts SET edited=updated*1000;)SQL")))
+    {
+        return failed("无法升级本地草稿记录");
     }
     if (db->exec("DELETE FROM tasks WHERE touched<=CAST(strftime('%s','now') AS INTEGER)-?", kUploadRetentionSeconds))
     {
