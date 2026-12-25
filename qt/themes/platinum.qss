@@ -128,6 +128,10 @@ QDialog#confirmationDialog QPushButton#confirmationActionButton {
     background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
         stop: 0 #DD5555, stop: 1 #AA2222);
 }
+QDialog#confirmationDialog QPushButton#confirmationActionButton:hover {
+    background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
+        stop: 0 #E66B6B, stop: 1 #BB3333);
+}
 
 QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QAbstractSpinBox,
 QLineEdit[searchField="true"], QLineEdit[searchField="true"]:focus, QLineEdit[searchField="true"]:hover:!focus {
@@ -156,6 +160,9 @@ QComboBox::drop-down {
     border: 0;
     border-left: 1px solid #000000;
     background: transparent;
+}
+QComboBox::drop-down:hover {
+    background: rgba(0, 0, 0, 0.06);
 }
 QComboBox QAbstractItemView {
     border: 1px solid #000000;
@@ -222,6 +229,10 @@ QTabBar::tab {
     background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
         stop: 0 #EEEEEE, stop: 1 #BBBBBB);
 }
+QTabBar::tab:hover:!selected {
+    background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
+        stop: 0 #F6F6F6, stop: 1 #C8C8C8);
+}
 QTabBar::tab:selected {
     background: #EEEEEE;
 }
@@ -286,6 +297,10 @@ QPushButton#drawerAccount {
     background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
         stop: 0 #EEEEEE, stop: 1 #D4D4D4);
     border-bottom: 1px solid #555555;
+}
+QPushButton#drawerAccount:hover:enabled {
+    background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
+        stop: 0 #F4F4F4, stop: 1 #DDDDDD);
 }
 QLabel#drawerAccountName {
     color: #000000;

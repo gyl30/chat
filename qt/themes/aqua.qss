@@ -221,6 +221,10 @@ QComboBox {
 QComboBox:focus {
     border-color: ${focus};
 }
+QComboBox:disabled, QAbstractSpinBox:disabled {
+    color: #A6A6A6;
+    background: #F2F2F2;
+}
 QComboBox::drop-down {
     width: 18px;
     border: 0;

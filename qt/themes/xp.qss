@@ -336,6 +336,10 @@ QPushButton#historyDownButton, QToolButton[profileAction="true"] {
 QPushButton#historyDownButton:hover:enabled, QToolButton[profileAction="true"]:hover:enabled {
     border-color: #E59700;
 }
+QPushButton#historyDownButton:pressed:enabled, QToolButton[profileAction="true"]:pressed:enabled {
+    background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
+        stop: 0 #D6D0C5, stop: 0.14 #E2E0D8, stop: 1 #F2F1EC);
+}
 
 QDialog[popupActive="false"] QWidget#popupTitleBar {
     background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
