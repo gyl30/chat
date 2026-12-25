@@ -134,11 +134,16 @@ python3 ops/acceptance/sdk_json.py "$work/sdk-qa"
 
 - `message_selection.py <probe>`：在真实 xcb 菜单打开期间由另一设备编辑或撤回，检查复制的是当前正文，已撤回项不覆盖剪贴板。转发目标窗口保持打开时，分别撤回首条、中间、末条和全部选中项，并覆盖单条转发、个人清空、失权、账号切换和取消。探针核对真实 RPC 顺序、返回及目标会话 SQLite 中的 `forward_source`，无发送场景使用同连接请求作屏障。
 - `bookmarks.py --probe <probe>`：在已加载两页并选中末行时，未收藏消息的编辑不重置列表；未加载的收藏编辑后仍可新命中。
-- `desktop.py <probe> contacts`：好友申请、拒绝、接受、移除、备注与账户名搜索、资料和分组在第二设备变化时同步。单独使用新账号夹具，不与默认文件任务场景共享。
+- `desktop.py <probe> contacts`：好友申请、拒绝、接受、移除、备注与账户名搜索、资料和分组在第二设备变化时同步，添加好友弹窗留在主窗口弹层内。单独使用新账号夹具，不与默认文件任务场景共享，`linux.sh` 单独调用一次。
 - `desktop.py <probe> file-search` 或 `desktop.py <probe> outbox`：独立重跑共享文件搜索或待发调度，场景也纳入 `linux.sh`。
 - `desktop.py <probe> capture`：从输入框截图按钮进入截图，框选并加矩形标注后完成，图片留在输入框，输入说明后发送，另一设备下载到的 PNG 尺寸与选区一致且带说明；Esc 取消；粘贴多张图片可逐张移除、切换会话后保留，说明只附在最后一张，Markdown 文字分开发送；截图期间失去会话时结果留在剪贴板并提示。
 - `downloads.py <probe>`：在共享文件的保存窗口打开时撤回所选消息，验证列表项移除、迟到的保存被服务端拒绝且不会产生文件。另用 `--stalls` 验证 TCP 取消和共享工作器。
 - `CHAT_DIAGNOSTICS=1 python3 ops/acceptance/downloads.py <probe> --diagnostics`：两个同尺寸文件并发下载，核对成功、失败各自的 HTTP 尝试、传输 ID、实际字节数及校验结果。
+
+## 模糊测试
+
+- `FUZZ_OUT=<目录> FUZZ_CORPUS=<语料.jsonl> protocol_fuzz.py <种子> <轮数> <步数>`：对服务端全部 JSON-RPC 方法发送变异参数、超大数字、深层嵌套和畸形信封，检查每个请求都有回复、回复的 `id` 都对应已发出的请求、`-32000` 只出现在存储类方法、无效请求的回复保留可读的 `id`，每轮结束后确认服务端仍可登录和查询。`CHAT_TEST_SERVER` 指向 ASan/UBSan 构建时，服务端 stderr 出现检测器报告即记为发现。发现写入 `findings.jsonl`，有发现时退出码非零。
+- `content_fuzz_probe.cpp`：用 `build_probe.py <build> <out> ops/acceptance/content_fuzz_probe.cpp` 构建，离屏运行 `<probe> <种子> <次数>`。按服务端长度上限随机生成 Markdown、链接、提及、表情、方向控制字符和附件消息，计时解析与绘制；首次排版超过 300 毫秒时再测重绘、滚动和改变宽度，重绘或滚动超过 250 毫秒即失败，说明未变的消息被重新排版。
 
 ## S3 与附件定向回归
 
