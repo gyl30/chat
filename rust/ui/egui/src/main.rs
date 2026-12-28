@@ -151,6 +151,16 @@ fn submit(response: egui::Response) -> bool {
     response.lost_focus() && response.ctx.input(|i| i.key_pressed(egui::Key::Enter))
 }
 
+/// 密码不留撤销记录，否则清空后仍能用撤销键找回。
+fn secret(ui: &mut Ui, edit: TextEdit<'_>) -> egui::Response {
+    let field = ui.add(edit.password(true));
+    if let Some(mut state) = egui::text_edit::TextEditState::load(ui.ctx(), field.id) {
+        state.clear_undoer();
+        state.store(ui.ctx(), field.id);
+    }
+    field
+}
+
 fn title_strip(ui: &mut Ui, theme: &Theme, state: &State) {
     let bar = &theme.metrics.title_bar;
     let font = &theme.metrics.font;
@@ -761,10 +771,10 @@ impl View {
                         }
                         ui.label("密码");
                         let registering = self.confirmation.is_some();
-                        let password = ui.add(
+                        let password = secret(
+                            ui,
                             TextEdit::singleline(&mut self.password)
                                 .id(password_id)
-                                .password(true)
                                 .desired_width(330.)
                                 .hint_text(if registering {
                                     "请输入密码"
@@ -774,11 +784,8 @@ impl View {
                         );
                         let enter = if let Some(confirm) = &mut self.confirmation {
                             ui.label("确认密码");
-                            let field = ui.add(
-                                TextEdit::singleline(confirm)
-                                    .password(true)
-                                    .desired_width(330.),
-                            );
+                            let field =
+                                secret(ui, TextEdit::singleline(confirm).desired_width(330.));
                             if submit(password) {
                                 field.request_focus();
                                 false
@@ -1646,4 +1653,48 @@ fn main() -> eframe::Result {
             }))
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, Key, Modifiers};
+
+    #[test]
+    fn cleared_password_cannot_be_restored_with_undo() {
+        let ctx = egui::Context::default();
+        let theme = Preference::Light.theme(false);
+        let state = State::default();
+        let mut view = View::default();
+        let mut time = 0.;
+        let mut step = |view: &mut View, events: Vec<Event>| {
+            time += 0.3;
+            let input = egui::RawInput {
+                time: Some(time),
+                events,
+                focused: true,
+                ..Default::default()
+            };
+            let _ = ctx.run_ui(input, |ui| view.login(ui, &state, theme));
+        };
+        let key = |key, modifiers| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        step(&mut view, vec![]);
+        step(&mut view, vec![key(Key::Tab, Modifiers::NONE)]);
+        step(&mut view, vec![Event::Text("secret".into())]);
+        // egui 在文字停止变化一秒后保存撤销点。
+        for _ in 0..8 {
+            step(&mut view, vec![]);
+        }
+        assert_eq!(view.password, "secret");
+        view.password.clear();
+        step(&mut view, vec![]);
+        step(&mut view, vec![key(Key::Z, Modifiers::COMMAND)]);
+        assert_eq!(view.password, "");
+    }
 }
