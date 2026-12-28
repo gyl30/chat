@@ -16,6 +16,9 @@ use tokio_tungstenite::{
     tungstenite::{Error as WsError, Message},
 };
 
+const HEARTBEAT: Duration = Duration::from_secs(30);
+const GRACE: Duration = Duration::from_secs(10);
+
 pub enum Error {
     Disconnected,
     Rejected(String),
@@ -45,6 +48,9 @@ pub struct Wire {
     id: u64,
     deadlines: BTreeMap<u64, Instant>,
     replies: VecDeque<Reply>,
+    // read() 随时可能被 select! 丢弃，静默期限必须跨调用保存。
+    idle: Instant,
+    probing: bool,
 }
 
 pub fn encode(id: u64, method: &str, params: &Value) -> Result<String, Error> {
@@ -102,6 +108,8 @@ impl Wire {
             id: 0,
             deadlines: BTreeMap::new(),
             replies: VecDeque::new(),
+            idle: Instant::now() + HEARTBEAT,
+            probing: false,
         })
     }
 
@@ -130,18 +138,39 @@ impl Wire {
     }
 
     pub async fn read(&mut self) -> Result<Message, Error> {
-        let frame = self.socket.next();
         let received = if let Some((_, deadline)) = self.deadlines.first_key_value() {
             if *deadline <= Instant::now() {
                 return Err(Error::Disconnected);
             }
-            timeout_at(*deadline, frame)
+            timeout_at(*deadline, self.socket.next())
                 .await
                 .map_err(|_| Error::Disconnected)?
         } else {
-            frame.await
+            self.next_or_probe().await?
         };
+        self.idle = Instant::now() + HEARTBEAT;
+        self.probing = false;
         received.and_then(Result::ok).ok_or(Error::Disconnected)
+    }
+
+    async fn next_or_probe(&mut self) -> Result<Option<Result<Message, WsError>>, Error> {
+        if !self.probing {
+            if let Ok(received) = timeout_at(self.idle, self.socket.next()).await {
+                return Ok(received);
+            }
+            self.probing = true;
+            self.idle = Instant::now() + GRACE;
+            timeout_at(
+                self.idle,
+                self.socket.send(Message::Ping(Default::default())),
+            )
+            .await
+            .map_err(|_| Error::Disconnected)?
+            .map_err(|_| Error::Disconnected)?;
+        }
+        timeout_at(self.idle, self.socket.next())
+            .await
+            .map_err(|_| Error::Disconnected)
     }
 
     pub async fn dispatch(&mut self, frame: Message) -> Result<Option<(String, Value)>, Error> {

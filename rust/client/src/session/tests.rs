@@ -58,6 +58,13 @@ impl Peer {
 }
 
 async fn with_session(test: impl AsyncFnOnce(TcpListener, Sender<Command>, Receiver<Event>)) {
+    session_within(Duration::from_secs(12), test).await;
+}
+
+async fn session_within(
+    limit: Duration,
+    test: impl AsyncFnOnce(TcpListener, Sender<Command>, Receiver<Event>),
+) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::at(dir.path()).unwrap();
     let (events, rx) = tokio::sync::mpsc::channel(64);
@@ -75,7 +82,7 @@ async fn with_session(test: impl AsyncFnOnce(TcpListener, Sender<Command>, Recei
         commands,
         events: &events,
     };
-    let (result, ()) = time::timeout(Duration::from_secs(12), async {
+    let (result, ()) = time::timeout(limit, async {
         tokio::join!(session.run(login), test(listener, tx, rx))
     })
     .await
@@ -455,5 +462,90 @@ async fn reconnect_clears_only_muted_replies_in_groups_left_offline() {
         assert!(items[1..].iter().all(|p| p.params["reply_to"] == 42));
         peer.logout(tx, rx).await;
     })
+    .await;
+}
+
+async fn ready(rx: &mut Receiver<Event>) {
+    while !matches!(rx.recv().await, Some(Event::Uploads(_))) {}
+}
+
+async fn stays_online(rx: &mut Receiver<Event>, seconds: u64) {
+    let offline = async { while !matches!(rx.recv().await, Some(Event::Offline)) {} };
+    assert!(
+        time::timeout(Duration::from_secs(seconds), offline)
+            .await
+            .is_err(),
+        "正常连接被误判为断开"
+    );
+}
+
+#[tokio::test]
+async fn silently_dead_connection_goes_offline_while_a_quiet_healthy_one_stays() {
+    session_within(
+        Duration::from_secs(150),
+        async move |listener, tx, mut rx| {
+            let mut peer = Peer::accept(&listener, "authenticate").await;
+            ready(&mut rx).await;
+            time::pause();
+            // 对端只应答探测，不发送任何业务消息。
+            tokio::select! {
+                _ = peer.0.by_ref().for_each(async |_| {}) => panic!("客户端关闭了正常连接"),
+                () = stays_online(&mut rx, 95) => {}
+            }
+            // 此后不再读取，套接字仍然打开，等同于服务器进程冻结。
+            let frozen = time::Instant::now();
+            let offline = async { while !matches!(rx.recv().await, Some(Event::Offline)) {} };
+            time::timeout(Duration::from_secs(41), offline)
+                .await
+                .expect("连接已失去响应，客户端仍显示在线");
+            assert!(frozen.elapsed() > Duration::from_secs(10));
+            time::resume();
+            let live = Peer::accept(&listener, "resume_session").await;
+            ready(&mut rx).await;
+            live.logout(tx, rx).await;
+            drop(peer);
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn any_frame_or_a_waiting_request_keeps_the_connection() {
+    session_within(
+        Duration::from_secs(150),
+        async move |listener, tx, mut rx| {
+            let mut peer = Peer::accept(&listener, "authenticate").await;
+            ready(&mut rx).await;
+            time::pause();
+            // 对端来不及应答探测，但仍有其他消息到达。
+            for _ in 0..2 {
+                stays_online(&mut rx, 35).await;
+                peer.send(json!({"method":"contacts_changed","params":{}}))
+                    .await;
+            }
+            // 等待回复时只受请求自身的 30 秒期限约束。
+            stays_online(&mut rx, 25).await;
+            tx.try_send(Command::Call("get_contacts", json!({})))
+                .unwrap();
+            stays_online(&mut rx, 28).await;
+            time::resume();
+            while let Some(frame) = peer.0.next().await {
+                if let Message::Text(text) = frame.unwrap() {
+                    let request: Value = serde_json::from_str(&text).unwrap();
+                    peer.send(json!({"id":request["id"],"result":{"users":[]}}))
+                        .await;
+                    break;
+                }
+            }
+            assert!(matches!(
+                rx.recv().await,
+                Some(Event::Reply {
+                    method: "get_contacts",
+                    ..
+                })
+            ));
+            peer.logout(tx, rx).await;
+        },
+    )
     .await;
 }

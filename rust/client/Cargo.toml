@@ -28,6 +28,7 @@ url.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 
 [[bench]]
 name = "desktop_lists"
