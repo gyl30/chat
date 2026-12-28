@@ -1,4 +1,6 @@
 use gpui::Focusable;
+#[cfg(test)]
+mod tests;
 mod tray;
 mod view;
 
@@ -654,7 +656,10 @@ impl Desktop {
         let draft = self.draft.read(cx);
         if (switched || !draft.is_composing()) && draft.text() != state.draft.as_str() {
             self.draft.update(cx, |input, cx| {
-                input.set_value(state.draft.clone(), window, cx)
+                input.set_value(state.draft.clone(), window, cx);
+                // 多行输入框写入内容后光标在开头，移到末尾才能接着输入。
+                let end = state.draft.len();
+                input.set_selected_range(end..end, cx);
             });
         }
         if user != state.user {
