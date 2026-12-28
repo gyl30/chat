@@ -55,6 +55,7 @@ impl DragPreview {
 
 enum ToolWidget {
     Input(Entity<InputState>),
+    Text(Entity<TextareaState>),
     Image(
         Arc<gpui::RenderImage>,
         std::rc::Rc<std::cell::RefCell<DragPreview>>,
@@ -485,6 +486,29 @@ impl Desktop {
         }
         let generation = page.generation;
         for (index, row) in page.rows.iter().enumerate() {
+            if row.kind == ToolKind::Text {
+                let field = cx.new(|cx| {
+                    TextareaState::new(window, cx)
+                        .rows(5)
+                        .default_value(row.detail.clone())
+                });
+                cx.subscribe_in(
+                    &field,
+                    window,
+                    move |this, input, event: &InputEvent, _, cx| {
+                        if matches!(event, InputEvent::Change) {
+                            this.chat.dispatch(Action::ToolInput {
+                                generation,
+                                index: index as i32,
+                                text: input.read(cx).value().to_string(),
+                            });
+                        }
+                    },
+                )
+                .detach();
+                self.tool_widgets.push(ToolWidget::Text(field));
+                continue;
+            }
             if !matches!(row.kind, ToolKind::Field | ToolKind::Secret) {
                 self.tool_widgets
                     .push(if matches!(row.kind, ToolKind::Image | ToolKind::Canvas) {

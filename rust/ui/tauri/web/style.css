@@ -360,6 +360,7 @@ img[data-picture-generation]:active { cursor: grabbing; }
 .tool-rows strong, .tool-rows small { white-space: pre-wrap; }
 .tool-rows small { margin-top: 4px; font-size: var(--body); }
 .tool-field { display: grid; gap: 6px; padding-block: 4px; }
+.tool-field textarea { resize: vertical; }
 
 article.chosen .bubble, button[aria-pressed="true"] { outline: 2px solid var(--accent); }
 .bottom .quiet { padding-inline: 8px; min-width: 32px; }

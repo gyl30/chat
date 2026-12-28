@@ -26,7 +26,7 @@ impl Tools {
                 .iter()
                 .enumerate()
                 .map(|(i, row)| match row.kind {
-                    ToolKind::Field | ToolKind::Secret => row.detail.clone(),
+                    ToolKind::Field | ToolKind::Text | ToolKind::Secret => row.detail.clone(),
                     ToolKind::Image | ToolKind::Canvas => {
                         if let Some((w, h, rgba)) = chat_ui_core::image_pixels(&row.detail) {
                             let pixels = egui::ColorImage::from_rgba_unmultiplied(
@@ -98,10 +98,15 @@ impl Tools {
                             for (i, row) in page.rows.iter().enumerate() {
                                 let index = i as i32;
                                 match row.kind {
-                                    ToolKind::Field | ToolKind::Secret => {
+                                    ToolKind::Field | ToolKind::Text | ToolKind::Secret => {
                                         ui.label(&row.label);
                                         let field = &mut self.fields[i];
-                                        let edit = TextEdit::singleline(field)
+                                        let edit = if row.kind == ToolKind::Text {
+                                            TextEdit::multiline(field).desired_rows(5)
+                                        } else {
+                                            TextEdit::singleline(field)
+                                        };
+                                        let edit = edit
                                             .id_salt(("field", generation, index))
                                             .password(row.kind == ToolKind::Secret)
                                             .desired_width(f32::INFINITY);

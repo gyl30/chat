@@ -4,7 +4,7 @@ use gpui_component::StyledExt;
 use gpui_component::{
     Disableable,
     button::{Button, ButtonVariants},
-    input::Input,
+    input::{Input, Textarea},
     label::Label,
     v_flex,
 };
@@ -69,6 +69,15 @@ impl Desktop {
                 return item.child(
                     content.child(
                         Input::new(field)
+                            .aria_label(row.label.clone())
+                            .disabled(page.busy),
+                    ),
+                );
+            }
+            ToolWidget::Text(field) => {
+                return item.child(
+                    content.child(
+                        Textarea::new(field)
                             .aria_label(row.label.clone())
                             .disabled(page.busy),
                     ),

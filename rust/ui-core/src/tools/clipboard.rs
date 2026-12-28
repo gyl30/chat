@@ -211,7 +211,7 @@ impl Chat {
         self.tools.pictures.remove(&batch.room);
         let mut p = Page::new("图片预览");
         p.note("发送至", &self.state.title);
-        let caption = p.field("图片说明（随最后一张发送）", &batch.caption);
+        let caption = p.text("图片说明（随最后一张发送）", &batch.caption);
         for (i, image) in batch.items.iter().enumerate() {
             let (width, height) = image.dimensions;
             p.image(format!("图片 {} · {width} × {height}", i + 1), &image.png);
@@ -355,7 +355,7 @@ mod tests {
         let index = page
             .rows
             .iter()
-            .position(|r| r.kind == ToolKind::Field)
+            .position(|r| r.kind == ToolKind::Text)
             .unwrap();
         chat.dispatch(Action::ToolInput {
             generation: page.generation,

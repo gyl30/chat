@@ -456,7 +456,7 @@ impl Target {
 
     fn edit_text(self, c: &mut Chat, old: &str, revision: MessageRevision) {
         let mut p = Page::new("编辑消息");
-        let body = p.field("消息内容", old);
+        let body = p.text("消息内容", old);
         let original = old.to_owned();
         p.button("保存", "", move |c, f| {
             if f[body] == original {

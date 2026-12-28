@@ -61,6 +61,21 @@ fn tool_row(mut client: Client, row: &ToolRow, generation: i32, index: i32, busy
                 }
             }
         },
+        ToolKind::Text => rsx! {
+            label { class: "tool-field",
+                "{row.label}"
+                textarea {
+                    rows: "5",
+                    initial_value: "{row.detail}", autocomplete: "off", spellcheck: "false",
+                    readonly: busy,
+                    oninput: move |event| {
+                        client.chat.write().dispatch(Action::ToolInput {
+                            generation, index, text: event.value(),
+                        });
+                    },
+                }
+            }
+        },
         ToolKind::Canvas if client.state.read().tools.zoomable => rsx! {
             img {
                 alt: "{row.label}", src: "{row.detail}", draggable: "false",

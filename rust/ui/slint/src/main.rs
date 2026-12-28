@@ -45,6 +45,7 @@ fn render_tools(ui: &ChatWindow, page: &ToolPage) {
                 label: row.label.as_str().into(),
                 detail: row.detail.as_str().into(),
                 field: matches!(row.kind, ToolKind::Field | ToolKind::Secret),
+                multiline: row.kind == ToolKind::Text,
                 secret: row.kind == ToolKind::Secret,
                 note: row.kind == ToolKind::Note,
                 danger: row.kind == ToolKind::Danger,

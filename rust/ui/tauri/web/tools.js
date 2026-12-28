@@ -1,10 +1,11 @@
 "use strict";
 
 function toolRow({kind, label, detail, shortcut}, index, generation, zoomable) {
-    if (kind === "field" || kind === "secret") {
+    if (kind === "field" || kind === "text" || kind === "secret") {
         const row = element("label", "tool-field", label);
-        const input = element("input", "");
-        input.type = kind === "secret" ? "password" : "text";
+        const input = element(kind === "text" ? "textarea" : "input", "");
+        if (kind === "text") input.rows = 5;
+        else input.type = kind === "secret" ? "password" : "text";
         input.autocomplete = "off";
         input.spellcheck = false;
         input.value = detail;
@@ -117,5 +118,5 @@ function renderTools(page, previous) {
         byId("tool-title").focus();
     }
     for (const button of rows.querySelectorAll("button")) button.disabled = busy;
-    for (const input of rows.querySelectorAll("input")) input.readOnly = busy;
+    for (const input of rows.querySelectorAll("input, textarea")) input.readOnly = busy;
 }

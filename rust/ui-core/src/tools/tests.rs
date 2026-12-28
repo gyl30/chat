@@ -282,6 +282,38 @@ fn up_edits_the_last_own_message_without_skipping_an_attachment() {
 }
 
 #[test]
+fn editing_a_message_offers_a_multiline_field_that_keeps_line_breaks() {
+    let mut c = window();
+    c.close_tools();
+    c.state.active = 7;
+    c.state.writable = true;
+    c.state.messages = vec![
+        Message::parse(
+            &json!({"id":1,"from":1,"content":"message","text":"第一行\n第二行"}),
+            1,
+        )
+        .unwrap(),
+    ];
+    assert!(c.dispatch(Action::EditLast));
+    // 各界面按类型名选择控件，单行输入框会删除换行。
+    let row = |c: &Chat| serde_json::to_value(&c.state.tools.rows[0]).unwrap();
+    assert_eq!(
+        row(&c),
+        json!({"kind":"text","label":"消息内容","detail":"第一行\n第二行"})
+    );
+    c.dispatch(Action::ToolInput {
+        generation: c.state.tools.generation,
+        index: 0,
+        text: "第一行\n\n第三行".into(),
+    });
+    c.show_tool(Page::new("确认覆盖消息"));
+    assert!(c.dispatch(Action::ToolBack {
+        generation: c.state.tools.generation,
+    }));
+    assert_eq!(row(&c)["detail"], "第一行\n\n第三行");
+}
+
+#[test]
 fn quick_reply_respects_selection_content_and_write_access() {
     let mut c = Chat::default();
     c.state.user = 1;

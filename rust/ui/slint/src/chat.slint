@@ -1,4 +1,4 @@
-import { Palette, ComboBox, LineEdit, ScrollView, ListView } from "std-widgets.slint";
+import { Palette, ComboBox, LineEdit, TextEdit, ScrollView, ListView } from "std-widgets.slint";
 
 export struct Skin {
     canvas: color, sidebar: color, panel: color, hover: color, selected: color,
@@ -432,7 +432,7 @@ component TitleStrip inherits Rectangle {
 }
 
 export struct ToolEntry {
-    label: string, detail: string, field: bool, secret: bool, note: bool, danger: bool, picture: image, preview: bool, canvas: bool,
+    label: string, detail: string, field: bool, multiline: bool, secret: bool, note: bool, danger: bool, picture: image, preview: bool, canvas: bool,
 }
 
 component ToolAction inherits Rectangle {
@@ -538,7 +538,7 @@ component ToolPanel inherits FocusScope {
                 for entry[index] in root.rows: VerticalLayout {
                     spacing: 6px;
                     vertical-stretch: 0;
-                    if entry.field || entry.note: Text {
+                    if entry.field || entry.multiline || entry.note: Text {
                         text: entry.label;
                         font-weight: 600;
                         color: Appearance.skin.text;
@@ -548,6 +548,13 @@ component ToolPanel inherits FocusScope {
                         accessible-label: entry.label;
                         text: entry.detail;
                         input-type: entry.secret ? InputType.password : InputType.text;
+                        read-only: root.busy;
+                        edited(value) => { root.edit(index, value); }
+                    }
+                    if entry.multiline: TextEdit {
+                        height: 120px;
+                        accessible-label: entry.label;
+                        text: entry.detail;
                         read-only: root.busy;
                         edited(value) => { root.edit(index, value); }
                     }
@@ -593,7 +600,7 @@ component ToolPanel inherits FocusScope {
                         max-width: 480px;
                         max-height: 320px;
                     }
-                    if !entry.field && !entry.note && !entry.preview && !entry.canvas: ToolAction {
+                    if !entry.field && !entry.multiline && !entry.note && !entry.preview && !entry.canvas: ToolAction {
                         item-data: entry;
                         enabled: !root.busy;
                         clicked => { root.invoke(index); }

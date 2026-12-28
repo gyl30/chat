@@ -91,7 +91,7 @@ pub(super) fn editor(c: &mut Chat, room: i64, reply: Option<(i64, &str)>) {
     if let Some((_, snippet)) = reply {
         p.note("回复", snippet);
     }
-    let body = p.field("消息内容", "");
+    let body = p.text("消息内容", "");
     for (label, markdown, mention_all) in [
         ("发送", false, false),
         ("发送 Markdown", true, false),

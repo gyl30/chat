@@ -86,7 +86,8 @@ impl Window {
 
     fn input(&mut self, label: &str, value: &str) {
         let index = self.find(|r| {
-            matches!(r.kind, ToolKind::Field | ToolKind::Secret) && r.label.starts_with(label)
+            matches!(r.kind, ToolKind::Field | ToolKind::Text | ToolKind::Secret)
+                && r.label.starts_with(label)
         });
         self.0.dispatch(Action::ToolInput {
             generation: self.0.state().tools.generation,

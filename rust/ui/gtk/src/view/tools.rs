@@ -8,6 +8,24 @@ use relm4::gtk::{
 };
 use std::{cell::Cell, rc::Rc};
 
+enum Input {
+    Line(gtk::Entry),
+    Text(gtk::TextView),
+}
+
+impl Input {
+    fn text(&self) -> String {
+        match self {
+            Self::Line(entry) => entry.text().into(),
+            Self::Text(view) => {
+                let buffer = view.buffer();
+                let (start, end) = buffer.bounds();
+                buffer.text(&start, &end, true).into()
+            }
+        }
+    }
+}
+
 pub struct Panel {
     page: gtk::Box,
     back: gtk::Button,
@@ -17,7 +35,7 @@ pub struct Panel {
     rows: gtk::Box,
     viewport: gtk::ScrolledWindow,
     generation: Rc<Cell<Option<i32>>>,
-    fields: Vec<(i32, gtk::Entry)>,
+    fields: Vec<(i32, Input)>,
     shortcuts: Rc<std::cell::RefCell<Vec<(char, i32)>>>,
 }
 
@@ -114,7 +132,7 @@ impl Panel {
         self.fields
             .iter()
             .find(|(i, _)| *i == index)
-            .map(|(_, entry)| entry.text().into())
+            .map(|(_, input)| input.text())
     }
 
     pub fn render(&mut self, page: &ToolPage, events: &Events) {
@@ -161,7 +179,31 @@ impl Panel {
                         events.emit(Event::ToolInput { generation, index })
                     });
                     body.append(&entry);
-                    self.fields.push((index, entry));
+                    self.fields.push((index, Input::Line(entry)));
+                }
+                ToolKind::Text => {
+                    let view = gtk::TextView::builder()
+                        .wrap_mode(gtk::WrapMode::WordChar)
+                        .accepts_tab(false)
+                        .left_margin(10)
+                        .right_margin(10)
+                        .top_margin(6)
+                        .bottom_margin(6)
+                        .build();
+                    view.add_css_class("composer");
+                    view.buffer().set_text(&display_text(&row.detail));
+                    caption.set_mnemonic_widget(Some(&view));
+                    let events = events.clone();
+                    view.buffer().connect_changed(move |_| {
+                        events.emit(Event::ToolInput { generation, index })
+                    });
+                    let frame = gtk::ScrolledWindow::builder()
+                        .hscrollbar_policy(gtk::PolicyType::Never)
+                        .min_content_height(120)
+                        .child(&view)
+                        .build();
+                    body.append(&frame);
+                    self.fields.push((index, Input::Text(view)));
                 }
                 ToolKind::Image | ToolKind::Canvas => {
                     if let Some((width, height, rgba)) = chat_ui_core::image_pixels(&row.detail) {
@@ -214,8 +256,11 @@ impl Panel {
 
     fn set_busy(&self, busy: bool) {
         self.busy.set_visible(busy);
-        for (_, entry) in &self.fields {
-            entry.set_editable(!busy);
+        for (_, input) in &self.fields {
+            match input {
+                Input::Line(entry) => entry.set_editable(!busy),
+                Input::Text(view) => view.set_editable(!busy),
+            }
         }
         let mut row = self.rows.first_child();
         while let Some(widget) = row {

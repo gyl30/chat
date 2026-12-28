@@ -155,7 +155,7 @@ impl Chat {
         let room = self.state.active;
         let mut p = Page::new("文件与语音");
         p.note("发送至", &self.state.title);
-        let caption = p.field("文件说明（选填）", "");
+        let caption = p.text("文件说明（选填）", "");
         p.button(
             "选择文件",
             "最多 20 个，说明随第一个文件发送",

@@ -289,11 +289,23 @@ fn edit_group(room: &Room) -> Page {
             "已修改群名",
         );
     });
-    for (label, value, method, limit) in [
-        ("群公告", &room.announcement, "set_group_announcement", 4096),
-        ("群简介", &room.description, "set_group_description", 256),
+    for (kind, label, value, method, limit) in [
+        (
+            ToolKind::Text,
+            "群公告",
+            &room.announcement,
+            "set_group_announcement",
+            4096,
+        ),
+        (
+            ToolKind::Field,
+            "群简介",
+            &room.description,
+            "set_group_description",
+            256,
+        ),
     ] {
-        let text = p.field(label, value);
+        let text = p.row(kind, label, value, None);
         p.button(format!("更新{label}"), "留空可清除", move |c, f| {
             let text = &f[text];
             if text.len() > 4096 || text.chars().count() > limit {

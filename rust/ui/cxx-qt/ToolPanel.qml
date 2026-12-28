@@ -81,12 +81,13 @@ Popup {
                         required property int index
                         required property var modelData
                         readonly property bool input: modelData.kind === "field" || modelData.kind === "secret"
+                        readonly property bool multiline: modelData.kind === "text"
                         readonly property bool note: modelData.kind === "note"
                         Layout.fillWidth: true
                         spacing: 6
                         Label {
                             Layout.fillWidth: true
-                            visible: row.input || row.note
+                            visible: row.input || row.multiline || row.note
                             text: row.modelData.label
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
@@ -102,6 +103,40 @@ Popup {
                             text: row.input ? row.modelData.detail : ""
                             onTextEdited: panel.dispatch({type: "tool_input", generation: panel.page.generation,
                                                           index: row.index, text: text})
+                        }
+                        Loader {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 120
+                            active: row.multiline
+                            visible: active
+                            sourceComponent: ScrollView {
+                                clip: true
+                                TextArea {
+                                    id: area
+                                    textFormat: TextEdit.PlainText
+                                    wrapMode: TextEdit.Wrap
+                                    selectByMouse: true
+                                    padding: 10
+                                    font.pixelSize: panel.skin.metrics.font.body
+                                    color: panel.skin.colors.text
+                                    selectionColor: panel.skin.colors.link
+                                    readOnly: panel.page.busy
+                                    Accessible.name: row.modelData.label
+                                    text: row.modelData.detail
+                                    background: Rectangle {
+                                        radius: panel.skin.metrics.radius.medium
+                                        color: panel.skin.colors.surface
+                                        border.width: area.activeFocus ? 2 : 1
+                                        border.color: area.activeFocus ? panel.skin.colors.focus : panel.skin.colors.input_border
+                                    }
+                                    // 载入初始内容也会触发此信号，只上报用户的输入。
+                                    onTextChanged: {
+                                        if (activeFocus)
+                                            panel.dispatch({type: "tool_input", generation: panel.page.generation,
+                                                            index: row.index, text: text})
+                                    }
+                                }
+                            }
                         }
                         Label {
                             Layout.fillWidth: true
@@ -168,7 +203,7 @@ Popup {
                                 onActivated: action.clicked()
                             }
                             Layout.fillWidth: true
-                            visible: !row.note && !row.input && row.modelData.kind !== "image" && row.modelData.kind !== "canvas"
+                            visible: !row.note && !row.input && !row.multiline && row.modelData.kind !== "image" && row.modelData.kind !== "canvas"
                             enabled: !panel.page.busy
                             padding: 12
                             Accessible.name: row.modelData.label

@@ -25,6 +25,8 @@ pub enum ToolKind {
     Button,
     Danger,
     Field,
+    /// 可换行的正文。
+    Text,
     Secret,
     Note,
     Image,
@@ -113,11 +115,12 @@ impl Page {
     ) -> usize {
         let index = self.view.rows.len();
         let detail = detail.into();
-        self.inputs.push(if kind == ToolKind::Field {
-            detail.clone()
-        } else {
-            String::new()
-        });
+        self.inputs
+            .push(if matches!(kind, ToolKind::Field | ToolKind::Text) {
+                detail.clone()
+            } else {
+                String::new()
+            });
         self.view.rows.push(ToolRow {
             kind,
             label: label.into(),
@@ -135,6 +138,9 @@ impl Page {
     }
     fn field(&mut self, label: impl Into<String>, initial: impl Into<String>) -> usize {
         self.row(ToolKind::Field, label, initial, None)
+    }
+    fn text(&mut self, label: impl Into<String>, initial: impl Into<String>) -> usize {
+        self.row(ToolKind::Text, label, initial, None)
     }
     fn secret(&mut self, label: impl Into<String>) -> usize {
         self.row(ToolKind::Secret, label, "", None)
@@ -325,7 +331,7 @@ impl Chat {
             for (row, input) in previous.view.rows.iter_mut().zip(&mut previous.inputs) {
                 match row.kind {
                     ToolKind::Secret => *input = String::new(),
-                    ToolKind::Field => row.detail.clone_from(input),
+                    ToolKind::Field | ToolKind::Text => row.detail.clone_from(input),
                     _ => {}
                 }
             }
@@ -363,7 +369,7 @@ impl Chat {
             && matches!(page.kind, PageKind::Poll(_))
         {
             for (row, input) in page.view.rows.iter_mut().zip(&page.inputs) {
-                if row.kind == ToolKind::Field {
+                if matches!(row.kind, ToolKind::Field | ToolKind::Text) {
                     row.detail.clone_from(input);
                 }
             }
@@ -411,7 +417,7 @@ impl Chat {
                 let i = index as usize;
                 if !matches!(
                     page.view.rows.get(i).map(|r| r.kind),
-                    Some(ToolKind::Field | ToolKind::Secret)
+                    Some(ToolKind::Field | ToolKind::Text | ToolKind::Secret)
                 ) {
                     return false;
                 }
