@@ -298,6 +298,23 @@ byId("draft").oninput = event => {
     edits++;
     update({type: "edit", id: state.active, text: event.target.value});
 };
+let composing = false;
+byId("draft").addEventListener("compositionstart", () => composing = true);
+byId("draft").addEventListener("compositionend", () => composing = false);
+// 未发出的正文放回输入框，接在等待期间新输入的内容之前。
+function restoreDraft(id, text) {
+    const draft = byId("draft");
+    if (id !== state.active || draft.value === text) return;
+    if (composing) {
+        // 组字期间改写输入框会打断输入法。
+        draft.addEventListener("compositionend", () => setTimeout(restoreDraft, 0, id, text), {once: true});
+        return;
+    }
+    const {selectionStart, selectionEnd} = draft;
+    draft.value = text + draft.value;
+    draft.setSelectionRange(selectionStart + text.length, selectionEnd + text.length);
+    draft.dispatchEvent(new Event("input", {bubbles: true}));
+}
 byId("composer").onsubmit = async event => {
     event.preventDefault();
     const draft = byId("draft");
@@ -305,7 +322,14 @@ byId("composer").onsubmit = async event => {
     const active = state.active;
     if (!text.trim() || byId("send").disabled) return;
     byId("send").disabled = true;
-    if (await update({type: "send", text}) && active === state.active) draft.focus();
+    // 立即清空，否则等待结果时输入的内容会接在已发送的正文后面。
+    draft.value = "";
+    edits++;
+    const accepted = await update({type: "send", text});
+    if (active !== state.active) return;
+    // 草稿需要确认时操作会被接受，但正文尚未发出。
+    if (!accepted || state.draft === text) restoreDraft(active, text);
+    if (accepted) draft.focus();
 };
 byId("room-search").oninput = event => {
     update({type: "filter_rooms", query: event.target.value});
