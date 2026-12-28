@@ -65,7 +65,8 @@ Item {
             if (run.code) text = "<tt>" + text + "</tt>"
             if (run.quote) text = '<font color="' + skin.colors.text_secondary + '">' + text + "</font>"
             if (run.link !== null) text = '<a href="' + run.link + '">' + text + "</a>"
-            return text
+            // 富文本默认会合并空白，这里按原样显示缩进和连续空格。
+            return '<span style="white-space:pre-wrap">' + text + "</span>"
         }).join("")
     }
 
