@@ -120,17 +120,18 @@ pub(super) fn editor(c: &mut Chat, room: i64, reply: Option<(i64, &str)>) {
             send(c, draft.message());
         });
     }
-    let input = Composer::Form {
-        page: c.tools.history.len(),
+    // 重连恢复后页面位置会变，点击时再取。
+    let input = move |c: &Chat| Composer::Form {
+        page: c.tools.history.len() - 1,
         field: body,
     };
-    p.button("插入表情", "", move |c, _| input.emoji(c));
+    p.button("插入表情", "", move |c, _| input(c).emoji(c));
     if group {
         p.button(
             "@群成员",
             "也可以在正文中输入 @账号",
             move |c, _| {
-                input.mention(c, room);
+                input(c).mention(c, room);
             },
         );
     }
@@ -259,6 +260,7 @@ impl Composer {
             body.push(' ');
         }
         body.push_str(value);
+        page.edited = true;
         page.view.rows[field].detail.clone_from(body);
         c.tools.history.truncate(page_index + 1);
         c.present_tool();

@@ -81,7 +81,6 @@ enum PageKind {
     Message(Box<messages::MessagePage>),
     Picture(picture::Preview),
     Voters(i64),
-    Poll(i64),
     Downloads(downloads::Listing),
 }
 
@@ -91,6 +90,7 @@ struct Page {
     kind: PageKind,
     buttons: Vec<Option<Arc<Click>>>,
     inputs: Vec<String>,
+    edited: bool,
     stroke: Option<Arc<Stroke>>,
     preview: Option<clipboard::PictureDraft>,
 }
@@ -161,12 +161,24 @@ impl Page {
     ) {
         self.row(ToolKind::Danger, label, detail, Some(Arc::new(click)));
     }
+
+    /// 离开页面前保留正文，清除密码。
+    fn keep_inputs(&mut self) {
+        for (row, input) in self.view.rows.iter_mut().zip(&mut self.inputs) {
+            match row.kind {
+                ToolKind::Secret => *input = String::new(),
+                ToolKind::Field | ToolKind::Text => row.detail.clone_from(input),
+                _ => {}
+            }
+        }
+    }
 }
 
 #[derive(Default)]
 pub(super) struct Navigator {
     history: Vec<Page>,
-    suspended_poll: Option<Page>,
+    /// 断线时正在编辑的页面，按当时打开的会话保存。
+    suspended: std::collections::HashMap<i64, Vec<Page>>,
     pictures: std::collections::HashMap<i64, clipboard::Pictures>,
     request: Option<Request>,
     upload: Option<i64>,
@@ -328,13 +340,7 @@ impl Chat {
 
     fn show_tool(&mut self, page: Page) {
         if let Some(previous) = self.tools.history.last_mut() {
-            for (row, input) in previous.view.rows.iter_mut().zip(&mut previous.inputs) {
-                match row.kind {
-                    ToolKind::Secret => *input = String::new(),
-                    ToolKind::Field | ToolKind::Text => row.detail.clone_from(input),
-                    _ => {}
-                }
-            }
+            previous.keep_inputs();
         }
         self.tools.history.push(page);
         self.present_tool();
@@ -364,31 +370,40 @@ impl Chat {
     }
 
     pub(super) fn suspend_tools(&mut self) {
-        self.park_preview();
-        if let Some(page) = self.tools.history.last_mut()
-            && matches!(page.kind, PageKind::Poll(_))
-        {
-            for (row, input) in page.view.rows.iter_mut().zip(&page.inputs) {
-                if matches!(row.kind, ToolKind::Field | ToolKind::Text) {
-                    row.detail.clone_from(input);
-                }
-            }
-            self.tools.suspended_poll = self.tools.history.pop();
-            self.present_tool();
+        let parked = self.park_preview();
+        let mut pages = std::mem::take(&mut self.tools.history);
+        if pages.is_empty() {
+            return;
         }
-        self.close_tools();
+        pages.retain(|page| page.edited);
+        // 图片说明已随图片暂存，不再恢复其下的页面。
+        if !parked && !pages.is_empty() {
+            pages.iter_mut().for_each(Page::keep_inputs);
+            self.tools
+                .suspended
+                .entry(self.state.active)
+                .or_default()
+                .append(&mut pages);
+        }
+        self.present_tool();
     }
 
-    pub(super) fn restore_poll(&mut self) {
+    /// 会话列表刷新后再恢复，按钮点击时按最新权限重新检查。
+    pub(super) fn restore_tools(&mut self) {
         if !self.state.online || !self.tools.history.is_empty() {
             return;
         }
-        if let Some(page) = self.tools.suspended_poll.take()
-            && let PageKind::Poll(room) = page.kind
-            && room == self.state.active
-            && self.state.rooms.iter().any(|r| r.id == room)
-        {
-            self.show_tool(page);
+        // 原会话已不存在时也要还给用户，以便取回文字。
+        let rooms = &self.state.rooms;
+        let room = self
+            .tools
+            .suspended
+            .keys()
+            .copied()
+            .find(|id| *id == self.state.active || rooms.iter().all(|r| r.id != *id));
+        if let Some(pages) = room.and_then(|id| self.tools.suspended.remove(&id)) {
+            self.tools.history = pages;
+            self.present_tool();
         }
     }
 
@@ -421,6 +436,7 @@ impl Chat {
                 ) {
                     return false;
                 }
+                page.edited |= page.view.rows[i].kind != ToolKind::Secret && page.inputs[i] != text;
                 page.inputs[i] = text;
                 return false;
             }

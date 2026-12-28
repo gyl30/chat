@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::click;
 
 fn window() -> Chat {
     let mut c = Chat::default();
@@ -346,4 +347,130 @@ fn quick_reply_respects_selection_content_and_write_access() {
     assert_eq!(c.state.draft, "草稿");
     assert!(c.state.reply_preview.is_empty());
     assert_eq!(c.drafts.get(7).unwrap().reply_to, 0);
+}
+
+fn refreshed(c: &mut Chat, rooms: Value) {
+    c.event(Event::Reply {
+        method: "get_conversations",
+        params: json!({}),
+        result: json!({"conversations":rooms}),
+    });
+}
+
+fn type_in(c: &mut Chat, label: &str, text: &str) {
+    let page = &c.state.tools;
+    let index = page.rows.iter().position(|r| r.label == label).unwrap();
+    c.dispatch(Action::ToolInput {
+        generation: page.generation,
+        index: index as i32,
+        text: text.into(),
+    });
+}
+
+#[track_caller]
+fn shown<'a>(c: &'a Chat, label: &str) -> &'a str {
+    let rows = &c.state.tools.rows;
+    &rows.iter().find(|r| r.label == label).unwrap().detail
+}
+
+#[test]
+fn reconnect_restores_typed_text_but_not_passwords_or_old_buttons() {
+    let rooms = json!([{"id":7,"kind":"group","nickname":"设计组","speech_role":2,"announcement":"旧公告"}]);
+    let mut c = Chat::default();
+    c.state.user = 1;
+    c.state.online = true;
+    refreshed(&mut c, rooms.clone());
+    c.set_active(7);
+    c.state.messages = vec![
+        Message::parse(
+            &json!({"id":1,"from":1,"content":"message","text":"原文"}),
+            1,
+        )
+        .unwrap(),
+    ];
+    type Open = fn(&mut Chat);
+    let pages: [(Open, &str); 3] = [
+        (|c| assert!(c.dispatch(Action::EditLast)), "消息内容"),
+        (
+            |c| {
+                c.group(7);
+                click(c, "编辑群资料");
+            },
+            "群公告",
+        ),
+        (|c| assert!(c.dispatch(Action::Attach)), "文件说明（选填）"),
+    ];
+    for (open, label) in pages {
+        open(&mut c);
+        let title = c.state.tools.title.clone();
+        type_in(&mut c, label, "第一行\n第二行");
+        // 断线时即使有页面盖在上面，也只恢复正在编辑的页面。
+        c.confirm("确认？", "", |_| panic!("断线前的操作"));
+        let old = Action::ToolClick {
+            generation: c.state.tools.generation,
+            index: 1,
+        };
+        c.event(Event::Offline);
+        c.event(Event::Offline);
+        assert!(!c.dispatch(old.clone()));
+        c.event(Event::Online(1));
+        assert!(c.state.tools.title.is_empty(), "会话权限尚未刷新");
+        refreshed(&mut c, rooms.clone());
+        assert_eq!(c.state.tools.title, title);
+        assert_eq!(shown(&c, label), "第一行\n第二行");
+        assert!(!c.dispatch(old));
+        c.close_tools();
+        refreshed(&mut c, rooms.clone());
+        assert!(c.state.tools.title.is_empty(), "关闭后不能再次弹出");
+    }
+
+    let mut p = Page::new("资料");
+    p.field("昵称", "默认");
+    let secret = p.secret("密码");
+    c.show_tool(p);
+    type_in(&mut c, "昵称", "新昵称");
+    type_in(&mut c, "密码", "test-secret");
+    c.event(Event::Offline);
+    c.event(Event::Online(1));
+    refreshed(&mut c, rooms.clone());
+    assert_eq!(shown(&c, "昵称"), "新昵称");
+    assert!(c.tools.history[0].inputs[secret].is_empty());
+
+    c.event(Event::Offline);
+    c.event(Event::LoggedOut(String::new()));
+    c.event(Event::Online(2));
+    refreshed(&mut c, rooms);
+    assert!(c.state.tools.title.is_empty(), "不能带到另一个账号");
+}
+
+#[test]
+fn restored_message_keeps_its_room_and_accepts_emoji() {
+    let rooms = json!([{"id":7,"kind":"group"},{"id":8,"kind":"group"}]);
+    let mut c = Chat::default();
+    c.state.user = 1;
+    c.state.online = true;
+    refreshed(&mut c, rooms.clone());
+    c.set_active(7);
+    assert!(c.dispatch(Action::Tools));
+    click(&mut c, "撰写消息");
+    type_in(&mut c, "消息内容", "你好");
+    click(&mut c, "发起投票");
+    type_in(&mut c, "问题（最多 256 个字符）", "哪天？");
+    c.event(Event::Offline);
+    c.event(Event::Online(1));
+    c.set_active(8);
+    refreshed(&mut c, rooms.clone());
+    assert!(c.state.tools.title.is_empty());
+    c.set_active(7);
+    refreshed(&mut c, rooms);
+    assert_eq!(shown(&c, "问题（最多 256 个字符）"), "哪天？");
+    assert!(c.dispatch(Action::ToolBack {
+        generation: c.state.tools.generation
+    }));
+    click(&mut c, "插入表情");
+    let category = c.state.tools.rows.last().unwrap().label.clone();
+    click(&mut c, &category);
+    let emoji = c.state.tools.rows[0].label.clone();
+    click(&mut c, &emoji);
+    assert_eq!(shown(&c, "消息内容"), format!("你好{emoji}"));
 }

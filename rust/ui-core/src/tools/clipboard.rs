@@ -106,14 +106,15 @@ impl Chat {
         }
     }
 
-    pub(crate) fn park_preview(&mut self) {
+    pub(crate) fn park_preview(&mut self) -> bool {
         for page in self.tools.history.iter_mut().rev() {
             if let Some(PictureDraft { mut batch, caption }) = page.preview.take() {
                 batch.caption.clone_from(&page.inputs[caption]);
                 self.tools.pictures.insert(batch.room, batch);
-                break;
+                return true;
             }
         }
+        false
     }
 
     pub(crate) fn prune_pictures(&mut self) {

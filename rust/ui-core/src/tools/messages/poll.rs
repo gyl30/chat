@@ -2,7 +2,6 @@ use super::*;
 
 pub(super) fn create(c: &mut Chat, room: i64) {
     let mut p = Page::new("发起投票");
-    p.kind = PageKind::Poll(room);
     let question = p.field("问题（最多 256 个字符）", "");
     p.note(
         "填写 2 至 10 个不同的选项",
@@ -265,7 +264,7 @@ mod tests {
         assert!(c.state.tools.title.is_empty());
         c.state.online = true;
         c.state.rooms[0].posting = Posting::ReadOnly;
-        c.restore_poll();
+        c.restore_tools();
         assert_eq!(c.state.tools.rows[0].detail, "哪天？");
         assert_eq!(c.state.tools.rows[3].detail, "周二");
         let index = c
@@ -283,7 +282,7 @@ mod tests {
         c.event(Event::Offline);
         c.state.online = true;
         c.state.active = 9;
-        c.restore_poll();
+        c.restore_tools();
         assert!(c.state.tools.title.is_empty());
     }
 }
