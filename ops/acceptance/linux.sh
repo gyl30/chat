@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -euo pipefail
+unset PYTHONOPTIMIZE
+build=$(realpath -m "${1:?usage: linux.sh RELEASE_BUILD_DIRECTORY}")
+cd "$(dirname "$0")/../.."
+if [[ -f "$build/CMakeCache.txt" ]] && ! grep -Fxq 'CMAKE_BUILD_TYPE:STRING=Release' "$build/CMakeCache.txt"; then
+    echo '请使用独立的 Release 构建目录' >&2
+    exit 2
+fi
+export CC=${CC:-gcc-16} CXX=${CXX:-g++-16} PYTHONDONTWRITEBYTECODE=1
+python3 ops/lint.py
+cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCHAT_BUILD_CLIENT=ON
+cmake --build "$build" --target server sdk client -j "${JOBS:-8}"
+export CHAT_TEST_SERVER="$build/server"
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+python3 ops/acceptance/build_probe.py "$build" "$work/probe"
+python3 ops/acceptance/login_sessions.py "$work/probe"
+python3 ops/acceptance/group_moderation.py "$work/probe"
+python3 ops/acceptance/privacy_join.py "$work/probe"
+python3 ops/acceptance/ordering.py "$work/probe"
+python3 ops/acceptance/retire_group_files.py "$work/probe"
+python3 ops/acceptance/clear.py
+python3 ops/acceptance/invariants.py 1 5 100
+python3 ops/acceptance/properties.py 1
+python3 ops/acceptance/clear_reconnect.py "$work/probe"
+python3 ops/acceptance/search_filters.py
+python3 ops/acceptance/reading_navigation.py "$work/probe"
+python3 ops/acceptance/read_receipts.py "$work/probe"
+python3 ops/acceptance/history.py "$work/probe"
+python3 ops/acceptance/captions.py
+python3 ops/acceptance/live_history.py "$work/probe"
+python3 ops/acceptance/drafts.py "$work/probe"
+python3 ops/acceptance/draft_sync.py "$work/probe"
+python3 ops/acceptance/user_blocks.py "$work/probe"
+python3 ops/acceptance/account_deletion.py "$work/probe"
+python3 ops/acceptance/schema_upgrade.py
+python3 ops/acceptance/voice_messages.py
+python3 ops/acceptance/voice_desktop.py "$work/probe"
+python3 ops/acceptance/deep_reply.py "$work/probe"
+python3 ops/acceptance/inflight_notifications.py
+python3 ops/acceptance/connection_limit.py "$work/probe"
+python3 ops/acceptance/downloads.py "$work/probe"
+python3 ops/acceptance/downloads.py "$work/probe" --stalls
+dbus-run-session -- python3 ops/acceptance/recovery.py "$work/probe"
+python3 ops/acceptance/desktop.py "$work/probe"
+python3 ops/acceptance/desktop.py "$work/probe" contacts
+python3 ops/acceptance/conversation_folders.py "$work/probe"
+python3 ops/acceptance/bulk_read.py
+python3 ops/acceptance/user_profiles.py "$work/probe"
+python3 ops/acceptance/group_profiles.py "$work/probe"
+python3 ops/acceptance/profile_media.py "$work/probe"
+python3 ops/acceptance/folder_interaction.py "$work/probe"
+python3 ops/acceptance/dialog_lifecycle.py "$work/probe"
+python3 ops/acceptance/offline_compose.py "$work/probe"
+python3 ops/acceptance/message_selection.py "$work/probe"
+python3 ops/acceptance/message_interactions.py "$work/probe"
+python3 ops/acceptance/avatars.py "$work/probe"
+python3 ops/acceptance/bookmarks.py --probe "$work/probe"
+python3 ops/acceptance/build_probe.py "$build" "$work/content-probe" ops/acceptance/message_content_probe.cpp
+mkdir -p "$work/content-data" "$work/content-config"
+QT_SCALE_FACTOR=1 QT_QPA_PLATFORM=offscreen XDG_DATA_HOME="$work/content-data" XDG_CONFIG_HOME="$work/content-config" "$work/content-probe"
+python3 ops/acceptance/build_probe.py "$build" "$work/capture-probe" ops/acceptance/screen_capture_probe.cpp
+mkdir -p "$work/capture-data" "$work/capture-config"
+QT_SCALE_FACTOR=1 QT_QPA_PLATFORM=offscreen XDG_DATA_HOME="$work/capture-data" XDG_CONFIG_HOME="$work/capture-config" "$work/capture-probe"
+python3 ops/acceptance/message_content.py "$work/probe"
+python3 ops/acceptance/mention_all.py
+python3 ops/acceptance/bundles.py "$work/probe"
+python3 ops/acceptance/polls.py "$work/probe"
+python3 ops/acceptance/content_races.py "$work/probe"

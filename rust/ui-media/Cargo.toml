@@ -1,0 +1,58 @@
+[package]
+name = "chat-ui-media"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+chat-client.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+rfd = "0.17"
+rodio = { version = "0.23", default-features = false, features = ["playback", "mp4"] }
+serde_json.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["process", "fs", "io-util", "macros", "rt-multi-thread"] }
+directories.workspace = true
+serde = { workspace = true, features = ["derive"] }
+open = "5.4"
+arboard = { version = "3.7", features = ["wayland-data-control"] }
+url.workspace = true
+cosmic-text = "0.15"
+tiny-skia = "0.11"
+pulldown-cmark = { version = "0.12.2", default-features = false }
+webbrowser = "1.2"
+
+[target.'cfg(not(any(target_os = "linux", target_os = "windows")))'.dependencies]
+notify-rust = "4.19.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSBundle", "NSUUID"] }
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = [
+    "std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest",
+    "UNNotificationResponse", "UNNotificationTrigger", "UNUserNotificationCenter",
+] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+tauri-winrt-notification = "0.8.1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# 与 GPUI 共用 Linux 桌面门户的异步后端，ashpd 的两个后端不能同时启用。
+ashpd = { version = "0.14", default-features = false, features = ["screenshot", "async-io"] }
+x11rb = "0.13"
+ksni = "0.4"
+zbus = { version = "6", default-features = false, features = ["tokio", "proxy"] }
+futures-lite = "2"
+raw-window-handle = "0.6"
+wayland-client = { version = "0.31.15", features = ["system", "dlopen"] }
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
+
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+xcap = "0.11"
+tray-icon = { version = "0.27", default-features = false }
+image = { version = "0.25", default-features = false, features = ["ico"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+wayland-server = "0.31.13"
+wayland-protocols = { version = "0.32.13", features = ["server", "staging"] }

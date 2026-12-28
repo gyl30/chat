@@ -1,0 +1,168 @@
+{
+  "metrics": {
+    "font": {
+      "families": ["Lucida Grande", "Noto Sans", "Noto Sans CJK SC"],
+      "small": 11,
+      "meta": 11,
+      "body": 13,
+      "title": 13,
+      "large": 14,
+      "display": 16
+    },
+    "weight": {
+      "semibold": 700
+    },
+    "radius": {
+      "small": 3,
+      "medium": 5,
+      "large": 6,
+      "menu": 5,
+      "popup": 6,
+      "dialog": 6,
+      "scroll_handle": 7,
+      "status_pill": 9,
+      "request_pill": 9,
+      "pill": 11,
+      "round_button": 11,
+      "setting_tile": 5,
+      "avatar_percent": 15,
+      "avatar_frame": 1,
+      "row_avatar": 4,
+      "login_avatar": 10
+    },
+    "title_bar": {
+      "show_title": true,
+      "center_title": true,
+      "close_left": true,
+      "controls_left": true,
+      "height": 22,
+      "button_width": 20,
+      "icon": 7,
+      "margins": [7, 0, 7, 0]
+    },
+    "message": {
+      "radius": 12,
+      "attached_radius": 6
+    },
+    "dialog": {
+      "title_margins": [7, 2, 7, 2],
+      "close_button": 16,
+      "toggle_checkbox": true
+    },
+    "setting": {
+      "header_margins": [7, 2, 7, 2],
+      "header_spacing": 4,
+      "header_button": 16
+    },
+    "group": {
+      "header_button": 18,
+      "title_height": 18
+    },
+    "drawer": {
+      "identity_margins": [12, 0, 12, 0],
+      "identity_spacing": 10,
+      "avatar": 26,
+      "row_height": 30,
+      "row_margins": [12, 0, 12, 0],
+      "row_spacing": 10
+    },
+    "control": {
+      "input": 22,
+      "button": 22
+    },
+    "auth": {
+      "control": 24
+    },
+    "sidebar": {
+      "header_margins": [8, 5, 8, 5],
+      "menu_button": 26,
+      "add_button": 24
+    },
+    "chat": {
+      "title_button": 28,
+      "title_icon": 26,
+      "search_button": 26
+    },
+    "icon": {
+      "toolbar": 18
+    }
+  },
+  "colors": {
+    "canvas": "#E8E8E8",
+    "canvas_hover": "#DCE4EE",
+    "panel": "#E8E8E8",
+    "surface": "#FFFFFF",
+    "subtle": "#F2F2F2",
+    "selected": "#C5D8F2",
+    "bubble_in": "#EDEDED",
+    "bubble_out": "#CDE1FA",
+    "reaction_own": "#CDE1FA",
+    "border": "#B5B5B5",
+    "border_strong": "#8C8C8C",
+    "focus": "#6D9FDB",
+    "text": "#000000",
+    "text_secondary": "#4D4D4D",
+    "text_muted": "#7F7F7F",
+    "accent": "#3875D7",
+    "accent_hover": "#4A86E3",
+    "accent_pressed": "#2459B8",
+    "accent_disabled": "#A9C4EC",
+    "online": "#3BA33B",
+    "link": "#1C5CCC",
+    "danger": "#D93A2B",
+    "danger_hover": "#B82A1E",
+    "danger_soft": "#F9DAD6",
+    "on_accent": "#FFFFFF",
+    "avatar_text": "#FFFFFF",
+    "highlight": "#3875D7",
+    "badge_text": "#FFFFFF",
+    "message_sender": "#1C5CCC",
+    "reaction_text": "#1C5CCC",
+    "day_pill": "#D4D4D4",
+    "scrim": "#000000",
+    "message_focus": "#6D9FDB",
+    "message_muted": "#7F7F7F",
+    "read": "#3875D7",
+    "input_border": "#9E9E9E",
+    "input_hover": "#7F7F7F",
+    "chat_title_bar": "#D6D6D6",
+    "chat_sidebar": "#DEE4EA",
+    "shadow": "#000000",
+    "media_overlay": "#000000",
+    "tile_blue": "#3875D7",
+    "tile_orange": "#E8902A",
+    "tile_green": "#4AA84A",
+    "background_jade_start": "#E3F0E3",
+    "background_jade_end": "#C4DCC4",
+    "background_sky_start": "#E4ECF7",
+    "background_sky_end": "#BFD0EA",
+    "background_sand_start": "#F2EEE4",
+    "background_sand_end": "#DDD3BC",
+    "background_night_start": "#DCDDE8",
+    "background_night_end": "#B4B6CC",
+    "media_overlay_text": "#FFFFFF",
+    "tile_glyph": "#FFFFFF",
+    "check_mark": "#000000",
+    "title_bar_icon": "#4A2A20",
+    "popup_title_icon": "#4A2A20",
+    "toolbar_icon": "#4D4D4D",
+    "navigation_icon": "#4D4D4D",
+    "avatar_frame": "#8C8C8C"
+  },
+  "opacity": {
+    "scrim": 0.3,
+    "background_pattern": 0.1,
+    "popup_shadow": 0.2,
+    "window_shadow": 0.45,
+    "media_overlay": 0.55,
+    "message_hover": 0.06
+  },
+  "avatars": [
+    "#5B8FD9",
+    "#6AB04C",
+    "#E8902A",
+    "#C062B8",
+    "#3FA6A6",
+    "#D9534F"
+  ]
+}

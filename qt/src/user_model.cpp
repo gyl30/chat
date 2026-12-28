@@ -1,0 +1,101 @@
+#include "user_model.hpp"
+#include "avatar.hpp"
+
+#include <utility>
+
+user_model::user_model(QObject* parent, avatar_cache* avatars) : QAbstractListModel(parent), avatars_(avatars)
+{
+    if (avatars_)
+    {
+        connect(avatars_,
+                &avatar_cache::changed,
+                this,
+                [this](qint64 user)
+                {
+                    for (int row = 0; row < users_.size(); ++row)
+                    {
+                        auto const& item = users_[row];
+                        if (item.id == user)
+                        {
+                            emit dataChanged(index(row, 0), index(row, 0), {Qt::DecorationRole});
+                        }
+                    }
+                });
+    }
+}
+
+int user_model::rowCount(QModelIndex const& parent) const { return parent.isValid() ? 0 : users_.size(); }
+
+QVariant user_model::data(QModelIndex const& index, int role) const
+{
+    auto const* item = user_at(index);
+    if (!item)
+    {
+        return {};
+    }
+
+    switch (role)
+    {
+        case Qt::DisplayRole:
+            return item->display_name();
+        case kFriendGroupRole:
+            return item->group;
+        case kSearchRole:
+            return item->username + QChar::Null + item->nickname + QChar::Null + item->remark;
+        case kUsernameRole:
+            return item->username;
+        case kIdRole:
+            return item->id;
+        case kOnlineRole:
+            return item->online;
+        case Qt::DecorationRole:
+            return avatars_ ? QVariant::fromValue(avatars_->image(item->id)) : QVariant{};
+        default:
+            return {};
+    }
+}
+
+void user_model::set_users(QList<user_data> users)
+{
+    if (avatars_)
+    {
+        for (auto const& item : users)
+        {
+            avatars_->observe(item.id, item.avatar);
+        }
+    }
+    beginResetModel();
+    users_ = std::move(users);
+    endResetModel();
+}
+
+void user_model::set_presence(qint64 user, bool online)
+{
+    for (int row = 0; row < users_.size(); ++row)
+    {
+        auto& item = users_[row];
+        if (item.id != user)
+        {
+            continue;
+        }
+
+        if (item.online == online)
+        {
+            return;
+        }
+
+        item.online = online;
+        auto const item_index = index(row, 0);
+        emit dataChanged(item_index, item_index, {kOnlineRole});
+        return;
+    }
+}
+
+user_data const* user_model::user_at(QModelIndex const& index) const
+{
+    if (!index.isValid() || index.row() < 0 || index.row() >= users_.size())
+    {
+        return nullptr;
+    }
+    return &users_[index.row()];
+}

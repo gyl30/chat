@@ -1,0 +1,25 @@
+[package]
+name = "chat-desktop"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+chat-client.workspace = true
+chat-protocol.workspace = true
+chat-ui-media.workspace = true
+chat-theme.workspace = true
+chrono = "0.4"
+iced = { version = "0.14", default-features = false, features = ["image-without-codecs", "tiny-skia", "crisp", "x11", "wayland", "advanced-shaping", "markdown", "tokio", "linux-theme-detection", "advanced", "canvas", "svg"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+rfd = "0.17"
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+tempfile.workspace = true
+tiny-skia = "0.11"
+tokio = { workspace = true, features = ["process", "fs", "io-util"] }
+unicode-segmentation = "1"
+unicode-width = "0.2"
+
+[dev-dependencies]
+rodio = { version = "0.23", default-features = false, features = ["playback", "mp4"] }

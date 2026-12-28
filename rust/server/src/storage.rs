@@ -1,0 +1,227 @@
+use crate::{Error, State};
+use rusqlite::{Connection, functions::FunctionFlags};
+use std::{cmp::Ordering, fs::OpenOptions, path::Path};
+use tokio::sync::{mpsc, oneshot};
+
+/// 无游标的首页包含最大编号，显式游标本身不参与倒序分页。
+pub(crate) fn page_ceiling(before: Option<i64>) -> i64 {
+    before.map_or(i64::MAX, |id| id.saturating_sub(1))
+}
+
+type Job = Box<dyn FnOnce(&mut State) + Send>;
+
+#[derive(Clone)]
+pub struct Database(mpsc::Sender<Job>);
+
+impl Database {
+    pub fn start(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let lock = options.open(path)?;
+        #[cfg(windows)]
+        lock_server_region(&lock)?;
+        #[cfg(not(windows))]
+        lock.try_lock()?;
+        let mut db = Connection::open(path)?;
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;",
+        )?;
+        let mut directory = path.canonicalize()?.into_os_string();
+        directory.push(".archives");
+        register_functions(&db, Some(directory.into()))?;
+        migrate(&mut db)?;
+        let (tx, mut rx) = mpsc::channel::<Job>(128);
+        std::thread::Builder::new()
+            .name("chat-db".into())
+            .spawn(move || {
+                let _lock = lock;
+                let mut state = State::new(db);
+                while let Some(job) = rx.blocking_recv() {
+                    job(&mut state);
+                }
+            })?;
+        Ok(Self(tx))
+    }
+
+    pub async fn run<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut State) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Error> {
+        let (tx, rx) = oneshot::channel();
+        self.0
+            .send(Box::new(move |state| {
+                if !tx.is_closed() {
+                    let _ = tx.send(work(state));
+                }
+            }))
+            .await
+            .map_err(|_| Error::Server)?;
+        rx.await.map_err(|_| Error::Server)?
+    }
+}
+
+fn register_functions(
+    db: &Connection,
+    directory: Option<std::path::PathBuf>,
+) -> rusqlite::Result<()> {
+    db.create_collation("chat_natural", natural)?;
+    db.create_scalar_function(
+        "chat_lower",
+        1,
+        FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| Ok(ctx.get::<Option<String>>(0)?.as_deref().map(lower)),
+    )?;
+    let cache = std::cell::RefCell::new(None::<(String, Connection)>);
+    db.create_scalar_function(
+        "chat_archive_body",
+        2,
+        FunctionFlags::SQLITE_UTF8,
+        move |ctx| {
+            let key = ctx.get::<String>(0)?;
+            if key.len() != 32 || !key.bytes().all(|c| matches!(c,b'0'..=b'9'|b'a'..=b'f')) {
+                return Err(rusqlite::Error::UserFunctionError(
+                    "Invalid archive key".into(),
+                ));
+            }
+            let mut open = cache.borrow_mut();
+            if open.as_ref().is_none_or(|(cached, _)| *cached != key) {
+                let directory = directory
+                    .as_ref()
+                    .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+                let month = Connection::open_with_flags(
+                    directory.join(format!("{key}.sqlite3")),
+                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                        | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
+                )?;
+                *open = Some((key, month));
+            }
+            let (_, archive) = open.as_ref().ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+            archive
+                .prepare_cached("SELECT body FROM messages WHERE id=?")?
+                .query_row([ctx.get::<i64>(1)?], |r| r.get::<_, String>(0))
+        },
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+pub fn test_database() -> Connection {
+    let mut db = Connection::open_in_memory().unwrap();
+    db.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+    register_functions(&db, None).unwrap();
+    migrate(&mut db).unwrap();
+    db
+}
+
+#[cfg(windows)]
+fn lock_server_region(file: &std::fs::File) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::{
+        Storage::FileSystem::{LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx},
+        System::IO::{OVERLAPPED, OVERLAPPED_0, OVERLAPPED_0_0},
+    };
+
+    let mut region = OVERLAPPED {
+        Anonymous: OVERLAPPED_0 {
+            Anonymous: OVERLAPPED_0_0 {
+                OffsetHigh: 0x100,
+                Offset: 0,
+            },
+        },
+        ..Default::default()
+    };
+    let flags = LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY;
+    if unsafe { LockFileEx(file.as_raw_handle(), flags, 0, 1, 0, &mut region) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn migrate(db: &mut Connection) -> Result<(), Box<dyn std::error::Error>> {
+    const VERSION: i64 = 4;
+    let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if !(0..=VERSION).contains(&version) {
+        return Err(format!("Unsupported database schema version {version}").into());
+    }
+    let table = |name: &str| {
+        db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1)",
+            [name],
+            |r| r.get::<_, bool>(0),
+        )
+    };
+    if table("conversation_files")? {
+        return Err(
+            "Legacy group files require offline migration (ops/retire_group_files_server.sql)"
+                .into(),
+        );
+    }
+    let upgrade = table("users")? && version < VERSION;
+    if upgrade {
+        db.execute_batch("PRAGMA foreign_keys=OFF; PRAGMA legacy_alter_table=ON;")?;
+    }
+    let tx = db.transaction()?;
+    if upgrade {
+        if version == 0 {
+            if !tx
+                .prepare("SELECT 1 FROM pragma_table_info('users') WHERE name='deleted_at'")?
+                .exists([])?
+            {
+                tx.execute_batch("ALTER TABLE users ADD COLUMN deleted_at INTEGER")?;
+            }
+            tx.execute_batch("DROP VIEW IF EXISTS listed_conversation_members")?;
+        }
+        if version < 2 {
+            tx.execute_batch(include_str!("../../../common/sql/voice.sql"))?;
+        }
+        if version < 3 {
+            tx.execute_batch(include_str!("../../../common/sql/attachments.sql"))?;
+        }
+        tx.execute_batch(include_str!("../../../common/sql/channel_prepare.sql"))?;
+    }
+    tx.execute_batch(include_str!("../../../common/sql/server.sql"))?;
+    if upgrade {
+        tx.execute_batch(include_str!("../../../common/sql/channel_restore.sql"))?;
+    }
+    if upgrade && tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
+        return Err("Migration left dangling foreign keys".into());
+    }
+    tx.pragma_update(None, "user_version", VERSION)?;
+    tx.commit()?;
+    db.execute_batch("PRAGMA legacy_alter_table=OFF; PRAGMA foreign_keys=ON;")?;
+    Ok(())
+}
+
+fn lower(s: &str) -> String {
+    s.chars()
+        .map(|c| c.to_lowercase().next().unwrap_or(c))
+        .collect()
+}
+
+fn natural(left: &str, right: &str) -> Ordering {
+    let (a, b) = (lower(left), lower(right));
+    let (mut x, mut y) = (a.as_bytes(), b.as_bytes());
+    while let (Some(l), Some(r)) = (x.first(), y.first()) {
+        let order = if l.is_ascii_digit() && r.is_ascii_digit() {
+            let (u, v) = (digits(&mut x), digits(&mut y));
+            u.len().cmp(&v.len()).then_with(|| u.cmp(v))
+        } else {
+            x = &x[1..];
+            y = &y[1..];
+            l.cmp(r)
+        };
+        if !order.is_eq() {
+            return order;
+        }
+    }
+    x.len().cmp(&y.len()).then_with(|| left.cmp(right))
+}
+
+fn digits<'a>(input: &mut &'a [u8]) -> &'a [u8] {
+    let n = input.iter().take_while(|c| c.is_ascii_digit()).count();
+    let (digits, rest) = input.split_at(n);
+    *input = rest;
+    &digits[digits.iter().take_while(|&&c| c == b'0').count()..]
+}

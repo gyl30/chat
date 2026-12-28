@@ -1,0 +1,1570 @@
+#include "main_window.hpp"
+#include "groups_panel.hpp"
+#include "reconnect_controller.hpp"
+#include "conversation_dialogs.hpp"
+#include "message_notifications.hpp"
+#include "login_page.hpp"
+#include "registration_dialog.hpp"
+#include "desktop_notifier.hpp"
+#include "emoji_text.hpp"
+#include "keyboard_focus.hpp"
+#include "theme_manager.hpp"
+#include "emoji_segments.hpp"
+
+#include <algorithm>
+#include <array>
+#include <memory>
+#include <ranges>
+#include <utility>
+#include <chat/text.hpp>
+
+#include <QDialog>
+#include <QCloseEvent>
+#include <QWindow>
+#include <QMouseEvent>
+#include <QStyle>
+#include <QAction>
+#include <QCoreApplication>
+#include <QSettings>
+#include <QMenu>
+#include <QApplication>
+#include <QScreen>
+#include <QEvent>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QFrame>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QStackedWidget>
+#include <QSystemTrayIcon>
+#include <QTimer>
+#include <QToolButton>
+#include <QVBoxLayout>
+#include <QWidget>
+#if defined(CHAT_HAVE_DBUS)
+#include <QDBusConnection>
+#include <QDBusServiceWatcher>
+#endif
+#if defined(CHAT_HAVE_XCB)
+#include <xcb/xcb.h>
+#endif
+
+#include "avatar.hpp"
+#include "chat_history_dialog.hpp"
+#include "bookmarks_dialog.hpp"
+#include "download_tasks.hpp"
+#include "chat_widget.hpp"
+#include "contacts_panel.hpp"
+#include "message_composer.hpp"
+#include "reading_navigator.hpp"
+#include "conversation_list.hpp"
+#include "attachment_dialog.hpp"
+#include "bundle_dialog.hpp"
+#include "create_poll_dialog.hpp"
+#include "group_dialog.hpp"
+#include "client_bridge.hpp"
+#include "theme.hpp"
+#include "popup_layer.hpp"
+#include "title_bar.hpp"
+#include "window_frame.hpp"
+#include "icons.hpp"
+#include "settings_dialog.hpp"
+#include "login_sessions_dialog.hpp"
+#include "blocked_users.hpp"
+#include "blocked_users_dialog.hpp"
+
+namespace
+{
+
+void save_setting(QString const& key, QVariant const& value)
+{
+    if (QCoreApplication::organizationName().isEmpty() || QCoreApplication::applicationName().isEmpty())
+    {
+        return;
+    }
+    QSettings().setValue(key, value);
+}
+}
+
+main_window::main_window(QString server_url, voice_input voice, QWidget* parent) : QMainWindow(parent), client_(std::make_unique<client_bridge>())
+{
+    keyboard_focus::install();
+    setup_window_frame();
+    setup_login_page(std::move(server_url));
+    setup_chat_page(std::move(voice));
+    setup_system_tray();
+    connect_conversation_preferences_and_avatar();
+    setup_pages();
+    connect_authentication();
+    connect_conversations_and_contacts();
+    connect_group_actions();
+    connect_messages();
+    finish_window_setup();
+}
+
+void main_window::setup_window_frame()
+{
+    setWindowTitle(QStringLiteral("Chat"));
+    resize(chat_theme::metrics().window.login_size());
+    setMinimumSize(chat_theme::metrics().window.login_size());
+    setStyleSheet(chat_style_sheet());
+
+    if (!native_window_frame())
+    {
+        setWindowFlag(Qt::FramelessWindowHint);
+        round_window(*this, chat_theme::metrics().window.radius);
+    }
+    frame_ = new window_frame(this);
+    setCentralWidget(frame_);
+    title_bar_ = frame_->title();
+    pages_ = &frame_->pages();
+    new popup_layer(*pages_);
+}
+
+void main_window::setup_login_page(QString server_url)
+{
+    login_page_ = new login_page(std::move(server_url), pages_);
+    if (title_bar_)
+    {
+        title_bar_->add_tool_button(login_page_->server_settings());
+    }
+    else
+    {
+        login_page_->dock_server_settings();
+    }
+    connect(login_page_, &login_page::login_requested, this, [this] { start_login(); });
+    connect(login_page_, &login_page::registration_requested, this, [this] { registration_dialog_->start(); });
+
+    registration_dialog_ = new registration_dialog(
+        [this] { return login_page_->server().isEmpty() ? QStringLiteral("请先在登录页的服务器设置中填写连接地址") : QString{}; }, this);
+    connect(registration_dialog_,
+            &registration_dialog::submitted,
+            this,
+            [this](QString const& username, QString const& password) { start_registration(username, password); });
+    connect(
+        registration_dialog_, &registration_dialog::invalid_input, this, [this](QString message) { show_registration_error(std::move(message)); });
+}
+
+void main_window::setup_chat_page(voice_input voice)
+{
+    chat_page_ = new chat_widget(std::move(voice), pages_);
+    chat_page_->bind_client(*client_);
+    client_->friend_remark_ = [this](qint64 id) { return chat_page_->contacts().remark(id); };
+    connect(client_.get(), &client_bridge::friendship_changed, chat_page_, &chat_widget::profile_access_changed);
+    connect(client_.get(), &client_bridge::conversation_changed, chat_page_, &chat_widget::profile_access_changed);
+    connect(chat_page_, &chat_widget::profile_requested, client_.get(), &client_bridge::get_user_profile);
+    connect(chat_page_, &chat_widget::profile_edit_requested, client_.get(), &client_bridge::set_user_profile);
+    connect(client_.get(), &client_bridge::profile_received, chat_page_, &chat_widget::profile_received);
+
+    dialogs_ = new conversation_dialogs(*client_, *chat_page_, *this, [this] { return connected_ && !reconnect_->active(); });
+
+    chat_page_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    if (!QCoreApplication::organizationName().isEmpty() && !QCoreApplication::applicationName().isEmpty())
+    {
+        QSettings preferences;
+        close_to_tray_ = preferences.value(QStringLiteral("window/close_behavior")).toString() == QStringLiteral("tray");
+        chat_page_->composer().set_control_enter_send(preferences.value(QStringLiteral("chat/send_key")).toString() == QStringLiteral("ctrl_enter"));
+    }
+    else
+    {
+        chat_page_->composer().set_control_enter_send(false);
+    }
+}
+
+void main_window::setup_system_tray()
+{
+    tray_ = new QSystemTrayIcon(svg_icon(u"chat", themed("accent"), QSize(32, 32)), this);
+    tray_->setObjectName(QStringLiteral("notificationTray"));
+    tray_->setToolTip(QStringLiteral("Chat"));
+    auto restore = [this] { restore_window(); };
+    auto* tray_menu = new QMenu(this);
+    tray_menu->setObjectName(QStringLiteral("trayMenu"));
+    tray_menu->setAccessibleName(QStringLiteral("Chat 托盘菜单"));
+    auto* restore_action = tray_menu->addAction(QStringLiteral("显示 Chat"));
+    restore_action->setObjectName(QStringLiteral("trayRestoreAction"));
+    connect(restore_action, &QAction::triggered, this, restore);
+    auto* quit = tray_menu->addAction(QStringLiteral("退出 Chat"));
+    quit->setObjectName(QStringLiteral("trayQuitAction"));
+    connect(quit,
+            &QAction::triggered,
+            this,
+            [this]
+            {
+                if (!confirm_quit())
+                {
+                    return;
+                }
+                quit_confirmed_ = true;
+                close_to_tray_ = false;
+                qApp->quit();
+            });
+    tray_->setContextMenu(tray_menu);
+    connect(tray_, &QSystemTrayIcon::messageClicked, this, restore);
+    connect(tray_,
+            &QSystemTrayIcon::activated,
+            this,
+            [restore](QSystemTrayIcon::ActivationReason reason)
+            {
+                if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
+                {
+                    restore();
+                }
+            });
+    notifier_ = new desktop_notifier(
+        *tray_, [this] { return notifications_->enabled() && pages_->currentWidget() == chat_page_ && chat_page_->self_user() != 0; }, this);
+    connect(notifier_, &desktop_notifier::activated, this, [this](QString const& token) { restore_window(token); });
+    notifications_ = std::make_unique<message_notifications>(
+        *chat_page_,
+        *notifier_,
+        [this] { return connected_ && !reconnect_->active() && pages_->currentWidget() == chat_page_; },
+        [this](qint64 conversation) { return reading_conversation(conversation); });
+    if (!QCoreApplication::organizationName().isEmpty() && !QCoreApplication::applicationName().isEmpty())
+    {
+        QSettings preferences;
+        notifications_->set_enabled(preferences.value(QStringLiteral("notifications/desktop_enabled"), true).toBool());
+        notifications_->set_preview(preferences.value(QStringLiteral("notifications/show_preview"), true).toBool());
+    }
+}
+
+void main_window::connect_conversation_preferences_and_avatar()
+{
+    connect(chat_page_, &chat_widget::read_requested, client_.get(), &client_bridge::mark_read);
+    connect(&chat_page_->list(),
+            &conversation_list::history_view_requested,
+            this,
+            [this](qint64 id, bool hide)
+            {
+                if (!hide && unconfirmed_clears_.contains(id))
+                {
+                    client_->clear_history(id, unconfirmed_clears_.value(id));
+                }
+                else
+                {
+                    client_->change_history_view(id, hide);
+                }
+            });
+    connect(
+        client_.get(),
+        &client_bridge::clear_boundary_ready,
+        this,
+        [this](qint64 id, qint64 through)
+        {
+            if (confirm_action(
+                    this,
+                    QStringLiteral("清空聊天记录"),
+                    QStringLiteral("清空会同步到你的所有设备。草稿会保留，待发送消息和上传任务会继续，完成后可能出现新消息。其他成员的记录保留。"),
+                    QStringLiteral("清空")) &&
+                connected_)
+            {
+                unconfirmed_clears_.insert(id, through);
+                client_->clear_history(id, through);
+            }
+        });
+    connect(client_.get(),
+            &client_bridge::history_boundary,
+            this,
+            [this](qint64 id, qint64 floor, bool hidden)
+            {
+                chat_page_->discard_history(id, floor);
+                if (hidden)
+                {
+                    chat_page_->hide_conversation(id);
+                }
+            });
+    connect(client_.get(),
+            &client_bridge::personal_view_changed,
+            this,
+            [this](qint64 id, QString const& action, qint64 through)
+            {
+                if (action == "hide")
+                {
+                    chat_page_->hide_conversation(id);
+                }
+                if (action == "clear")
+                {
+                    if (unconfirmed_clears_.value(id) <= through)
+                    {
+                        unconfirmed_clears_.remove(id);
+                    }
+                    notifications_->discard_through(id, through);
+                    chat_page_->discard_history(id, through);
+                }
+                client_->get_conversations();
+            });
+    connect(client_.get(), &client_bridge::notifications_changed, chat_page_, &chat_widget::set_notifications);
+    connect(chat_page_, &chat_widget::notification_level_requested, client_.get(), &client_bridge::set_notification_level);
+    connect(&chat_page_->list(), &conversation_list::create_conversation_folder, client_.get(), &client_bridge::create_conversation_folder);
+    connect(&chat_page_->list(), &conversation_list::rename_conversation_folder, client_.get(), &client_bridge::rename_conversation_folder);
+    connect(&chat_page_->list(), &conversation_list::delete_conversation_folder, client_.get(), &client_bridge::delete_conversation_folder);
+    connect(&chat_page_->list(), &conversation_list::reorder_conversation_folder, client_.get(), &client_bridge::reorder_conversation_folder);
+    connect(&chat_page_->list(), &conversation_list::move_conversation_to_folder, client_.get(), &client_bridge::move_conversation_to_folder);
+    connect(&chat_page_->list(), &conversation_list::mark_read_scope, client_.get(), &client_bridge::mark_read_scope);
+    connect(chat_page_, &chat_widget::unread_mark_requested, client_.get(), &client_bridge::set_unread_mark);
+    connect(&chat_page_->avatars(), &avatar_cache::requested, client_.get(), &client_bridge::get_avatar);
+    connect(client_.get(), &client_bridge::conversation_folders_received, chat_page_, &chat_widget::set_folders);
+    connect(&chat_page_->list(), &conversation_list::pin_requested, client_.get(), &client_bridge::set_conversation_pinned);
+    connect(client_.get(),
+            &client_bridge::pin_finished,
+            this,
+            [this](qint64 conversation, bool pinned, QString error)
+            {
+                if (!error.isEmpty())
+                {
+                    chat_page_->show_error(std::move(error));
+                    return;
+                }
+                chat_page_->set_conversation_pinned(conversation, pinned);
+                client_->get_conversations();
+            });
+    connect(client_.get(), &client_bridge::avatar_changed, &chat_page_->avatars(), &avatar_cache::observe);
+    connect(client_.get(), &client_bridge::avatar_received, &chat_page_->avatars(), &avatar_cache::receive);
+    connect(chat_page_, &chat_widget::avatar_set_requested, client_.get(), &client_bridge::set_avatar);
+    connect(chat_page_, &chat_widget::avatar_clear_requested, client_.get(), &client_bridge::clear_avatar);
+    connect(client_.get(), &client_bridge::avatar_update_finished, chat_page_, &chat_widget::finish_avatar_update);
+}
+
+void main_window::setup_pages()
+{
+    reconnect_ = new reconnect_controller([this] { return connected_; }, this);
+    connect(reconnect_, &reconnect_controller::status_changed, chat_page_, &chat_widget::set_connection_status);
+    connect(reconnect_,
+            &reconnect_controller::attempt_requested,
+            this,
+            [this]
+            {
+                pending_action_ = pending_action::kReconnect;
+                client_->connect_to_server(session_server_);
+            });
+    connect(reconnect_, &reconnect_controller::waiting, this, [this] { pending_action_ = pending_action::kNone; });
+
+    pages_->addWidget(login_page_);
+    pages_->addWidget(chat_page_);
+    connect(pages_,
+            &QStackedWidget::currentChanged,
+            this,
+            [this]
+            {
+                auto const chatting = pages_->currentWidget() == chat_page_;
+                auto const policy = chatting ? QSizePolicy::Preferred : QSizePolicy::Ignored;
+                chat_page_->setSizePolicy(policy, policy);
+                auto minimum = chatting ? chat_theme::metrics().window.chat_min_size() : chat_theme::metrics().window.login_size();
+                auto preferred = chatting ? chat_theme::metrics().window.chat_size() : chat_theme::metrics().window.login_size();
+                auto const* display = chatting ? screen() : nullptr;
+                auto const available = display != nullptr ? display->availableGeometry() : QRect{};
+                if (available.isValid() && preferred.boundedTo(available.size()) != preferred)
+                {
+                    preferred = (available.size() * 0.9).boundedTo(preferred);
+                    minimum = minimum.boundedTo(preferred);
+                }
+                setMinimumSize(minimum);
+                if (!chatting && isMaximized())
+                {
+                    showNormal();
+                }
+                resize(preferred);
+                if (available.isValid() && QGuiApplication::platformName() == QStringLiteral("xcb") && !isMaximized() && !isFullScreen())
+                {
+                    auto const right = std::max(available.left(), available.right() + 1 - width());
+                    auto const bottom = std::max(available.top(), available.bottom() + 1 - height());
+                    auto const target = QPoint(std::clamp(x(), available.left(), right), std::clamp(y(), available.top(), bottom));
+                    if (target != pos())
+                    {
+                        move(target);
+                    }
+                }
+                update_window_chrome();
+            });
+}
+
+void main_window::connect_authentication()
+{
+    connect(chat_page_, &chat_widget::reconnect_requested, reconnect_, &reconnect_controller::retry_now);
+
+    connect(
+        client_.get(),
+        &client_bridge::connected,
+        this,
+        [this]
+        {
+            connected_ = true;
+            login_page_->set_server_enabled(false);
+            if (pending_action_ == pending_action::kLogin)
+            {
+                authenticate();
+            }
+            else if (pending_action_ == pending_action::kRegistration)
+            {
+                register_user();
+            }
+            else if (pending_action_ == pending_action::kReconnect)
+            {
+                if (reconnect_->notice_visible())
+                {
+                    chat_page_->set_connection_status(QStringLiteral("正在恢复会话…"), false);
+                }
+                client_->authenticate(session_username_, {});
+            }
+            else if (session_username_.isEmpty() && pages_->currentWidget() == login_page_)
+            {
+                client_->close();
+            }
+        },
+        Qt::AutoConnection);
+
+    connect(
+        client_.get(),
+        &client_bridge::disconnected,
+        this,
+        [this]
+        {
+            notifications_->clear_pending();
+            auto const action = pending_action_;
+            connected_ = false;
+            if (logout_pending_)
+            {
+                return;
+            }
+            if (action == pending_action::kRegistration && registration_dialog_->isVisible())
+            {
+                pending_action_ = pending_action::kNone;
+                set_login_busy(false);
+                registration_dialog_->set_busy(false);
+                login_page_->set_server_enabled(true);
+                registration_dialog_->set_status(QStringLiteral("连接已断开"));
+                return;
+            }
+            if (!session_username_.isEmpty() && pages_->currentWidget() == chat_page_)
+            {
+                if (reconnect_->active())
+                {
+                    reconnect_->schedule();
+                }
+                else
+                {
+                    begin_reconnect();
+                }
+                return;
+            }
+
+            pending_action_ = pending_action::kNone;
+            set_login_busy(false);
+            login_page_->set_server_enabled(true);
+            if (pages_->currentWidget() == chat_page_)
+            {
+                client_->downloads().clear_tasks();
+                chat_page_->set_user({});
+                pages_->setCurrentWidget(login_page_);
+                login_page_->clear_password();
+                login_page_->set_status(QStringLiteral("连接已断开"));
+            }
+        },
+        Qt::AutoConnection);
+
+    connect(
+        client_.get(),
+        &client_bridge::error,
+        this,
+        [this](QString const& message)
+        {
+            if (reconnect_->active())
+            {
+                if (!connected_)
+                {
+                    reconnect_->schedule();
+                }
+                return;
+            }
+            if (pending_action_ == pending_action::kRegistration && registration_dialog_->isVisible())
+            {
+                show_registration_error(message);
+            }
+            else if (pages_->currentWidget() == login_page_)
+            {
+                show_login_error(message);
+            }
+            else
+            {
+                chat_page_->show_error(message);
+            }
+        },
+        Qt::AutoConnection);
+
+    connect(client_.get(),
+            &client_bridge::login_revoked,
+            this,
+            [this]
+            {
+                if (!logout_pending_ && !session_username_.isEmpty())
+                {
+                    return_to_login(QStringLiteral("登录已在其他设备退出或失效，请重新登录"));
+                }
+            });
+    connect(client_.get(),
+            &client_bridge::account_deletion_finished,
+            this,
+            [this](QString const& error)
+            {
+                if (error.isEmpty())
+                {
+                    return_to_login(QStringLiteral("账号已注销"));
+                }
+            });
+    connect(client_.get(),
+            &client_bridge::logout_finished,
+            this,
+            [this](QString const& error)
+            {
+                logout_pending_ = false;
+                return_to_login(error.isEmpty() ? QString{} : QStringLiteral("已退出本机，但服务器未确认注销：%1").arg(error));
+            });
+
+    connect(
+        client_.get(),
+        &client_bridge::authentication_finished,
+        this,
+        [this](bool authenticated, qint64 user, QString const& error_message, bool retryable_error, chat::avatar_state avatar)
+        {
+            auto const action = pending_action_;
+            if (action == pending_action::kReconnect)
+            {
+                if (!error_message.isEmpty())
+                {
+                    if (retryable_error)
+                    {
+                        if (connected_)
+                        {
+                            client_->close(true);
+                        }
+                        else
+                        {
+                            reconnect_->schedule();
+                        }
+                        return;
+                    }
+                    return_to_login(QStringLiteral("重新登录失败：%1").arg(error_message));
+                    return;
+                }
+                if (!authenticated)
+                {
+                    return_to_login(QStringLiteral("登录状态已失效，请重新登录"));
+                    return;
+                }
+                chat_page_->avatars().observe(user, avatar);
+                finish_reconnect();
+                return;
+            }
+
+            pending_action_ = pending_action::kNone;
+            if (!error_message.isEmpty())
+            {
+                show_login_error(error_message);
+                return;
+            }
+            if (!authenticated)
+            {
+                show_login_error(QStringLiteral("用户名或密码错误"));
+                return;
+            }
+
+            session_server_ = login_page_->server();
+            session_username_ = pending_username_;
+            login_page_->remember(session_username_, session_server_);
+            pending_password_.clear();
+            login_page_->set_status({});
+            show_authenticated_page(user);
+            chat_page_->avatars().observe(user, avatar);
+        },
+        Qt::AutoConnection);
+
+    connect(
+        client_.get(),
+        &client_bridge::registration_finished,
+        this,
+        [this](QString const& error_message)
+        {
+            if (!error_message.isEmpty())
+            {
+                show_registration_error(error_message);
+                return;
+            }
+
+            registration_dialog_->finish();
+            login_page_->set_username(pending_username_);
+            login_page_->clear_password();
+            pending_action_ = pending_action::kLogin;
+            authenticate();
+        },
+        Qt::AutoConnection);
+}
+
+void main_window::connect_conversations_and_contacts()
+{
+    connect(
+        client_.get(),
+        &client_bridge::conversations_received,
+        this,
+        [this](QList<conversation_data> conversations, QString const& error_message)
+        {
+            if (!error_message.isEmpty())
+            {
+                notifications_->clear_pending();
+                chat_page_->set_conversations_error(error_message);
+                return;
+            }
+            chat_page_->set_conversations(std::move(conversations));
+            notifications_->retry_pending();
+        },
+        Qt::AutoConnection);
+
+    connect(
+        client_.get(),
+        &client_bridge::contacts_received,
+        this,
+        [this](QList<user_data> contacts, QString const& error_message)
+        {
+            if (!error_message.isEmpty())
+            {
+                chat_page_->contacts().show_status(error_message);
+                return;
+            }
+            chat_page_->contacts().set_contacts(std::move(contacts));
+            client_->get_presence();
+        },
+        Qt::AutoConnection);
+
+    connect(
+        client_.get(),
+        &client_bridge::presences_received,
+        this,
+        [this](QList<presence_data> users, QString const& error_message)
+        {
+            if (!error_message.isEmpty())
+            {
+                chat_page_->set_presences({});
+                return;
+            }
+            chat_page_->set_presences(std::move(users));
+        },
+        Qt::AutoConnection);
+
+    connect(client_.get(), &client_bridge::presence_changed, chat_page_, &chat_widget::set_presence);
+
+    connect(chat_page_, &chat_widget::settings_requested, this, &main_window::show_settings);
+
+    auto& contacts = chat_page_->contacts();
+    connect(&contacts, &contacts_panel::user_search_requested, client_.get(), &client_bridge::search_users);
+
+    connect(
+        client_.get(),
+        &client_bridge::users_received,
+        this,
+        [this](QList<user_data> users, QString const& error_message, quint64 request)
+        {
+            if (!error_message.isEmpty())
+            {
+                chat_page_->contacts().set_search_error(error_message, request);
+                return;
+            }
+            chat_page_->contacts().set_search_results(std::move(users), request);
+        },
+        Qt::AutoConnection);
+
+    connect(client_.get(), &client_bridge::friend_requests_received, &contacts, &contacts_panel::set_requests);
+    connect(client_.get(),
+            &client_bridge::friendship_changed,
+            this,
+            [this]
+            {
+                client_->get_contacts();
+                client_->get_friend_requests();
+                client_->get_conversations();
+            });
+    connect(&contacts, &contacts_panel::respond_requested, client_.get(), &client_bridge::respond_friend_request);
+    connect(&contacts, &contacts_panel::remark_requested, client_.get(), &client_bridge::set_friend_remark);
+    connect(&contacts, &contacts_panel::friend_move_requested, client_.get(), &client_bridge::move_friend);
+    connect(client_.get(), &client_bridge::friend_groups_received, &contacts, &contacts_panel::set_groups);
+    connect(&contacts, &contacts_panel::friend_group_create_requested, client_.get(), &client_bridge::create_friend_group);
+    connect(&contacts, &contacts_panel::friend_group_rename_requested, client_.get(), &client_bridge::rename_friend_group);
+    connect(&contacts, &contacts_panel::friend_group_delete_requested, client_.get(), &client_bridge::delete_friend_group);
+    connect(&contacts, &contacts_panel::add_requested, client_.get(), &client_bridge::add_contact);
+
+    connect(
+        client_.get(),
+        &client_bridge::friend_request_finished,
+        this,
+        [this](qint64 user, QString const& error_message)
+        {
+            chat_page_->contacts().finish_action(user, error_message);
+            if (!error_message.isEmpty())
+            {
+                return;
+            }
+            client_->get_contacts();
+            client_->get_friend_requests();
+            client_->get_conversations();
+        },
+        Qt::AutoConnection);
+
+    connect(chat_page_, &chat_widget::contact_remove_requested, client_.get(), &client_bridge::remove_contact);
+    connect(
+        client_.get(),
+        &client_bridge::contact_removed,
+        this,
+        [this](QString const& error_message)
+        {
+            if (!error_message.isEmpty())
+            {
+                chat_page_->show_error(QStringLiteral("删除好友失败：%1").arg(error_message));
+                return;
+            }
+            client_->get_contacts();
+            client_->get_friend_requests();
+            client_->get_conversations();
+        },
+        Qt::AutoConnection);
+}
+
+void main_window::connect_group_actions()
+{
+    connect(chat_page_, &chat_widget::direct_conversation_requested, client_.get(), &client_bridge::open_direct_conversation);
+    connect(chat_page_, &chat_widget::group_create_requested, client_.get(), &client_bridge::create_group);
+    connect(chat_page_, &chat_widget::group_join_requested, client_.get(), &client_bridge::join_group);
+    connect(chat_page_, &chat_widget::members_requested, dialogs_, &conversation_dialogs::show_group_details);
+    connect(chat_page_,
+            &chat_widget::profile_bookmarks_requested,
+            this,
+            [this](QWidget* parent)
+            {
+                if (connected_ && !reconnect_->active())
+                {
+                    bookmarks_dialog dialog(*client_, *chat_page_, parent);
+                    dialog.exec();
+                }
+            });
+    connect(chat_page_,
+            &chat_widget::bookmark_menu_requested,
+            this,
+            [this](qint64 message, QAction* action)
+            {
+                auto request = std::make_shared<quint64>(client_->get_message_bookmark(message));
+                connect(client_.get(),
+                        &client_bridge::bookmark_state_received,
+                        action,
+                        [action, request](quint64 received, bool bookmarked, QString const& error)
+                        {
+                            if (*request != received)
+                            {
+                                return;
+                            }
+                            action->setData(bookmarked);
+                            action->setEnabled(error.isEmpty());
+                            action->setText(!error.isEmpty() ? QStringLiteral("无法查询收藏状态")
+                                            : bookmarked     ? QStringLiteral("取消收藏")
+                                                             : QStringLiteral("收藏"));
+                        });
+                connect(client_.get(),
+                        &client_bridge::bookmark_changed,
+                        action,
+                        [this, action, message, request](qint64 changed)
+                        {
+                            if (changed == message)
+                            {
+                                action->setEnabled(false);
+                                *request = client_->get_message_bookmark(message);
+                            }
+                        });
+            });
+    connect(chat_page_, &chat_widget::bookmark_requested, client_.get(), &client_bridge::set_message_bookmark);
+    connect(client_.get(),
+            &client_bridge::bookmark_saved,
+            this,
+            [this](qint64, bool bookmarked, QString const& error)
+            {
+                if (!error.isEmpty())
+                {
+                    chat_page_->show_error(error);
+                }
+                else
+                {
+                    chat_page_->show_info(bookmarked ? QStringLiteral("已收藏") : QStringLiteral("已取消收藏"));
+                }
+            });
+    connect(chat_page_, &chat_widget::chat_history_requested, dialogs_, &conversation_dialogs::show_chat_history);
+    connect(client_.get(),
+            &client_bridge::conversation_opened,
+            this,
+            [this](conversation_data conversation, QString error)
+            {
+                if (!error.isEmpty())
+                {
+                    chat_page_->show_error(std::move(error));
+                    return;
+                }
+                chat_page_->open_conversation(std::move(conversation));
+                client_->get_conversations();
+            });
+    connect(client_.get(), &client_bridge::group_join_feedback, chat_page_, &chat_widget::show_info);
+    connect(client_.get(), &client_bridge::group_join_finished, chat_page_, &chat_widget::finish_group_join);
+    connect(client_.get(),
+            &client_bridge::group_join_request_changed,
+            this,
+            [this](qint64, qint64 user, chat::group_join_request_state state)
+            {
+                if (user == chat_page_->self_user())
+                {
+                    if (state == chat::group_join_request_state::kAccepted)
+                    {
+                        client_->get_conversations();
+                    }
+                    if (state != chat::group_join_request_state::kPending)
+                    {
+                        chat_page_->show_info(state == chat::group_join_request_state::kAccepted ? QStringLiteral("入群申请已通过")
+                                                                                                 : QStringLiteral("入群申请被拒绝"));
+                    }
+                }
+                else
+                {
+                    client_->get_conversations();
+                }
+            });
+    auto& groups = chat_page_->groups();
+    connect(&groups, &groups_panel::join_requests_needed, client_.get(), &client_bridge::get_group_join_requests);
+    connect(&groups, &groups_panel::join_response_requested, client_.get(), &client_bridge::respond_group_join_request);
+    connect(client_.get(), &client_bridge::group_join_requests_received, &groups, &groups_panel::set_join_requests);
+    connect(client_.get(),
+            &client_bridge::group_join_response_finished,
+            this,
+            [this](qint64 conversation, qint64 user, bool accept, QString const& error)
+            {
+                chat_page_->groups().finish_join_response(conversation, user, accept, error);
+                if (error.isEmpty())
+                {
+                    client_->get_members(conversation);
+                    client_->get_conversations();
+                }
+            });
+    connect(client_.get(),
+            &client_bridge::group_action_finished,
+            this,
+            [this](qint64 conversation, bool left, QString const& error)
+            {
+                if (error.isEmpty())
+                {
+                    if (left)
+                    {
+                        chat_page_->close_conversation(conversation);
+                    }
+                    else
+                    {
+                        client_->get_members(conversation);
+                    }
+                    client_->get_conversations();
+                }
+            });
+
+    connect(
+        client_.get(),
+        &client_bridge::conversation_changed,
+        this,
+        [this](qint64 conversation, bool removed)
+        {
+            if (removed)
+            {
+                chat_page_->avatars().forget_group(conversation);
+                notifications_->discard_conversation(conversation);
+                chat_page_->close_conversation(conversation);
+            }
+            client_->get_conversations();
+            auto room = chat_page_->conversation(conversation);
+            if (!removed && room && room->group())
+            {
+                client_->get_members(conversation);
+            }
+            if (conversation == chat_page_->active_conversation())
+            {
+                chat_page_->invalidate_members(conversation);
+                chat_page_->reading().begin_refresh();
+            }
+        },
+        Qt::AutoConnection);
+    connect(client_.get(), &client_bridge::members_received, chat_page_, &chat_widget::set_members);
+}
+
+void main_window::connect_messages()
+{
+    connect(chat_page_,
+            &chat_widget::conversation_selected,
+            this,
+            [this](qint64 user, bool group)
+            {
+                if (group)
+                {
+                    client_->get_members(user);
+                }
+            });
+
+    connect(chat_page_, &chat_widget::history_requested, client_.get(), &client_bridge::get_messages);
+    chat_page_->set_downloads(client_->downloads());
+
+    auto& composer = chat_page_->composer();
+    connect(&composer, &message_composer::send_message_requested, client_.get(), &client_bridge::send_message);
+    connect(&composer, &message_composer::draft_save_requested, client_.get(), &client_bridge::save_draft);
+    connect(&composer, &message_composer::draft_reply_requested, client_.get(), &client_bridge::validate_draft_reply);
+    connect(client_.get(), &client_bridge::draft_reply_validated, &composer, &message_composer::validate_draft_reply);
+    connect(client_.get(), &client_bridge::draft_conversations_unavailable, chat_page_, &chat_widget::invalidate_draft_replies);
+    connect(client_.get(), &client_bridge::drafts_restored, &composer, &message_composer::restore_drafts);
+    connect(client_.get(), &client_bridge::draft_synced, &composer, &message_composer::apply_synced_draft);
+    connect(client_.get(), &client_bridge::text_saved, &composer, &message_composer::finish_text_save);
+    connect(client_.get(), &client_bridge::pending_text_changed, chat_page_, &chat_widget::update_pending_text);
+    connect(chat_page_, &chat_widget::pending_text_action_requested, client_.get(), &client_bridge::change_pending_text);
+    connect(client_.get(), &client_bridge::pending_text_discarded, chat_page_, &chat_widget::discard_pending_text);
+    connect(client_.get(), &client_bridge::pending_texts_restored, chat_page_, &chat_widget::reconcile_pending_texts);
+    connect(&composer, &message_composer::typing_requested, client_.get(), &client_bridge::set_typing);
+    connect(client_.get(), &client_bridge::typing_changed, chat_page_, &chat_widget::set_typing, Qt::AutoConnection);
+    connect(client_.get(), &client_bridge::poll_write_finished, chat_page_, &chat_widget::finish_poll_write);
+    connect(chat_page_,
+            &chat_widget::poll_write_requested,
+            this,
+            [this](qint64 room, qint64 message, qint64 choice)
+            {
+                if (choice < 0)
+                {
+                    client_->close_poll(room, message);
+                }
+                else
+                {
+                    client_->vote_poll(room, message, choice);
+                }
+            });
+    connect(&composer, &message_composer::poll_requested, this, [this](qint64 room) { compose_poll(*client_, *chat_page_, room); });
+    connect(chat_page_, &chat_widget::live_poll_added, client_.get(), &client_bridge::refresh_live_poll);
+    connect(client_.get(), &client_bridge::poll_changed, chat_page_, &chat_widget::update_poll);
+    connect(chat_page_, &chat_widget::bundle_requested, client_.get(), &client_bridge::forward_bundle);
+    connect(chat_page_,
+            &chat_widget::content_requested,
+            this,
+            [this](qint64 room, qint64 message, QString const& kind)
+            {
+                if (message <= chat_page_->history_floor(room))
+                {
+                    return;
+                }
+                if (kind == QStringLiteral("poll"))
+                {
+                    chat_page_->open_poll_results(*client_, room, message);
+                }
+                else if (kind == QStringLiteral("bundle"))
+                {
+                    show_bundle(*client_, *chat_page_, room, message, this);
+                }
+            });
+    connect(chat_page_, &chat_widget::forward_to_contact_requested, client_.get(), &client_bridge::forward_to_contact);
+    connect(chat_page_, &chat_widget::forward_requested, client_.get(), &client_bridge::forward_messages);
+    connect(chat_page_, &chat_widget::attachment_send_requested, client_.get(), &client_bridge::send_attachment);
+    connect(chat_page_, &chat_widget::attachment_interrupt_requested, client_.get(), &client_bridge::interrupt_attachment);
+    connect(client_.get(), &client_bridge::attachment_progress, chat_page_, &chat_widget::attachment_progress);
+    connect(client_.get(), &client_bridge::attachment_restored, chat_page_, &chat_widget::restore_attachment);
+    connect(client_.get(), &client_bridge::attachment_cancelled, chat_page_, &chat_widget::attachment_cancelled);
+    connect(
+        client_.get(),
+        &client_bridge::send_finished,
+        this,
+        [this](qint64 conversation, qint64 client_id, message_data message, QString const& error, send_status status)
+        {
+            auto const sent = status == send_status::kSent;
+            chat_page_->finish_send(conversation, client_id, std::move(message), error, status);
+            if (sent)
+            {
+                client_->get_conversations();
+                client_->get_presence();
+            }
+        },
+        Qt::AutoConnection);
+    connect(chat_page_,
+            &chat_widget::attachment_open_requested,
+            this,
+            [this](qint64 conversation, qint64 message, QString filename, bool preview)
+            { dialogs_->show_attachment(conversation, message, std::move(filename), preview, this); });
+    connect(
+        &chat_page_->images(), &message_images::requested, client_.get(), [this](qint64 room, qint64 id) { client_->get_message_image(room, id); });
+    connect(client_.get(), &client_bridge::message_image_received, &chat_page_->images(), &message_images::receive, Qt::AutoConnection);
+    connect(&chat_page_->voices(), &voice_player::requested, client_.get(), &client_bridge::get_voice);
+    connect(client_.get(), &client_bridge::voice_received, &chat_page_->voices(), &voice_player::receive, Qt::AutoConnection);
+
+    connect(
+        client_.get(),
+        &client_bridge::messages_received,
+        this,
+        [this](qint64 user,
+               QList<message_data> messages,
+               read_positions positions,
+               history_page page,
+               bool has_more,
+               bool has_newer,
+               std::optional<qint64> first_unread,
+               QString const& error_message)
+        {
+            if (!error_message.isEmpty())
+            {
+                chat_page_->set_history_error(user, error_message);
+                return;
+            }
+
+            chat_page_->set_messages(user, std::move(messages), std::move(positions), page, has_more, has_newer, first_unread);
+        },
+        Qt::AutoConnection);
+
+    connect(
+        client_.get(),
+        &client_bridge::message_received,
+        this,
+        [this](message_data message)
+        {
+            auto const user = message.conversation;
+            auto const outgoing = message.from == chat_page_->self_user();
+            notifications_->notify(message);
+            chat_page_->add_message(user, std::move(message));
+            if (outgoing || !reading_conversation(user))
+            {
+                client_->get_conversations();
+            }
+            if (!outgoing && !reading_conversation(user))
+            {
+                client_->get_presence();
+            }
+        },
+        Qt::AutoConnection);
+
+    connect(chat_page_, &chat_widget::delete_message_requested, client_.get(), &client_bridge::delete_message);
+    connect(chat_page_, &chat_widget::reaction_requested, client_.get(), &client_bridge::set_message_reaction);
+    connect(
+        client_.get(),
+        &client_bridge::reaction_changed,
+        this,
+        [this](qint64 conversation, qint64 message, qint64 revision, QList<reaction_data> reactions, QString error)
+        {
+            if (!error.isEmpty())
+            {
+                chat_page_->set_message_error(conversation, std::move(error));
+                return;
+            }
+            if (!chat_page_->set_reactions(conversation, message, revision, std::move(reactions)) && message > chat_page_->latest_message_id())
+            {
+                if (conversation == chat_page_->active_conversation())
+                {
+                    chat_page_->reading().begin_refresh();
+                }
+            }
+        },
+        Qt::AutoConnection);
+    connect(chat_page_, &chat_widget::edit_message_requested, client_.get(), &client_bridge::edit_message);
+    connect(chat_page_, &chat_widget::group_message_pin_requested, client_.get(), &client_bridge::set_group_pinned_message);
+    connect(client_.get(),
+            &client_bridge::group_pin_finished,
+            this,
+            [this](qint64 conversation, QString error)
+            {
+                if (!error.isEmpty())
+                {
+                    chat_page_->set_message_error(conversation, std::move(error));
+                }
+                else
+                {
+                    client_->get_conversations();
+                }
+            });
+    connect(
+        client_.get(),
+        &client_bridge::message_updated,
+        this,
+        [this](qint64 conversation, message_data message, QString error)
+        {
+            if (!error.isEmpty())
+            {
+                chat_page_->set_message_error(conversation, std::move(error));
+                return;
+            }
+            notifications_->update(message);
+            chat_page_->update_message(std::move(message));
+            client_->get_conversations();
+        },
+        Qt::AutoConnection);
+
+    connect(
+        client_.get(),
+        &client_bridge::messages_read,
+        this,
+        [this](qint64 conversation, qint64 user, qint64 message)
+        {
+            chat_page_->set_read_message(conversation, user, message);
+            if (user == chat_page_->self_user())
+            {
+                client_->get_conversations();
+            }
+        },
+        Qt::AutoConnection);
+
+    connect(
+        client_.get(),
+        &client_bridge::read_marked,
+        this,
+        [this](qint64 user, qint64 message, QString const& error_message)
+        {
+            if (!error_message.isEmpty())
+            {
+                chat_page_->read_failed(user);
+                chat_page_->set_message_error(user, error_message);
+                return;
+            }
+            chat_page_->set_read_message(user, chat_page_->self_user(), message);
+            client_->get_conversations();
+        },
+        Qt::AutoConnection);
+}
+
+void main_window::finish_window_setup()
+{
+    update_window_chrome();
+    connect(&theme_manager::instance(),
+            &theme_manager::changed,
+            this,
+            [this]
+            {
+                setStyleSheet(chat_style_sheet());
+                tray_->setIcon(svg_icon(u"chat", themed("accent"), QSize(32, 32)));
+                if (settings_)
+                {
+                    settings_->set_account(session_username_,
+                                           avatar_icon(session_username_, 48, chat_page_->avatars().image(chat_page_->self_user())));
+                }
+                login_page_->refresh_theme();
+                if (title_bar_)
+                {
+                    title_bar_->refresh_theme();
+                }
+                chat_page_->refresh_theme();
+            });
+#if defined(CHAT_HAVE_XCB)
+    qApp->installNativeEventFilter(this);
+#endif
+#if defined(CHAT_HAVE_DBUS)
+    auto* tray_watcher = new QDBusServiceWatcher(
+        QStringLiteral("org.kde.StatusNotifierWatcher"), QDBusConnection::sessionBus(), QDBusServiceWatcher::WatchForUnregistration, this);
+    connect(
+        tray_watcher,
+        &QDBusServiceWatcher::serviceUnregistered,
+        this,
+        [this]
+        {
+            if (!isVisible() && pages_->currentWidget() == chat_page_)
+            {
+                restore_window();
+            }
+        },
+        Qt::QueuedConnection);
+#endif
+    login_page_->apply_input_font();
+    registration_dialog_->apply_input_font();
+    login_page_->focus_input();
+}
+
+void main_window::closeEvent(QCloseEvent* event)
+{
+    if (close_to_tray_ && pages_->currentWidget() == chat_page_ && QSystemTrayIcon::isSystemTrayAvailable() && tray_->isVisible())
+    {
+        if (settings_)
+        {
+            settings_->reject();
+        }
+        hide();
+        event->ignore();
+        return;
+    }
+    if (!quit_confirmed_ && !confirm_quit())
+    {
+        event->ignore();
+        return;
+    }
+    QMainWindow::closeEvent(event);
+}
+
+bool main_window::confirm_quit()
+{
+    return !chat_page_->composer().saving_text() ||
+           confirm_action(this, QStringLiteral("退出 Chat"), QStringLiteral("正在保存一条消息，仍要退出？"), QStringLiteral("退出"));
+}
+
+void main_window::show_devices()
+{
+    if (connected_ && !reconnect_->active())
+    {
+        login_sessions_dialog dialog(*client_, settings_);
+        dialog.exec();
+    }
+}
+
+void main_window::show_blocked_users()
+{
+    blocked_users_dialog dialog(*chat_page_, settings_ ? static_cast<QWidget*>(settings_) : this);
+    dialog.exec();
+}
+
+void main_window::confirm_logout()
+{
+    auto const warning = chat_page_->composer().saving_text() ? QStringLiteral("正在保存一条消息。") : QString{};
+    if (confirm_action(
+            settings_, QStringLiteral("退出登录"), warning + QStringLiteral("退出当前账号？应用会返回登录页。"), QStringLiteral("退出登录")))
+    {
+        settings_->close();
+        logout();
+    }
+}
+
+void main_window::show_settings()
+{
+    if (!settings_)
+    {
+        settings_ = new settings_dialog(this);
+        connect(settings_,
+                &settings_dialog::account_requested,
+                this,
+                [this] { chat_page_->show_user_details(chat_page_->self_user(), session_username_, settings_); });
+        connect(settings_, &settings_dialog::devices_requested, this, &main_window::show_devices);
+        connect(settings_, &settings_dialog::blocked_users_requested, this, &main_window::show_blocked_users);
+        connect(chat_page_,
+                &chat_widget::connection_availability_changed,
+                settings_,
+                [this] { settings_->set_online(chat_page_->connection_available()); });
+        connect(settings_, &settings_dialog::logout_requested, this, &main_window::confirm_logout);
+        connect(settings_,
+                &settings_dialog::desktop_notifications_changed,
+                this,
+                [this](bool enabled)
+                {
+                    notifications_->set_enabled(enabled);
+                    save_setting(QStringLiteral("notifications/desktop_enabled"), enabled);
+                });
+        connect(settings_,
+                &settings_dialog::message_preview_changed,
+                this,
+                [this](bool enabled)
+                {
+                    notifications_->set_preview(enabled);
+                    save_setting(QStringLiteral("notifications/show_preview"), enabled);
+                });
+        connect(settings_,
+                &settings_dialog::control_enter_changed,
+                this,
+                [this](bool enabled)
+                {
+                    chat_page_->composer().set_control_enter_send(enabled);
+                    save_setting(QStringLiteral("chat/send_key"), enabled ? QStringLiteral("ctrl_enter") : QStringLiteral("enter"));
+                });
+        connect(settings_,
+                &settings_dialog::close_to_tray_changed,
+                this,
+                [this](bool enabled)
+                {
+                    close_to_tray_ = enabled;
+                    save_setting(QStringLiteral("window/close_behavior"), enabled ? QStringLiteral("tray") : QStringLiteral("quit"));
+                });
+        connect(&chat_page_->avatars(),
+                &avatar_cache::changed,
+                settings_,
+                [this](qint64 user)
+                {
+                    if (user == chat_page_->self_user())
+                    {
+                        settings_->set_account(session_username_, avatar_icon(session_username_, 48, chat_page_->avatars().image(user)));
+                    }
+                });
+    }
+    settings_->set_account(session_username_, avatar_icon(session_username_, 48, chat_page_->avatars().image(chat_page_->self_user())));
+    settings_->set_online(chat_page_->connection_available());
+    settings_->set_options(notifications_->enabled(),
+                           notifications_->preview(),
+                           chat_page_->composer().control_enter_send(),
+                           close_to_tray_,
+                           QSystemTrayIcon::isSystemTrayAvailable());
+    if (settings_->isVisible())
+    {
+        settings_->raise();
+        settings_->activateWindow();
+    }
+    else
+    {
+        settings_->open();
+    }
+}
+
+void main_window::update_window_chrome()
+{
+    auto const chatting = pages_->currentWidget() == chat_page_;
+    login_page_->server_settings()->setVisible(!chatting);
+    frame_->apply_state(chatting, !isMaximized() && !isFullScreen());
+}
+
+#if defined(CHAT_HAVE_XCB)
+bool main_window::nativeEventFilter(QByteArray const& event_type, void* message, qintptr*)
+{
+    if (event_type == "xcb_generic_event_t" && (static_cast<xcb_generic_event_t*>(message)->response_type & 0x7f) == XCB_DESTROY_NOTIFY &&
+        !isVisible() && pages_->currentWidget() == chat_page_)
+    {
+        QMetaObject::invokeMethod(
+            this,
+            [this]
+            {
+                if (!isVisible() && pages_->currentWidget() == chat_page_ && !QSystemTrayIcon::isSystemTrayAvailable())
+                {
+                    restore_window();
+                }
+            },
+            Qt::QueuedConnection);
+    }
+    return false;
+}
+#endif
+
+main_window::~main_window()
+{
+#if defined(CHAT_HAVE_XCB)
+    qApp->removeNativeEventFilter(this);
+#endif
+    chat_page_->composer().flush_draft();
+    client_->downloads().clear_tasks();
+    notifications_->clear();
+    client_.reset();
+}
+
+void main_window::changeEvent(QEvent* event)
+{
+    QMainWindow::changeEvent(event);
+    if (event->type() == QEvent::WindowStateChange)
+    {
+        update_window_chrome();
+    }
+    if (event->type() == QEvent::ActivationChange && isActiveWindow())
+    {
+        QTimer::singleShot(0, this, [this] { chat_page_->reading().mark_visible(); });
+    }
+}
+
+bool main_window::reading_conversation(qint64 conversation) const
+{
+    return connected_ && !reconnect_->active() && pages_->currentWidget() == chat_page_ && chat_page_->active_conversation() == conversation &&
+           chat_page_->reading().viewing_latest();
+}
+
+void main_window::restore_window(QString const& activation_token)
+{
+    if (isMinimized())
+    {
+        setWindowState(windowState() & ~Qt::WindowMinimized);
+    }
+    show();
+    raise();
+    if (!activation_token.isEmpty() && QGuiApplication::platformName().startsWith(QStringLiteral("wayland")))
+    {
+        auto const previous = qgetenv("XDG_ACTIVATION_TOKEN");
+        qputenv("XDG_ACTIVATION_TOKEN", activation_token.toUtf8());
+        activateWindow();
+        if (previous.isNull())
+        {
+            qunsetenv("XDG_ACTIVATION_TOKEN");
+        }
+        else
+        {
+            qputenv("XDG_ACTIVATION_TOKEN", previous);
+        }
+        return;
+    }
+    activateWindow();
+}
+
+void main_window::start_login()
+{
+    auto const server = login_page_->server();
+    auto const username = login_page_->username();
+
+    if (server.isEmpty())
+    {
+        show_login_error(QStringLiteral("请在服务器设置中填写连接地址"));
+        return;
+    }
+    if (username.isEmpty())
+    {
+        show_login_error(QStringLiteral("请输入用户名"));
+        return;
+    }
+
+    pending_username_ = username;
+    pending_password_ = login_page_->password();
+    pending_action_ = pending_action::kLogin;
+    set_login_busy(true);
+
+    if (connected_)
+    {
+        authenticate();
+        return;
+    }
+
+    login_page_->set_status(QStringLiteral("正在连接…"));
+    client_->connect_to_server(server);
+}
+
+void main_window::start_registration(QString const& username, QString const& password)
+{
+    pending_username_ = username;
+    pending_password_ = password;
+    pending_action_ = pending_action::kRegistration;
+    registration_dialog_->set_status({});
+    set_login_busy(true);
+    registration_dialog_->set_busy(true);
+
+    if (connected_)
+    {
+        register_user();
+        return;
+    }
+
+    registration_dialog_->set_status(QStringLiteral("正在连接…"));
+    client_->connect_to_server(login_page_->server());
+}
+
+void main_window::authenticate()
+{
+    login_page_->set_status(QStringLiteral("正在登录…"));
+    client_->authenticate(pending_username_, pending_password_);
+    pending_password_.clear();
+    login_page_->clear_password();
+}
+
+void main_window::register_user()
+{
+    registration_dialog_->set_status(QStringLiteral("正在注册…"));
+    client_->register_user(pending_username_, pending_password_);
+}
+
+void main_window::logout()
+{
+    if (logout_pending_)
+    {
+        return;
+    }
+    chat_page_->composer().flush_draft();
+    reconnect_->stop();
+    logout_pending_ = true;
+    chat_page_->set_connection_available(false);
+    client_->logout_session();
+}
+
+void main_window::set_login_busy(bool busy) { login_page_->set_busy(busy, connected_); }
+
+void main_window::show_login_error(QString message)
+{
+    pending_action_ = pending_action::kNone;
+    pending_password_.clear();
+    client_->close();
+    set_login_busy(false);
+    login_page_->show_error(std::move(message));
+}
+
+void main_window::show_registration_error(QString message)
+{
+    pending_action_ = pending_action::kNone;
+    pending_password_.clear();
+    client_->close();
+    registration_dialog_->set_busy(false);
+    set_login_busy(false);
+    registration_dialog_->show_error(std::move(message));
+}
+
+void main_window::show_authenticated_page(qint64 user)
+{
+    unconfirmed_clears_.clear();
+    chat_page_->set_user(pending_username_, user, login_page_->server());
+    client_->restore_drafts(user);
+    client_->restore_texts();
+    client_->restore_attachments();
+    chat_page_->set_connection_available(true);
+    chat_page_->set_connection_status({}, false);
+    chat_page_->set_loading();
+    pages_->setCurrentWidget(chat_page_);
+    tray_->show();
+    client_->get_conversations();
+    client_->get_contacts();
+    client_->get_friend_requests();
+    chat_page_->blocks().refresh();
+}
+
+void main_window::begin_reconnect()
+{
+    if (reconnect_->active() || session_server_.isEmpty() || session_username_.isEmpty())
+    {
+        return;
+    }
+    reconnect_->begin();
+    chat_page_->set_connection_available(false);
+    reconnect_->retry_now();
+}
+
+void main_window::finish_reconnect()
+{
+    pending_action_ = pending_action::kNone;
+    reconnect_->finish();
+    chat_page_->set_connection_available(true);
+    chat_page_->avatars().retry();
+
+    auto const user = chat_page_->active_conversation();
+    if (user > 0)
+    {
+        chat_page_->reading().begin_refresh();
+        if (auto room = chat_page_->conversation(user); room && room->group())
+        {
+            client_->get_members(user);
+        }
+    }
+    client_->restore_drafts(chat_page_->self_user());
+    client_->restore_texts();
+    client_->restore_attachments();
+    client_->get_conversations();
+    client_->get_contacts();
+    client_->get_friend_requests();
+    chat_page_->blocks().refresh();
+}
+
+void main_window::return_to_login(QString message)
+{
+    chat_page_->composer().flush_draft();
+    unconfirmed_clears_.clear();
+    notifications_->clear();
+    auto const dialogs = findChildren<QDialog*>();
+    for (auto* dialog : dialogs | std::views::reverse)
+    {
+        if (dialog->isVisible())
+        {
+            dialog->done(QDialog::Rejected);
+        }
+    }
+    tray_->hide();
+    auto const username = session_username_;
+    reconnect_->stop();
+    pending_action_ = pending_action::kNone;
+    pending_username_.clear();
+    pending_password_.clear();
+    session_server_.clear();
+    session_username_.clear();
+    chat_page_->set_connection_available(false);
+    client_->downloads().clear_tasks();
+    chat_page_->set_user({});
+    pages_->setCurrentWidget(login_page_);
+    login_page_->set_username(username);
+    login_page_->clear_password();
+    login_page_->set_status(std::move(message));
+    set_login_busy(false);
+    login_page_->set_server_enabled(true);
+
+    client_->close();
+}

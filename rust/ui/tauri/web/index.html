@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>Chat · Tauri</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="visible.js"></script>
+  <script defer src="shortcuts.js"></script>
+  <script defer src="tools.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <div class="app">
+    <div id="notice" role="alert" class="bar notice" hidden>
+      <span id="reason"></span>
+      <button class="quiet" id="dismiss">关闭</button>
+    </div>
+    <main class="entry" id="entry">
+      <form class="login" id="login">
+        <h1>Chat</h1>
+        <label>服务器<input id="server" required spellcheck="false"></label>
+        <select id="recent" aria-label="最近账号" hidden></select>
+        <label>账号<input id="username" required spellcheck="false" autocomplete="username"></label>
+        <label>密码<input id="password" type="password" placeholder="留空可恢复已有会话" autocomplete="current-password"></label>
+        <label id="repeat" hidden>确认密码<input id="confirmation" type="password" autocomplete="new-password"></label>
+        <div class="bar">
+          <button id="submit">登录</button>
+          <button class="quiet" type="button" id="register">注册</button>
+        </div>
+      </form>
+    </main>
+    <main class="workspace" id="workspace" hidden>
+      <div class="app-title">
+        <strong>Chat</strong>
+        <span id="status"></span>
+      </div>
+      <aside>
+        <header class="bar sidebar-tools">
+          <details class="account">
+            <summary class="menu" title="主菜单" aria-label="主菜单"></summary>
+            <div class="actions">
+              <strong class="identity" id="account"></strong>
+              <label>外观主题<select id="appearance"></select></label>
+              <button id="tools">工具</button>
+              <button id="refresh">刷新会话</button>
+              <button id="logout">退出登录</button>
+            </div>
+          </details>
+          <label class="grow room-filter">
+            <input id="room-search" type="search" placeholder="搜索" aria-label="搜索会话" autocomplete="off">
+          </label>
+          <button class="discover" id="discover" title="发现公开频道" aria-label="发现公开频道"></button>
+        </header>
+        <nav class="scroll" id="rooms" aria-label="会话"></nav>
+      </aside>
+      <section id="directory" hidden>
+        <header class="bar"><h2 class="grow">公开频道</h2><button class="quiet" id="back">返回聊天</button></header>
+        <form class="bar tools" id="search">
+          <input id="query" aria-label="搜索频道" placeholder="搜索频道名称">
+          <button>搜索</button>
+        </form>
+        <div class="scroll">
+          <div id="channels"></div>
+          <button class="quiet center" id="more" hidden>加载更多频道</button>
+        </div>
+        <details class="create" id="creation">
+          <summary>创建频道</summary>
+          <form class="bar" id="create">
+            <input id="newTitle" required aria-label="新频道名称" placeholder="新频道名称">
+            <button>创建</button>
+          </form>
+        </details>
+      </section>
+      <section id="chat">
+        <header class="bar room-title">
+          <span id="room-avatar" class="avatar" aria-hidden="true"></span>
+          <div class="grow"><h2 id="title"></h2><small id="subtitle"></small></div>
+          <button class="quiet" id="selection_menu" hidden></button>
+          <button class="quiet" id="go_back" hidden>返回</button>
+          <button class="quiet" id="latest" hidden>最新</button>
+          <button id="leave" class="quiet" hidden>频道设置</button>
+        </header>
+        <div class="bar pin" id="pin" hidden>
+          <button class="quiet grow" id="pin-jump"></button>
+          <button class="quiet" id="unpin">取消置顶消息</button>
+        </div>
+        <div class="bar confirm" id="confirm" hidden>
+          <span id="prompt" class="grow"></span>
+          <button class="quiet" id="cancel">取消</button>
+          <button id="proceed" class="danger">确认</button>
+        </div>
+        <div class="scroll timeline" id="timeline">
+          <div class="messages">
+            <button id="history" class="quiet center" hidden>加载更早消息</button>
+            <div id="messages"></div>
+            <button class="quiet center" id="newer" hidden>加载更新消息</button>
+          </div>
+        </div>
+        <div class="bar pin" id="reply" hidden>
+          <span class="grow" id="reply-text"></span>
+          <button type="button" class="quiet" id="cancel-reply">取消回复</button>
+        </div>
+        <form class="bar bottom" id="composer">
+          <textarea rows="1" id="draft" aria-label="消息" autocomplete="off"></textarea>
+          <button type="button" class="quiet" id="markdown" title="Markdown">MD</button>
+          <button type="button" class="quiet" id="emoji" title="插入表情">☺</button>
+          <button type="button" class="quiet" id="mention" title="提醒群成员">@</button>
+          <button type="button" class="quiet" id="attach" title="文件与语音">＋</button>
+          <button id="send" disabled>发送</button>
+        </form>
+        <p id="readOnly" class="bottom hint"></p>
+      </section>
+    </main>
+    <main class="tool-page" aria-labelledby="tool-title" hidden>
+      <header class="bar">
+        <button class="quiet" id="tool-back">返回</button>
+        <h2 class="grow" id="tool-title" tabindex="-1"></h2>
+        <span id="tool-busy" role="status" hidden>处理中…</span>
+        <button class="quiet" id="tool-close">关闭</button>
+      </header>
+      <div id="tool-error" class="notice" role="alert" hidden></div>
+      <div class="scroll" id="tool-scroll">
+        <div class="tool-rows" id="tool-rows"></div>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

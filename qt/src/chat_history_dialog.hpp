@@ -1,0 +1,73 @@
+#ifndef CHAT_QT_SRC_CHAT_HISTORY_DIALOG_HPP
+#define CHAT_QT_SRC_CHAT_HISTORY_DIALOG_HPP
+
+#include <QDialog>
+#include <QList>
+#include <QHash>
+
+#include <chat/message.hpp>
+
+#include "message_data.hpp"
+
+class message_images;
+class download_tasks;
+class QLabel;
+class empty_state;
+class QListWidget;
+class QListWidgetItem;
+class QPushButton;
+class QTabBar;
+
+class chat_history_dialog final : public QDialog
+{
+    Q_OBJECT
+
+   public:
+    using category = chat::message_category;
+
+    chat_history_dialog(
+        qint64 conversation, QString const& title, QWidget* parent, message_images* images = nullptr, download_tasks* downloads = nullptr);
+    void set_history(qint64 conversation, QList<message_data> messages, bool has_more, QString const& error);
+    void start(category initial = category::kImages);
+    void update_message(qint64 conversation, message_data message, QString const& error);
+    void add_message(message_data message);
+    void interrupt_loading();
+
+   signals:
+    void history_requested(chat::message_category category, qint64 before);
+    void message_activated(qint64 message);
+    void image_requested(qint64 message, QString filename);
+
+   private:
+    void reload();
+    category current_category() const;
+    void request_more();
+    void update_status();
+    void update_empty();
+    bool matches(message_data const& message) const;
+    void add_messages(QList<message_data> messages, bool has_more);
+    void insert_newest(message_data message);
+    void show_menu(QPoint position);
+    void activate(QListWidgetItem const& item);
+    void set_row(QListWidgetItem& item, message_data const& message);
+    QListWidgetItem* item_for_message(qint64 id) const;
+    bool eventFilter(QObject* watched, QEvent* event) override;
+    void observe_visible_images();
+
+    qint64 conversation_;
+    message_images* images_;
+    download_tasks* downloads_;
+    QTabBar* tabs_ = nullptr;
+    QListWidget* list_ = nullptr;
+    QLabel* status_ = nullptr;
+    QPushButton* more_ = nullptr;
+    empty_state* empty_ = nullptr;
+    qint64 before_ = 0;
+    QHash<qint64, message_data> page_updates_;
+    QList<message_data> messages_;
+    QList<message_data> arrivals_;
+    bool has_more_ = true;
+    bool loading_ = false;
+};
+
+#endif

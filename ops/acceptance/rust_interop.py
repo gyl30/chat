@@ -1,0 +1,125 @@
+import argparse
+import asyncio
+import json
+import os
+from contextlib import AsyncExitStack
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+from isolated import Client, chat, connect, login, port
+
+
+STORAGE = dict(
+    CHAT_S3_ENDPOINT="127.0.0.1:1",
+    CHAT_S3_BUCKET="isolated",
+    CHAT_S3_ACCESS_KEY="local",
+    CHAT_S3_SECRET_KEY="local",
+    CHAT_S3_HTTPS="0",
+    CHAT_S3_REGION="us-east-1",
+)
+
+
+async def check_routes(client):
+    source = Path(__file__).resolve().parents[2] / "src/chat_session.cpp"
+    routes = re.findall(r'\{"(\w+)", &chat_session::\w+(, true)?\}', source.read_text())
+    assert routes
+    for name, public in routes:
+        response = await client.ask(name)
+        code = response.get("error", {}).get("code")
+        assert code == (-32602 if public else -32001), (name, code)
+    assert (await client.ask("unknown_method"))["error"]["code"] == -32601
+    print(f"PASS {len(routes)} C++ routes and access checks")
+
+
+def check_lock(db, other):
+    try:
+        result = subprocess.run(
+            [other, str(port()), "8", db],
+            env=dict(os.environ, **STORAGE),
+            capture_output=True,
+            timeout=5,
+        )
+    except subprocess.TimeoutExpired as err:
+        raise AssertionError(f"{other} opened an active database") from err
+    assert result.returncode > 0, result
+
+
+async def check_missing_upload(client, query_error):
+    for method, reason in (
+        ("finish_attachment", "Attachment upload incomplete"),
+        ("query_attachment", query_error),
+    ):
+        missing = await client.ask(method, upload=11)
+        assert missing.get("error") == {"code": -32008, "message": reason}, missing
+
+
+async def switch(db, first, second):
+    device = "a" * 64
+    with chat(db, STORAGE, server=first) as url:
+        check_lock(db, second)
+        async with AsyncExitStack() as stack:
+            a = Client(await stack.enter_async_context(connect(url)))
+            await check_routes(a)
+            await a.ok("register", username="甲", password="old-pass")
+            invalid = await a.ask("authenticate", username="甲", password="pass", device_secret="invalid")
+            assert invalid.get("error", {}).get("code") == -32602, invalid
+            auth = await a.ok("authenticate", username="甲", password="old-pass", device_secret=device)
+            async with connect(url) as ws:
+                mirror = Client(ws)
+                shared = await mirror.ok("resume_session", token=auth["token"], device_secret=device)
+                assert shared["session"] == auth["session"]
+                await a.ok("change_password", current_password="old-pass", new_password="pass")
+                event = json.loads(await asyncio.wait_for(ws.recv(), 5))
+                assert event["method"] == "login_sessions_changed", event
+                sessions = (await mirror.ok("list_login_sessions"))["sessions"]
+                assert [s["id"] for s in sessions] == [auth["session"]]
+            b = await login(stack, url, "乙", "b", True)
+            await a.ok("send_friend_request", user=2)
+            await b.ok("respond_friend_request", user=1, accept=True)
+            room = (await a.ok("open_direct_conversation", user=2))["conversation"]
+            params = dict(conversation=room, client_id=11, text="切换前")
+            original = await a.ok("send_message", **params)
+            await check_missing_upload(a, "Upload unavailable")
+            channel = await a.ok("create_channel", title="双端互通")
+            await b.ok("subscribe_channel", **channel)
+            await a.ok("send_message", **channel, client_id=13, text="频道消息")
+    with chat(db, STORAGE, server=second) as url:
+        check_lock(db, first)
+        async with AsyncExitStack() as stack:
+            a = Client(await stack.enter_async_context(connect(url)))
+            restored = await a.ok("resume_session", token=auth["token"], device_secret=device)
+            assert restored["user"] == auth["user"]
+            assert (await a.ok("send_message", **params))["id"] == original["id"]
+            b = await login(stack, url, "乙", "b")
+            await b.ok("send_message", conversation=room, client_id=12, text="切换后")
+            assert (await b.ok("get_messages", **channel))["messages"][0]["text"] == "频道消息"
+            denied = await b.ask("send_message", **channel, client_id=14, text="订阅者")
+            assert denied["error"]["code"] == -32006, denied
+            await a.ok("send_message", **channel, client_id=15, text="继续发布")
+    with chat(db, STORAGE, server=first) as url:
+        async with AsyncExitStack() as stack:
+            a = Client(await stack.enter_async_context(connect(url)))
+            assert (await a.ok("authenticate", username="甲", password="pass"))["authenticated"]
+            await check_missing_upload(a, "Device authentication required")
+            rows = (await a.ok("get_messages", conversation=room))["messages"]
+            assert [row["text"] for row in rows] == ["切换前", "切换后"], rows
+            rows = (await a.ok("get_messages", **channel))["messages"]
+            assert [row["text"] for row in rows] == ["频道消息", "继续发布"], rows
+    print(f"PASS {first} -> {second} -> {first} lock, login, password change, resume, history, retry, upload errors and channels")
+
+
+async def run():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--rust", type=Path, default=Path("target/debug/chat-server"))
+    parser.add_argument("--cpp", type=Path)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="chat-interop-") as tmp:
+        await switch(Path(tmp) / "rust.db", args.rust, args.cpp or args.rust)
+        if args.cpp:
+            await switch(Path(tmp) / "cpp.db", args.cpp, args.rust)
+
+
+if __name__ == "__main__":
+    asyncio.run(run())

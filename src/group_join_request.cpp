@@ -1,0 +1,143 @@
+#include <charconv>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <utility>
+
+#include <simdjson.h>
+
+#include "chat_session.hpp"
+#include "database.hpp"
+#include "group_access_store.hpp"
+#include "json_codec.hpp"
+
+boost::capy::task<simdjson::error_code> chat_session::handle_group_join_request(json_rpc_request& request, std::string& response)
+{
+    auto const configuring = request.method == "set_group_join_approval";
+    auto const responding = request.method == "respond_group_join_request";
+    std::int64_t conversation = 0, user = 0;
+    std::optional<std::int64_t> before;
+    std::optional<bool> choice;
+    simdjson::ondemand::parser parser;
+    simdjson::ondemand::document document;
+    if (!request.params.present || parser.iterate(request.params.json).get(document))
+    {
+        co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
+    }
+    simdjson::error_code parse_error;
+    if (configuring)
+    {
+        struct group_join_approval_params
+        {
+            std::int64_t conversation = 0;
+            std::optional<bool> required;
+        };
+        group_join_approval_params params;
+        parse_error = json_codec::read(document, params);
+        conversation = params.conversation;
+        choice = params.required;
+    }
+    else if (responding)
+    {
+        struct group_join_response_params
+        {
+            std::int64_t conversation = 0;
+            std::int64_t user = 0;
+            std::optional<bool> accept;
+        };
+        group_join_response_params params;
+        parse_error = json_codec::read(document, params);
+        conversation = params.conversation;
+        user = params.user;
+        choice = params.accept;
+    }
+    else
+    {
+        struct group_join_list_params
+        {
+            std::int64_t conversation = 0;
+            std::optional<std::int64_t> before;
+        };
+        group_join_list_params params;
+        parse_error = json_codec::read(document, params);
+        conversation = params.conversation;
+        before = params.before;
+    }
+    if (parse_error || !document.at_end() || conversation <= 0 || (before && *before <= 0) || ((configuring || responding) && !choice.has_value()) ||
+        (responding && user <= 0))
+    {
+        co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
+    }
+    auto const actor = *user_id_;
+    auto group_error = [&](group_member_rejection reason)
+    {
+        bool const unavailable = reason == group_member_rejection::kUnavailable;
+        return serialize_json_rpc_error(unavailable ? chat::rpc_error::kConversationUnavailable : chat::rpc_error::kPermissionDenied,
+                                        unavailable ? "Group unavailable" : "Group permission denied",
+                                        std::move(request.id),
+                                        response);
+    };
+    if (!configuring && !responding)
+    {
+        auto requests = co_await read_db([=](sqlite_database& db) { return read_group_join_requests(db, conversation, actor, before); });
+        if (!requests)
+        {
+            co_return serialize_json_rpc_server_error(std::move(request.id), response);
+        }
+        if (auto const* rejected = std::get_if<group_member_rejection>(&*requests))
+        {
+            co_return group_error(*rejected);
+        }
+        co_return serialize_json_rpc_value(std::get<chat::group_join_requests_result>(*requests), std::move(request.id), response);
+    }
+    auto updated = co_await run_db(
+        [=](sqlite_database& db)
+        {
+            return configuring ? set_group_join_approval(db, conversation, actor, *choice)
+                               : respond_to_group_join_request(db, conversation, actor, user, *choice);
+        });
+    if (!updated)
+    {
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
+    }
+    if (auto const* rejected = std::get_if<group_member_rejection>(&*updated))
+    {
+        co_return group_error(*rejected);
+    }
+    bool const changed = std::get<bool>(*updated);
+    if (changed)
+    {
+        if (responding)
+        {
+            co_await publish_join_request(conversation, user, *choice ? "accepted" : "rejected");
+        }
+        if (configuring || *choice)
+        {
+            co_await publish_conversation_changed(conversation);
+        }
+    }
+    co_return serialize_json_rpc_field("changed", changed, std::move(request.id), response);
+}
+
+boost::capy::task<void> chat_session::publish_join_request(std::int64_t conversation, std::int64_t user, std::string state)
+{
+    auto recipients = co_await run_db([&](sqlite_database& db) { return read_join_request_audience(db, conversation, user, state); });
+    if (!recipients)
+    {
+        co_return;
+    }
+    struct join_request_event
+    {
+        std::int64_t conversation = 0, user = 0;
+        std::string_view state;
+    };
+    std::string notification;
+    if (json_rpc_notification("join_request", join_request_event{conversation, user, state}).get(notification))
+    {
+        co_return;
+    }
+    for (auto const recipient : *recipients)
+    {
+        publish_to_user(recipient, notification);
+    }
+}

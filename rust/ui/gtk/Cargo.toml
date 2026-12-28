@@ -1,0 +1,15 @@
+[workspace]
+
+[package]
+name = "chat-gtk"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[dependencies]
+chat-ui-core = { path = "../../ui-core" }
+relm4 = { version = "0.10", default-features = false }

@@ -1,0 +1,316 @@
+use super::*;
+use iced::{
+    Rectangle, Vector,
+    advanced::widget::{
+        self, Id, Operation,
+        operation::{Outcome, Scrollable},
+    },
+};
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Position {
+    pub id: i64,
+    pub offset: f32,
+}
+
+#[derive(Default, Debug, Clone, Copy)]
+pub(crate) struct Metrics {
+    conversation: i64,
+    top: Option<Position>,
+    last_visible: i64,
+    previous: f32,
+    remaining: f32,
+    scroll_to: Option<f32>,
+    target_visible_at_end: Option<i64>,
+    prefetch: bool,
+}
+
+pub(crate) fn bubble(id: i64) -> Id {
+    format!("message-{id}").into()
+}
+
+struct Measure {
+    messages: HashMap<Id, i64>,
+    target: Option<Position>,
+    view: Option<Rectangle>,
+    metrics: Metrics,
+}
+
+impl Operation<Metrics> for Measure {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<Metrics>)) {
+        operate(self)
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        content: Rectangle,
+        translation: Vector,
+        _: &mut dyn Scrollable,
+    ) {
+        if id == Some(&Id::new("messages")) {
+            self.view = Some(bounds);
+            self.metrics.previous = translation.y;
+            self.metrics.remaining = (content.height - bounds.height - translation.y).max(0.);
+        }
+    }
+
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        let Some(view) = self.view else { return };
+        let Some(&mid) = id.and_then(|id| self.messages.get(id)) else {
+            return;
+        };
+        let top = bounds.y - view.y - self.metrics.previous;
+        let bottom = top + bounds.height;
+        if let Some(target) = self.target
+            && target.id == mid
+        {
+            self.metrics.target_visible_at_end = (top >= self.metrics.remaining).then_some(mid);
+            self.metrics.scroll_to = Some((bounds.y - view.y - target.offset).max(0.));
+        }
+        if top < view.height && bottom > 0. {
+            self.metrics.top.get_or_insert(Position {
+                id: mid,
+                offset: top,
+            });
+            if bottom <= view.height + 0.5 {
+                self.metrics.last_visible = mid;
+            }
+        }
+    }
+
+    fn finish(&self) -> Outcome<Metrics> {
+        if self.view.is_some() {
+            Outcome::Some(self.metrics)
+        } else {
+            Outcome::None
+        }
+    }
+}
+
+impl Timeline {
+    pub fn measure(&self, target: Option<Position>, prefetch: bool) -> Task<Action> {
+        let messages = self
+            .messages
+            .iter()
+            .map(|m| {
+                let id = number(&m["id"]);
+                (bubble(id), id)
+            })
+            .collect();
+        widget::operate(Measure {
+            messages,
+            target,
+            view: None,
+            metrics: Metrics {
+                conversation: self.id,
+                prefetch,
+                ..Default::default()
+            },
+        })
+        .map(Action::Measured)
+    }
+
+    pub fn latest(&self) -> Task<Action> {
+        operation::snap_to_end("messages").chain(self.measure(None, false))
+    }
+}
+
+impl App {
+    pub fn can_read(&self) -> bool {
+        self.connected
+            && !self.desktop.hidden()
+            && self.focused
+            && self.page == Page::Chat
+            && self.confirm.is_none()
+            && self.files.picture.is_none()
+            && self.destination.is_none()
+            && !self.capture.active()
+            && self.sidebar_menu == SidebarMenu::Closed
+            && self.timeline.menu == Menu::Closed
+            && self.timeline.selected == 0
+            && self.timeline.selection.is_empty()
+    }
+
+    pub fn measured(&mut self, metric: Metrics) -> Task<Action> {
+        let timeline = &mut self.timeline;
+        if metric.conversation != timeline.id || self.page != Page::Chat {
+            return Task::none();
+        }
+        if !timeline.has_newer
+            && let Some(first) = timeline.first_unread
+            && metric.target_visible_at_end == Some(first)
+        {
+            timeline.first_unread = None;
+            return timeline.latest();
+        }
+        if let Some(y) = metric.scroll_to {
+            return operation::scroll_to("messages", operation::AbsoluteOffset { x: 0., y })
+                .chain(timeline.measure(None, false));
+        }
+        timeline.top = metric.top;
+        timeline.scrolled_up = metric.remaining > 12. || timeline.has_newer;
+        if metric.prefetch && !timeline.loading {
+            let edge = if timeline.has_more && metric.previous < 100. {
+                timeline
+                    .messages
+                    .first()
+                    .map(|m| json!({"conversation":timeline.id,"before":m["id"]}))
+            } else if timeline.has_newer && metric.remaining < 100. {
+                timeline
+                    .messages
+                    .last()
+                    .map(|m| json!({"conversation":timeline.id,"after":m["id"]}))
+            } else {
+                None
+            };
+            if let Some(params) = edge {
+                self.timeline.loading = self.submit(Command::Call("get_messages", params));
+            }
+        }
+        let seen = metric.last_visible;
+        if seen > self.timeline.last_read
+            && self.can_read()
+            && self.submit(Command::Call(
+                "mark_read",
+                json!({"conversation":metric.conversation,"message":seen}),
+            ))
+        {
+            self.timeline.last_read = seen;
+        }
+        Task::none()
+    }
+
+    pub fn remember(&mut self) {
+        let id = self.timeline.id;
+        if self.timeline.scrolled_up
+            && let Some(pos) = self.timeline.top
+        {
+            self.positions.insert(id, pos);
+        } else {
+            self.positions.remove(&id);
+        }
+    }
+
+    pub fn jump_back(&mut self) -> Task<Action> {
+        let id = self.timeline.id;
+        if let Some(pos) = self.timeline.back.pop() {
+            self.timeline.restore = Some(pos);
+            self.call("get_messages", json!({"conversation":id,"around":pos.id}));
+        } else {
+            self.go_latest()
+        }
+        Task::none()
+    }
+
+    pub fn go_latest(&mut self) {
+        self.positions.remove(&self.timeline.id);
+        self.timeline.back.clear();
+        self.timeline.restore = None;
+        self.call("get_messages", json!({"conversation":self.timeline.id}));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unread_boundary_depends_on_the_loaded_tail_and_available_height() {
+        for (remaining, has_newer, keep) in [
+            (0., false, false),
+            (50., false, false),
+            (51., false, true),
+            (0., true, true),
+        ] {
+            let mut app = App::default();
+            app.timeline.id = 42;
+            app.timeline.first_unread = Some(8);
+            app.timeline.has_newer = has_newer;
+            let mut op = Measure {
+                messages: [(bubble(8), 8)].into(),
+                target: Some(Position { id: 8, offset: 48. }),
+                view: Some(Rectangle {
+                    height: 300.,
+                    ..Default::default()
+                }),
+                metrics: Metrics {
+                    conversation: 42,
+                    previous: 10.,
+                    remaining,
+                    ..Default::default()
+                },
+            };
+            op.container(
+                Some(&bubble(8)),
+                Rectangle {
+                    y: 60.,
+                    height: 40.,
+                    ..Default::default()
+                },
+            );
+            let _ = app.measured(op.metrics);
+            assert_eq!(app.timeline.first_unread.is_some(), keep);
+        }
+    }
+
+    #[test]
+    fn failed_submission_keeps_read_and_history_requests_retryable() {
+        let mut app = App {
+            connected: true,
+            focused: true,
+            timeline: Timeline {
+                id: 42,
+                last_read: 7,
+                has_more: true,
+                messages: vec![json!({"id":8})],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let _ = app.measured(Metrics {
+            conversation: 42,
+            last_visible: 8,
+            prefetch: true,
+            ..Default::default()
+        });
+        assert_eq!(app.timeline.last_read, 7);
+        assert!(!app.timeline.loading);
+    }
+
+    #[test]
+    fn reads_only_visible_ends_and_restores_a_clipped_first_bubble() {
+        let mut op = Measure {
+            messages: (1..=3).map(|id| (bubble(id), id)).collect(),
+            view: Some(Rectangle {
+                x: 0.,
+                y: 130.,
+                width: 500.,
+                height: 220.,
+            }),
+            metrics: Metrics {
+                previous: 40.,
+                ..Default::default()
+            },
+            target: Some(Position {
+                id: 2,
+                offset: -18.,
+            }),
+        };
+        for (mid, y, height) in [(1, 135., 65.), (2, 220., 135.), (3, 370., 70.)] {
+            op.container(
+                Some(&bubble(mid)),
+                Rectangle {
+                    x: 0.,
+                    y,
+                    width: 400.,
+                    height,
+                },
+            )
+        }
+        assert_eq!(op.metrics.top.unwrap().offset, -35.);
+        assert_eq!(op.metrics.last_visible, 2);
+        assert_eq!(op.metrics.scroll_to, Some(108.));
+    }
+}

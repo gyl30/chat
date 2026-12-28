@@ -1,0 +1,16 @@
+[workspace]
+
+[package]
+name = "chat-slint"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[dependencies]
+chat-ui-core = { path = "../../ui-core" }
+i-slint-core = { version = "=1.18.1", default-features = false, features = ["shared-parley"] }
+slint = { version = "=1.18.1", default-features = false, features = ["std", "backend-winit", "unstable-winit-030", "renderer-software", "compat-1-2"] }

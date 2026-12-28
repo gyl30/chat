@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Chat
+Exec="@CMAKE_CURRENT_BINARY_DIR@/client"
+Icon=@CMAKE_CURRENT_BINARY_DIR@/io.github.gyl30.Chat.svg
+Categories=Network;InstantMessaging;

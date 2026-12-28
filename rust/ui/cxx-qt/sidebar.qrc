@@ -1,0 +1,10 @@
+<RCC>
+    <qresource prefix="/background">
+        <file alias="linework.svg">../../../qt/resources/chat-background/linework.svg</file>
+    </qresource>
+    <qresource prefix="/sidebar">
+        <file alias="menu.svg">../../../qt/resources/icons/menu.svg</file>
+        <file alias="search.svg">../../../qt/resources/icons/search.svg</file>
+        <file alias="plus.svg">../../../qt/resources/icons/plus.svg</file>
+    </qresource>
+</RCC>

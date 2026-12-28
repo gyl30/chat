@@ -1,0 +1,242 @@
+pub mod channel;
+pub mod media;
+mod navigation;
+mod posting;
+mod presence;
+mod preview;
+mod receipts;
+mod registration;
+mod revisions;
+mod session;
+mod store;
+mod transfer;
+mod typing;
+mod wire;
+
+pub use chat_protocol::valid_password;
+pub use navigation::{RoomFilter, adjacent_conversation};
+pub use posting::Posting;
+pub use presence::Presence;
+pub use preview::{conversation_preview, pinned_summary, preview_prefix};
+pub use receipts::{Readers, Receipt, Receipts};
+pub use registration::validate_registration;
+pub use revisions::{MessageRevision, PageChanges};
+pub use transfer::{DownloadSource, Transfer, Upload};
+pub use typing::Typing;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+use tokio_stream::wrappers::ReceiverStream;
+use url::Url;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Draft {
+    pub conversation: i64,
+    pub text: String,
+    pub reply_to: i64,
+    pub markdown: bool,
+    pub mention_all: bool,
+    pub edited: i64,
+}
+
+pub fn attachment_caption(text: &str) -> Result<Option<&str>, &'static str> {
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
+    if text.chars().count() > 1024 || text.contains('\0') {
+        return Err("附件说明最多 1024 个字符，不能包含空字符");
+    }
+    Ok(Some(text))
+}
+
+impl Draft {
+    pub fn picture_caption(&self) -> Option<&str> {
+        if self.markdown || self.mention_all {
+            return None;
+        }
+        attachment_caption(&self.text).ok().flatten()
+    }
+
+    pub fn message(&self) -> Value {
+        let mut payload = json!({"conversation": self.conversation,"text":self.text,
+            "markdown":self.markdown,"mention_all":self.mention_all});
+        if self.reply_to > 0 {
+            payload["reply_to"] = self.reply_to.into();
+        }
+        payload
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Pending {
+    pub id: i64,
+    pub params: Value,
+    pub created: Option<i64>,
+    pub state: OutboxState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OutboxState {
+    Queued,
+    Sending,
+    Failed(String),
+}
+
+impl Pending {
+    pub fn failure(&self) -> Option<&str> {
+        match &self.state {
+            OutboxState::Failed(reason) => Some(reason),
+            _ => None,
+        }
+    }
+
+    pub fn removable(&self) -> bool {
+        self.state != OutboxState::Sending
+    }
+
+    pub fn status(&self) -> &str {
+        match &self.state {
+            OutboxState::Queued => "等待发送",
+            OutboxState::Sending => "正在发送",
+            OutboxState::Failed(reason) => reason,
+        }
+    }
+
+    pub fn preview(&self) -> String {
+        if let Some(ids) = self.params["bundle"].as_array() {
+            format!("[合并转发] {} 条消息", ids.len())
+        } else if let Some(id) = self.params["forward"].as_i64() {
+            format!("[转发] 消息 #{id}")
+        } else if self.params["poll_options"].is_array() {
+            format!("[投票] {}", conversation_preview(&self.params))
+        } else {
+            conversation_preview(&self.params)
+        }
+    }
+}
+
+pub struct Login {
+    pub server: String,
+    pub username: String,
+    pub password: String,
+    pub register: bool,
+}
+
+pub enum Command {
+    Call(&'static str, Value),
+    Request(
+        &'static str,
+        Value,
+        tokio::sync::oneshot::Sender<Result<Value, String>>,
+    ),
+    Send(Value, Option<Draft>),
+    Save(Draft),
+    Upload(Upload, tokio::sync::oneshot::Sender<Result<(), String>>),
+    ForgetUpload(i64),
+    Retry(i64),
+    Remove(i64),
+    Logout,
+}
+
+#[derive(Clone, Debug)]
+pub enum Event {
+    Online(i64),
+    Offline,
+    LoggedOut(String),
+    Notification(String, Value),
+    Reply {
+        method: &'static str,
+        params: Value,
+        result: Value,
+    },
+    Queued(Draft),
+    QueueFailed(Draft, String),
+    Draft(Draft),
+    /// 服务端校正了超前的编辑时间，只替换已提交的草稿版本。
+    DraftAdjusted {
+        submitted: i64,
+        draft: Draft,
+    },
+    Outbox(Vec<Pending>),
+    Uploads(Vec<Upload>),
+    CallFailed {
+        method: &'static str,
+        reason: String,
+    },
+    Error(String),
+}
+
+pub struct Client(mpsc::Sender<Command>);
+
+impl Client {
+    pub fn connect(mut login: Login) -> Result<(Self, ReceiverStream<Event>), String> {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let url = Url::parse(&login.server).map_err(|_| "服务器地址格式不正确")?;
+        if !matches!(url.scheme(), "ws" | "wss")
+            || !url.has_host()
+            || url.fragment().is_some()
+            || !url.username().is_empty()
+            || url.password().is_some()
+        {
+            return Err("请填写有效的 ws:// 或 wss:// 地址".into());
+        }
+        if login.username.is_empty() || (login.register && login.password.is_empty()) {
+            return Err("请填写账号和密码".into());
+        }
+        login.server = url.to_string();
+        let (commands, rx) = mpsc::channel(128);
+        let (events, stream) = mpsc::channel(128);
+        std::thread::Builder::new()
+            .name("chat-session".into())
+            .spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build();
+                let result = match runtime {
+                    Ok(rt) => rt.block_on(session::run(login, rx, &events)),
+                    Err(e) => Err(e.to_string()),
+                };
+                if let Err(e) = result {
+                    let _ = events.blocking_send(Event::LoggedOut(e));
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        Ok((Self(commands), ReceiverStream::new(stream)))
+    }
+
+    pub fn submit(&self, command: Command) -> Result<(), &'static str> {
+        self.0.try_send(command).map_err(|e| match e {
+            mpsc::error::TrySendError::Full(_) => "请求过多，请稍后重试",
+            mpsc::error::TrySendError::Closed(_) => "连接已关闭",
+        })
+    }
+}
+
+#[cfg(test)]
+mod caption_tests {
+    use super::*;
+
+    #[test]
+    fn images_preserve_the_draft_and_leave_message_options_to_text() {
+        let mut draft = Draft {
+            text: "  第一行\n第二行  ".into(),
+            ..Draft::default()
+        };
+        assert_eq!(draft.picture_caption(), Some("  第一行\n第二行  "));
+        draft.markdown = true;
+        assert_eq!(draft.picture_caption(), None);
+        draft.markdown = false;
+        draft.mention_all = true;
+        assert_eq!(draft.picture_caption(), None);
+        draft.mention_all = false;
+        draft.text = "图".repeat(1024);
+        assert_eq!(draft.picture_caption(), Some(draft.text.as_str()));
+        draft.text.push(' ');
+        assert!(attachment_caption(&draft.text).is_err());
+        assert_eq!(draft.picture_caption(), None);
+        assert!(attachment_caption("图\0片").is_err());
+        assert_eq!(attachment_caption("  \n"), Ok(None));
+    }
+}

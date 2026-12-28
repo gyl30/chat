@@ -1,0 +1,51 @@
+#include <cstdint>
+#include <string>
+#include <utility>
+
+#include <simdjson.h>
+#include <chat/text.hpp>
+
+#include "chat_session.hpp"
+#include "password_hash.hpp"
+#include "database.hpp"
+#include "user_store.hpp"
+
+namespace
+{
+
+struct register_params
+{
+    std::string username;
+    std::string password;
+};
+
+struct register_result
+{
+    std::int64_t user = 0;
+};
+
+}
+
+boost::capy::task<simdjson::error_code> chat_session::handle_register(json_rpc_request& request, std::string& response)
+{
+    register_params params{};
+    if (!request.params.read(params) || !chat::valid_username(params.username) || !chat::valid_password(params.password))
+    {
+        co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
+    }
+
+    auto password_hash = co_await passwords_.run([&] { return hash_password(params.password); }, password_queue_error);
+    if (!password_hash)
+    {
+        co_return password_failure(password_hash.error(), request, response);
+    }
+
+    auto created = co_await database_.run([&](sqlite_database& db) { return register_account(db, params.username, *password_hash); });
+    if (!created || !*created)
+    {
+        co_return created ? serialize_json_rpc_error(chat::rpc_error::kUsernameTaken, "Username already exists", std::move(request.id), response)
+                          : serialize_json_rpc_server_error(std::move(request.id), response);
+    }
+
+    co_return serialize_json_rpc_value(register_result{**created}, std::move(request.id), response);
+}

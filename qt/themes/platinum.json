@@ -1,0 +1,167 @@
+{
+  "metrics": {
+    "font": {
+      "families": ["Charcoal", "Noto Sans", "Noto Sans CJK SC"],
+      "small": 11,
+      "meta": 11,
+      "body": 12,
+      "title": 12,
+      "large": 13,
+      "display": 14
+    },
+    "weight": {
+      "semibold": 700
+    },
+    "radius": {
+      "small": 2,
+      "medium": 4,
+      "large": 4,
+      "menu": 0,
+      "popup": 0,
+      "dialog": 0,
+      "scroll_handle": 0,
+      "status_pill": 4,
+      "request_pill": 4,
+      "pill": 4,
+      "round_button": 4,
+      "setting_tile": 3,
+      "avatar_percent": 10,
+      "avatar_frame": 1,
+      "row_avatar": 4,
+      "login_avatar": 8
+    },
+    "title_bar": {
+      "show_title": true,
+      "center_title": true,
+      "close_left": true,
+      "height": 22,
+      "button_width": 20,
+      "icon": 8,
+      "margins": [8, 0, 4, 0]
+    },
+    "message": {
+      "radius": 4,
+      "attached_radius": 2
+    },
+    "dialog": {
+      "title_margins": [8, 2, 4, 2],
+      "close_button": 18,
+      "toggle_checkbox": true
+    },
+    "setting": {
+      "header_margins": [8, 2, 4, 2],
+      "header_spacing": 4,
+      "header_button": 18
+    },
+    "group": {
+      "header_button": 18,
+      "title_height": 18
+    },
+    "drawer": {
+      "identity_margins": [12, 0, 12, 0],
+      "identity_spacing": 10,
+      "avatar": 26,
+      "row_height": 30,
+      "row_margins": [12, 0, 12, 0],
+      "row_spacing": 10
+    },
+    "control": {
+      "input": 22,
+      "button": 22
+    },
+    "auth": {
+      "control": 24
+    },
+    "sidebar": {
+      "header_margins": [8, 5, 8, 5],
+      "menu_button": 26,
+      "add_button": 24
+    },
+    "chat": {
+      "title_button": 28,
+      "title_icon": 26,
+      "search_button": 26
+    },
+    "icon": {
+      "toolbar": 18
+    }
+  },
+  "colors": {
+    "canvas": "#E6E6E6",
+    "canvas_hover": "#EFEFF7",
+    "panel": "#DDDDDD",
+    "surface": "#FFFFFF",
+    "subtle": "#EEEEEE",
+    "selected": "#CCCCFF",
+    "bubble_in": "#FFFFFF",
+    "bubble_out": "#DDDDFF",
+    "reaction_own": "#CCCCFF",
+    "border": "#999999",
+    "border_strong": "#555555",
+    "focus": "#6666CC",
+    "text": "#000000",
+    "text_secondary": "#333333",
+    "text_muted": "#555555",
+    "accent": "#6666CC",
+    "accent_hover": "#5555BB",
+    "accent_pressed": "#444499",
+    "accent_disabled": "#BBBBDD",
+    "online": "#2E8B2E",
+    "link": "#3333CC",
+    "danger": "#CC3333",
+    "danger_hover": "#AA2222",
+    "danger_soft": "#F5D5D5",
+    "on_accent": "#FFFFFF",
+    "avatar_text": "#222222",
+    "highlight": "#CC3366",
+    "badge_text": "#FFFFFF",
+    "message_sender": "#3333AA",
+    "reaction_text": "#3333AA",
+    "day_pill": "#D0D0D0",
+    "scrim": "#333333",
+    "message_focus": "#6666CC",
+    "message_muted": "#555555",
+    "read": "#2E8B2E",
+    "input_border": "#777777",
+    "input_hover": "#555555",
+    "chat_title_bar": "#DDDDDD",
+    "chat_sidebar": "#FFFFFF",
+    "shadow": "#000000",
+    "media_overlay": "#000000",
+    "tile_blue": "#6666CC",
+    "tile_orange": "#CC8833",
+    "tile_green": "#449944",
+    "background_jade_start": "#DDEEDD",
+    "background_jade_end": "#BBD5BB",
+    "background_sky_start": "#E0E4F5",
+    "background_sky_end": "#B8C0E6",
+    "background_sand_start": "#EEEAE0",
+    "background_sand_end": "#D6CCB0",
+    "background_night_start": "#D8D8E8",
+    "background_night_end": "#A8A8C8",
+    "media_overlay_text": "#FFFFFF",
+    "tile_glyph": "#FFFFFF",
+    "check_mark": "#000000",
+    "title_bar_icon": "#333333",
+    "popup_title_icon": "#333333",
+    "toolbar_icon": "#333333",
+    "navigation_icon": "#333333",
+    "avatar_frame": "#555555"
+  },
+  "opacity": {
+    "scrim": 0.35,
+    "background_pattern": 0.1,
+    "popup_shadow": 0.275,
+    "window_shadow": 0.314,
+    "media_overlay": 0.55,
+    "message_hover": 0.06
+  },
+  "avatars": [
+    "#CCCCFF",
+    "#CCE5CC",
+    "#FFE0CC",
+    "#F0CCE0",
+    "#CCE5E5",
+    "#F5F0C0"
+  ]
+}

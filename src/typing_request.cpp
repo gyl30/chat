@@ -1,0 +1,37 @@
+#include <string>
+#include <utility>
+
+#include <chat/typing.hpp>
+#include <simdjson.h>
+
+#include "chat_session.hpp"
+#include "json_codec.hpp"
+
+boost::capy::task<simdjson::error_code> chat_session::handle_set_typing(json_rpc_request& request, std::string& response)
+{
+    struct typing_params
+    {
+        std::int64_t conversation = 0;
+        bool typing = false;
+    };
+    typing_params params;
+    if (!request.params.read(params) || params.conversation <= 0)
+    {
+        co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
+    }
+    std::string json;
+    auto error = json_rpc_notification("typing", chat::typing_event{params.conversation, *user_id_, username_, params.typing}).get(json);
+    if (error)
+    {
+        co_return error;
+    }
+    auto const realtime = co_await publish_conversation(params.conversation, std::move(json), true);
+    if (realtime == notification_result::kDenied || realtime == notification_result::kFailed)
+    {
+        auto const denied = realtime == notification_result::kDenied;
+        co_return denied
+            ? serialize_json_rpc_error(chat::rpc_error::kConversationUnavailable, "Communication not allowed", std::move(request.id), response)
+            : serialize_json_rpc_server_error(std::move(request.id), response);
+    }
+    co_return serialize_json_rpc_field("realtime", realtime == notification_result::kDelivered, std::move(request.id), response);
+}

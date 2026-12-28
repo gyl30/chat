@@ -1,0 +1,366 @@
+#include "text_outbox.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <limits>
+#include <string_view>
+
+#include "diagnostic_log.hpp"
+
+namespace chat::detail
+{
+namespace
+{
+request_params text_params(pending_text const& item)
+{
+    request_params params = make_params("conversation", item.conversation, "text", item.text, "client_id", item.client_id);
+    if (item.options.mention_all)
+    {
+        params.add("mention_all", true);
+    }
+    if (item.options.markdown)
+    {
+        params.add("markdown", true);
+    }
+    if (item.reply_to > 0)
+    {
+        params.add("reply_to", item.reply_to);
+    }
+    return params;
+}
+}
+
+std::expected<std::vector<pending_text>, error> text_outbox::read_pending()
+{
+    return pending_rows(query_rows(
+        journal(),
+        "SELECT client,conversation,COALESCE(reply,0),created,body,rejection,markdown,mention_all FROM text_outbox WHERE user=? ORDER BY rowid",
+        [this](sqlite_statement const& row) { return read_row(row); },
+        local_user_));
+}
+
+std::expected<std::vector<pending_text>, error> text_outbox::read_ready()
+{
+    std::string blocked = "[";
+    auto append_conversations = [&blocked](auto const& pending)
+    {
+        for (auto const& entry : pending)
+        {
+            if (blocked.size() > 1)
+            {
+                blocked += ',';
+            }
+            blocked += std::to_string(entry.first);
+        }
+    };
+    append_conversations(sending_);
+    append_conversations(deferred_);
+    blocked += ']';
+    return pending_rows(query_rows(
+        journal(),
+        R"SQL(
+        SELECT client,conversation,COALESCE(reply,0),created,body,rejection,markdown,mention_all
+        FROM text_outbox
+        WHERE rowid IN (
+            SELECT min(rowid) FROM text_outbox
+            WHERE user=?1 AND rejection=0 AND conversation NOT IN (SELECT value FROM json_each(?2))
+            GROUP BY conversation
+        )
+        ORDER BY rowid
+    )SQL",
+        [this](sqlite_statement const& row) { return read_row(row); },
+        local_user_,
+        std::string_view(blocked)));
+}
+
+pending_text text_outbox::read_row(sqlite_statement const& row) const
+{
+    auto const id = row.column_int64(0);
+    auto const conversation = row.column_int64(1);
+    auto const active = sending_.find(conversation);
+    auto const rejection = static_cast<int>(row.column_int64(5));
+    auto const state = rejection != 0                                     ? outbox_state::kFailed
+                       : active != sending_.end() && active->second == id ? outbox_state::kSending
+                                                                          : outbox_state::kQueued;
+    return {
+        .client_id = id,
+        .conversation = conversation,
+        .reply_to = row.column_int64(2),
+        .created = row.column_int64(3),
+        .text = std::string(row.column_text(4)),
+        .state = state,
+        .rejection = rejection,
+        .options = {row.column_int64(6) != 0, row.column_int64(7) != 0},
+    };
+}
+
+std::expected<std::vector<pending_text>, error> text_outbox::pending_rows(std::expected<std::vector<pending_text>, sqlite_error> rows)
+{
+    return std::move(rows).transform_error([](auto const&) { return local_storage_error("无法读取本地待发送消息"); });
+}
+
+void text_outbox::flush()
+{
+    if (host_.remote_user() == 0 || host_.remote_user() != local_user_ || !journal().is_open() || !host_.can_send())
+    {
+        return;
+    }
+    auto items = read_ready();
+    if (!items)
+    {
+        host_.report_error(items.error());
+        return;
+    }
+    for (auto& item : *items)
+    {
+        if (!deferred_.contains(item.conversation) && sending_.try_emplace(item.conversation, item.client_id).second)
+        {
+            send(std::move(item));
+        }
+    }
+}
+
+void text_outbox::send(pending_text item)
+{
+    item.state = outbox_state::kSending;
+    host_.publish_outbox(item);
+    diagnostics::log("layer=sdk event=outbox_attempt connection={} user={} conversation={} client_id={}",
+                     host_.connection_serial(),
+                     host_.remote_user(),
+                     item.conversation,
+                     item.client_id);
+    auto params = text_params(item);
+    host_.send_request("send_message",
+                       std::move(params),
+                       [this, user = host_.remote_user(), item = std::move(item)](auto response) mutable
+                       {
+                           sending_.erase(item.conversation);
+                           if (response)
+                           {
+                               auto value = read_receipt(*response);
+                               if (!journal().exec("DELETE FROM text_outbox WHERE user=? AND client=?", user, item.client_id))
+                               {
+                                   diagnostics::log("layer=sdk event=outbox_removed user={} conversation={} client_id={} message_id={}",
+                                                    user,
+                                                    item.conversation,
+                                                    item.client_id,
+                                                    value.id);
+                                   host_.deliver_message(std::move(value));
+                                   flush();
+                                   return;
+                               }
+                               diagnostics::log("layer=sdk event=outbox_removal_failed user={} conversation={} client_id={} message_id={}",
+                                                user,
+                                                item.conversation,
+                                                item.client_id,
+                                                value.id);
+                               host_.report_error(local_storage_error("服务器已确认消息，但无法清理本地待发送记录"));
+                           }
+                           else if (response.error().kind == error_kind::kRpc)
+                           {
+                               auto const& failure = response.error();
+                               auto const code = failure.code;
+                               auto const unavailable = failure.is(rpc_error::kConversationUnavailable) && !item.options.mention_all;
+                               auto const reject_all = unavailable || failure.is(rpc_error::kGroupSpeechMuted) ||
+                                                       failure.is(rpc_error::kPeerBlocked) || failure.is(rpc_error::kBlockedByPeer);
+                               if (!journal().exec(R"SQL(UPDATE text_outbox SET rejection=?1,
+                                       reply=CASE WHEN ?5 THEN NULL ELSE reply END
+                                       WHERE user=?2 AND conversation=?3
+                                       AND (client=?4 OR (?6 AND rejection=0)))SQL",
+                                                   code,
+                                                   user,
+                                                   item.conversation,
+                                                   item.client_id,
+                                                   int(unavailable),
+                                                   int(reject_all)))
+                               {
+                                   diagnostics::log("layer=sdk event=outbox_rejected user={} conversation={} client_id={} code={}",
+                                                    user,
+                                                    item.conversation,
+                                                    item.client_id,
+                                                    code);
+                                   if (!reject_all)
+                                   {
+                                       publish_current(item.client_id);
+                                   }
+                                   else if (auto rows = read_pending())
+                                   {
+                                       for (auto& row : *rows)
+                                       {
+                                           if (row.conversation == item.conversation && row.rejection == code)
+                                           {
+                                               host_.publish_outbox(std::move(row));
+                                           }
+                                       }
+                                   }
+                                   flush();
+                                   return;
+                               }
+                               host_.report_error(local_storage_error("无法保存消息的拒绝状态"));
+                           }
+                           else if (response.error().kind != error_kind::kTransport)
+                           {
+                               host_.report_error(response.error());
+                           }
+                           diagnostics::log(
+                               "layer=sdk event=outbox_unknown user={} conversation={} client_id={}", user, item.conversation, item.client_id);
+                           deferred_.emplace(item.conversation, item.client_id);
+                           publish_current(item.client_id);
+                           flush();
+                       });
+}
+
+void text_outbox::publish_current(std::int64_t client_id)
+{
+    auto rows = read_pending();
+    if (!rows)
+    {
+        host_.report_error(rows.error());
+        return;
+    }
+    if (auto row = std::ranges::find(*rows, client_id, &pending_text::client_id); row != rows->end())
+    {
+        host_.publish_outbox(std::move(*row));
+    }
+}
+
+void text_outbox::queue(pending_text item, std::int64_t draft_revision, result_handler<void> handler)
+{
+    if (local_user_ == 0)
+    {
+        handler(std::unexpected(make_error(error_kind::kTransport, "Not authenticated")));
+        return;
+    }
+    if (item.conversation <= 0 || item.client_id <= 0 || item.reply_to < 0 || item.text.empty() || item.text.contains('\0'))
+    {
+        handler(std::unexpected(make_error(error_kind::kRpc, "Invalid params", std::to_underlying(rpc_error::kInvalidParams))));
+        return;
+    }
+    auto payload = encode_request("send_message", text_params(item), std::numeric_limits<std::int64_t>::max());
+    if (!payload)
+    {
+        handler(std::unexpected(payload.error()));
+        return;
+    }
+    item.created = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    auto transaction = sqlite_transaction::begin_immediate(journal());
+    if (!transaction ||
+        journal().exec("INSERT INTO text_outbox(user,client,conversation,body,reply,created,markdown,mention_all) VALUES(?,?,?,?,NULLIF(?,0),?,?,?)",
+                       local_user_,
+                       item.client_id,
+                       item.conversation,
+                       item.text,
+                       item.reply_to,
+                       item.created,
+                       int(item.options.markdown),
+                       int(item.options.mention_all)) ||
+        (draft_revision && drafts_.clear_sent(item.conversation, draft_revision)) || transaction->commit())
+    {
+        handler(std::unexpected(local_storage_error("无法保存待发送消息，请检查本地存储")));
+        return;
+    }
+
+    diagnostics::log("layer=sdk event=outbox_commit user={} conversation={} client_id={} bytes={}",
+                     local_user_,
+                     item.conversation,
+                     item.client_id,
+                     item.text.size());
+    handler({});
+    host_.publish_outbox(std::move(item));
+    flush();
+    drafts_.push();
+}
+
+void text_outbox::list(result_handler<std::vector<pending_text>> handler)
+{
+    if (local_user_ == 0)
+    {
+        handler(std::unexpected(local_storage_error("无法读取本地待发送消息")));
+        return;
+    }
+    auto items = read_pending();
+    if (!items || !host_.remote_user() || std::ranges::none_of(*items, [](auto const& item) { return item.rejection == std::to_underlying(rpc_error::kGroupSpeechMuted); }))
+    {
+        handler(std::move(items));
+        return;
+    }
+    host_.search_scopes(result_handler<std::vector<message_search_scope>>{
+        [this, user = local_user_, items = std::move(*items), handler = std::move(handler)](auto scopes) mutable
+        {
+            if (scopes && user == local_user_)
+            {
+                for (auto const& item : items)
+                {
+                    if (item.rejection == std::to_underlying(rpc_error::kGroupSpeechMuted) &&
+                        std::ranges::find(*scopes, item.conversation, &message_search_scope::id) == scopes->end())
+                    {
+                        if (auto e = journal().exec("UPDATE text_outbox SET rejection=?1,reply=NULL WHERE user=?2 AND client=?3 AND rejection=?4",
+                                                    std::to_underlying(rpc_error::kConversationUnavailable),
+                                                    user,
+                                                    item.client_id,
+                                                    std::to_underlying(rpc_error::kGroupSpeechMuted));
+                            e)
+                        {
+                            handler(std::unexpected(local_storage_error("无法更新不可用会话的待发送消息")));
+                            return;
+                        }
+                    }
+                }
+                handler(read_pending());
+            }
+            else
+            {
+                handler(std::move(items));
+            }
+        }});
+}
+
+void text_outbox::change(std::int64_t id, bool discard, result_handler<void> handler)
+{
+    if (local_user_ == 0 || (!discard && host_.remote_user() == 0) ||
+        std::ranges::any_of(sending_, [id](auto const& active) { return active.second == id; }))
+    {
+        handler(std::unexpected(local_storage_error("当前无法操作这条待发送消息")));
+        return;
+    }
+    if (journal().exec(discard ? "DELETE FROM text_outbox WHERE user=? AND client=?"
+                               : "UPDATE text_outbox SET rejection=0 WHERE user=? AND client=? AND rejection<>0",
+                       local_user_,
+                       id) ||
+        journal().changes() == 0)
+    {
+        handler(std::unexpected(local_storage_error("无法更新本地待发送消息")));
+        return;
+    }
+    if (discard)
+    {
+        std::erase_if(deferred_, [id](auto const& head) { return head.second == id; });
+    }
+    handler({});
+    flush();
+}
+
+void text_outbox::conversation_unavailable(std::int64_t conversation)
+{
+    if (!local_user_ || !journal().is_open())
+    {
+        return;
+    }
+    if (auto e = journal().exec(
+            "UPDATE text_outbox SET rejection=?,reply=NULL WHERE user=? AND conversation=?", std::to_underlying(rpc_error::kConversationUnavailable), local_user_, conversation);
+        e)
+    {
+        host_.report_error(local_storage_error("无法更新不可用会话的待发送消息"));
+    }
+    if (auto items = read_pending())
+    {
+        for (auto& item : *items)
+        {
+            if (item.conversation == conversation)
+            {
+                host_.publish_outbox(std::move(item));
+            }
+        }
+    }
+}
+}
