@@ -14,6 +14,7 @@ pub enum RoomRejection {
 pub struct Store {
     db: Connection,
     user: i64,
+    token: Option<String>,
 }
 
 /// 只有当前用户可以进入的目录。
@@ -22,6 +23,10 @@ pub fn private_directory(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     builder.recursive(true).create(dir)
+}
+
+fn digest(token: &str) -> String {
+    format!("{:x}", Sha256::digest(token))
 }
 
 // 录音先于任务记录删除：中途退出时任务仍在列表中，可以再次移除。
@@ -66,6 +71,7 @@ impl Store {
             CREATE TABLE IF NOT EXISTS installation (
                 id INTEGER PRIMARY KEY CHECK(id=1), secret TEXT NOT NULL, token TEXT
             );
+            CREATE TABLE IF NOT EXISTS ended_logins (digest TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS outbox (
                 seq INTEGER PRIMARY KEY, user INTEGER NOT NULL, client_id INTEGER UNIQUE NOT NULL,
                 payload TEXT NOT NULL, failure TEXT, failure_code INTEGER, created INTEGER
@@ -100,14 +106,29 @@ impl Store {
             "INSERT OR IGNORE INTO installation(id,secret) VALUES(1,?1)",
             [format!("{secret:x}")],
         )?;
-        Ok(Self { db, user: 0 })
+        Ok(Self {
+            db,
+            user: 0,
+            token: None,
+        })
     }
 
-    pub fn credentials(&self) -> Result<(String, Option<String>)> {
-        self.db
-            .query_row("SELECT secret,token FROM installation", [], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
+    // 每次用密码登录都有独立的凭证，磁盘上只留最近一份；重连使用本实例自己的凭证。
+    pub fn credentials(&mut self) -> Result<(String, Option<String>)> {
+        if self.token.is_none() {
+            self.token = self
+                .db
+                .query_row("SELECT token FROM installation", [], |r| r.get(0))?;
+        }
+        let digest = self.token.as_deref().map(digest);
+        self.db.query_row(
+            "SELECT secret,EXISTS(SELECT 1 FROM ended_logins WHERE digest=?1) FROM installation",
+            [digest],
+            |r| {
+                let ended: bool = r.get(1)?;
+                Ok((r.get(0)?, self.token.clone().filter(|_| !ended)))
+            },
+        )
     }
 
     pub fn login(&mut self, user: i64, token: Option<&str>) -> Result<()> {
@@ -115,6 +136,7 @@ impl Store {
         if let Some(token) = token {
             self.db
                 .execute("UPDATE installation SET token=?1", [token])?;
+            self.token = Some(token.into());
         }
         Ok(())
     }
@@ -126,13 +148,23 @@ impl Store {
             }
         }
         let tx = self.db.transaction()?;
-        tx.execute("UPDATE installation SET token=NULL", [])?;
+        // 共用这份凭证的其他实例也不能再用它重连，即使服务器没有收到撤销请求。
+        if let Some(token) = &self.token {
+            tx.execute(
+                "INSERT OR IGNORE INTO ended_logins(digest) VALUES(?1)",
+                [digest(token)],
+            )?;
+            tx.execute("UPDATE installation SET token=NULL WHERE token=?1", [token])?;
+        }
         if delete {
+            tx.execute("UPDATE installation SET token=NULL", [])?;
             tx.execute("DELETE FROM outbox WHERE user=?1", [self.user])?;
             tx.execute("DELETE FROM transfers WHERE user=?1", [self.user])?;
             tx.execute("DELETE FROM drafts WHERE user=?1", [self.user])?;
         }
-        tx.commit()
+        tx.commit()?;
+        self.token = None;
+        Ok(())
     }
 
     pub fn track(&self, upload: &Upload) -> Result<()> {

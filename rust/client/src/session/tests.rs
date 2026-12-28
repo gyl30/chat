@@ -716,3 +716,134 @@ fn deleting_an_account_removes_only_its_recordings() {
     store.forget(true).unwrap();
     assert!(paths[0].exists() && !paths[1].exists());
 }
+
+async fn start(
+    dir: &std::path::Path,
+    listener: &TcpListener,
+    password: &str,
+) -> (
+    tokio::task::JoinHandle<Result<()>>,
+    Sender<Command>,
+    Receiver<Event>,
+) {
+    let store = Store::at(dir).unwrap();
+    let (events, rx) = tokio::sync::mpsc::channel(64);
+    let (tx, commands) = tokio::sync::mpsc::channel(64);
+    let login = Login {
+        server: format!("ws://{}", listener.local_addr().unwrap()),
+        username: "test".into(),
+        password: password.into(),
+        register: false,
+    };
+    let task = tokio::task::spawn_local(async move {
+        Session {
+            store,
+            sending: Default::default(),
+            commands,
+            events: &events,
+        }
+        .run(login)
+        .await
+    });
+    (task, tx, rx)
+}
+
+async fn sign_in(listener: &TcpListener, token: &str) -> Peer {
+    let (socket, _) = listener.accept().await.unwrap();
+    let mut peer = Peer(accept_async(socket).await.unwrap());
+    let login = peer.request("authenticate").await;
+    peer.send(json!({"id":login["id"],"result":{"authenticated":true,"user":5,"token":token}}))
+        .await;
+    peer
+}
+
+async fn resume(listener: &TcpListener, token: &str) -> Peer {
+    let (socket, _) = time::timeout(Duration::from_secs(5), listener.accept())
+        .await
+        .expect("客户端没有重新连接")
+        .unwrap();
+    let mut peer = Peer(accept_async(socket).await.unwrap());
+    let login = peer.request("resume_session").await;
+    assert_eq!(login["params"]["token"], token);
+    peer.send(json!({"id":login["id"],"result":{"authenticated":true,"user":5,"token":""}}))
+        .await;
+    peer
+}
+
+async fn requires_password(dir: &std::path::Path, listener: &TcpListener) {
+    let (task, _tx, _rx) = start(dir, listener, "").await;
+    let (socket, _) = listener.accept().await.unwrap();
+    let _peer = accept_async(socket).await.unwrap();
+    let result = time::timeout(Duration::from_secs(5), task).await.unwrap();
+    assert!(matches!(result.unwrap(), Err(Error::Rejected(_))));
+}
+
+async fn wait_for(rx: &mut Receiver<Event>, expected: fn(&Event) -> bool) {
+    time::timeout(Duration::from_secs(5), async {
+        while !expected(&rx.recv().await.unwrap()) {}
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn logging_out_one_client_keeps_the_other_login() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for first_leaves in [true, false] {
+                let dir = tempfile::tempdir().unwrap();
+                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let first = start(dir.path(), &listener, "pass").await;
+                let first = (first, sign_in(&listener, "first").await, "first");
+                let second = start(dir.path(), &listener, "pass").await;
+                let second = (second, sign_in(&listener, "second").await, "second");
+                let (leaving, staying) = if first_leaves {
+                    (first, second)
+                } else {
+                    (second, first)
+                };
+
+                let ((task, tx, rx), peer, _) = leaving;
+                peer.logout_after(tx, rx).await;
+                assert!(task.await.unwrap().is_ok());
+
+                let ((task, tx, mut rx), peer, token) = staying;
+                drop(peer);
+                let peer = resume(&listener, token).await;
+                wait_for(&mut rx, |e| matches!(e, Event::Offline)).await;
+                wait_for(&mut rx, |e| matches!(e, Event::Online(5))).await;
+                peer.logout_after(tx, rx).await;
+                assert!(task.await.unwrap().is_ok());
+                requires_password(dir.path(), &listener).await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn offline_logout_also_ends_clients_sharing_the_login() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let (first, tx, mut rx) = start(dir.path(), &listener, "pass").await;
+            let peer = sign_in(&listener, "shared").await;
+            wait_for(&mut rx, |e| matches!(e, Event::Online(5))).await;
+            let (second, _tx, mut other) = start(dir.path(), &listener, "").await;
+            let shared = resume(&listener, "shared").await;
+            wait_for(&mut other, |e| matches!(e, Event::Online(5))).await;
+
+            drop(peer);
+            wait_for(&mut rx, |e| matches!(e, Event::Offline)).await;
+            tx.send(Command::Logout).await.unwrap();
+            assert!(matches!(first.await.unwrap(), Err(Error::Rejected(_))));
+
+            drop(shared);
+            let (socket, _) = listener.accept().await.unwrap();
+            let _peer = accept_async(socket).await.unwrap();
+            let result = time::timeout(Duration::from_secs(5), second).await.unwrap();
+            assert!(matches!(result.unwrap(), Err(Error::Rejected(_))));
+            requires_password(dir.path(), &listener).await;
+        })
+        .await;
+}
