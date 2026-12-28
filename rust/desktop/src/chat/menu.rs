@@ -24,6 +24,10 @@ pub(crate) enum Bookmark {
 
 impl Menu {
     pub(crate) fn dismiss_on(&mut self, action: &Action) {
+        // 切换窗口不是放弃编辑，未保存的修改须保留。
+        if *self == Self::Edit && matches!(action, Action::Focus(false)) {
+            return;
+        }
         if matches!(
             action,
             Action::Search(_)

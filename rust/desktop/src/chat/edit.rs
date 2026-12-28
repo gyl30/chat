@@ -148,4 +148,72 @@ mod tests {
         assert_eq!(app.timeline.menu, Menu::Closed);
         assert!(app.timeline.edit.text.is_empty());
     }
+
+    fn editing_with_a_draft() -> App {
+        let mut app = App {
+            user: 2,
+            connected: true,
+            focused: true,
+            ..Default::default()
+        };
+        app.data.conversations = vec![
+            json!({"id":9,"kind":"group"}),
+            json!({"id":10,"kind":"group"}),
+        ];
+        app.timeline.id = 9;
+        app.timeline.messages =
+            vec![json!({"conversation":9,"id":1,"from":2,"content":"message","text":"原文"})];
+        let _ = app.update(Action::Compose("新消息草稿".into()));
+        let _ = app.update(Action::EditLast);
+        let _ = app.update(Action::Input(Field::Edit, "改完了".into()));
+        app
+    }
+
+    #[test]
+    fn switching_windows_keeps_the_edit_apart_from_the_draft() {
+        let mut app = editing_with_a_draft();
+        let (client, mut commands) = tokio::sync::mpsc::channel(64);
+        app.client = Some(Client::from_parts(client, "/dev/null".into()));
+        let _ = app.update(Action::Focus(false));
+        let _ = app.update(Action::FlushDraft);
+        let _ = app.update(Action::Focus(true));
+        assert_eq!(app.timeline.menu, Menu::Edit);
+        assert_eq!(app.timeline.edit.text, "改完了");
+        let _ = app.update(Action::SaveEdit(1, None));
+        let (mut edits, mut drafts) = (Vec::new(), Vec::new());
+        while let Ok(command) = commands.try_recv() {
+            match command {
+                Command::Call("edit_message", params) => edits.push(params),
+                Command::Save(draft) => drafts.push((draft.conversation, draft.text)),
+                _ => {}
+            }
+        }
+        assert_eq!(
+            edits,
+            [json!({"conversation":9,"message":1,"text":"改完了"})]
+        );
+        assert_eq!(drafts, [(9, "新消息草稿".to_owned())]);
+    }
+
+    #[test]
+    fn an_edit_kept_across_windows_does_not_follow_to_another_conversation() {
+        let mut app = editing_with_a_draft();
+        let _ = app.update(Action::Focus(false));
+        let _ = app.update(Action::Open(10, None));
+        let _ = app.update(Action::Focus(true));
+        assert_eq!(app.timeline.menu, Menu::Closed);
+        assert!(app.timeline.edit.text.is_empty());
+        assert!(app.editor.text().trim().is_empty());
+        assert!(!app.drafts.contains_key(&10));
+        let _ = app.update(Action::Open(9, None));
+        assert_eq!(app.editor.text().trim(), "新消息草稿");
+    }
+
+    #[test]
+    fn switching_windows_still_closes_the_message_menu() {
+        let mut app = editing_with_a_draft();
+        let _ = app.update(Action::Context(1));
+        let _ = app.update(Action::Focus(false));
+        assert_eq!(app.timeline.menu, Menu::Closed);
+    }
 }
