@@ -28,6 +28,7 @@ pub struct PageChanges {
     pending: VecDeque<i64>,
     changes: HashMap<i64, Value>,
     polls: HashMap<i64, Value>,
+    reactions: HashMap<i64, Value>,
 }
 
 impl PageChanges {
@@ -35,10 +36,11 @@ impl PageChanges {
         self.pending.push_back(conversation);
     }
 
-    pub fn finish_failed(&mut self) {
-        if let Some(&room) = self.pending.front() {
-            self.finish_reply(room);
-        }
+    /// 返回失败请求所属的会话。
+    pub fn finish_failed(&mut self) -> Option<i64> {
+        let room = self.pending.front().copied()?;
+        self.finish_reply(room);
+        Some(room)
     }
 
     pub fn finish_reply(&mut self, conversation: i64) {
@@ -55,6 +57,7 @@ impl PageChanges {
     pub fn clear(&mut self) {
         self.changes.clear();
         self.polls.clear();
+        self.reactions.clear();
     }
 
     /// 投票摘要按自己的版本合并，不能把它当成完整消息覆盖正文或撤回状态。
@@ -72,6 +75,21 @@ impl PageChanges {
 
     pub fn poll(&self, id: i64) -> Option<&Value> {
         self.polls.get(&id)
+    }
+
+    /// 表情回应的通知不含正文，与投票一样单独保留。
+    pub fn record_reactions(&mut self, id: i64, update: &Value) {
+        let revision = |v: &Value| v["reaction_revision"].as_i64();
+        if !self.pending.is_empty()
+            && id > 0
+            && revision(update) > self.reactions(id).and_then(revision)
+        {
+            self.reactions.insert(id, update.clone());
+        }
+    }
+
+    pub fn reactions(&self, id: i64) -> Option<&Value> {
+        self.reactions.get(&id)
     }
 
     pub fn record(&mut self, row: &Value) {

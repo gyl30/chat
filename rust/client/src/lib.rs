@@ -174,6 +174,14 @@ pub struct Client {
 }
 
 impl Client {
+    /// 命令交给持有接收端的一方处理，不建立网络连接。
+    pub fn from_parts(commands: mpsc::Sender<Command>, recordings: std::path::PathBuf) -> Self {
+        Self {
+            commands,
+            recordings,
+        }
+    }
+
     pub fn connect(mut login: Login) -> Result<(Self, ReceiverStream<Event>), String> {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let url = Url::parse(&login.server).map_err(|_| "服务器地址格式不正确")?;
@@ -209,10 +217,7 @@ impl Client {
             })
             .map_err(|e| e.to_string())?;
         Ok((
-            Self {
-                commands,
-                recordings,
-            },
+            Self::from_parts(commands, recordings),
             ReceiverStream::new(stream),
         ))
     }

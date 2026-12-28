@@ -81,13 +81,7 @@ impl App {
         }
         self.data.invite.clear();
         self.data.join_requests.clear();
-        let mut params = json!({"conversation":id});
-        if let Some(mid) = anchor.or(restore.map(|p| p.id)) {
-            params["around"] = mid.into();
-        } else {
-            params["capture_unread"] = true.into();
-        }
-        self.call("get_messages", params);
+        self.load_page();
         if self.conversation()["marked_unread"] == true {
             self.call("set_unread_mark", json!({"conversation":id,"marked":false}));
         }
@@ -188,7 +182,10 @@ impl App {
                     if self.access(self.timeline.id) == Access::Group {
                         self.call("get_members", json!({"conversation":self.timeline.id}));
                     }
-                    self.call("get_messages", json!({"conversation":self.timeline.id}));
+                    if self.timeline.restore.is_none() && self.timeline.scrolled_up {
+                        self.timeline.restore = self.timeline.top;
+                    }
+                    self.load_page();
                 }
             }
             Event::Offline => {
@@ -219,7 +216,15 @@ impl App {
                     }
                     "get_messages" => {
                         self.timeline.loading = false;
-                        self.page_changes.finish_failed();
+                        let room = self.page_changes.finish_failed();
+                        if self.connected
+                            && room == Some(self.timeline.id)
+                            && self.timeline.abandon_position()
+                        {
+                            self.go_latest();
+                            self.info = "该位置的消息已不可用，已转到最新消息".into();
+                            return Task::none();
+                        }
                     }
                     "list_channels" => self.channels.loading = false,
                     "create_channel" => self.channels.creating = false,
@@ -365,7 +370,8 @@ impl App {
                 }
             }
             "poll_updated" if active => self.update_poll(number(&p["message"]), &p["summary"]),
-            "reaction" | "conversation_view" | "conversation" | "join_request" => {
+            "reaction" if active => return self.update_reactions(&p),
+            "conversation_view" | "conversation" | "join_request" => {
                 self.reload_chats();
                 if method == "conversation" && self.page == Page::Channels {
                     self.refresh_channel(number(&p["conversation"]));
@@ -379,15 +385,11 @@ impl App {
                         && self.access(self.timeline.id) == Access::Group
                     {
                         self.call("get_members", json!({"conversation":self.timeline.id}));
-                    } else if method == "reaction"
-                        || (method == "conversation_view" && p["action"] != "read")
-                    {
-                        if p["action"] == "clear" {
-                            self.timeline.messages.clear();
-                            self.timeline.markdown.clear();
-                            self.page_changes.clear();
-                        }
-                        self.call("get_messages", json!({"conversation":self.timeline.id}));
+                    } else if p["action"] == "clear" {
+                        self.timeline.messages.clear();
+                        self.timeline.markdown.clear();
+                        self.page_changes.clear();
+                        self.go_latest();
                     }
                 }
             }
@@ -426,6 +428,17 @@ impl App {
             _ => {}
         }
         Task::none()
+    }
+
+    fn update_reactions(&mut self, update: &Value) -> Task<Action> {
+        self.timeline
+            .update_reactions(update, &mut self.page_changes);
+        // 回应会撑高气泡，停在末尾的读者应继续看到末尾。
+        if self.timeline.scrolled_up {
+            Task::none()
+        } else {
+            self.timeline.latest()
+        }
     }
 
     fn refresh_posting_access(&mut self) {
@@ -711,11 +724,17 @@ impl App {
                     self.update_poll(number(&p["message"]), &r["summary"]);
                 }
             }
-            "set_message_reaction" | "clear_history" => {
+            "set_message_reaction" => {
+                if active {
+                    self.timeline.selected = 0;
+                    return self.update_reactions(&r);
+                }
+            }
+            "clear_history" => {
                 self.reload_chats();
                 if active {
                     self.timeline.selected = 0;
-                    self.call("get_messages", json!({"conversation":self.timeline.id}));
+                    self.go_latest();
                 }
             }
             "leave_group" | "dissolve_group" | "hide_conversation" => {

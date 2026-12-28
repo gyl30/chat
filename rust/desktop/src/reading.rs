@@ -112,6 +112,29 @@ impl Timeline {
         .map(Action::Measured)
     }
 
+    /// 服务端不能以已撤回的消息定位，改用其后最近的可用消息，恢复时仍对准原位置。
+    fn around(&self) -> Option<i64> {
+        let Some(pos) = self.restore else {
+            return self.anchor.filter(|_| self.messages.is_empty());
+        };
+        self.messages
+            .iter()
+            .filter(|m| m["deleted"] != true)
+            .map(|m| number(&m["id"]))
+            .find(|&id| id >= pos.id)
+            .or(Some(pos.id))
+    }
+
+    /// 定位失败后放弃目标，返回是否确有等待中的定位。
+    pub fn abandon_position(&mut self) -> bool {
+        let waiting = self.around().is_some();
+        self.restore = None;
+        if waiting {
+            self.anchor = None;
+        }
+        waiting
+    }
+
     pub fn latest(&self) -> Task<Action> {
         operation::snap_to_end("messages").chain(self.measure(None, false))
     }
@@ -193,6 +216,16 @@ impl App {
         }
     }
 
+    pub fn load_page(&mut self) {
+        let mut params = json!({"conversation":self.timeline.id});
+        if let Some(mid) = self.timeline.around() {
+            params["around"] = mid.into();
+        } else if self.timeline.messages.is_empty() {
+            params["capture_unread"] = true.into();
+        }
+        self.call("get_messages", params);
+    }
+
     pub fn jump_back(&mut self) -> Task<Action> {
         let id = self.timeline.id;
         if let Some(pos) = self.timeline.back.pop() {
@@ -211,6 +244,9 @@ impl App {
         self.call("get_messages", json!({"conversation":self.timeline.id}));
     }
 }
+
+#[cfg(test)]
+mod position_tests;
 
 #[cfg(test)]
 mod tests {

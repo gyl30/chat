@@ -13,6 +13,15 @@ fn merge_quote(quote: &mut Value, source: &Value) {
     }
 }
 
+fn merge_reactions(row: &mut Value, other: &Value) {
+    if row["deleted"] != true
+        && number(&other["reaction_revision"]) > number(&row["reaction_revision"])
+    {
+        row["reaction_revision"] = other["reaction_revision"].clone();
+        row["reactions"] = other["reactions"].clone();
+    }
+}
+
 fn merge_message(row: &mut Value, other: &Value) {
     if row["deleted"] == true {
         return;
@@ -26,10 +35,7 @@ fn merge_message(row: &mut Value, other: &Value) {
             row[key] = other[key].clone();
         }
     }
-    if number(&other["reaction_revision"]) > number(&row["reaction_revision"]) {
-        row["reaction_revision"] = other["reaction_revision"].clone();
-        row["reactions"] = other["reactions"].clone();
-    }
+    merge_reactions(row, other);
     poll::merge_summary(row, &other["poll"]);
     if row["reply"]["id"].is_number() && row["reply"]["id"] == other["reply"]["id"] {
         merge_quote(&mut row["reply"], &other["reply"]);
@@ -67,6 +73,9 @@ impl Timeline {
         if let Some(update) = changes.get(id) {
             merge_message(row, update);
         }
+        if let Some(update) = changes.reactions(id) {
+            merge_reactions(row, update);
+        }
         if let Some(summary) = changes.poll(id) {
             poll::merge_summary(row, summary);
         }
@@ -95,6 +104,14 @@ impl Timeline {
         if let Ok(index) = index {
             self.parse(&message);
             self.messages[index] = message;
+        }
+    }
+
+    pub fn update_reactions(&mut self, update: &Value, changes: &mut PageChanges) {
+        let id = number(&update["message"]);
+        changes.record_reactions(id, update);
+        if let Some(row) = self.messages.iter_mut().find(|m| m["id"] == id) {
+            merge_reactions(row, update);
         }
     }
 

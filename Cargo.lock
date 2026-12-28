@@ -748,6 +748,7 @@ dependencies = [
  "chat-ui-media",
  "chrono",
  "iced",
+ "iced_runtime",
  "image",
  "rfd",
  "rodio",
