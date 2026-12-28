@@ -1,5 +1,5 @@
 //! 消息只生成文字和有限的样式。资源地址不会交给渲染引擎加载。
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, TextMergeStream};
 use serde::Serialize;
 use url::Url;
 
@@ -72,18 +72,18 @@ fn find_url(s: &str) -> Option<(usize, usize)> {
         let raw = s[start..]
             .split(|c: char| c.is_whitespace() || "<>\"“”‘’《》，。！？；：…、（）【】".contains(c))
             .next()?;
-        let mut excess = raw
-            .matches(')')
-            .count()
-            .saturating_sub(raw.matches('(').count());
-        let candidate = raw.trim_end_matches(|c| {
-            if c == ')' && excess > 0 {
-                excess -= 1;
-                true
-            } else {
-                ".,;:!?'".contains(c)
+        // 没有对应左括号的右括号属于正文，网址到此为止。
+        let mut open = 0;
+        let end = raw.find(|c| {
+            match c {
+                '(' => open += 1,
+                ')' if open == 0 => return true,
+                ')' => open -= 1,
+                _ => {}
             }
+            false
         });
+        let candidate = raw[..end.unwrap_or(raw.len())].trim_end_matches(|c| ".,;:!?'".contains(c));
         return Some((start, start + candidate.len()));
     }
     None
@@ -149,7 +149,8 @@ impl RichText {
         let mut literal = false;
         let options =
             Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
-        for event in Parser::new_ext(source, options) {
+        // 解析器会在下划线等字符处切开文字，合并后才能识别完整的网址。
+        for event in TextMergeStream::new(Parser::new_ext(source, options)) {
             match event {
                 Event::Start(tag) => {
                     parents.push((style, literal));
@@ -300,5 +301,39 @@ mod tests {
                 "https://example.org/%E6%96%87%E6%A1%A3"
             ]
         );
+    }
+
+    #[test]
+    fn parentheses_belong_to_a_url_only_when_balanced() {
+        let wiki = "https://en.wikipedia.org/wiki/Rust_(programming_language)";
+        for (source, links) in [
+            (wiki.to_string(), vec![wiki]),
+            (format!("{wiki}."), vec![wiki]),
+            (format!("(见 {wiki})."), vec![wiki]),
+            (format!("({wiki})"), vec![wiki]),
+            (format!("({wiki})然后"), vec![wiki]),
+            (format!("**{wiki}**"), vec![wiki]),
+            (
+                "(https://a.example/x),(https://b.example/y_z)".into(),
+                vec!["https://a.example/x", "https://b.example/y_z"],
+            ),
+            ("(https://a.example/x?)".into(), vec!["https://a.example/x"]),
+            ("https://user@a.example/x_(y)".into(), vec![]),
+        ] {
+            for markdown in [false, true] {
+                let body = RichText::parse(&source, markdown);
+                if source.starts_with("**") && !markdown {
+                    continue;
+                }
+                assert_eq!(body.links, links, "{source} markdown={markdown}");
+                let linked: String = body
+                    .runs
+                    .iter()
+                    .filter(|r| r.style.link.is_some())
+                    .map(|r| r.text.as_str())
+                    .collect();
+                assert_eq!(linked, links.concat(), "{source} markdown={markdown}");
+            }
+        }
     }
 }
