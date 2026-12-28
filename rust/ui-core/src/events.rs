@@ -88,7 +88,13 @@ impl Chat {
             }
             Event::Uploads(uploads) => self.uploads = uploads,
             Event::Outbox(pending) => {
-                if let Some(reason) = pending.iter().find_map(|item| item.failure()) {
+                // 失败消息会一直留在发件箱，只提示这次由待发送变为失败的消息。
+                let failed = pending.iter().find_map(|item| {
+                    let reason = item.failure()?;
+                    let previous = self.outbox.iter().find(|old| old.id == item.id)?;
+                    previous.failure().is_none().then_some(reason)
+                });
+                if let Some(reason) = failed {
                     self.state.notice = format!("发送失败：{reason}");
                 }
                 self.outbox = pending;
@@ -121,6 +127,8 @@ impl Chat {
                             self.receive_draft(draft);
                         }
                     }
+                    // 本账号在其他窗口或设备上已读。
+                    "read" if v["user"] == self.state.user => self.refresh(),
                     "read" if active => {
                         if let Some(range) = self.receipts.observe(&v, self.state.user) {
                             let rows = &mut self.state.messages;
@@ -462,7 +470,7 @@ impl Chat {
         } else {
             self.set_active(0);
         }
-        self.restore_poll();
+        self.restore_tools();
     }
 }
 
@@ -514,6 +522,69 @@ mod tests {
         chat.event(typing(7, 10, true));
         assert_eq!(chat.state.subtitle, "5 位成员");
         assert!(!chat.typing.is_active());
+    }
+
+    #[test]
+    fn reading_on_another_device_clears_the_unread_badge() {
+        let mut chat = Chat::default();
+        chat.event(Event::Online(1));
+        let (commands, mut sent) = tokio::sync::mpsc::channel(8);
+        chat.session = Some(Session {
+            client: Client::from_parts(commands, Default::default()),
+            events: ReceiverStream::new(tokio::sync::mpsc::channel(1).1),
+        });
+        let rooms =
+            |unread: i64| json!({"conversations":[{"kind":"group","id":7,"unread":unread}]});
+        chat.rooms(&json!({}), &rooms(3));
+        let read = |user: i64| {
+            Event::Notification(
+                "read".into(),
+                json!({"conversation":7,"user":user,"message":12}),
+            )
+        };
+        chat.event(read(2));
+        assert!(sent.try_recv().is_err(), "他人已读不影响本人的未读数");
+        chat.event(read(1));
+        while let Ok(Command::Call(method, params)) = sent.try_recv() {
+            chat.event(Event::Reply {
+                method,
+                params,
+                result: rooms(0),
+            });
+        }
+        assert_eq!(chat.state().rooms[0].unread, 0);
+        assert!(chat.state().rooms[0].unread_label.is_empty());
+    }
+
+    #[test]
+    fn only_new_send_failures_are_reported() {
+        use chat_client::{OutboxState, Pending};
+        let mut chat = Chat::default();
+        chat.event(Event::Online(1));
+        let item = |id, state| Pending {
+            id,
+            params: json!({"conversation":2,"text":"正文"}),
+            state,
+            created: None,
+        };
+        let failed = |reason: &str| OutboxState::Failed(reason.into());
+        let old = || item(1, failed("旧原因"));
+        let mut notice = |items| {
+            chat.state.notice.clear();
+            chat.event(Event::Outbox(items));
+            chat.state.notice.clone()
+        };
+        assert_eq!(notice(vec![old()]), "");
+        assert_eq!(notice(vec![old(), item(2, OutboxState::Sending)]), "");
+        assert_eq!(notice(vec![old()]), "", "发送成功不能提示旧失败");
+        notice(vec![old(), item(3, OutboxState::Sending)]);
+        assert_eq!(
+            notice(vec![old(), item(3, failed("新原因"))]),
+            "发送失败：新原因"
+        );
+        assert_eq!(notice(vec![old(), item(3, failed("新原因"))]), "");
+        notice(vec![item(1, OutboxState::Sending)]);
+        assert_eq!(notice(vec![old()]), "发送失败：旧原因", "重试后再次失败");
     }
 
     #[test]

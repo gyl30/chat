@@ -312,3 +312,42 @@ fn scoped_search_stops_at_boundaries_and_loads_the_next_page() {
     wait(&mut app, |s| s.active == 0);
     assert!(app.state().sidebar.iter().all(|row| row.key != "scope"));
 }
+
+#[test]
+#[ignore = "需要 CHAT_TEST_URL 指向隔离聊天服务"]
+fn reading_in_one_window_clears_the_badge_in_the_accounts_other_window() {
+    let n = std::process::id();
+    let mut writer = account(format!("syncw{n}"));
+    let mut first = account(format!("syncr{n}"));
+    let server = std::env::var("CHAT_TEST_URL").unwrap();
+    let mut second = Chat::at(server.clone());
+    assert!(second.dispatch(Action::Login {
+        server,
+        username: format!("syncr{n}"),
+        password: "test-password".into(),
+        confirmation: None,
+    }));
+    wait(&mut second, |s| s.online);
+    let title = format!("同步已读 {n}");
+    assert!(writer.dispatch(Action::Create {
+        title: title.clone()
+    }));
+    wait(&mut writer, |s| s.owner && s.writable);
+    let id = writer.state().active;
+    assert!(first.dispatch(Action::Discover { query: title }));
+    wait(&mut first, |s| s.channels.iter().any(|c| c.id == id));
+    assert!(first.dispatch(Action::Subscribe { id }));
+    wait(&mut first, |s| s.active == id && s.channel);
+    assert!(writer.dispatch(Action::Send {
+        text: "新公告".into()
+    }));
+    let unread = |s: &State, count| s.rooms.iter().any(|r| r.id == id && r.unread == count);
+    wait(&mut first, |s| !s.messages.is_empty() && unread(s, 1));
+    wait(&mut second, |s| unread(s, 1));
+    // 等收到消息引起的刷新全部结束，确保清零来自另一窗口的已读。
+    let settled = Instant::now() + Duration::from_secs(1);
+    wait(&mut second, |_| Instant::now() > settled);
+    let message = first.state().messages.last().unwrap().id;
+    assert!(first.dispatch(Action::Seen { id, message }));
+    wait(&mut second, |s| unread(s, 0));
+}
