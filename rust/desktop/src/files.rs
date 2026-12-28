@@ -474,7 +474,11 @@ impl App {
                 .push(actions.push(link("清空等待队列", Action::Files(FileAction::ClearQueue))));
         }
         for job in &self.files.uploads {
-            if conversation.is_some_and(|id| id != job.conversation) {
+            // 语音由录音按钮发送时不受此处控制，避免同一任务重复上传或中途删除录音。
+            let recording = job.recording().is_some();
+            if conversation.is_some_and(|id| id != job.conversation)
+                || (recording && self.media.sending())
+            {
                 continue;
             }
             any = true;
@@ -490,7 +494,14 @@ impl App {
                     hint(format!("{}　{}%", clip(&job.filename, 28), progress)),
                     space::horizontal(),
                     action,
-                    link("取消上传", Action::Files(FileAction::Cancel(id)))
+                    link(
+                        if recording {
+                            "删除录音"
+                        } else {
+                            "取消上传"
+                        },
+                        Action::Files(FileAction::Cancel(id))
+                    )
                 ]
                 .spacing(8)
                 .align_y(Center),

@@ -47,6 +47,9 @@ impl Media {
     pub fn recording(&self) -> bool {
         matches!(self.sound, Sound::Recording { .. })
     }
+    pub fn sending(&self) -> bool {
+        matches!(self.sound, Sound::Sending)
+    }
     pub fn stop(&mut self) {
         if !matches!(self.sound, Sound::Sending) {
             self.finish();

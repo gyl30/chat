@@ -168,7 +168,10 @@ pub enum Event {
     Error(String),
 }
 
-pub struct Client(mpsc::Sender<Command>);
+pub struct Client {
+    commands: mpsc::Sender<Command>,
+    recordings: std::path::PathBuf,
+}
 
 impl Client {
     pub fn connect(mut login: Login) -> Result<(Self, ReceiverStream<Event>), String> {
@@ -186,6 +189,8 @@ impl Client {
             return Err("请填写账号和密码".into());
         }
         login.server = url.to_string();
+        let recordings =
+            store::Store::directory(&login.server, &login.username)?.join("recordings");
         let (commands, rx) = mpsc::channel(128);
         let (events, stream) = mpsc::channel(128);
         std::thread::Builder::new()
@@ -203,11 +208,17 @@ impl Client {
                 }
             })
             .map_err(|e| e.to_string())?;
-        Ok((Self(commands), ReceiverStream::new(stream)))
+        Ok((
+            Self {
+                commands,
+                recordings,
+            },
+            ReceiverStream::new(stream),
+        ))
     }
 
     pub fn submit(&self, command: Command) -> Result<(), &'static str> {
-        self.0.try_send(command).map_err(|e| match e {
+        self.commands.try_send(command).map_err(|e| match e {
             mpsc::error::TrySendError::Full(_) => "请求过多，请稍后重试",
             mpsc::error::TrySendError::Closed(_) => "连接已关闭",
         })

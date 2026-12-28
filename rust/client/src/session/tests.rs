@@ -1,4 +1,5 @@
 use super::*;
+use crate::transfer::tests::{accept_part, transfer};
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::{WebSocketStream, accept_async, tungstenite::Message};
@@ -49,6 +50,24 @@ impl Peer {
         assert!(matches!(rx.recv().await, Some(Event::LoggedOut(_))));
     }
 
+    // 忽略排在退出之前的事件。
+    async fn logout_after(mut self, tx: Sender<Command>, mut rx: Receiver<Event>) {
+        tx.send(Command::Logout).await.unwrap();
+        let logout = self.request("logout_session").await;
+        self.send(json!({"id":logout["id"],"result":{}})).await;
+        while !matches!(rx.recv().await, Some(Event::LoggedOut(_))) {}
+    }
+
+    async fn grant(&mut self, begin: &Value, storage: &TcpListener) {
+        let params = &begin["params"];
+        let url = format!("http://{}/part", storage.local_addr().unwrap());
+        self.send(
+            json!({"id":begin["id"],"result":{"upload":params["client_id"],"number":1,
+            "size":params["size"],"offset":0,"length":params["size"],"url":url}}),
+        )
+        .await;
+    }
+
     async fn acknowledge(&mut self, request: Value, id: i64) {
         let params = &request["params"];
         self.send(json!({"id":request["id"],"result":{"id":id,
@@ -61,12 +80,27 @@ async fn with_session(test: impl AsyncFnOnce(TcpListener, Sender<Command>, Recei
     session_within(Duration::from_secs(12), test).await;
 }
 
+async fn with_session_at(
+    dir: &std::path::Path,
+    test: impl AsyncFnOnce(TcpListener, Sender<Command>, Receiver<Event>),
+) {
+    run_session(dir, Duration::from_secs(12), test).await;
+}
+
 async fn session_within(
     limit: Duration,
     test: impl AsyncFnOnce(TcpListener, Sender<Command>, Receiver<Event>),
 ) {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::at(dir.path()).unwrap();
+    run_session(dir.path(), limit, test).await;
+}
+
+async fn run_session(
+    dir: &std::path::Path,
+    limit: Duration,
+    test: impl AsyncFnOnce(TcpListener, Sender<Command>, Receiver<Event>),
+) {
+    let store = Store::at(dir).unwrap();
     let (events, rx) = tokio::sync::mpsc::channel(64);
     let (tx, commands) = tokio::sync::mpsc::channel(64);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -548,4 +582,137 @@ async fn any_frame_or_a_waiting_request_keeps_the_connection() {
         },
     )
     .await;
+}
+
+async fn uploads(rx: &mut Receiver<Event>) -> Vec<Upload> {
+    loop {
+        if let Event::Uploads(items) = rx.recv().await.unwrap() {
+            return items;
+        }
+    }
+}
+
+// 上传首个分片时断线，返回保留下来的任务编号。
+async fn fail_voice(dir: &std::path::Path) -> i64 {
+    let mut id = 0;
+    with_session_at(dir, async |listener, tx, rx| {
+        let mut peer = Peer::accept(&listener, "authenticate").await;
+        let storage = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let temporary = tempfile::tempdir().unwrap();
+        let source = temporary.path().join("voice.m4a");
+        std::fs::write(&source, b"speech").unwrap();
+        let transfer = transfer(&tx, &dir.join("recordings"));
+        let server = async {
+            let begin = peer.request("begin_attachment").await;
+            id = begin["params"]["client_id"].as_i64().unwrap();
+            peer.grant(&begin, &storage).await;
+            drop(storage.accept().await.unwrap());
+            let stop = peer.0.next().await.unwrap().unwrap();
+            let stop: Value = serde_json::from_str(stop.to_text().unwrap()).unwrap();
+            peer.send(json!({"id":stop["id"],"result":{"paused":true,"cancelled":true}}))
+                .await;
+        };
+        let (result, ()) = tokio::join!(
+            transfer.upload_voice(1, 42, &source, 1000, "ff".into()),
+            server
+        );
+        assert!(result.unwrap_err().starts_with("传输中断"));
+        peer.logout_after(tx, rx).await;
+    })
+    .await;
+    id
+}
+
+fn recordings(dir: &std::path::Path) -> Vec<Vec<u8>> {
+    std::fs::read_dir(dir.join("recordings")).map_or(vec![], |files| {
+        files
+            .map(|f| std::fs::read(f.unwrap().path()).unwrap())
+            .collect()
+    })
+}
+
+#[tokio::test]
+async fn failed_voice_survives_restart_and_is_deleted_once_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = fail_voice(dir.path()).await;
+    assert_eq!(recordings(dir.path()), [b"speech"]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let meta = std::fs::metadata(dir.path().join("recordings")).unwrap();
+        assert_eq!(meta.permissions().mode() & 0o777, 0o700);
+    }
+    with_session_at(dir.path(), async |listener, tx, mut rx| {
+        let mut peer = Peer::accept(&listener, "authenticate").await;
+        let mut jobs = uploads(&mut rx).await;
+        assert_eq!(jobs.len(), 1);
+        let transfer = transfer(&tx, &dir.path().join("recordings"));
+        let storage = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = async {
+            let begin = peer.request("begin_attachment").await;
+            let params = &begin["params"];
+            assert_eq!(params["client_id"], id);
+            assert_eq!(params["filename"], "voice.m4a");
+            assert_eq!(params["voice"], json!({"duration_ms":1000,"waveform":"ff"}));
+            peer.grant(&begin, &storage).await;
+            assert_eq!(accept_part(&storage, Duration::ZERO).await, b"speech");
+            let confirm = peer.request("confirm_attachment").await;
+            peer.send(json!({"id":confirm["id"],"result":{
+                "upload":id,"number":0,"size":6,"offset":6,"length":0,"url":""}}))
+                .await;
+            let finish = peer.request("finish_attachment").await;
+            assert_eq!(finish["params"]["reply_to"], 42);
+            peer.send(json!({"id":finish["id"],"result":{
+                "id":7,"client_id":id,"conversation":1,"attachment":{"size":6}}}))
+                .await;
+        };
+        let (result, ()) = tokio::join!(transfer.resume(jobs.remove(0)), server);
+        assert_eq!(result.unwrap()["id"], 7);
+        while !uploads(&mut rx).await.is_empty() {}
+        assert!(recordings(dir.path()).is_empty());
+        peer.logout(tx, rx).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn giving_up_a_failed_voice_deletes_the_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = fail_voice(dir.path()).await;
+    assert_eq!(recordings(dir.path()), [b"speech"]);
+    with_session_at(dir.path(), async |listener, tx, mut rx| {
+        let mut peer = Peer::accept(&listener, "authenticate").await;
+        assert_eq!(uploads(&mut rx).await[0].id, id);
+        tx.try_send(Command::Call("cancel_attachment", json!({"upload":id})))
+            .unwrap();
+        let cancel = peer.request("cancel_attachment").await;
+        peer.send(json!({"id":cancel["id"],"result":{"cancelled":true}}))
+            .await;
+        assert!(uploads(&mut rx).await.is_empty());
+        assert!(recordings(dir.path()).is_empty());
+        peer.logout_after(tx, rx).await;
+    })
+    .await;
+}
+
+#[test]
+fn deleting_an_account_removes_only_its_recordings() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::at(dir.path()).unwrap();
+    let mut paths = Vec::new();
+    for user in [1, 2] {
+        let path = dir.path().join(format!("{user}.m4a"));
+        std::fs::write(&path, b"speech").unwrap();
+        let job: Upload = serde_json::from_value(json!({
+            "id":user,"conversation":1,"filename":"voice.m4a","size":6,"confirmed":0,"path":path,
+            "modified":std::time::SystemTime::now(),"checksum":"","reply_to":0,"caption":null,
+            "voice":{"duration_ms":1000,"waveform":"ff"}
+        }))
+        .unwrap();
+        store.login(user, None).unwrap();
+        store.track(&job).unwrap();
+        paths.push(path);
+    }
+    store.forget(true).unwrap();
+    assert!(paths[0].exists() && !paths[1].exists());
 }

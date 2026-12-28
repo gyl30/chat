@@ -126,8 +126,13 @@ impl Chat {
                 format!("已上传 {} / {} 字节", job.confirmed, job.size),
                 move |c, _| c.resume_upload(current.clone()),
             );
+            let consequence = if job.recording().is_some() {
+                "录音只保存在本机，移除后无法恢复。"
+            } else {
+                "原文件将保留。"
+            };
             p.danger("移除上传任务", name, move |c, _| {
-                c.confirm("移除上传任务？", "原文件将保留。", move |c| {
+                c.confirm("移除上传任务？", consequence, move |c| {
                     c.tool_mutate("cancel_attachment", json!({"upload":id}), "已移除任务")
                 })
             });

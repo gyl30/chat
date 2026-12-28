@@ -1,11 +1,14 @@
-use crate::{Client, Command};
+use crate::{Client, Command, store};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use md5::Md5;
 use reqwest::{Client as Http, redirect::Policy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{path::Path, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use tokio::{
     fs::File,
     io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
@@ -14,12 +17,16 @@ use tokio::{
 
 const MAX_SIZE: u64 = 4 * 1024 * 1024 * 1024;
 const PART_SIZE: u64 = 16 * 1024 * 1024;
+/// 与服务端签发的分片地址同时到期。16 MiB 的分片需要约 150 kbit/s 的上行速度。
+const PART_TIMEOUT: Duration = Duration::from_secs(900);
 const STOPPED: &str = "传输中断，请重试";
 type Result<T> = std::result::Result<T, String>;
 
 pub struct Transfer {
     commands: mpsc::WeakSender<Command>,
     http: Http,
+    uploads: Http,
+    recordings: PathBuf,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -29,7 +36,7 @@ pub struct Upload {
     pub filename: String,
     pub size: u64,
     pub confirmed: u64,
-    path: std::path::PathBuf,
+    path: PathBuf,
     modified: std::time::SystemTime,
     checksum: String,
     reply_to: i64,
@@ -47,6 +54,11 @@ impl Upload {
             && (receipt["attachment"]["size"] == self.size
                 || receipt["hidden"] == true
                 || receipt["deleted"] == true)
+    }
+
+    /// 录音没有原文件，应用数据目录中的唯一副本随任务一起删除。
+    pub fn recording(&self) -> Option<&Path> {
+        self.voice.as_ref().map(|_| self.path.as_path())
     }
 
     pub fn set_temporary(&mut self) {
@@ -121,17 +133,7 @@ struct Download {
 
 impl Client {
     pub fn transfer(&self) -> Result<Transfer> {
-        let http = Http::builder()
-            .no_proxy()
-            .redirect(Policy::none())
-            .connect_timeout(Duration::from_secs(10))
-            .read_timeout(Duration::from_secs(45))
-            .build()
-            .map_err(|_| "无法创建附件客户端")?;
-        Ok(Transfer {
-            commands: self.0.downgrade(),
-            http,
-        })
+        Transfer::new(self.commands.downgrade(), self.recordings.clone())
     }
 }
 
@@ -152,6 +154,25 @@ async fn digest(file: &mut File, size: u64) -> Result<String> {
 }
 
 impl Transfer {
+    pub(crate) fn new(commands: mpsc::WeakSender<Command>, recordings: PathBuf) -> Result<Self> {
+        let builder = || {
+            Http::builder()
+                .no_proxy()
+                .redirect(Policy::none())
+                .connect_timeout(Duration::from_secs(10))
+        };
+        // reqwest 从发出请求起计算读取超时，上传请求体期间不会重置，因此上传不能设置它。
+        // 上传途中断网由 reqwest 默认的 TCP_USER_TIMEOUT（Linux，30 秒）发现。
+        let http = builder().read_timeout(Duration::from_secs(45)).build();
+        let uploads = builder().build();
+        Ok(Self {
+            commands,
+            http: http.map_err(|_| "无法创建附件客户端")?,
+            uploads: uploads.map_err(|_| "无法创建附件客户端")?,
+            recordings,
+        })
+    }
+
     pub(crate) async fn rpc(&self, method: &'static str, p: Value) -> Result<Value> {
         let (tx, rx) = oneshot::channel();
         self.commands
@@ -178,13 +199,38 @@ impl Transfer {
     ) -> Result<Value> {
         let mut job = Upload::prepare(conversation, reply_to, path, None).await?;
         job.voice = Some(json!({"duration_ms":duration_ms,"waveform":waveform}));
-        self.resume(job).await
+        if let Err(e) = self.keep_recording(&mut job).await {
+            self.forget(job.id).await;
+            return Err(e);
+        }
+        self.resume(job)
+            .await
+            .map_err(|e| format!("{e}。录音已保留，可从未完成的上传继续"))
+    }
+
+    async fn keep_recording(&self, job: &mut Upload) -> Result<()> {
+        let target = self.recordings.join(format!("{}.m4a", job.id));
+        let source = std::mem::replace(&mut job.path, target);
+        // 先登记任务再写入文件，中途退出也不会留下无人清理的录音。
+        self.track(job).await?;
+        store::private_directory(&self.recordings).map_err(|_| "无法创建录音目录")?;
+        tokio::fs::copy(source, &job.path)
+            .await
+            .map_err(|_| "无法保存录音")?;
+        job.modified = tokio::fs::metadata(&job.path)
+            .await
+            .and_then(|meta| meta.modified())
+            .map_err(|_| "无法获取文件修改时间")?;
+        self.track(job).await
+    }
+
+    async fn forget(&self, upload: i64) {
+        if let Some(tx) = self.commands.upgrade() {
+            let _ = tx.send(Command::ForgetUpload(upload)).await;
+        }
     }
 
     async fn track(&self, job: &Upload) -> Result<()> {
-        if job.voice.is_some() {
-            return Ok(());
-        }
         let (tx, rx) = oneshot::channel();
         self.commands
             .upgrade()
@@ -228,12 +274,7 @@ impl Transfer {
             first["message"].clone()
         } else {
             if let Err(e) = self.put_parts(&mut file, first, &mut job).await {
-                let method = if job.voice.is_some() {
-                    "cancel_attachment"
-                } else {
-                    "pause_attachment"
-                };
-                let _ = self.rpc(method, json!({"upload":upload})).await;
+                let _ = self.rpc("pause_attachment", json!({"upload":upload})).await;
                 return Err(e);
             }
             let mut params = json!({"upload":upload});
@@ -248,11 +289,7 @@ impl Transfer {
         if !job.matches_receipt(&receipt) {
             return Err("附件回执与原任务不匹配".into());
         }
-        if job.voice.is_none()
-            && let Some(tx) = self.commands.upgrade()
-        {
-            let _ = tx.send(Command::ForgetUpload(upload)).await;
-        }
+        self.forget(upload).await;
         Ok(receipt)
     }
 
@@ -292,11 +329,11 @@ impl Transfer {
                 .map_err(|_| "读取分片失败")?;
             let md5 = STANDARD.encode(Md5::digest(&bytes));
             let response = self
-                .http
+                .uploads
                 .put(part.url)
                 .header("Content-MD5", md5)
                 .body(bytes)
-                .timeout(Duration::from_secs(300))
+                .timeout(PART_TIMEOUT)
                 .send()
                 .await
                 .map_err(|_| STOPPED)?;
@@ -456,3 +493,6 @@ impl Transfer {
         Ok(tmp)
     }
 }
+
+#[cfg(test)]
+pub(crate) mod tests;

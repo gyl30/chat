@@ -3,7 +3,7 @@ use directories::ProjectDirs;
 use rusqlite::{Connection, Result, params};
 use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub enum RoomRejection {
     Restricted(i64),
@@ -16,25 +16,44 @@ pub struct Store {
     user: i64,
 }
 
+/// 只有当前用户可以进入的目录。
+pub fn private_directory(dir: &Path) -> std::io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.recursive(true).create(dir)
+}
+
+// 录音先于任务记录删除：中途退出时任务仍在列表中，可以再次移除。
+fn remove_recording(upload: &Upload) -> Result<()> {
+    match upload.recording().map(fs::remove_file) {
+        Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+        }
+        _ => Ok(()),
+    }
+}
+
 impl Store {
-    pub fn open(server: &str, username: &str) -> Result<Self, String> {
+    pub fn directory(server: &str, username: &str) -> Result<PathBuf, String> {
         let dirs =
             ProjectDirs::from("io.github", "gyl30", "chat-rust").ok_or("找不到本地数据目录")?;
         let key = Sha256::digest(format!("{server}\0{username}"));
-        Self::at(&dirs.data_local_dir().join(format!("{key:x}")))
-            .map_err(|e| format!("无法打开本地数据：{e}"))
+        Ok(dirs.data_local_dir().join(format!("{key:x}")))
+    }
+
+    pub fn open(server: &str, username: &str) -> Result<Self, String> {
+        Self::at(&Self::directory(server, username)?).map_err(|e| format!("无法打开本地数据：{e}"))
     }
 
     pub(crate) fn at(dir: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         let mut options = OpenOptions::new();
-        let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {
-            use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-            builder.mode(0o700);
+            use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        builder.recursive(true).create(dir)?;
+        private_directory(dir)?;
         let path = dir.join("local.sqlite");
         options.create(true).append(true).open(&path)?;
         Self::initialize(Connection::open(path)?)
@@ -101,6 +120,11 @@ impl Store {
     }
 
     pub fn forget(&mut self, delete: bool) -> Result<()> {
+        if delete {
+            for upload in self.uploads()? {
+                remove_recording(&upload)?;
+            }
+        }
         let tx = self.db.transaction()?;
         tx.execute("UPDATE installation SET token=NULL", [])?;
         if delete {
@@ -121,6 +145,9 @@ impl Store {
     }
 
     pub fn forget_upload(&self, id: i64) -> Result<()> {
+        if let Some(upload) = self.uploads()?.iter().find(|u| u.id == id) {
+            remove_recording(upload)?;
+        }
         self.db.execute(
             "DELETE FROM transfers WHERE user=?1 AND client_id=?2",
             [self.user, id],
