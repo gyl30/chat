@@ -654,6 +654,7 @@ name = "chat-slint"
 version = "0.1.0"
 dependencies = [
  "chat-ui-core",
+ "chat-ui-media",
  "i-slint-core",
  "slint",
 ]

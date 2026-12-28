@@ -24,6 +24,10 @@ pub(super) fn styled(message: &chat_ui_core::Message) -> Option<slint::StyledTex
         let style = run.style;
         for (index, line) in run.text.split('\n').enumerate() {
             if index != 0 {
+                // Markdown 会丢掉空行，用一个转义的空格占住这一行。
+                if source.is_empty() || source.ends_with('\n') {
+                    source.push_str("&#32;");
+                }
                 source.push('\n');
             }
             if line.is_empty() {
@@ -35,7 +39,7 @@ pub(super) fn styled(message: &chat_ui_core::Message) -> Option<slint::StyledTex
             }
             let mut part = String::new();
             for c in line.chars() {
-                if c.is_ascii_punctuation() || c == ' ' {
+                if c.is_ascii_punctuation() || c.is_ascii_whitespace() {
                     part.push_str(&format!("&#{};", c as u32));
                 } else {
                     part.push(c);
@@ -56,6 +60,9 @@ pub(super) fn styled(message: &chat_ui_core::Message) -> Option<slint::StyledTex
             }
             source.push_str(&part);
         }
+    }
+    if source.ends_with('\n') {
+        source.push_str("&#32;");
     }
     slint::StyledText::from_markdown(&source).ok()
 }
@@ -78,13 +85,11 @@ struct BodyLayout {
 impl BodyLayout {
     fn shape(
         ui: &ChatWindow,
-        chat: &Chat,
+        msg: &chat_ui_core::Message,
         key: slint::SharedString,
         width: f32,
         height: f32,
     ) -> Option<Self> {
-        let id = key.parse::<i64>().ok()?;
-        let msg = chat.state().messages.iter().find(|msg| msg.id == id)?;
         let skin = ui.global::<Appearance>().get_skin();
         let window = ui.window();
         let scale = window.scale_factor();
@@ -240,9 +245,12 @@ pub(super) fn bind_selection(ui: &ChatWindow, chat: Rc<RefCell<Chat>>) {
                 .as_ref()
                 .is_some_and(|c| c.key == key && c.width == w && c.height == h)
         {
+            let id = key.parse::<i64>().ok()?;
+            let chat = chat.try_borrow().ok()?;
+            let msg = chat.state().messages.iter().find(|msg| msg.id == id)?;
             *cache = Some(Rc::new(BodyLayout::shape(
                 &weak.upgrade()?,
-                &*chat.try_borrow().ok()?,
+                msg,
                 key,
                 w,
                 h,
@@ -263,4 +271,145 @@ pub(super) fn bind_selection(ui: &ChatWindow, chat: Rc<RefCell<Chat>>) {
                 .map(|body| body.boxes(a, b))
                 .unwrap_or_default()
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chat_ui_core::theme::Preference;
+    use slint::{
+        LogicalPosition, ModelRc, PhysicalSize, Rgb8Pixel, VecModel,
+        platform::{
+            Platform, PointerEventButton, WindowAdapter, WindowEvent,
+            software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
+        },
+    };
+
+    fn message(source: &str, markdown: bool) -> chat_ui_core::Message {
+        let mut message = chat_ui_core::Message::default();
+        message.rich = chat_ui_media::rich_text::RichText::parse(source, markdown);
+        message.body = message.rich.text();
+        message
+    }
+
+    #[test]
+    fn formatted_messages_show_every_line() {
+        for (source, markdown) in [
+            ("甲\n\n\n乙 https://example.org\n\n丙", false),
+            ("\n\nhttps://example.org\n\n", false),
+            ("甲\r\n\r\n  乙\thttps://example.org", false),
+            ("甲\n\thttps://example.org", false),
+            ("**甲**\n```\nfn a() {\n\n\n    b();\n}\n```\n乙", true),
+        ] {
+            let message = message(source, markdown);
+            let shown =
+                i_slint_core::styled_text::get_raw_text(&styled(&message).unwrap()).into_owned();
+            let lines = |s: &str| {
+                s.split('\n')
+                    .map(|l| if l.trim().is_empty() { "" } else { l }.to_owned())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(lines(&shown), lines(&message.body), "{source:?}");
+        }
+    }
+
+    struct Headless(Rc<MinimalSoftwareWindow>);
+
+    impl Platform for Headless {
+        fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+            Ok(self.0.clone())
+        }
+    }
+
+    const SIZE: PhysicalSize = PhysicalSize {
+        width: 1000,
+        height: 700,
+    };
+
+    fn click_where_the_link_is_drawn(
+        window: &MinimalSoftwareWindow,
+        ui: &ChatWindow,
+        message: chat_ui_core::Message,
+    ) -> Vec<String> {
+        let draw = || {
+            let mut pixels = vec![Rgb8Pixel::default(); (SIZE.width * SIZE.height) as usize];
+            window.request_redraw();
+            window.draw_if_needed(|renderer| {
+                renderer.render(&mut pixels, SIZE.width as usize);
+            });
+            pixels
+        };
+        ui.set_messages(Default::default());
+        draw();
+        let before = draw();
+        ui.set_messages(ModelRc::new(VecModel::from(vec![
+            super::super::MessageEntry {
+                key: "1".into(),
+                reply_to: "0".into(),
+                plain: message.body.as_str().into(),
+                formatted: true,
+                body: styled(&message).unwrap(),
+                ..Default::default()
+            },
+        ])));
+        draw();
+        let after = draw();
+        let weak = ui.as_weak();
+        ui.global::<Appearance>()
+            .on_text_hit(move |key, w, h, x, y, _| {
+                BodyLayout::shape(&weak.unwrap(), &message, key, w, h)
+                    .unwrap()
+                    .hit(x, y)
+            });
+        let opened = Rc::new(RefCell::new(Vec::new()));
+        let log = opened.clone();
+        ui.on_review_link(move |_, link| log.borrow_mut().push(link.to_string()));
+
+        let drawn: Vec<_> = (0..after.len())
+            .filter(|&i| {
+                let p = after[i];
+                p != before[i] && p.r > 200 && p.g < 100 && p.b > 200
+            })
+            .map(|i| (i as u32 % SIZE.width, i as u32 / SIZE.width))
+            .collect();
+        assert!(!drawn.is_empty(), "没有画出链接");
+        let middle = |values: Vec<u32>| {
+            (values.iter().min().unwrap() + values.iter().max().unwrap()) as f32 / 2.
+        };
+        let position = LogicalPosition::new(
+            middle(drawn.iter().map(|p| p.0).collect()),
+            middle(drawn.iter().map(|p| p.1).collect()),
+        );
+        let button = PointerEventButton::Left;
+        window.dispatch_event(WindowEvent::PointerMoved { position });
+        window.dispatch_event(WindowEvent::PointerPressed { position, button });
+        window.dispatch_event(WindowEvent::PointerReleased { position, button });
+        opened.take()
+    }
+
+    #[test]
+    fn links_open_where_they_are_drawn() {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
+        let ui = ChatWindow::new().unwrap();
+        super::super::apply_theme(&ui, Preference::default(), false);
+        let mut skin = ui.global::<Appearance>().get_skin();
+        skin.link = slint::Color::from_rgb_u8(255, 0, 255);
+        ui.global::<Appearance>().set_skin(skin);
+        ui.set_connected(true);
+        ui.set_active("1".into());
+        ui.show().unwrap();
+        window.set_size(SIZE);
+        for (source, markdown) in [
+            ("甲\nhttps://example.org\n乙", false),
+            ("甲\n\n\n\n乙\nhttps://example.org", false),
+            ("https://example.org\n\n\n\n乙", false),
+            ("\n\n\nhttps://example.org", false),
+            ("甲\n\thttps://example.org", false),
+            ("```\na\n\n\n\nb\n```\n[文档](https://example.org)", true),
+        ] {
+            let opened = click_where_the_link_is_drawn(&window, &ui, message(source, markdown));
+            assert_eq!(opened, ["0"], "{source:?}");
+        }
+    }
 }
