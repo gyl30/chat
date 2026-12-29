@@ -98,14 +98,18 @@ impl Chat {
             .map(|i| &rows[i])
             .filter(|row| row.picture.is_some_and(|s| s != Status::Large))
             .map(|row| row.id);
+        let Some(files) = self.session.as_ref().map(|s| s.pictures.clone()) else {
+            return;
+        };
         let room = self.state.active;
         for message in self.pictures.cache.start(wanted) {
             let results = self.pictures.results.0.clone();
+            let files = files.clone();
             let started = self.spawn_transfer(async move |transfer| {
                 tokio::select! {
                     biased;
                     _ = results.closed() => {}
-                    image = Thumbnail::load(&transfer, room, message) => {
+                    image = Thumbnail::load(&transfer, &files, room, message) => {
                         let _ = results.send((message, image.map(Arc::new)));
                     }
                 }
@@ -113,6 +117,18 @@ impl Chat {
             if started.is_err() {
                 self.pictures.cache.finish(message, Err(Status::Failed));
             }
+        }
+    }
+
+    pub(super) fn clear_picture_files(&mut self) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        if session.pictures.clear().is_ok() {
+            self.close_tools();
+            self.state.notice = "已清除图片缓存".into();
+        } else {
+            self.tool_error("无法清除图片缓存");
         }
     }
 
@@ -172,6 +188,30 @@ mod tests {
         chat.event(Event::Notification("message_updated".into(), retracted));
         assert_eq!(chat.state.messages[0].picture, None);
         assert_eq!(chat.state.messages[0].body, "消息已撤回");
+    }
+
+    #[test]
+    fn saved_pictures_follow_retractions_and_can_be_cleared() {
+        let root = tempfile::tempdir().unwrap();
+        let (commands, _receiver) = tokio::sync::mpsc::channel(8);
+        let mut chat = room();
+        chat.session = Some(Session::new(
+            Client::from_parts(commands, root.path().join("account")),
+            ReceiverStream::new(tokio::sync::mpsc::channel(1).1),
+        ));
+        let dir = root.path().join("account/pictures/9");
+        std::fs::create_dir_all(&dir).unwrap();
+        for id in [3, 4] {
+            std::fs::write(dir.join(format!("{id}.png")), b"png").unwrap();
+        }
+        chat.event(Event::Notification(
+            "message_updated".into(),
+            json!({"conversation":9,"id":3,"deleted":true}),
+        ));
+        assert!(!dir.join("3.png").exists() && dir.join("4.png").exists());
+        chat.clear_picture_files();
+        assert!(!dir.exists());
+        assert_eq!(chat.state.notice, "已清除图片缓存");
     }
 
     #[test]

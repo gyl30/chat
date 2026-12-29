@@ -22,6 +22,7 @@ pub use preview::{conversation_preview, pinned_summary, preview_prefix};
 pub use receipts::{Readers, Receipt, Receipts};
 pub use registration::validate_registration;
 pub use revisions::{MessageRevision, PageChanges};
+pub use store::{PICTURES, private_directory};
 pub use transfer::{DownloadSource, Transfer, Upload};
 pub use typing::Typing;
 
@@ -178,16 +179,21 @@ pub enum Event {
 
 pub struct Client {
     commands: mpsc::Sender<Command>,
-    recordings: std::path::PathBuf,
+    directory: std::path::PathBuf,
 }
 
 impl Client {
     /// 命令交给持有接收端的一方处理，不建立网络连接。
-    pub fn from_parts(commands: mpsc::Sender<Command>, recordings: std::path::PathBuf) -> Self {
+    pub fn from_parts(commands: mpsc::Sender<Command>, directory: std::path::PathBuf) -> Self {
         Self {
             commands,
-            recordings,
+            directory,
         }
+    }
+
+    /// 当前账号的本地数据目录。
+    pub fn directory(&self) -> &std::path::Path {
+        &self.directory
     }
 
     pub fn connect(mut login: Login) -> Result<(Self, ReceiverStream<Event>), String> {
@@ -205,8 +211,7 @@ impl Client {
             return Err("请填写账号和密码".into());
         }
         login.server = url.to_string();
-        let recordings =
-            store::Store::directory(&login.server, &login.username)?.join("recordings");
+        let directory = store::Store::directory(&login.server, &login.username)?;
         let (commands, rx) = mpsc::channel(128);
         let (events, stream) = mpsc::channel(128);
         std::thread::Builder::new()
@@ -225,7 +230,7 @@ impl Client {
             })
             .map_err(|e| e.to_string())?;
         Ok((
-            Self::from_parts(commands, recordings),
+            Self::from_parts(commands, directory),
             ReceiverStream::new(stream),
         ))
     }

@@ -12,7 +12,7 @@ impl App {
     }
 
     pub(crate) fn load_pictures(&mut self) -> Task<Action> {
-        let Some(session) = &self.media.session else {
+        let (Some(session), Some(files)) = (&self.media.session, &self.media.files) else {
             return Task::none();
         };
         let rows = &self.timeline.messages;
@@ -33,8 +33,9 @@ impl App {
                 .into_iter()
                 .map(|message| {
                     let transfer = session.transfer.clone();
+                    let files = files.clone();
                     Task::perform(
-                        async move { Thumbnail::load(&transfer, room, message).await },
+                        async move { Thumbnail::load(&transfer, &files, room, message).await },
                         move |image| {
                             let image = image.map(|image| {
                                 let pixels = image.into_pixels();

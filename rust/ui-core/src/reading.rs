@@ -520,10 +520,10 @@ mod tests {
         let mut chat = Chat::default();
         chat.event(Event::Online(1));
         let (commands, sent) = tokio::sync::mpsc::channel(64);
-        chat.session = Some(Session {
-            client: Client::from_parts(commands, Default::default()),
-            events: ReceiverStream::new(tokio::sync::mpsc::channel(1).1),
-        });
+        chat.session = Some(Session::new(
+            Client::from_parts(commands, Default::default()),
+            ReceiverStream::new(tokio::sync::mpsc::channel(1).1),
+        ));
         chat.event(Event::Reply {
             method: "get_conversations",
             params: json!({}),

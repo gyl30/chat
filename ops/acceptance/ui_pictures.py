@@ -75,6 +75,22 @@ async def check_thumbnail(name, win, writer, group, click, xdo, capture, gate, r
     print(f"PASS {name} 聊天中直接显示图片、加载前后版面不变、多选时不打开、点按打开大图")
 
 
+async def check_restored(name, win, writer, group, data, capture, requested):
+    def saved():
+        return list(data.glob("chat-rust/*/pictures/*/*.png"))
+
+    assert len(saved()) == 1, saved()
+    await until(lambda: painted(screen(win)) > 40000, "重启后没有显示图片")
+    await capture("picture-restored")
+    assert not requested("get_attachment"), "重启后重新下载了图片"
+    messages = (await writer.ok("get_messages", conversation=group))["messages"]
+    picture = next(m["id"] for m in messages if m.get("attachment"))
+    await writer.ok("delete_message", conversation=group, message=picture)
+    await until(lambda: not painted(screen(win)), "撤回后仍显示图片")
+    await until(lambda: not saved(), "撤回后没有删除本机保存的图片")
+    print(f"PASS {name} 重启后不下载即可显示图片、撤回后删除本机文件")
+
+
 async def check_pictures(win, writer, group, composer, click, type_text, xdo, capture, gate, requested):
     caption = "  picture caption  "
     await click(composer)

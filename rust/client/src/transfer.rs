@@ -26,7 +26,7 @@ pub struct Transfer {
     commands: mpsc::WeakSender<Command>,
     http: Http,
     uploads: Http,
-    recordings: PathBuf,
+    directory: PathBuf,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -133,7 +133,7 @@ struct Download {
 
 impl Client {
     pub fn transfer(&self) -> Result<Transfer> {
-        Transfer::new(self.commands.downgrade(), self.recordings.clone())
+        Transfer::new(self.commands.downgrade(), self.directory.clone())
     }
 }
 
@@ -154,7 +154,7 @@ async fn digest(file: &mut File, size: u64) -> Result<String> {
 }
 
 impl Transfer {
-    pub(crate) fn new(commands: mpsc::WeakSender<Command>, recordings: PathBuf) -> Result<Self> {
+    pub(crate) fn new(commands: mpsc::WeakSender<Command>, directory: PathBuf) -> Result<Self> {
         let builder = || {
             Http::builder()
                 .no_proxy()
@@ -169,7 +169,7 @@ impl Transfer {
             commands,
             http: http.map_err(|_| "无法创建附件客户端")?,
             uploads: uploads.map_err(|_| "无法创建附件客户端")?,
-            recordings,
+            directory,
         })
     }
 
@@ -209,11 +209,12 @@ impl Transfer {
     }
 
     async fn keep_recording(&self, job: &mut Upload) -> Result<()> {
-        let target = self.recordings.join(format!("{}.m4a", job.id));
+        let recordings = self.directory.join("recordings");
+        let target = recordings.join(format!("{}.m4a", job.id));
         let source = std::mem::replace(&mut job.path, target);
         // 先登记任务再写入文件，中途退出也不会留下无人清理的录音。
         self.track(job).await?;
-        store::private_directory(&self.recordings).map_err(|_| "无法创建录音目录")?;
+        store::private_directory(&recordings).map_err(|_| "无法创建录音目录")?;
         tokio::fs::copy(source, &job.path)
             .await
             .map_err(|_| "无法保存录音")?;

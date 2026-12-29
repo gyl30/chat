@@ -152,7 +152,7 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
         return
     if controls.username:
         await click(controls.username)
-    if not args.check_recent:
+    if not args.check_recent and not args.restarted:
         await type_text("b")
     xdo("key", "Tab")
     await asyncio.sleep(0.2)
@@ -248,8 +248,11 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
         await check_posting(args.name, writer, reader, direct, controls, click, type_text, xdo, capture, gate, requested)
         return
     if args.check_picture:
-        from ui_pictures import check_thumbnail
-        await check_thumbnail(args.name, win, writer, group, click, xdo, capture, gate, requested)
+        from ui_pictures import check_restored, check_thumbnail
+        if args.restarted:
+            await check_restored(args.name, win, writer, group, args.data, capture, requested)
+        else:
+            await check_thumbnail(args.name, win, writer, group, click, xdo, capture, gate, requested)
         return
     if args.check_picture_send:
         from ui_pictures import check_pictures
@@ -593,6 +596,7 @@ async def run(args, storage=None):
         async with serve(gate.handle, "127.0.0.1", 0) as proxy:
             url = f"ws://127.0.0.1:{proxy.sockets[0].getsockname()[1]}/ws"
             with tempfile.TemporaryDirectory() as data:
+                args.data = Path(data)
                 env = dict(os.environ, XDG_DATA_HOME=data, XDG_CONFIG_HOME=data, XDG_CACHE_HOME=data,
                            CHAT_DISABLE_DESKTOP_NOTIFICATIONS="1", CHAT_DISABLE_SYSTEM_TRAY="1",
                            XDG_SESSION_TYPE="x11", GTK_USE_PORTAL="0", GDK_BACKEND="x11",
@@ -622,27 +626,29 @@ async def run(args, storage=None):
                     settings = Path(data) / "chat-rust" / "appearance.json"
                     settings.parent.mkdir(exist_ok=True)
                     settings.write_text(json.dumps(args.check_theme), encoding="utf-8")
-                proc = await asyncio.create_subprocess_exec(args.binary, url, env=env, start_new_session=True)
-                try:
-                    await exercise(args, proc, gate, writer, reader, direct, group, channel, peers)
-                    if args.check_recent or args.check_registration:
-                        accounts = ["b", "a"] if args.check_recent else ["newuser"]
-                        assert json.loads(history.read_text()) == {"accounts": accounts, "server": url}
-                finally:
-                    if proc.returncode is None:
-                        proc.terminate()
-                        try:
-                            await asyncio.wait_for(proc.wait(), 4)
-                        except asyncio.TimeoutError:
-                            proc.kill()
-                            await proc.wait()
-                    if args.name in ("tauri", "dioxus"):
-                        for _ in range(40):
+                for args.restarted in (False, True) if args.check_picture else (False,):
+                    gate.messages.clear()
+                    proc = await asyncio.create_subprocess_exec(args.binary, url, env=env, start_new_session=True)
+                    try:
+                        await exercise(args, proc, gate, writer, reader, direct, group, channel, peers)
+                        if args.check_recent or args.check_registration:
+                            accounts = ["b", "a"] if args.check_recent else ["newuser"]
+                            assert json.loads(history.read_text()) == {"accounts": accounts, "server": url}
+                    finally:
+                        if proc.returncode is None:
+                            proc.terminate()
                             try:
-                                os.killpg(proc.pid, 0)
-                            except ProcessLookupError:
-                                break
-                            await asyncio.sleep(0.05)
+                                await asyncio.wait_for(proc.wait(), 4)
+                            except asyncio.TimeoutError:
+                                proc.kill()
+                                await proc.wait()
+                        if args.name in ("tauri", "dioxus"):
+                            for _ in range(40):
+                                try:
+                                    os.killpg(proc.pid, 0)
+                                except ProcessLookupError:
+                                    break
+                                await asyncio.sleep(0.05)
 
 
 async def main(args):

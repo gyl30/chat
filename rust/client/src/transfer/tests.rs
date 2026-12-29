@@ -36,9 +36,9 @@ pub(crate) async fn accept_part(listener: &TcpListener, pause: Duration) -> Vec<
     body
 }
 
-pub(crate) fn transfer(commands: &mpsc::Sender<Command>, recordings: &Path) -> Transfer {
+pub(crate) fn transfer(commands: &mpsc::Sender<Command>, directory: &Path) -> Transfer {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    Transfer::new(commands.downgrade(), recordings.into()).unwrap()
+    Transfer::new(commands.downgrade(), directory.into()).unwrap()
 }
 
 /// 代替会话答复附件请求，分片地址指向 listener。

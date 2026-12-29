@@ -7,6 +7,9 @@ use chat_client::{
 impl Chat {
     pub(super) fn event(&mut self, event: Event) {
         self.notification_event(&event);
+        if let Some(session) = &self.session {
+            session.pictures.observe(&event);
+        }
         match event {
             Event::Online(user) => {
                 if self.remember_login && self.state.connecting && self.session.is_some() {
@@ -592,10 +595,10 @@ mod tests {
         let mut chat = Chat::default();
         chat.event(Event::Online(1));
         let (commands, mut sent) = tokio::sync::mpsc::channel(8);
-        chat.session = Some(Session {
-            client: Client::from_parts(commands, Default::default()),
-            events: ReceiverStream::new(tokio::sync::mpsc::channel(1).1),
-        });
+        chat.session = Some(Session::new(
+            Client::from_parts(commands, Default::default()),
+            ReceiverStream::new(tokio::sync::mpsc::channel(1).1),
+        ));
         let rooms =
             |unread: i64| json!({"conversations":[{"kind":"group","id":7,"unread":unread}]});
         chat.rooms(&json!({}), &rooms(3));
@@ -624,10 +627,10 @@ mod tests {
         let mut chat = Chat::default();
         chat.event(Event::Online(1));
         let (commands, mut sent) = tokio::sync::mpsc::channel(8);
-        chat.session = Some(Session {
-            client: Client::from_parts(commands, Default::default()),
-            events: ReceiverStream::new(tokio::sync::mpsc::channel(1).1),
-        });
+        chat.session = Some(Session::new(
+            Client::from_parts(commands, Default::default()),
+            ReceiverStream::new(tokio::sync::mpsc::channel(1).1),
+        ));
         chat.rooms(
             &json!({}),
             &json!({"conversations":[

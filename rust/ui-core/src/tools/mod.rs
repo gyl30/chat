@@ -260,6 +260,11 @@ impl Chat {
             |c, _| c.show_downloads(downloads::Listing::All),
         );
         p.button("桌面通知", "", |c, _| c.notification_settings());
+        p.button(
+            "清除图片缓存",
+            "删除本机保存的聊天图片，查看时重新下载",
+            |c, _| c.clear_picture_files(),
+        );
         p.button("账号设置", &self.state.username, |c, _| c.account());
         let control = self.state.control_enter;
         p.button(
@@ -489,7 +494,7 @@ impl Chat {
         }
     }
 
-    fn tool_error(&mut self, error: impl Into<String>) {
+    pub(crate) fn tool_error(&mut self, error: impl Into<String>) {
         self.state.tools.error = error.into();
     }
 

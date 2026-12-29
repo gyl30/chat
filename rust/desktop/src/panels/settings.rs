@@ -1,4 +1,5 @@
 use super::*;
+use crate::media::MediaAction;
 use iced::widget::column;
 
 impl Form {
@@ -149,6 +150,16 @@ impl App {
                 .spacing(6)
             ),
             card(self.notification_tools()),
+            card(
+                row![
+                    heading("图片缓存"),
+                    hint("保存在本机，查看过的图片不必重新下载"),
+                    space::horizontal(),
+                    btn("清除图片缓存", Action::Media(MediaAction::ClearPictures))
+                ]
+                .spacing(10)
+                .align_y(Center)
+            ),
             card(devices),
             card(password)
         ]

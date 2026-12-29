@@ -6,6 +6,7 @@ pub mod desktop;
 pub mod downloads;
 pub mod emoji;
 pub mod notifications;
+pub mod picture_files;
 pub mod preferences;
 pub mod rich_text;
 pub mod scale;

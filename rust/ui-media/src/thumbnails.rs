@@ -1,4 +1,5 @@
 //! 聊天气泡中的图片。服务端不提供缩略图，由客户端读取原图后缩小。
+use crate::picture_files::PictureFiles;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chat_client::Transfer;
 use image::{DynamicImage, ImageFormat, RgbaImage, imageops};
@@ -91,11 +92,20 @@ impl Thumbnail {
         }
     }
 
+    /// 优先读取本机保存的缩略图，没有时下载原图并保存。
     pub async fn load(
         transfer: &Transfer,
+        files: &PictureFiles,
         conversation: i64,
         message: i64,
     ) -> Result<Self, Status> {
+        let saved = files.clone();
+        let saved = tokio::task::spawn_blocking(move || saved.load(conversation, message));
+        if let Ok(Some(thumbnail)) = saved.await {
+            return Ok(thumbnail);
+        }
+        let files = files.clone();
+        let removals = files.removals(conversation);
         let dir = tempfile::tempdir().map_err(|_| Status::Failed)?;
         let path = dir.path().join("image");
         transfer
@@ -104,7 +114,10 @@ impl Thumbnail {
             .map_err(|_| Status::Failed)?;
         tokio::task::spawn_blocking(move || {
             let _dir = dir;
-            crate::decode_picture(&path).map(Self::new)
+            let thumbnail = crate::decode_picture(&path).map(Self::new)?;
+            // 无法写入硬盘时仍显示图片，下次重新下载。
+            let _ = files.save(conversation, message, &thumbnail, removals);
+            Ok::<_, String>(thumbnail)
         })
         .await
         .ok()
@@ -120,18 +133,27 @@ impl Thumbnail {
         &self.pixels
     }
 
+    pub(crate) fn png(&self) -> Vec<u8> {
+        let mut png = Cursor::new(Vec::new());
+        self.pixels
+            .write_to(&mut png, ImageFormat::Png)
+            .expect("编码内存中的图片");
+        png.into_inner()
+    }
+
+    /// 读取 `png` 的结果，尺寸不符时为空。
+    pub(crate) fn from_png(png: &[u8]) -> Option<Self> {
+        let pixels = image::load_from_memory_with_format(png, ImageFormat::Png).ok()?;
+        (pixels.width() == PIXELS[0] && pixels.height() == PIXELS[1]).then(|| Self {
+            pixels: pixels.into_rgba8(),
+            uri: OnceLock::new(),
+        })
+    }
+
     /// 供网页类界面使用的 PNG 数据地址，首次读取时生成。
     pub fn uri(&self) -> &str {
-        self.uri.get_or_init(|| {
-            let mut png = Cursor::new(Vec::new());
-            self.pixels
-                .write_to(&mut png, ImageFormat::Png)
-                .expect("编码内存中的图片");
-            format!(
-                "data:image/png;base64,{}",
-                STANDARD.encode(png.into_inner())
-            )
-        })
+        self.uri
+            .get_or_init(|| format!("data:image/png;base64,{}", STANDARD.encode(self.png())))
     }
 }
 

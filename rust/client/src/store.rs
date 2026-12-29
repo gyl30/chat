@@ -18,6 +18,10 @@ pub struct Store {
 }
 
 /// 只有当前用户可以进入的目录。
+/// 账号目录下保存聊天图片的目录名。
+pub const PICTURES: &str = "pictures";
+
+/// 创建只有当前系统用户能访问的目录。
 pub fn private_directory(dir: &Path) -> std::io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
@@ -145,6 +149,9 @@ impl Store {
         if delete {
             for upload in self.uploads()? {
                 remove_recording(&upload)?;
+            }
+            if let Some(dir) = self.db.path().and_then(|path| Path::new(path).parent()) {
+                let _ = fs::remove_dir_all(dir.join(PICTURES));
             }
         }
         let tx = self.db.transaction()?;

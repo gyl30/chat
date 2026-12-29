@@ -23,6 +23,7 @@ pub use tools::{Sketch, ToolKind, ToolPage, ToolRow};
 use activity::Activity;
 use chat_client::Posting;
 use chat_client::{Client, Command, Event, Readers, channel::ChannelPage};
+use chat_ui_media::picture_files::PictureFiles;
 use serde_json::{Value, json};
 use std::time::Instant;
 use tokio_stream::wrappers::ReceiverStream;
@@ -30,6 +31,17 @@ use tokio_stream::wrappers::ReceiverStream;
 struct Session {
     client: Client,
     events: ReceiverStream<Event>,
+    pictures: PictureFiles,
+}
+
+impl Session {
+    fn new(client: Client, events: ReceiverStream<Event>) -> Self {
+        Self {
+            pictures: PictureFiles::new(client.directory()),
+            client,
+            events,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -265,7 +277,7 @@ impl Chat {
                 };
                 match Client::connect(login) {
                     Ok((client, events)) => {
-                        self.session = Some(Session { client, events });
+                        self.session = Some(Session::new(client, events));
                         self.state.connecting = true;
                         true
                     }

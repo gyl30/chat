@@ -2,6 +2,7 @@ mod avatar;
 mod notifications;
 mod pictures;
 use chat_ui_media::{
+    picture_files::PictureFiles,
     thumbnails::{Status, Thumbnails},
     voice,
 };
@@ -42,6 +43,8 @@ pub(super) struct Media {
     session: Option<Session>,
     avatars: avatar::Avatars,
     pictures: Thumbnails<Handle>,
+    /// 登录期间只用一份，断线前开始的下载也遵守之后的删除。
+    files: Option<PictureFiles>,
     notices: notifications::Notices,
     sound: Sound,
     task: Option<iced::task::Handle>,
@@ -57,6 +60,7 @@ impl Media {
         self.pictures.restart();
         *self = Self {
             pictures: std::mem::take(&mut self.pictures),
+            files: self.files.take(),
             ..Self::default()
         };
     }
@@ -85,6 +89,7 @@ pub(super) enum MediaAction {
     Fetched(u64, Avatar, i64, Option<(i64, Option<Handle>)>),
     Loaded(u64, i64, Result<Handle, Status>),
     Reload(i64),
+    ClearPictures,
     Record,
     Stop,
     Submit,
@@ -95,10 +100,16 @@ pub(super) enum MediaAction {
 impl App {
     pub(super) fn media_event(&mut self, event: &Event) -> Task<Action> {
         static SESSION: AtomicU64 = AtomicU64::new(1);
+        if let Some(files) = &self.media.files {
+            files.observe(event);
+        }
         match event {
             Event::Online(_) => {
                 self.media.reconnect();
                 if let Some(client) = self.client.as_ref() {
+                    self.media
+                        .files
+                        .get_or_insert_with(|| PictureFiles::new(client.directory()));
                     match client.transfer() {
                         Ok(transfer) => {
                             self.media.session = Some(Session {
@@ -149,6 +160,15 @@ impl App {
         if let CloseToTray(enabled) = action {
             if self.desktop.set_close_to_tray(enabled).is_err() {
                 self.info = "无法保存窗口设置".into();
+            }
+            return Task::none();
+        }
+        if let ClearPictures = action {
+            if let Some(files) = &self.media.files {
+                self.info = match files.clear() {
+                    Ok(()) => "已清除图片缓存".into(),
+                    Err(_) => "无法清除图片缓存".into(),
+                };
             }
             return Task::none();
         }

@@ -601,7 +601,7 @@ async fn fail_voice(dir: &std::path::Path) -> i64 {
         let temporary = tempfile::tempdir().unwrap();
         let source = temporary.path().join("voice.m4a");
         std::fs::write(&source, b"speech").unwrap();
-        let transfer = transfer(&tx, &dir.join("recordings"));
+        let transfer = transfer(&tx, dir);
         let server = async {
             let begin = peer.request("begin_attachment").await;
             id = begin["params"]["client_id"].as_i64().unwrap();
@@ -646,7 +646,7 @@ async fn failed_voice_survives_restart_and_is_deleted_once_sent() {
         let mut peer = Peer::accept(&listener, "authenticate").await;
         let mut jobs = uploads(&mut rx).await;
         assert_eq!(jobs.len(), 1);
-        let transfer = transfer(&tx, &dir.path().join("recordings"));
+        let transfer = transfer(&tx, dir.path());
         let storage = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let server = async {
             let begin = peer.request("begin_attachment").await;
@@ -696,9 +696,11 @@ async fn giving_up_a_failed_voice_deletes_the_recording() {
 }
 
 #[test]
-fn deleting_an_account_removes_only_its_recordings() {
+fn deleting_an_account_removes_its_recordings_and_pictures() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = Store::at(dir.path()).unwrap();
+    let pictures = dir.path().join(crate::PICTURES);
+    std::fs::create_dir(&pictures).unwrap();
     let mut paths = Vec::new();
     for user in [1, 2] {
         let path = dir.path().join(format!("{user}.m4a"));
@@ -713,8 +715,11 @@ fn deleting_an_account_removes_only_its_recordings() {
         store.track(&job).unwrap();
         paths.push(path);
     }
+    store.forget(false).unwrap();
+    assert!(pictures.exists());
+    store.login(2, None).unwrap();
     store.forget(true).unwrap();
-    assert!(paths[0].exists() && !paths[1].exists());
+    assert!(paths[0].exists() && !paths[1].exists() && !pictures.exists());
 }
 
 async fn start(
