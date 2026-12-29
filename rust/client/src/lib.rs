@@ -15,7 +15,7 @@ mod typing;
 mod wire;
 
 pub use chat_protocol::valid_password;
-pub use navigation::{RoomFilter, adjacent_conversation};
+pub use navigation::{Recent, RoomFilter, adjacent_conversation};
 pub use posting::Posting;
 pub use presence::Presence;
 pub use preview::{conversation_preview, pinned_summary, preview_prefix};

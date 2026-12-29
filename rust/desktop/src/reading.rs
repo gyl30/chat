@@ -194,6 +194,7 @@ impl App {
         }
         let seen = metric.last_visible;
         if seen > self.timeline.last_read
+            && !self.timeline.opening
             && self.can_read()
             && self.submit(Command::Call(
                 "mark_read",
@@ -216,11 +217,61 @@ impl App {
         }
     }
 
+    /// 离开会话前保留已加载的内容。
+    pub fn keep_timeline(&mut self) {
+        const LIMIT: usize = 300;
+        let current = &mut self.timeline;
+        if current.messages.is_empty() || current.messages.len() > LIMIT {
+            self.recent.take(current.id);
+            return;
+        }
+        let kept = Timeline {
+            id: current.id,
+            messages: std::mem::take(&mut current.messages),
+            markdown: std::mem::take(&mut current.markdown),
+            receipts: std::mem::take(&mut current.receipts),
+            has_newer: current.has_newer,
+            ..Timeline::default()
+        };
+        self.recent.keep(kept.id, kept);
+    }
+
+    /// 在新打开的会话中先显示上次的内容，返回是否有内容可显示。
+    pub fn show_recent(&mut self) -> bool {
+        let id = self.timeline.id;
+        let Some(kept) = self.recent.take(id) else {
+            return false;
+        };
+        if self.timeline.anchor.is_some()
+            || self
+                .timeline
+                .restore
+                .is_some_and(|pos| !kept.messages.iter().any(|m| m["id"] == pos.id))
+        {
+            return false;
+        }
+        // 离开期间有新消息时，末尾与最新消息之间存在空缺。
+        let last = kept.messages.last().map_or(0, |m| number(&m["id"]));
+        let behind = number(&self.conversation()["last"]["id"]) > last;
+        self.timeline = Timeline {
+            id,
+            messages: kept.messages,
+            markdown: kept.markdown,
+            receipts: kept.receipts,
+            has_newer: kept.has_newer || behind,
+            restore: self.timeline.restore,
+            loading: true,
+            opening: true,
+            ..Timeline::default()
+        };
+        true
+    }
+
     pub fn load_page(&mut self) {
         let mut params = json!({"conversation":self.timeline.id});
         if let Some(mid) = self.timeline.around() {
             params["around"] = mid.into();
-        } else if self.timeline.messages.is_empty() {
+        } else if self.timeline.opening || self.timeline.messages.is_empty() {
             params["capture_unread"] = true.into();
         }
         self.call("get_messages", params);

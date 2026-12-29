@@ -359,3 +359,46 @@ fn a_request_failing_offline_keeps_the_position_for_the_reconnect() {
     screen.event(Event::Online(ME));
     assert_eq!(screen.top().0, before.0);
 }
+
+#[test]
+fn returning_to_a_room_shows_it_in_place_before_the_page_arrives() {
+    let mut screen = Screen::open_in_the_middle();
+    let before = screen.top();
+    let task = screen.app.open(9, None);
+    screen.run(task);
+    screen.history.push(message(121));
+    screen.read = 30;
+    let task = screen.app.open(ROOM, None);
+    let timeline = &screen.app.timeline;
+    assert!(timeline.opening);
+    assert!(timeline.messages.iter().any(|m| m["id"] == before.0));
+    screen.run(task);
+    let after = screen.top();
+    assert_eq!(after.0, before.0);
+    assert!((after.1 - before.1).abs() < 1.);
+    assert!(!screen.app.timeline.opening);
+    assert!(screen.read < 80);
+}
+
+#[test]
+fn a_failed_page_keeps_the_shown_content_and_its_history() {
+    let mut screen = Screen::open();
+    let task = screen.app.open(9, None);
+    screen.run(task);
+    let _ = screen.app.open(ROOM, None);
+    while screen.commands.try_recv().is_ok() {}
+    screen.event(Event::CallFailed {
+        method: "get_messages",
+        reason: "服务器繁忙".into(),
+    });
+    assert_eq!(screen.last(), 120);
+    assert!(screen.app.timeline.has_more && !screen.app.timeline.opening);
+    screen.notify(
+        "message_updated",
+        json!({"conversation":9,"id":1,"deleted":true}),
+    );
+    assert!(
+        screen.app.recent.take(9).is_none(),
+        "不能再次显示已撤回的正文"
+    );
+}

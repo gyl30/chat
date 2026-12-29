@@ -37,6 +37,8 @@ pub struct State {
     pub owner: bool,
     pub channel: bool,
     pub messages: Vec<Message>,
+    /// 正在读取当前会话，且还没有可显示的内容。
+    pub loading: bool,
     pub channels: Vec<Channel>,
     pub more_history: bool,
     pub more_newer: bool,

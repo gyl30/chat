@@ -88,6 +88,7 @@ pub fn Conversation() -> Element {
                     if state.messages.is_empty() {
                         div { class: "empty",
                             if state.active == 0 { "可在公开频道中订阅或创建频道" }
+                            else if state.loading { "正在加载…" }
                             else { "暂无消息" }
                         }
                     }

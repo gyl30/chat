@@ -34,7 +34,8 @@ function updateMessages(previous) {
     const container = byId("messages");
     const messages = state.messages;
     if (!previous?.length || !messages.length || previous[0].id !== messages[0].id) {
-        list("messages", messages, messageBubble, state.active !== "0" ? "暂无消息" : "可在公开频道中订阅或创建频道");
+        list("messages", messages, messageBubble, state.active === "0" ? "可在公开频道中订阅或创建频道"
+            : state.loading ? "正在加载…" : "暂无消息");
         return;
     }
     while (container.childElementCount > messages.length) container.lastElementChild.remove();

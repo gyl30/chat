@@ -123,6 +123,7 @@ impl Timeline {
         changes: &PageChanges,
     ) -> Task<Action> {
         self.loading = false;
+        let opening = std::mem::take(&mut self.opening);
         let older = params["before"].is_number();
         let newer = params["after"].is_number();
         let mut page = items(&result["messages"]).to_vec();
@@ -160,9 +161,16 @@ impl Timeline {
         if older || newer {
             return self.measure(self.top, false);
         }
-        let restore = self.restore.take();
+        let mut restore = self.restore.take();
         if restore.is_some() {
             self.anchor = None;
+            // 等待期间读者可能已经在先显示的内容里滚动。
+            if opening
+                && let Some(top) = self.top
+                && self.messages.iter().any(|m| m["id"] == top.id)
+            {
+                restore = Some(top);
+            }
         }
         let target = restore.or_else(|| {
             self.anchor

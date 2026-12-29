@@ -66,6 +66,7 @@ impl Chat {
                 match method {
                     "set_typing" => return,
                     "get_messages" => {
+                        self.state.loading = false;
                         self.page_changes.finish_failed();
                         if self.retry_without_anchor() {
                             return;
@@ -159,6 +160,9 @@ impl Chat {
                     "message_updated" => {
                         if let Some(room) = v["conversation"].as_i64() {
                             self.search_changed(room, v["id"].as_i64());
+                            if !active {
+                                self.reading.drop_snapshot(room);
+                            }
                         }
                         if active && let Some(id) = v["id"].as_i64() {
                             self.page_changes.record(&v);
@@ -299,6 +303,7 @@ impl Chat {
                 }
             };
             Message::group(rows, i, i + 2);
+            self.trim_messages();
         }
         self.sync_message(v);
     }

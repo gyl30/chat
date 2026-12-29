@@ -229,6 +229,8 @@ struct Timeline {
     first_unread: Option<i64>,
     scrolled_up: bool,
     loading: bool,
+    /// 首页还没有返回，先显示上次离开时的内容。
+    opening: bool,
     last_read: i64,
     top: Option<reading::Position>,
     restore: Option<reading::Position>,
@@ -300,6 +302,7 @@ struct App {
     timeline: Timeline,
     page_changes: chat_client::PageChanges,
     positions: HashMap<i64, reading::Position>,
+    recent: chat_client::Recent<Timeline>,
     drafts: HashMap<i64, Draft>,
     editor: iced::widget::text_editor::Content,
     pending: Vec<Pending>,

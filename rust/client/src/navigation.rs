@@ -61,9 +61,49 @@ impl RoomFilter {
     }
 }
 
+/// 保留最近离开的会话内容，再次打开时先显示它，再等服务端返回。
+pub struct Recent<T>(Vec<(i64, T)>);
+
+impl<T> Default for Recent<T> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<T> Recent<T> {
+    const ROOMS: usize = 10;
+
+    pub fn keep(&mut self, room: i64, content: T) {
+        self.take(room);
+        if self.0.len() == Self::ROOMS {
+            self.0.remove(0);
+        }
+        self.0.push((room, content));
+    }
+
+    pub fn take(&mut self, room: i64) -> Option<T> {
+        let index = self.0.iter().position(|(id, _)| *id == room)?;
+        Some(self.0.remove(index).1)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recent_rooms_drop_the_one_left_longest_ago() {
+        let mut recent = Recent::default();
+        for room in 1..=10 {
+            recent.keep(room, room * 10);
+        }
+        recent.keep(1, 11);
+        recent.keep(11, 110);
+        assert_eq!(recent.take(2), None);
+        assert_eq!(recent.take(1), Some(11));
+        assert_eq!(recent.take(1), None);
+        assert_eq!(recent.take(11), Some(110));
+    }
 
     #[test]
     fn ascii_probe_cannot_reject_a_unicode_match() {

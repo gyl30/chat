@@ -66,6 +66,9 @@ impl App {
             self.form.poll = Default::default();
         }
         self.files.switch_staging(self.timeline.id, id);
+        if self.timeline.id != id {
+            self.keep_timeline();
+        }
         self.confirm = None;
         self.info.clear();
         self.timeline = Timeline {
@@ -77,6 +80,7 @@ impl App {
             receipts,
             ..Timeline::default()
         };
+        let shown = self.show_recent();
         let draft = self
             .drafts
             .get(&id)
@@ -95,7 +99,14 @@ impl App {
         if self.conversation()["marked_unread"] == true {
             self.call("set_unread_mark", json!({"conversation":id,"marked":false}));
         }
-        operation::focus("compose")
+        let focus = operation::focus("compose");
+        if !shown {
+            return focus;
+        }
+        focus.chain(match self.timeline.restore {
+            Some(pos) => self.timeline.measure(Some(pos), false),
+            None => self.timeline.latest(),
+        })
     }
 
     pub fn show(&mut self, page: Page) -> Task<Action> {
@@ -206,6 +217,7 @@ impl App {
                 self.data.presence.clear();
                 self.timeline.typing.clear();
                 self.timeline.loading = false;
+                self.timeline.opening = false;
                 self.page_changes = Default::default();
                 self.data.refresh = None;
                 self.data.refresh_again = false;
@@ -226,6 +238,8 @@ impl App {
                     }
                     "get_messages" => {
                         self.timeline.loading = false;
+                        // 先显示的内容仍可继续向前翻页。
+                        self.timeline.has_more |= std::mem::take(&mut self.timeline.opening);
                         let room = self.page_changes.finish_failed();
                         if self.connected
                             && room == Some(self.timeline.id)
@@ -361,6 +375,7 @@ impl App {
         self.unsaved.remove(&id);
         self.drafts.remove(&id);
         self.positions.remove(&id);
+        self.recent.take(id);
         self.data.conversations.retain(|c| c["id"] != id);
         self.hits.retain(|m| m["conversation"] != id);
         self.bookmarks
@@ -378,12 +393,17 @@ impl App {
                 self.reload_chats();
                 if active {
                     self.timeline.update_message(p, &mut self.page_changes);
+                } else {
+                    self.recent.take(number(&p["conversation"]));
                 }
             }
             "poll_updated" if active => self.update_poll(number(&p["message"]), &p["summary"]),
             "reaction" if active => return self.update_reactions(&p),
             "conversation_view" | "conversation" | "join_request" => {
                 self.reload_chats();
+                if p["action"] == "clear" {
+                    self.recent.take(number(&p["conversation"]));
+                }
                 if method == "conversation" && self.page == Page::Channels {
                     self.refresh_channel(number(&p["conversation"]));
                 }

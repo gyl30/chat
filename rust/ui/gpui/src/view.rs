@@ -857,7 +857,8 @@ impl Desktop {
                             ))
                         })
                         .when(state.messages.is_empty(), |list| {
-                            list.child(self.hint("暂无消息").text_center())
+                            let hint = if state.loading { "正在加载…" } else { "暂无消息" };
+                            list.child(self.hint(hint).text_center())
                         })
                         .children(state.messages.iter().map(|m| self.bubble(m, cx))),
                 ),

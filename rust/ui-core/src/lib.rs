@@ -530,6 +530,7 @@ impl Chat {
             || id == 0
             || id != self.state.active
             || message <= self.seen
+            || self.reading.opening()
             || self
                 .state
                 .messages

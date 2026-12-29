@@ -17,11 +17,23 @@ enum Destination {
     Page,
 }
 
+/// 停在末尾时，消息多于 `KEEP_MAX` 就只留最近的 `KEEP` 条。
+/// 两者留有间隔，避免每条新消息都改动列表开头、使界面重建整页。
+const KEEP: usize = 200;
+const KEEP_MAX: usize = 300;
+
+struct Snapshot {
+    messages: Vec<Message>,
+    more_history: bool,
+    more_newer: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Reading {
     top: Position,
     last_visible_top: Option<i64>,
     saved: HashMap<i64, Position>,
+    recent: chat_client::Recent<Snapshot>,
     back: Vec<Position>,
     pending: Option<Destination>,
     superseded: usize,
@@ -43,6 +55,17 @@ impl Reading {
 
     pub(super) fn forget(&mut self, id: i64) {
         self.saved.remove(&id);
+        self.drop_snapshot(id);
+    }
+
+    pub(super) fn drop_snapshot(&mut self, id: i64) {
+        self.recent.take(id);
+    }
+
+    /// 会话的首页还没有返回，界面上可能是上次离开时的内容。
+    pub(super) fn opening(&self) -> bool {
+        self.pending
+            .is_some_and(|dest| !matches!(dest, Destination::Page))
     }
 
     fn cancel(&mut self) {
@@ -66,6 +89,7 @@ impl Chat {
         self.reading.top = Position::default();
         self.reading.last_visible_top = None;
         self.reading.newest = 0;
+        self.state.loading = false;
         self.state.more_history = false;
         self.state.more_newer = false;
         self.state.first_unread = 0;
@@ -184,16 +208,96 @@ impl Chat {
             if self.reading.top.message > 0 {
                 self.reading.saved.insert(previous, self.reading.top);
             } else {
-                self.reading.forget(previous);
+                self.reading.saved.remove(&previous);
             }
         } else if matches!(dest, Destination::Locate(_)) {
             self.reading.back.push(self.reading.top);
             self.state.can_go_back = true;
         }
+        if id != previous {
+            self.keep_snapshot();
+        }
         self.set_active(id);
         self.reading.cancel();
         self.reading.pending = Some(dest);
+        if id != previous {
+            self.show_snapshot(dest);
+        }
+        self.state.loading = self.state.messages.is_empty();
         true
+    }
+
+    fn keep_snapshot(&mut self) {
+        let room = self.state.active;
+        let mut messages = std::mem::take(&mut self.state.messages);
+        let mut more_history = self.state.more_history;
+        if messages.len() > KEEP_MAX {
+            if self.reading.top.message > 0 {
+                return;
+            }
+            messages.drain(..messages.len() - KEEP);
+            more_history = true;
+        }
+        if room == 0 || messages.is_empty() {
+            return;
+        }
+        let snapshot = Snapshot {
+            messages,
+            more_history,
+            more_newer: self.state.more_newer,
+        };
+        self.reading.recent.keep(room, snapshot);
+    }
+
+    fn show_snapshot(&mut self, dest: Destination) {
+        let room = self.state.active;
+        let Some(snapshot) = self.reading.recent.take(room) else {
+            return;
+        };
+        let position = match dest {
+            Destination::Unread => Position::default(),
+            Destination::Restore(pos)
+                if snapshot
+                    .messages
+                    .binary_search_by_key(&pos.message, |m| m.id)
+                    .is_ok() =>
+            {
+                pos
+            }
+            _ => return,
+        };
+        // 离开期间有新消息时，末尾与最新消息之间存在空缺。
+        let last = snapshot.messages.last().map_or(0, |m| m.id);
+        let behind = self
+            .state
+            .rooms
+            .iter()
+            .any(|r| r.id == room && r.last_id > last);
+        self.state.messages = snapshot.messages;
+        self.state.more_history = snapshot.more_history;
+        self.state.more_newer = snapshot.more_newer || behind;
+        self.scroll_to(position);
+    }
+
+    /// 长时间停在末尾时丢弃过早的消息，需要时可以重新加载。
+    pub(super) fn trim_messages(&mut self) {
+        if self.state.messages.len() <= KEEP_MAX
+            || self.reading.top.message > 0
+            || self.reading.pending.is_some()
+            || self.state.more_newer
+            || !self.state.selected.is_empty()
+            || !self.state.tools.title.is_empty()
+        {
+            return;
+        }
+        let excess = self.state.messages.len() - KEEP;
+        self.state.messages.drain(..excess);
+        self.state.more_history = true;
+        if self.state.first_unread < self.state.messages[0].id {
+            self.state.first_unread = 0;
+        }
+        Message::group(&mut self.state.messages, 0, 1);
+        self.scroll_to(Position::default());
     }
 
     pub(super) fn page(&mut self, newer: bool) -> bool {
@@ -305,6 +409,7 @@ impl Chat {
                 page.extend(self.state.messages.drain(..).filter(|m| m.id > last));
             }
         }
+        self.state.loading = false;
         let count = page.len();
         Message::group(&mut page, 0, count);
         self.state.selected.retain(|id| {
@@ -317,6 +422,10 @@ impl Chat {
         self.sync_receipts();
         if !paged {
             let position = match dest {
+                // 等待期间读者可能已经在先显示的内容里滚动。
+                Some(Destination::Restore(_)) if self.reading.last_visible_top.is_some() => {
+                    self.reading.top
+                }
                 Some(Destination::Restore(pos)) => pos,
                 _ => Position {
                     message: p["around"].as_i64().unwrap_or(self.state.first_unread),
@@ -387,6 +496,98 @@ mod tests {
         chat.event(poll(7, 6));
         assert!(chat.state.messages[0].activity.is_empty());
         assert_eq!(chat.state.messages[0].body, "消息已撤回");
+    }
+
+    fn page(room: i64, ids: std::ops::RangeInclusive<i64>) -> Value {
+        let rows: Vec<_> = ids
+            .map(|id| json!({"id":id,"conversation":room,"from":2,"text":id.to_string()}))
+            .collect();
+        json!({"messages":rows})
+    }
+
+    fn online() -> (Chat, tokio::sync::mpsc::Receiver<Command>) {
+        let mut chat = Chat::default();
+        chat.event(Event::Online(1));
+        let (commands, sent) = tokio::sync::mpsc::channel(64);
+        chat.session = Some(Session {
+            client: Client::from_parts(commands, Default::default()),
+            events: ReceiverStream::new(tokio::sync::mpsc::channel(1).1),
+        });
+        chat.event(Event::Reply {
+            method: "get_conversations",
+            params: json!({}),
+            result: json!({"conversations":[
+                {"kind":"group","id":7,"activity":9,"last":{"id":3}},
+                {"kind":"group","id":8,"activity":5,"last":{"id":0}},
+            ]}),
+        });
+        (chat, sent)
+    }
+
+    #[test]
+    fn reopening_a_room_shows_its_last_content_until_the_page_arrives() {
+        let (mut chat, _sent) = online();
+        let first = json!({"conversation":7});
+        assert!(chat.dispatch(Action::Open { id: 7 }));
+        assert!(chat.state.loading && chat.state.messages.is_empty());
+        chat.receive_page(&first, &page(7, 1..=3));
+        assert!(!chat.state.loading);
+        assert!(chat.dispatch(Action::Open { id: 8 }));
+        assert!(chat.state.loading, "首次打开的会话没有可先显示的内容");
+        chat.receive_page(&json!({"conversation":8}), &json!({"messages":[]}));
+        assert!(!chat.state.loading, "空会话读取完毕");
+
+        assert!(chat.dispatch(Action::Open { id: 7 }));
+        assert_eq!(chat.state.messages.len(), 3);
+        assert!(!chat.state.loading && !chat.state.more_newer);
+        assert!(!chat.dispatch(Action::Seen { id: 7, message: 3 }));
+        chat.receive_page(&first, &page(7, 1..=3));
+        assert_eq!(chat.state.messages.len(), 3);
+
+        assert!(chat.dispatch(Action::Open { id: 8 }));
+        chat.receive_page(&json!({"conversation":8}), &json!({"messages":[]}));
+        for id in 4..=5 {
+            chat.event(Event::Notification(
+                "message".into(),
+                json!({"id":id,"conversation":7,"from":2,"text":"新"}),
+            ));
+        }
+        assert!(chat.dispatch(Action::Open { id: 7 }));
+        assert_eq!(chat.state.messages.len(), 3);
+        assert!(chat.state.more_newer, "离开期间的消息尚未补齐");
+        chat.receive_page(&first, &page(7, 1..=5));
+        assert_eq!(chat.state.messages.len(), 5);
+        assert!(!chat.state.more_newer);
+
+        assert!(chat.dispatch(Action::Open { id: 8 }));
+        chat.event(Event::Notification(
+            "message_updated".into(),
+            json!({"conversation":7,"id":5,"deleted":true}),
+        ));
+        assert!(chat.dispatch(Action::Open { id: 7 }));
+        assert!(chat.state.messages.is_empty(), "不能再次显示已撤回的正文");
+    }
+
+    #[test]
+    fn long_sessions_keep_recent_messages_only_while_following_the_end() {
+        let (mut chat, _sent) = online();
+        assert!(chat.dispatch(Action::Open { id: 7 }));
+        chat.receive_page(&json!({"conversation":7}), &page(7, 1..=3));
+        let receive = |chat: &mut Chat, ids: std::ops::RangeInclusive<i64>| {
+            for id in ids {
+                chat.incoming(&json!({"id":id,"conversation":7,"from":2,"text":"新"}));
+            }
+        };
+        receive(&mut chat, 4..=KEEP_MAX as i64);
+        assert_eq!(chat.state.messages.len(), KEEP_MAX);
+        chat.record_viewport(7, 2, 0, false);
+        receive(&mut chat, 301..=310);
+        assert_eq!(chat.state.messages.len(), 310, "正在读较早消息时不丢弃");
+        chat.record_viewport(7, 310, 0, true);
+        receive(&mut chat, 311..=311);
+        assert_eq!(chat.state.messages.len(), KEEP);
+        assert_eq!(chat.state.messages.last().unwrap().id, 311);
+        assert!(chat.state.more_history);
     }
 
     #[test]
