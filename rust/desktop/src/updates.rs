@@ -1,5 +1,8 @@
 use super::*;
-use chat_client::Readers;
+use chat_client::{
+    Readers,
+    conversations::{self, ListChange},
+};
 
 impl App {
     fn reload_contacts(&mut self) {
@@ -21,6 +24,13 @@ impl App {
             json!({"include_hidden":true}),
         )) {
             self.data.refresh = Some(Vec::new());
+        }
+    }
+
+    fn apply_list_change(&mut self, change: ListChange) {
+        // 正在返回的列表可能早于这次变化，收完后需要再拉取一次。
+        if change == ListChange::Reload || self.data.refresh.is_some() {
+            self.reload_chats();
         }
     }
 
@@ -297,7 +307,8 @@ impl App {
     }
 
     pub fn incoming(&mut self, mut v: Value) -> Task<Action> {
-        self.reload_chats();
+        let change = conversations::receive_message(&mut self.data.conversations, &v, self.user);
+        self.apply_list_change(change);
         if v["conversation"] != self.timeline.id
             || self.timeline.anchor.is_some()
             || self.timeline.has_newer
@@ -398,8 +409,14 @@ impl App {
                     .typing
                     .observe(&p, self.timeline.id, self.user, Instant::now());
             }
-            "read" if active => {
-                self.timeline.receipts.observe(&p, self.user);
+            "read" => {
+                if active {
+                    self.timeline.receipts.observe(&p, self.user);
+                }
+                // 本账号在其他窗口或设备上已读。
+                if p["user"] == self.user {
+                    self.sync_read(&p, number(&p["message"]));
+                }
             }
             "presence" => {
                 self.data.presence.update(&p);
@@ -428,6 +445,15 @@ impl App {
             _ => {}
         }
         Task::none()
+    }
+
+    fn sync_read(&mut self, params: &Value, message: i64) {
+        let change = conversations::mark_read(
+            &mut self.data.conversations,
+            number(&params["conversation"]),
+            message,
+        );
+        self.apply_list_change(change);
     }
 
     fn update_reactions(&mut self, update: &Value) -> Task<Action> {
@@ -570,9 +596,7 @@ impl App {
             "pause_attachment" => {}
             "cancel_attachment" => self.files.cancelled(number(&p["upload"])),
             "mark_read" => {
-                if active && number(&self.conversation()["unread"]) > 0 {
-                    self.reload_chats();
-                }
+                self.sync_read(&p, number(&r["message"]));
             }
             "get_members" => {
                 if active {

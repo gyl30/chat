@@ -435,33 +435,19 @@ impl Room {
         } else {
             name(v).into()
         };
-        let full = chat_client::conversation_preview(&v["last"]);
-        let prefix = chat_client::preview_prefix(&full, 48);
-        let (preview, full_preview) = if prefix.len() < full.len() {
-            (prefix.to_owned(), Some(full))
-        } else {
-            (full, None)
-        };
         let subtitle = match (access, v["member_count"].as_i64()) {
             (channel::Access::Group, Some(count)) => format!("{count} 位成员"),
             (_, Some(count)) if channel => format!("{} 位订阅者", count.max(1) - 1),
             _ => String::new(),
         };
-        let unread = v["unread"].as_i64().unwrap_or_default();
-        let marked_unread = v["marked_unread"] == true;
-        Some(Self {
+        let mut room = Self {
             id,
             readers: Readers::of(v),
             peer_online: false,
-            filtered_out: v["hidden"] == true,
-            hidden: v["hidden"] == true,
             username: v["username"].as_str().unwrap_or_default().into(),
             nickname: v["nickname"].as_str().unwrap_or_default().into(),
             initial: chat_theme::initial(name(v)),
             avatar_index: chat_theme::avatar_index(name(v), (v["kind"] != "direct").then_some(id)),
-            time: chat_theme::conversation::timestamp(
-                v["last"]["timestamp"].as_i64().unwrap_or_default(),
-            ),
             subtitle,
             channel,
             owner: access == channel::Access::ChannelOwner,
@@ -470,7 +456,6 @@ impl Room {
             notification_level: v["notification_level"].as_i64().unwrap_or_default(),
             mute_until: v["mute_until"].as_i64().unwrap_or_default(),
             folder: v["folder"].as_i64().unwrap_or_default(),
-            last_id: v["last"]["id"].as_i64().unwrap_or_default(),
             manager: access == channel::Access::Group
                 && v["speech_role"].as_i64().unwrap_or_default() > 0,
             pinned_message: v["pinned_message"]["id"]
@@ -490,21 +475,34 @@ impl Room {
             description: v["description"].as_str().unwrap_or_default().into(),
             group_muted: v["group_muted"] == true,
             join_approval: v["join_approval"] == true,
-
             title,
-            preview,
-            full_preview,
-            unread,
-            marked_unread,
-            unread_label: {
-                let count = chat_theme::conversation::unread_label(unread, marked_unread);
-                if unread > 0 && v["unread_mention"] == true {
-                    format!("@ {count}")
-                } else {
-                    count
-                }
-            },
-        })
+            ..Self::default()
+        };
+        room.sync_activity(v);
+        room.filtered_out = room.hidden;
+        Some(room)
+    }
+
+    /// 只更新收发消息和已读会改变的字段。
+    pub(crate) fn sync_activity(&mut self, v: &Value) {
+        let last = &v["last"];
+        self.hidden = v["hidden"] == true;
+        self.last_id = last["id"].as_i64().unwrap_or_default();
+        self.time =
+            chat_theme::conversation::timestamp(last["timestamp"].as_i64().unwrap_or_default());
+        let full = chat_client::conversation_preview(last);
+        let prefix = chat_client::preview_prefix(&full, 48);
+        (self.preview, self.full_preview) = if prefix.len() < full.len() {
+            (prefix.to_owned(), Some(full))
+        } else {
+            (full, None)
+        };
+        self.unread = v["unread"].as_i64().unwrap_or_default();
+        self.marked_unread = v["marked_unread"] == true;
+        self.unread_label = chat_theme::conversation::unread_label(self.unread, self.marked_unread);
+        if self.unread > 0 && v["unread_mention"] == true {
+            self.unread_label.insert_str(0, "@ ");
+        }
     }
 }
 

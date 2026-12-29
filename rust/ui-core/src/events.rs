@@ -1,5 +1,8 @@
 use super::*;
-use chat_client::channel::ChannelLookup;
+use chat_client::{
+    channel::ChannelLookup,
+    conversations::{self, ListChange},
+};
 
 impl Chat {
     pub(super) fn event(&mut self, event: Event) {
@@ -128,7 +131,9 @@ impl Chat {
                         }
                     }
                     // 本账号在其他窗口或设备上已读。
-                    "read" if v["user"] == self.state.user => self.refresh(),
+                    "read" if v["user"] == self.state.user => {
+                        self.sync_read(&v["conversation"], &v)
+                    }
                     "read" if active => {
                         if let Some(range) = self.receipts.observe(&v, self.state.user) {
                             let rows = &mut self.state.messages;
@@ -278,7 +283,7 @@ impl Chat {
             && let Some(mut msg) = self.resolve_message(v)
         {
             if self.defer_new_message(&msg) {
-                self.refresh();
+                self.sync_message(v);
                 return;
             }
             msg.update_receipt(&self.receipts);
@@ -295,13 +300,44 @@ impl Chat {
             };
             Message::group(rows, i, i + 2);
         }
-        self.refresh();
+        self.sync_message(v);
+    }
+
+    fn sync_message(&mut self, message: &Value) {
+        let change =
+            conversations::receive_message(&mut self.conversations, message, self.state.user);
+        self.apply_list_change(change);
+    }
+
+    fn sync_read(&mut self, conversation: &Value, receipt: &Value) {
+        let change = match (conversation.as_i64(), receipt["message"].as_i64()) {
+            (Some(room), Some(message)) => {
+                conversations::mark_read(&mut self.conversations, room, message)
+            }
+            _ => ListChange::Reload,
+        };
+        self.apply_list_change(change);
+    }
+
+    fn apply_list_change(&mut self, change: ListChange) {
+        // 正在返回的列表可能早于这次变化，收完后需要再拉取一次。
+        if change == ListChange::Reload || self.refreshing.is_some() {
+            self.refresh();
+        }
+        if let ListChange::Moved { from, to } = change {
+            let mut room = self.state.rooms.remove(from);
+            room.sync_activity(&self.conversations[to]);
+            room.filter(&self.room_filter);
+            self.state.rooms.insert(to, room);
+            self.refresh_sidebar();
+        }
     }
 
     fn remove(&mut self, id: i64) {
         self.search_room_removed(id);
         self.drafts.remove(id);
         self.reading.forget(id);
+        self.conversations.retain(|c| c["id"] != id);
         self.state.rooms.retain(|r| r.id != id);
         self.refresh_sidebar();
         if self.state.active == id {
@@ -344,7 +380,8 @@ impl Chat {
                 }
             }
             "get_messages" => self.receive_page(&p, &r),
-            "mark_read" | "set_unread_mark" | "unpin_group_message" => self.refresh(),
+            "mark_read" => self.sync_read(&p["conversation"], &r),
+            "set_unread_mark" | "unpin_group_message" => self.refresh(),
             "send_message" => {
                 self.incoming(&r);
                 if active && r["hidden"] != true {
@@ -419,7 +456,20 @@ impl Chat {
         if p["before"].is_null() {
             rows.clear();
         }
-        for v in r["conversations"].as_array().into_iter().flatten() {
+        rows.extend(r["conversations"].as_array().into_iter().flatten().cloned());
+        if r["next"].is_object() && p["before"] != r["next"] {
+            if !self.call(
+                "get_conversations",
+                json!({"before":r["next"],"include_hidden":true}),
+            ) {
+                self.refreshing = None;
+            }
+            return;
+        }
+        self.conversations = self.refreshing.take().unwrap_or_default();
+        self.conversations.retain(|v| v["id"].is_i64());
+        let mut rooms = Vec::with_capacity(self.conversations.len());
+        for v in &self.conversations {
             if let Some(room) = Room::parse(v) {
                 if room.channel
                     && let Some(members) = v["member_count"].as_i64()
@@ -433,17 +483,8 @@ impl Chat {
                         channel.set_count(count);
                     }
                 }
-                rows.push(room);
+                rooms.push(room);
             }
-        }
-        if r["next"].is_object() && p["before"] != r["next"] {
-            if !self.call(
-                "get_conversations",
-                json!({"before":r["next"],"include_hidden":true}),
-            ) {
-                self.refreshing = None;
-            }
-            return;
         }
         self.folders = r["folders"]
             .as_array()
@@ -451,7 +492,7 @@ impl Chat {
             .flatten()
             .filter_map(|f| Some((f["id"].as_i64()?, f["name"].as_str()?.to_owned())))
             .collect();
-        self.state.rooms = self.refreshing.take().unwrap_or_default();
+        self.state.rooms = rooms;
         self.sync_blocks();
         self.prune_pictures();
         self.flush_notifications();
@@ -554,6 +595,45 @@ mod tests {
         }
         assert_eq!(chat.state().rooms[0].unread, 0);
         assert!(chat.state().rooms[0].unread_label.is_empty());
+    }
+
+    #[test]
+    fn messages_and_receipts_update_the_list_without_reloading_it() {
+        let mut chat = Chat::default();
+        chat.event(Event::Online(1));
+        let (commands, mut sent) = tokio::sync::mpsc::channel(8);
+        chat.session = Some(Session {
+            client: Client::from_parts(commands, Default::default()),
+            events: ReceiverStream::new(tokio::sync::mpsc::channel(1).1),
+        });
+        chat.rooms(
+            &json!({}),
+            &json!({"conversations":[
+                {"kind":"group","id":7,"activity":9,"last":{"id":3}},
+                {"kind":"group","id":8,"activity":5,"last":{"id":2}},
+            ]}),
+        );
+        let message = json!({"conversation":8,"id":4,"from":2,"timestamp":20,"text":"你好",
+            "mentions":[{"user":1}]});
+        chat.event(Event::Notification("message".into(), message));
+        let first = &chat.state().sidebar[0];
+        assert_eq!((first.id, first.preview.as_str()), (8, "你好"));
+        assert_eq!(first.unread_label, "@ 1");
+        chat.event(Event::Reply {
+            method: "mark_read",
+            params: json!({"conversation":8,"message":4}),
+            result: json!({"message":4}),
+        });
+        assert!(chat.state().sidebar[0].unread_label.is_empty());
+        assert!(sent.try_recv().is_err(), "不应重新拉取会话列表");
+        chat.event(Event::Notification(
+            "message".into(),
+            json!({"conversation":9,"id":5,"from":2}),
+        ));
+        assert!(
+            matches!(sent.try_recv(), Ok(Command::Call("get_conversations", _))),
+            "未知会话需要重新拉取"
+        );
     }
 
     #[test]
@@ -794,7 +874,7 @@ mod tests {
     #[test]
     fn history_error_does_not_discard_the_first_page_of_rooms() {
         let mut chat = Chat {
-            refreshing: Some(vec![Room::parse(&json!({"id":8,"kind":"direct"})).unwrap()]),
+            refreshing: Some(vec![json!({"id":8,"kind":"direct"})]),
             ..Default::default()
         };
         chat.event(Event::CallFailed {

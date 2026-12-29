@@ -35,7 +35,9 @@ pub struct Chat {
     desktop: chat_ui_media::desktop::Desktop,
     session: Option<Session>,
     remember_login: bool,
-    refreshing: Option<Vec<Room>>,
+    /// 服务端返回的会话，与 `state.rooms` 逐项对应。
+    conversations: Vec<Value>,
+    refreshing: Option<Vec<Value>>,
     blocked: std::collections::HashSet<i64>,
     unmute_at: Option<Instant>,
     refresh_again: bool,
