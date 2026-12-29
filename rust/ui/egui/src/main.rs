@@ -1476,15 +1476,36 @@ impl View {
 struct Model {
     chat: Chat,
     window: Option<WindowAction>,
+    /// 退出请求只出现一次，关闭窗口要到下一帧，其间的轮询会恢复隐藏到托盘。
+    quitting: bool,
 }
 
 impl Model {
+    fn new(chat: Chat) -> Self {
+        Self {
+            chat,
+            window: None,
+            quitting: false,
+        }
+    }
+
     fn advance(&mut self) -> bool {
         let changed = self.chat.poll();
+        #[cfg(target_os = "linux")]
+        let changed = self.poll_window() || changed;
+        changed
+    }
+
+    fn poll_window(&mut self) -> bool {
         let action = self.chat.window_action();
+        self.quitting |= action == Some(WindowAction::Quit);
         let requested = action.is_some();
         self.window = action.or(self.window.take());
-        changed || requested
+        requested
+    }
+
+    fn hide_on_close(&self) -> bool {
+        !self.quitting && self.chat.close_policy().hide_on_close()
     }
 }
 
@@ -1531,6 +1552,12 @@ impl eframe::App for App {
         // 同一帧重新排版时状态不变，否则又要排一遍。
         if first {
             model.advance();
+            // 其他系统的托盘只能由界面线程轮询。
+            #[cfg(not(target_os = "linux"))]
+            {
+                model.poll_window();
+                ctx.request_repaint_after(Duration::from_millis(120));
+            }
         }
         let state = model.chat.state();
         let was_logged_in = std::mem::replace(&mut self.logged_in, state.user != 0);
@@ -1542,9 +1569,7 @@ impl eframe::App for App {
                 ..View::default()
             };
         }
-        if ctx.input(|i| i.viewport().close_requested())
-            && model.chat.close_policy().hide_on_close()
-        {
+        if ctx.input(|i| i.viewport().close_requested()) && model.hide_on_close() {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
         }
@@ -1819,7 +1844,7 @@ fn main() -> eframe::Result {
                 user: chat.state().username.clone(),
                 ..View::default()
             };
-            let model = Arc::new(Mutex::new(Model { chat, window: None }));
+            let model = Arc::new(Mutex::new(Model::new(chat)));
             let (session, ctx) = (Arc::downgrade(&model), cc.egui_ctx.clone());
             std::thread::Builder::new()
                 .name("chat-poll".into())
@@ -1996,10 +2021,7 @@ mod tests {
 
     #[test]
     fn an_idle_session_does_not_repaint() {
-        let model = Arc::new(Mutex::new(Model {
-            chat: Chat::at(String::new()),
-            window: None,
-        }));
+        let model = Arc::new(Mutex::new(Model::new(Chat::at(String::new()))));
         let session = Arc::downgrade(&model);
         let repaints = std::cell::Cell::new(0);
         std::thread::scope(|scope| {
