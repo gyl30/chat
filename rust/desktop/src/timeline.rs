@@ -143,7 +143,6 @@ impl Timeline {
             .unwrap_or_default();
         self.receipts.merge_history(result, user);
         if older || newer {
-            self.scrolled_up = true;
             page.append(&mut self.messages);
             page.sort_by_key(|v| number(&v["id"]));
             page.dedup_by_key(|v| number(&v["id"]));
@@ -159,6 +158,9 @@ impl Timeline {
         }
         self.messages = page;
         if older || newer {
+            if !self.scrolled_up {
+                return self.latest();
+            }
             return self.measure(self.top, false);
         }
         let mut restore = self.restore.take();

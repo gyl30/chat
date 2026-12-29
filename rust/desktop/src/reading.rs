@@ -169,11 +169,19 @@ impl App {
             return timeline.latest();
         }
         if let Some(y) = metric.scroll_to {
+            timeline.scrolled_up = true;
             return operation::scroll_to("messages", operation::AbsoluteOffset { x: 0., y })
                 .chain(timeline.measure(None, false));
         }
         timeline.top = metric.top;
-        timeline.scrolled_up = metric.remaining > 12. || timeline.has_newer;
+        let moved_up = metric.previous < timeline.offset;
+        timeline.offset = metric.previous;
+        let away = metric.remaining > 12. || timeline.has_newer;
+        // 停在末尾时内容变高不是读者向上滚动，应继续显示末尾。
+        if away && !timeline.scrolled_up && !timeline.has_newer && !moved_up {
+            return timeline.latest();
+        }
+        timeline.scrolled_up = away;
         if metric.prefetch && !timeline.loading {
             let edge = if timeline.has_more && metric.previous < 100. {
                 timeline

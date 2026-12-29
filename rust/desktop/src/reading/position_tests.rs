@@ -322,6 +322,38 @@ fn messages_still_arrive_at_the_end_after_a_position_is_restored() {
 }
 
 #[test]
+fn a_message_received_with_an_older_page_still_shows_the_end() {
+    let mut screen = Screen::open();
+    let params = json!({"conversation":ROOM,"before":71});
+    let result = screen.page(&params).unwrap();
+    let older = screen.app.event(Event::Reply {
+        method: "get_messages",
+        params,
+        result,
+    });
+    screen.notify("message", message(121));
+    screen.run(older);
+    screen.notify("message", message(122));
+    assert!(!screen.app.timeline.scrolled_up);
+    assert_eq!(screen.read, 122);
+}
+
+#[test]
+fn a_message_growing_at_the_end_keeps_the_end_visible() {
+    let mut screen = Screen::open();
+    screen.scroll(-300.);
+    assert!(screen.app.timeline.scrolled_up);
+    screen.scroll(10_000.);
+    let mut longer = message(120);
+    longer["text"] = "长消息\n".repeat(12).into();
+    screen.notify("message", longer);
+    screen.scroll(0.);
+    assert!(!screen.app.timeline.scrolled_up);
+    screen.scroll(-20.);
+    assert!(screen.app.timeline.scrolled_up);
+}
+
+#[test]
 fn a_position_deleted_while_offline_falls_back_to_the_newest_page() {
     let mut screen = Screen::open_in_the_middle();
     let top = screen.top().0;
