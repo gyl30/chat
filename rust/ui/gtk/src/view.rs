@@ -1071,6 +1071,38 @@ fn enable_room_drag(item: &gtk::Button, room: &Room, events: &Events) {
     }
 }
 
+fn room_row(room: &Room, events: &Events) -> gtk::Button {
+    let item = button("", events, Event::Sidebar(room.key.clone()));
+    enable_room_drag(&item, room, events);
+    if room.peer_online {
+        item.update_property(&[gtk::accessible::Property::Description("在线")]);
+    }
+    item.add_css_class("room");
+    let row = gtk::Box::new(Horizontal, 11);
+    row.append(&room_avatar(room));
+    let details = gtk::Box::new(Vertical, 4);
+    details.set_valign(Align::Center);
+    let line = gtk::Box::new(Horizontal, 8);
+    let title = label(&room.title, "strong");
+    title.set_hexpand(true);
+    line.append(&title);
+    line.append(&label(&room.time, "room-time"));
+    details.append(&line);
+    let preview = gtk::Box::new(Horizontal, 8);
+    let last = label(&room.preview, "room-preview");
+    last.set_hexpand(true);
+    preview.append(&last);
+    if !room.unread_label.is_empty() {
+        let badge = label(&room.unread_label, "unread");
+        badge.set_xalign(0.5);
+        preview.append(&badge);
+    }
+    details.append(&preview);
+    row.append(&details);
+    item.set_child(Some(&row));
+    item
+}
+
 fn conversation_keys(
     conversation: &Conversation,
     search: &gtk::SearchEntry,
@@ -1360,6 +1392,37 @@ impl View {
         self.workspace_title.layout(false);
     }
 
+    /// 只重建内容有变化的行，切换会话时其余行保持不动。
+    fn render_rooms(&self, state: &State, events: &Events) {
+        let navigating = state.sidebar.iter().any(|r| r.selected);
+        let mut old = self.previous.sidebar.iter();
+        let mut child = self.rooms.first_child();
+        for room in &state.sidebar {
+            let current = child.take();
+            child = current.as_ref().and_then(|row| row.next_sibling());
+            let item = match (current, old.next()) {
+                (Some(item), Some(old)) if old == room => item,
+                (current, _) => {
+                    let item = room_row(room, events).upcast::<gtk::Widget>();
+                    item.insert_before(&self.rooms, child.as_ref());
+                    if let Some(current) = current {
+                        self.rooms.remove(&current);
+                    }
+                    item
+                }
+            };
+            if room.selected || (!navigating && room.id > 0 && room.id == state.active) {
+                item.add_css_class("active");
+            } else {
+                item.remove_css_class("active");
+            }
+        }
+        while let Some(row) = child {
+            child = row.next_sibling();
+            self.rooms.remove(&row);
+        }
+    }
+
     pub fn render(&mut self, chat: &Chat, events: &Events) {
         let state = chat.state();
         if self.previous.reduce_motion != state.reduce_motion
@@ -1406,42 +1469,7 @@ impl View {
         self.status
             .set_text(if state.online { "在线" } else { "离线" });
         if self.previous.sidebar != state.sidebar || self.previous.active != state.active {
-            clear(&self.rooms);
-            let navigating = state.sidebar.iter().any(|r| r.selected);
-            for room in &state.sidebar {
-                let item = button("", events, Event::Sidebar(room.key.clone()));
-                enable_room_drag(&item, room, events);
-                if room.selected || (!navigating && room.id > 0 && room.id == state.active) {
-                    item.add_css_class("active");
-                }
-                if room.peer_online {
-                    item.update_property(&[gtk::accessible::Property::Description("在线")]);
-                }
-                item.add_css_class("room");
-                let row = gtk::Box::new(Horizontal, 11);
-                row.append(&room_avatar(room));
-                let details = gtk::Box::new(Vertical, 4);
-                details.set_valign(Align::Center);
-                let line = gtk::Box::new(Horizontal, 8);
-                let title = label(&room.title, "strong");
-                title.set_hexpand(true);
-                line.append(&title);
-                line.append(&label(&room.time, "room-time"));
-                details.append(&line);
-                let preview = gtk::Box::new(Horizontal, 8);
-                let last = label(&room.preview, "room-preview");
-                last.set_hexpand(true);
-                preview.append(&last);
-                if !room.unread_label.is_empty() {
-                    let badge = label(&room.unread_label, "unread");
-                    badge.set_xalign(0.5);
-                    preview.append(&badge);
-                }
-                details.append(&preview);
-                row.append(&details);
-                item.set_child(Some(&row));
-                self.rooms.append(&item);
-            }
+            self.render_rooms(state, events);
         }
         self.empty_rooms.set_visible(
             self.rooms.first_child().is_none() && !self.room_search.text().trim().is_empty(),
@@ -1471,7 +1499,22 @@ impl View {
         if self.previous.channels != state.channels {
             self.channels.render(state, events);
         }
+        let muted = state.active != 0
+            && self.previous.writable
+            && !state.writable
+            && self.conversation.input.has_focus();
         self.conversation.render(chat, &self.previous, events);
+        // 输入框随发言权限隐藏时，焦点留在当前会话，不落到菜单按钮上。
+        if muted {
+            let mut child = self.rooms.first_child();
+            while let Some(item) = child {
+                if item.has_css_class("active") {
+                    item.grab_focus();
+                    break;
+                }
+                child = item.next_sibling();
+            }
+        }
         self.previous = state.clone();
     }
 }
