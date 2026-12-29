@@ -1,10 +1,12 @@
 #ifndef CHAT_SRC_SERVER_HPP
 #define CHAT_SRC_SERVER_HPP
 
+#include <algorithm>
 #include <cstddef>
 #include <optional>
 #include <string>
 #include <system_error>
+#include <thread>
 
 #include <boost/corosio/endpoint.hpp>
 #include <boost/corosio/io_context.hpp>
@@ -48,7 +50,7 @@ class chat_server
     connection_slots slots_;
     online_users users_;
     invite_attempts invite_attempts_;
-    blocking_worker passwords_{64, 2};
+    blocking_worker passwords_{64, std::max(2U, std::thread::hardware_concurrency() / 2)};
     boost::corosio::tcp_server server_;
 };
 
