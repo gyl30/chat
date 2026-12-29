@@ -13,7 +13,7 @@ proptest! {
         for id in 1..=8 {
             let message = call(&mut state, 1, "send_message", send(id)).unwrap();
             prop_assert_eq!(message["id"].as_i64(), Some(id));
-            prop_assert_eq!(&inbox.try_recv().unwrap()["method"], "message");
+            prop_assert_eq!(&next(&mut inbox)["method"], "message");
         }
         let mut through = 0;
         let mut deleted = std::collections::HashSet::new();
@@ -33,7 +33,7 @@ proptest! {
             prop_assert_eq!(retry["id"].as_i64(), Some(id));
             prop_assert_eq!(retry["deleted"] == true, deleted.contains(&id));
             if let Some(method) = event {
-                prop_assert_eq!(&inbox.try_recv().unwrap()["method"], method);
+                prop_assert_eq!(&next(&mut inbox)["method"], method);
             }
             prop_assert!(inbox.try_recv().is_err());
         }
@@ -198,9 +198,9 @@ proptest! {
             for (index, &(user, all)) in events.iter().enumerate() {
                 let params = json!({"index":index});
                 if all {
-                    ctx.notify_all(user, "event", params);
+                    ctx.notify_all([user], "event", params);
                 } else {
-                    ctx.notify(user, "event", params);
+                    ctx.notify([user], "event", params);
                 }
             }
             if revoke {
@@ -219,8 +219,9 @@ proptest! {
                 want_other.push(i as u64);
             }
         }
-        let received = |rx: &mut mpsc::Receiver<Value>| {
+        let received = |rx: &mut mpsc::Receiver<Utf8Bytes>| {
             std::iter::from_fn(|| rx.try_recv().ok())
+                .map(|text| serde_json::from_str::<Value>(&text).unwrap())
                 .map(|v| v["params"]["index"].as_u64().unwrap())
                 .collect::<Vec<_>>()
         };

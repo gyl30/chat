@@ -504,13 +504,10 @@ fn typing_event(ctx: &mut Context<'_>, c: i64, typing: bool) -> RpcResult {
         _ => error,
     })?;
     let event = json!({"conversation":c,"user":ctx.user,"username":ctx.username,"typing":typing});
-    let mut realtime = false;
-    for member in ctx.members(c)? {
-        if member != ctx.user && ctx.online(member) {
-            ctx.notify(member, "typing", event.clone());
-            realtime = true;
-        }
-    }
+    let mut members = ctx.members(c)?;
+    members.retain(|&member| member != ctx.user && ctx.online(member));
+    let realtime = !members.is_empty();
+    ctx.notify(members, "typing", event);
     Ok(json!({"realtime":realtime}))
 }
 

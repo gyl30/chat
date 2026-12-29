@@ -291,7 +291,7 @@ async fn exchange(mut socket: WebSocket, db: &Database, id: u64, mut deadline: I
                 }
                 message
             },
-            Some(event) = inbox.recv() => Message::text(event.to_string()),
+            Some(event) = inbox.recv() => Message::Text(event),
             incoming = socket.recv(), if enqueue.capacity() > 0 => {
                 let input = match incoming {
                     Some(Ok(Message::Text(text))) => axum::body::Bytes::from(text),

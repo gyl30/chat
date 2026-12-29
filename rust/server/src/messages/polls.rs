@@ -1,9 +1,9 @@
 use super::{audience, parse};
-use crate::{Context, Error, RpcResult, View};
+use crate::{Context, Error, RpcResult, View, session::event};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 const FORBIDDEN: Error = Error::Rpc(-32009, "Group permission denied");
 const MISSING: Error = Error::Rpc(-32007, "Poll unavailable");
@@ -321,13 +321,20 @@ pub(super) fn change(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResul
             "UPDATE polls SET revision=?,closed=? WHERE message=?",
             params![ballot.revision, ballot.closed, id],
         )?;
+        // 投票详情只随接收者自己的选择变化。
+        let mut frames = HashMap::new();
         for (user, _) in audience(ctx, query.conversation, id)? {
-            let summary = ballot.project(ctx.db, id, user)?;
-            ctx.notify(
-                user,
-                "poll_updated",
-                json!({"conversation":query.conversation,"message":id,"summary":summary}),
-            );
+            let text = match frames.entry(ballot.selection(user)) {
+                Entry::Occupied(known) => known.into_mut(),
+                Entry::Vacant(new) => {
+                    let summary = ballot.project(ctx.db, id, user)?;
+                    new.insert(event(
+                        "poll_updated",
+                        json!({"conversation":query.conversation,"message":id,"summary":summary}),
+                    ))
+                }
+            };
+            ctx.send(user, false, text.clone());
         }
     }
     poll.reply(ctx, id)

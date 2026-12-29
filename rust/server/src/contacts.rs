@@ -101,9 +101,7 @@ pub fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResult {
                 "UPDATE users SET nickname=?,signature=? WHERE id=?",
                 params![nickname, signature, u],
             )?;
-            for peer in audience(db, u)? {
-                ctx.notify_all(peer, "profile_changed", json!({"user":u}));
-            }
+            ctx.notify_all(audience(db, u)?, "profile_changed", json!({"user":u}));
             return Ok(json!({"changed":true}));
         }
         BlockUser { user } | UnblockUser { user } if user > 0 && user != u => {
@@ -144,7 +142,7 @@ pub fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResult {
         Err(err) => return Err(err.into()),
         Ok(_) => {}
     }
-    ctx.notify_all(u, "contacts_changed", Value::Null);
+    ctx.notify_all([u], "contacts_changed", Value::Null);
     Ok(json!({"changed":true}))
 }
 
@@ -202,9 +200,7 @@ fn requests(ctx: &View<'_>) -> RpcResult {
 }
 
 fn notify_pair(ctx: &mut Context<'_>, peer: i64) {
-    for id in [ctx.user, peer] {
-        ctx.notify_all(id, "friendship", Value::Null);
-    }
+    ctx.notify_all([ctx.user, peer], "friendship", Value::Null);
 }
 
 fn block(ctx: &mut Context<'_>, peer: i64, blocked: bool) -> RpcResult {
@@ -227,7 +223,7 @@ fn block(ctx: &mut Context<'_>, peer: i64, blocked: bool) -> RpcResult {
     } != 0;
     if changed {
         ctx.notify_all(
-            ctx.user,
+            [ctx.user],
             "blocks_changed",
             json!({"user":target,"blocked":blocked}),
         );

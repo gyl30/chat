@@ -55,7 +55,7 @@ pub(super) fn save(ctx: &mut Context<'_>, draft: Draft) -> RpcResult {
         .optional()?
         .ok_or(UNAVAILABLE)?;
     if changed != 0 {
-        ctx.notify_all(user, "draft_changed", stored.clone());
+        ctx.notify_all([user], "draft_changed", stored.clone());
     }
     Ok(stored)
 }
@@ -80,7 +80,7 @@ fn view(
     notification: Option<(i64, i64)>,
 ) {
     ctx.notify_all(
-        ctx.user,
+        [ctx.user],
         "conversation_view",
         json!({"conversation":c,"action":action,
         "through":through,"level":notification.map(|n|n.0),"until":notification.map(|n|n.1)}),
@@ -215,13 +215,11 @@ fn receipt(ctx: &mut Context<'_>, c: i64, m: i64) -> Result<(), Error> {
         )?
         .query_map([c, m, ctx.user], |r| r.get::<_, i64>(0))?
         .collect::<Result<Vec<_>, _>>()?;
-    for user in audience {
-        ctx.notify(
-            user,
-            "read",
-            json!({"conversation":c,"user":ctx.user,"message":m}),
-        );
-    }
+    ctx.notify(
+        audience,
+        "read",
+        json!({"conversation":c,"user":ctx.user,"message":m}),
+    );
     Ok(())
 }
 

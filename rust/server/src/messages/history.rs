@@ -432,7 +432,7 @@ pub(super) fn set_bookmark(ctx: &mut Context<'_>, p: &Value) -> RpcResult {
     }
     if current != value {
         ctx.notify_all(
-            ctx.user,
+            [ctx.user],
             "message_bookmark_changed",
             json!({"message":message}),
         );

@@ -89,13 +89,11 @@ fn publish(ctx: &mut Context<'_>, group: i64, user: i64, state: &str) -> Result<
         )?
         .query_map([group, user], |r| r.get::<_, i64>(0))?
         .collect::<Result<Vec<_>, _>>()?;
-    for recipient in recipients {
-        ctx.notify_all(
-            recipient,
-            "join_request",
-            json!({"conversation":group,"user":user,"state":state}),
-        );
-    }
+    ctx.notify_all(
+        recipients,
+        "join_request",
+        json!({"conversation":group,"user":user,"state":state}),
+    );
     Ok(())
 }
 

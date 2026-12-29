@@ -1,8 +1,9 @@
 use crate::{
     Context, Error, RpcResult, State, View, contacts, conversations, now,
-    session::{Login, Peer, Status},
+    session::{self, Login, Peer, Status},
     storage::Database,
 };
+use axum::extract::ws::Utf8Bytes;
 use chat_protocol::{valid_password, valid_username};
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
@@ -19,7 +20,7 @@ static PASSWORDS: Semaphore = Semaphore::const_new(8);
 
 pub struct Client {
     pub id: u64,
-    pub events: mpsc::Sender<Value>,
+    pub events: mpsc::Sender<Utf8Bytes>,
     pub close: watch::Sender<Status>,
     pub peer: Option<Arc<Peer>>,
 }
@@ -257,7 +258,7 @@ fn connect(s: &mut State, id: u64, peer: Arc<Peer>, resume: bool) -> Result<(), 
     if s.peers.for_user(user).next().is_none() {
         s.presence(user, true)?;
     } else if !resume {
-        let event = chat_protocol::notification("login_sessions_changed", Value::Null);
+        let event = session::event("login_sessions_changed", Value::Null);
         for (_, p) in s.peers.for_user(user) {
             p.send(&event);
         }
@@ -294,7 +295,7 @@ pub fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResult {
     revoke(ctx, target)?;
     let changed = !ctx.revoked.is_empty();
     if changed {
-        ctx.notify(ctx.user, "login_sessions_changed", Value::Null);
+        ctx.notify([ctx.user], "login_sessions_changed", Value::Null);
     }
     Ok(json!({"changed":changed}))
 }
@@ -365,7 +366,7 @@ pub async fn update(db: &Database, id: u64, delete: bool, p: Value) -> RpcResult
                 return delete_account(ctx);
             }
             revoke(ctx, None)?;
-            ctx.notify(ctx.user, "login_sessions_changed", Value::Null);
+            ctx.notify([ctx.user], "login_sessions_changed", Value::Null);
             Ok(json!({"changed": true}))
         })
     }).await
@@ -380,12 +381,11 @@ fn delete_account(ctx: &mut Context<'_>) -> RpcResult {
             .collect::<rusqlite::Result<Vec<_>>>()
     };
     let mut audience = contacts::audience(db, u)?;
-    for peer in ids(
+    let peers = ids(
         "SELECT contact_id FROM contacts WHERE owner_id=?1 UNION SELECT CASE WHEN requester_id=?1 THEN recipient_id ELSE requester_id END FROM friend_requests WHERE requester_id=?1 OR recipient_id=?1",
-    )? {
-        ctx.notify(peer, "friendship", Value::Null);
-        audience.insert(peer);
-    }
+    )?;
+    audience.extend(&peers);
+    ctx.notify(peers, "friendship", Value::Null);
     ctx.revoked = ids("DELETE FROM login_sessions WHERE user_id=? RETURNING id")?;
     let groups=db.prepare("SELECT c.id,c.owner_id=?1,(SELECT user_id FROM conversation_members WHERE c.kind='group' AND conversation_id=c.id AND user_id<>?1 ORDER BY is_admin DESC,rowid LIMIT 1)
         FROM conversations c JOIN conversation_members m ON c.id=m.conversation_id WHERE m.user_id=?1 AND c.kind IN ('group','channel')")?
@@ -420,15 +420,17 @@ fn delete_account(ctx: &mut Context<'_>) -> RpcResult {
     db.execute("UPDATE attachment_uploads SET state='discarding',touched=? WHERE user_id=? AND state<>'discarding'",[now(),u])?;
     let revision:i64=db.query_row("UPDATE users SET username='@deleted:'||id,nickname='已注销用户',signature='',avatar_revision=avatar_revision+?,deleted_at=? WHERE id=? RETURNING avatar_revision",
         params![cleared,now(),u],|r|r.get(0))?;
-    for peer in audience {
-        ctx.notify(peer, "profile_changed", json!({"user":u}));
-        if cleared {
-            ctx.notify(
-                peer,
-                "avatar",
-                json!({"user":u,"avatar_revision":revision,"has_avatar":false}),
-            );
-        }
+    ctx.notify(
+        audience.iter().copied(),
+        "profile_changed",
+        json!({"user":u}),
+    );
+    if cleared {
+        ctx.notify(
+            audience,
+            "avatar",
+            json!({"user":u,"avatar_revision":revision,"has_avatar":false}),
+        );
     }
     Ok(json!({"deleted":true}))
 }

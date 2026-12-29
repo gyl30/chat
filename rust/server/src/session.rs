@@ -2,6 +2,7 @@ use crate::{
     Database, Error, RpcResult, account, attachments, avatar, contacts, conversations, messages,
     now,
 };
+use axum::extract::ws::Utf8Bytes;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 use std::{
@@ -47,12 +48,19 @@ pub enum Status {
 
 pub struct Peer {
     pub login: Login,
-    pub events: mpsc::Sender<Value>,
+    pub events: mpsc::Sender<Utf8Bytes>,
     pub close: watch::Sender<Status>,
 }
 
+/// 通知只序列化一次，所有接收者共用同一份文本。
+pub fn event(method: &str, params: Value) -> Utf8Bytes {
+    chat_protocol::notification(method, params)
+        .to_string()
+        .into()
+}
+
 impl Peer {
-    pub fn send(&self, event: &Value) {
+    pub fn send(&self, event: &Utf8Bytes) {
         if self.login.expires <= now() {
             self.close.send_replace(Status::Revoked);
         } else if self.active() && self.events.try_send(event.clone()).is_err() {
@@ -178,7 +186,7 @@ impl State {
     }
 
     pub fn presence(&self, user: i64, online: bool) -> Result<(), Error> {
-        let event = chat_protocol::notification("presence", json!({"user":user,"online":online}));
+        let event = event("presence", json!({"user":user,"online":online}));
         let ids = self
             .db
             .prepare_cached("SELECT owner_id FROM contacts WHERE contact_id=?")?
@@ -238,7 +246,7 @@ impl State {
         for event in events {
             for (key, peer) in self.peers.for_user(event.user) {
                 if (event.include_sender || key != id) && !revoked.contains(&peer.login.id) {
-                    peer.send(&event.value);
+                    peer.send(&event.text);
                 }
             }
         }
@@ -249,7 +257,7 @@ impl State {
 struct Event {
     user: i64,
     include_sender: bool,
-    value: Value,
+    text: Utf8Bytes,
 }
 
 /// 只读请求能用到的全部内容：一个数据库快照和请求者的身份。
@@ -280,19 +288,29 @@ impl<'a> Deref for Context<'a> {
 }
 
 impl Context<'_> {
-    pub fn notify(&mut self, user: i64, method: &str, params: Value) {
+    pub fn send(&mut self, user: i64, include_sender: bool, text: Utf8Bytes) {
         self.events.push(Event {
             user,
-            include_sender: false,
-            value: chat_protocol::notification(method, params),
+            include_sender,
+            text,
         });
     }
-    pub fn notify_all(&mut self, user: i64, method: &str, params: Value) {
-        self.events.push(Event {
-            user,
-            include_sender: true,
-            value: chat_protocol::notification(method, params),
-        });
+    pub fn notify(&mut self, users: impl IntoIterator<Item = i64>, method: &str, params: Value) {
+        let text = event(method, params);
+        for user in users {
+            self.send(user, false, text.clone());
+        }
+    }
+    pub fn notify_all(
+        &mut self,
+        users: impl IntoIterator<Item = i64>,
+        method: &str,
+        params: Value,
+    ) {
+        let text = event(method, params);
+        for user in users {
+            self.send(user, true, text.clone());
+        }
     }
     pub fn members(&self, conversation: i64) -> Result<Vec<i64>, Error> {
         Ok(self
@@ -304,31 +322,12 @@ impl Context<'_> {
     pub fn online(&self, user: i64) -> bool {
         self.peers.for_user(user).any(|(_, p)| p.active())
     }
-    pub fn broadcast(
-        &mut self,
-        conversation: i64,
-        method: &str,
-        params: Value,
-    ) -> Result<bool, Error> {
-        let mut delivered = false;
-        for user in self.members(conversation)? {
-            if self
-                .peers
-                .for_user(user)
-                .any(|(id, p)| id != self.id && p.active())
-            {
-                delivered = true;
-                self.notify(user, method, params.clone());
-            }
-        }
-        Ok(delivered)
-    }
     pub fn changed(&mut self, conversation: i64) -> Result<(), Error> {
-        self.broadcast(
-            conversation,
+        self.notify(
+            self.members(conversation)?,
             "conversation",
             json!({"conversation":conversation}),
-        )?;
+        );
         Ok(())
     }
 }
@@ -455,7 +454,7 @@ mod tests {
     struct Server {
         db: Database,
         peer: Arc<Peer>,
-        _inbox: mpsc::Receiver<Value>,
+        _inbox: mpsc::Receiver<Utf8Bytes>,
         _files: tempfile::TempDir,
     }
 

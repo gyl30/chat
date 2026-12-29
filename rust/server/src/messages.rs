@@ -5,7 +5,7 @@ mod write;
 
 pub(crate) use write::attachment;
 
-use crate::{Context, Error, RpcResult, View};
+use crate::{Context, Error, RpcResult, View, session::event};
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -161,16 +161,20 @@ fn publish(
     mut msg: Value,
 ) -> Result<(), Error> {
     msg["client_id"] = Value::Null;
-    if serde_json::to_vec(&json!({"jsonrpc":"2.0","method":method,"params":msg}))?.len() > 65536 {
+    let quote = msg["reply"]["id"].as_i64();
+    let full = event(method, msg.clone());
+    if full.len() > 65536 {
         return Err(Error::Invalid);
     }
-    let quote = msg["reply"]["id"].as_i64();
+    msg["reply"] = Value::Null;
+    let mut unquoted = None;
     for (recipient, after) in audience(ctx, conversation, id)? {
-        let mut tailored = msg.clone();
-        if quote.is_some_and(|q| q <= after) {
-            tailored["reply"] = Value::Null;
-        }
-        ctx.notify(recipient, method, tailored);
+        let text = if quote.is_some_and(|q| q <= after) {
+            unquoted.get_or_insert_with(|| event(method, msg.clone()))
+        } else {
+            &full
+        };
+        ctx.send(recipient, false, text.clone());
     }
     Ok(())
 }

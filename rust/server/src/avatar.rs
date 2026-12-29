@@ -244,9 +244,7 @@ fn save(ctx: &mut Context<'_>, group: Option<i64>, bytes: Option<Vec<u8>>) -> Rp
         } else {
             let mut event = state.clone();
             event["user"] = ctx.user.into();
-            for peer in contacts::audience(ctx.db, ctx.user)? {
-                ctx.notify_all(peer, "avatar", event.clone());
-            }
+            ctx.notify_all(contacts::audience(ctx.db, ctx.user)?, "avatar", event);
         }
     }
     Ok(state)

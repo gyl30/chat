@@ -252,7 +252,7 @@ pub(super) fn change(ctx: &mut Context<'_>, group: i64, change: Change) -> RpcRe
             };
             remove_membership(db, group, user)?;
             ctx.notify_all(
-                user,
+                [user],
                 "conversation",
                 json!({"conversation":group,"removed":true}),
             );
@@ -294,13 +294,11 @@ pub(super) fn dissolve(ctx: &mut Context<'_>, group: i64) -> RpcResult {
 pub(crate) fn erase_and_notify(ctx: &mut Context<'_>, group: i64) -> RpcResult {
     let former = ctx.members(group)?;
     erase_group(ctx.db, group, ctx.user)?;
-    for user in former {
-        ctx.notify_all(
-            user,
-            "conversation",
-            json!({"conversation":group,"removed":true}),
-        );
-    }
+    ctx.notify_all(
+        former,
+        "conversation",
+        json!({"conversation":group,"removed":true}),
+    );
     Ok(json!({"changed":true}))
 }
 

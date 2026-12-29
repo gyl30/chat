@@ -116,7 +116,7 @@ fn unsubscribe(ctx: &mut Context<'_>, id: i64) -> RpcResult {
     )? != 0;
     if changed {
         ctx.notify_all(
-            ctx.user,
+            [ctx.user],
             "conversation",
             json!({"conversation":id,"removed":true}),
         );
