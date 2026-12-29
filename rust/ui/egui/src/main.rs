@@ -3,13 +3,18 @@ mod tools;
 use chat_ui_core::theme::{Colors, Preference, Rgb, Theme};
 use chat_ui_core::{
     Action, Chat, Message, NativePictures, PICTURE_SIZE, PictureStatus, Receipt,
-    SidebarRow as Room, State,
+    SidebarRow as Room, State, WindowAction,
 };
 use eframe::egui::{
     self, Align, Align2, Color32, FontId, Frame, Margin, Panel, Rect, RichText, ScrollArea,
     TextEdit, Ui,
 };
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
+
+/// `request_repaint` 会画两帧，非零延迟只画一帧。
+const ONCE: Duration = Duration::from_nanos(1);
 
 fn color(rgb: Rgb) -> Color32 {
     let [r, g, b] = rgb.channels();
@@ -744,8 +749,55 @@ fn message_row(
     ui.add_space(m.margin_bottom.into());
 }
 
+/// 已排版的消息行高。视口外的行只占位，内容或列宽变化后重新测量。
+#[derive(Default)]
+struct Rows {
+    layout: (i64, f32, f32),
+    heights: HashMap<i64, (Message, bool, f32)>,
+}
+
+impl Rows {
+    fn begin(&mut self, layout: (i64, f32, f32), count: usize) {
+        if self.layout != layout || self.heights.len() > 2 * count {
+            self.heights.clear();
+            self.layout = layout;
+        }
+    }
+
+    fn show(
+        &mut self,
+        ui: &mut Ui,
+        message: &Message,
+        first_unread: bool,
+        contents: impl FnOnce(&mut Ui),
+    ) {
+        let top = ui.cursor().top();
+        let known = self
+            .heights
+            .get(&message.id)
+            .filter(|(old, unread, _)| *unread == first_unread && old == message)
+            .map(|(_, _, height)| *height);
+        if let Some(height) = known
+            && !ui
+                .clip_rect()
+                .y_range()
+                .intersects(egui::Rangef::new(top, top + height))
+        {
+            ui.add_space(height);
+            return;
+        }
+        ui.push_id(message.id, contents);
+        if known.is_none() {
+            let height = ui.cursor().top() - top;
+            self.heights
+                .insert(message.id, (message.clone(), first_unread, height));
+        }
+    }
+}
+
 #[derive(Default)]
 struct View {
+    rows: Rows,
     wallpaper: chat_ui_core::theme::Wallpaper<egui::TextureHandle>,
     pictures: NativePictures<egui::TextureHandle>,
     preference: Preference,
@@ -769,6 +821,8 @@ struct View {
     visible: Option<i64>,
     viewport: Option<Action>,
     anchor_revision: u32,
+    to_end: bool,
+    bottom: bool,
 }
 
 impl View {
@@ -1248,32 +1302,43 @@ impl View {
         }
         let restore = self.anchor_revision != s.anchor_revision;
         self.anchor_revision = s.anchor_revision;
+        // 跳到末尾需要两帧，其间到达的消息会移动末尾，到位之前每帧重新对准。
+        let arriving = self.to_end && !restore;
+        self.to_end = s.anchor == 0 && (restore || arriving);
+        let restore = restore || arriving;
         let mut top = None;
         let mut visible = None;
+        let mut offset = 0.;
         let feed = ScrollArea::vertical()
             .id_salt(("history", s.active))
             .stick_to_bottom(!s.more_newer)
             .max_height((ui.available_height() - composer_height).max(50.))
             .auto_shrink([false, false])
             .show_viewport(ui, |ui, viewport| {
+                offset = viewport.top();
                 let viewport = viewport.translate(ui.max_rect().min.to_vec2());
                 if s.more_history && ui.button("查看更早消息").clicked() {
                     self.action = Some(Action::History);
                 }
+                let layout = (s.active, ui.available_width(), ui.pixels_per_point());
+                self.rows.begin(layout, s.feed().count());
                 for m in s.feed() {
                     let y = ui.cursor().top();
-                    if s.first_unread == m.id {
-                        ui.vertical_centered(|ui| ui.weak("未读消息"));
-                    }
-                    if m.reply_to > 0 && ui.small_button("↩ 查看引用").clicked() {
-                        self.action = Some(Action::Locate {
-                            id: s.active,
-                            message: m.reply_to,
-                        });
-                    }
-                    let texture = self.pictures.get(m.id);
-                    let selected = s.selected.contains(&m.id);
-                    message_row(ui, theme, m, selected, texture, &mut self.action);
+                    let first_unread = s.first_unread == m.id;
+                    self.rows.show(ui, m, first_unread, |ui| {
+                        if first_unread {
+                            ui.vertical_centered(|ui| ui.weak("未读消息"));
+                        }
+                        if m.reply_to > 0 && ui.small_button("↩ 查看引用").clicked() {
+                            self.action = Some(Action::Locate {
+                                id: s.active,
+                                message: m.reply_to,
+                            });
+                        }
+                        let texture = self.pictures.get(m.id);
+                        let selected = s.selected.contains(&m.id);
+                        message_row(ui, theme, m, selected, texture, &mut self.action);
+                    });
                     let end = ui.cursor().top();
                     if end > viewport.top() && y < viewport.bottom() {
                         top.get_or_insert((m.id, (y - viewport.top()).round() as i32));
@@ -1299,6 +1364,18 @@ impl View {
                     }
                 }
             });
+        let bottom = feed.content_size.y <= feed.state.offset.y + feed.inner_rect.height() + 1.;
+        self.to_end &= !(arriving && bottom);
+        let following = std::mem::replace(&mut self.bottom, bottom) && bottom;
+        // 滚动区域在绘制内容之后才更新位置。跳转和跟随末尾时重新排版本帧，不显示旧位置。
+        if restore || feed.state.offset.y != offset {
+            if restore || following {
+                ui.ctx().request_discard("阅读位置已变化");
+            }
+            if !ui.ctx().will_discard() {
+                ui.ctx().request_repaint_after(ONCE);
+            }
+        }
         if !restore
             && let Some((top, offset)) = top
             && feed.inner_rect.height() > 0.
@@ -1307,7 +1384,7 @@ impl View {
                 id: s.active,
                 top,
                 offset,
-                bottom: feed.content_size.y <= feed.state.offset.y + feed.inner_rect.height() + 1.,
+                bottom,
             });
             if !self.confirm && ui.input(|i| i.focused) && !egui::Popup::is_any_open(ui.ctx()) {
                 self.visible = visible;
@@ -1395,8 +1472,49 @@ impl View {
     }
 }
 
-struct App {
+/// 会话由后台线程定时推进，状态变化后才重绘窗口。
+struct Model {
     chat: Chat,
+    window: Option<WindowAction>,
+}
+
+impl Model {
+    fn advance(&mut self) -> bool {
+        let changed = self.chat.poll();
+        let action = self.chat.window_action();
+        let requested = action.is_some();
+        self.window = action.or(self.window.take());
+        changed || requested
+    }
+}
+
+fn poll(model: &Weak<Mutex<Model>>, repaint: impl Fn()) {
+    while let Some(model) = model.upgrade() {
+        if model.lock().unwrap().advance() {
+            repaint();
+        }
+        drop(model);
+        std::thread::sleep(Duration::from_millis(120));
+    }
+}
+
+/// 软件渲染等环境不等待垂直同步，动画会占满处理器，因此按屏幕刷新率限制帧率。
+/// 间隔短于一次刷新，不会错过正常的垂直同步。
+fn pace(last: &mut Instant, frame: &eframe::Frame) {
+    let rate = frame
+        .winit_window()
+        .and_then(|window| window.current_monitor()?.refresh_rate_millihertz())
+        .filter(|rate| *rate > 0)
+        .unwrap_or(60_000);
+    let next = *last + Duration::from_secs(750) / rate;
+    std::thread::sleep(next.saturating_duration_since(Instant::now()));
+    *last = Instant::now();
+}
+
+struct App {
+    last_frame: Instant,
+    model: Arc<Mutex<Model>>,
+    logged_in: bool,
     view: View,
     applied: Option<(Preference, bool)>,
     fonts: fontdb::Database,
@@ -1405,24 +1523,33 @@ struct App {
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         use egui::ViewportCommand;
-        ctx.request_repaint_after(Duration::from_millis(120));
-        let was_logged_in = self.chat.state().user != 0;
-        self.chat.poll();
-        if was_logged_in && self.chat.state().user == 0 {
+        let first = ctx.current_pass_index() == 0;
+        if first {
+            pace(&mut self.last_frame, frame);
+        }
+        let mut model = self.model.lock().unwrap();
+        // 同一帧重新排版时状态不变，否则又要排一遍。
+        if first {
+            model.advance();
+        }
+        let state = model.chat.state();
+        let was_logged_in = std::mem::replace(&mut self.logged_in, state.user != 0);
+        if was_logged_in && !self.logged_in {
             self.view = View {
                 preference: self.view.preference,
-                server: self.chat.state().server.clone(),
-                user: self.chat.state().username.clone(),
+                server: state.server.clone(),
+                user: state.username.clone(),
                 ..View::default()
             };
         }
-        if ctx.input(|i| i.viewport().close_requested()) && self.chat.close_policy().hide_on_close()
+        if ctx.input(|i| i.viewport().close_requested())
+            && model.chat.close_policy().hide_on_close()
         {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
         }
-        match self.chat.window_action() {
-            Some(chat_ui_core::WindowAction::Show(token)) => {
+        match model.window.take() {
+            Some(WindowAction::Show(token)) => {
                 ctx.send_viewport_cmd(ViewportCommand::Visible(true));
                 ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
                 ctx.send_viewport_cmd(ViewportCommand::Focus);
@@ -1430,7 +1557,7 @@ impl eframe::App for App {
                     token.activate(frame);
                 }
             }
-            Some(chat_ui_core::WindowAction::Quit) => ctx.send_viewport_cmd(ViewportCommand::Close),
+            Some(WindowAction::Quit) => ctx.send_viewport_cmd(ViewportCommand::Close),
             None => {}
         }
     }
@@ -1438,8 +1565,9 @@ impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         use egui::{Event, Key, Modifiers};
 
-        if self.chat.state().user == 0
-            || !self.chat.state().tools.title.is_empty()
+        let chat = &mut self.model.lock().unwrap().chat;
+        if chat.state().user == 0
+            || !chat.state().tools.title.is_empty()
             || self.view.browsing
             || self.view.confirm
             || egui::Popup::is_any_open(ctx)
@@ -1461,7 +1589,7 @@ impl eframe::App for App {
                 match (key, pressed) {
                     (Key::V, false) if modifiers.matches_exact(paste) || self.view.paste_chord => {
                         self.view.paste_chord = false;
-                        self.chat.dispatch(Action::PastePicture);
+                        chat.dispatch(Action::PastePicture);
                         return false;
                     }
                     (
@@ -1500,7 +1628,7 @@ impl eframe::App for App {
                 Key::ArrowUp
                     if modifiers.is_none()
                         && self.view.draft.is_empty()
-                        && ctx.memory(|m| m.has_focus(draft_id(self.chat.state()))) =>
+                        && ctx.memory(|m| m.has_focus(draft_id(chat.state()))) =>
                 {
                     Some(Action::EditLast)
                 }
@@ -1511,12 +1639,12 @@ impl eframe::App for App {
                             query: String::new(),
                         })
                     } else {
-                        self.chat.dispatch(if focused {
+                        chat.dispatch(if focused {
                             search("escape")
                         } else {
                             Action::Escape
                         });
-                        if self.chat.state().active == 0 {
+                        if chat.state().active == 0 {
                             ctx.memory_mut(|m| m.request_focus(filter));
                         }
                         return false;
@@ -1528,7 +1656,7 @@ impl eframe::App for App {
                 _ => None,
             };
             if let Some(action) = action {
-                self.chat.dispatch(action);
+                chat.dispatch(action);
                 return false;
             }
             let previous = match key {
@@ -1539,11 +1667,11 @@ impl eframe::App for App {
                 }
                 _ => return true,
             };
-            let old = draft_id(self.chat.state());
-            if self.chat.dispatch(Action::Adjacent { previous }) && self.chat.state().writable {
+            let old = draft_id(chat.state());
+            if chat.dispatch(Action::Adjacent { previous }) && chat.state().writable {
                 ctx.memory_mut(|memory| {
                     if memory.has_focus(old) {
-                        memory.request_focus(draft_id(self.chat.state()));
+                        memory.request_focus(draft_id(chat.state()));
                     }
                 });
             }
@@ -1552,9 +1680,10 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
-        let s = self.chat.state();
+        let chat = &mut self.model.lock().unwrap().chat;
+        let s = chat.state();
         let view = &mut self.view;
-        view.pictures.sync(&self.chat, |w, h, pixels| {
+        view.pictures.sync(chat, |w, h, pixels| {
             let image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], pixels);
             ui.ctx()
                 .load_texture("message-picture", image, egui::TextureOptions::LINEAR)
@@ -1571,6 +1700,7 @@ impl eframe::App for App {
             }
             configure(ui.ctx(), mode, s.reduce_motion);
             self.applied = Some((mode, s.reduce_motion));
+            view.rows = Rows::default();
             ui.set_style(ui.ctx().global_style());
             ui.ctx().request_repaint();
         }
@@ -1584,7 +1714,7 @@ impl eframe::App for App {
         view.visible = None;
         if s.user > 0 && !s.tools.title.is_empty() {
             for action in view.tools.show(ui, &s.tools, theme) {
-                self.chat.dispatch(action);
+                chat.dispatch(action);
                 ui.ctx().request_repaint();
             }
             return;
@@ -1638,23 +1768,23 @@ impl eframe::App for App {
             });
         let id = s.active;
         if view.draft != s.draft {
-            self.chat.dispatch(Action::Edit {
+            chat.dispatch(Action::Edit {
                 id,
                 text: view.draft.clone(),
             });
         }
         if let Some(viewport) = view.viewport.take() {
-            self.chat.dispatch(viewport);
+            chat.dispatch(viewport);
         }
         if let Some(message) = view.visible {
-            self.chat.dispatch(Action::Seen { id, message });
+            chat.dispatch(Action::Seen { id, message });
         }
         if let Some(action) = view.action.take() {
             let login = matches!(action, Action::Login { .. });
             let reply = matches!(action, Action::QuickReply { .. } | Action::ReplyTo { .. });
-            let accepted = self.chat.dispatch(action);
+            let accepted = chat.dispatch(action);
             if reply && accepted {
-                ui.memory_mut(|m| m.request_focus(draft_id(self.chat.state())));
+                ui.memory_mut(|m| m.request_focus(draft_id(chat.state())));
             }
             if login && accepted {
                 view.password.clear();
@@ -1689,8 +1819,15 @@ fn main() -> eframe::Result {
                 user: chat.state().username.clone(),
                 ..View::default()
             };
+            let model = Arc::new(Mutex::new(Model { chat, window: None }));
+            let (session, ctx) = (Arc::downgrade(&model), cc.egui_ctx.clone());
+            std::thread::Builder::new()
+                .name("chat-poll".into())
+                .spawn(move || poll(&session, || ctx.request_repaint_after(ONCE)))?;
             Ok(Box::new(App {
-                chat,
+                last_frame: Instant::now(),
+                model,
+                logged_in: false,
                 view,
                 applied: None,
                 fonts,
@@ -1703,6 +1840,177 @@ fn main() -> eframe::Result {
 mod tests {
     use super::*;
     use egui::{Event, Key, Modifiers};
+
+    struct Window {
+        ctx: egui::Context,
+        view: View,
+        state: State,
+        time: f64,
+        shapes: usize,
+        settled: bool,
+    }
+
+    impl Window {
+        fn new(messages: i64) -> Self {
+            let mut window = Self {
+                ctx: egui::Context::default(),
+                view: View::default(),
+                state: State {
+                    user: 1,
+                    active: 7,
+                    online: true,
+                    writable: true,
+                    ..State::default()
+                },
+                time: 0.,
+                shapes: 0,
+                settled: false,
+            };
+            window.append(1..=messages);
+            window
+        }
+
+        fn append(&mut self, ids: std::ops::RangeInclusive<i64>) {
+            for id in ids {
+                let mut message = Message::default();
+                message.id = id;
+                message.time = "09:30".into();
+                message.show_avatar = id % 2 == 0;
+                message.reply_to = i64::from(id % 5 == 0);
+                if id % 3 == 0 {
+                    message.heading = "作者".into();
+                }
+                if id % 7 == 0 {
+                    message.day = "今天".into();
+                }
+                if id % 11 == 0 {
+                    message.picture = Some(PictureStatus::Loading);
+                }
+                self.state.messages.push(message);
+            }
+        }
+
+        /// 画一帧，返回首条可见消息、偏移和是否位于末尾。
+        fn frame(&mut self, events: Vec<Event>) -> Option<(i64, i32, bool)> {
+            self.time += 0.1;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800., 600.),
+                )),
+                time: Some(self.time),
+                events,
+                focused: true,
+                ..Default::default()
+            };
+            let theme = Preference::Light.theme(false);
+            let (view, state) = (&mut self.view, &self.state);
+            let output = self.ctx.run_ui(input, |ui| view.room(ui, state, theme));
+            self.shapes = output.shapes.len();
+            self.settled = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+                > Duration::from_millis(100);
+            match self.view.viewport.take() {
+                Some(Action::Viewport {
+                    top,
+                    offset,
+                    bottom,
+                    ..
+                }) => Some((top, offset, bottom)),
+                _ => None,
+            }
+        }
+
+        fn settle(&mut self) -> (i64, i32, bool) {
+            for _ in 0..60 {
+                let position = self.frame(vec![]);
+                if self.settled {
+                    return position.expect("没有上报阅读位置");
+                }
+            }
+            panic!("界面一直在重绘");
+        }
+
+        fn jump(&mut self, anchor: i64, offset: i32) {
+            self.state.anchor = anchor;
+            self.state.anchor_offset = offset;
+            self.state.anchor_revision += 1;
+        }
+
+        fn wheel(&mut self, lines: f32) {
+            self.frame(vec![
+                Event::PointerMoved(egui::pos2(400., 300.)),
+                Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: egui::vec2(0., lines),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+        }
+    }
+
+    #[test]
+    fn rows_outside_the_viewport_keep_their_place_without_being_drawn() {
+        let mut window = Window::new(300);
+        window.frame(vec![]);
+        let all = window.shapes;
+        assert!(window.settle().2, "打开会话后应位于末尾");
+        assert!(window.shapes * 4 < all, "{} / {all}", window.shapes);
+        for lines in [3., 40., -8., 200., -5., -400.] {
+            window.wheel(lines);
+            let position = window.settle();
+            window.view.rows = Rows::default();
+            assert_eq!(window.settle(), position, "重新排版后位置应不变");
+        }
+        assert!(window.settle().2);
+    }
+
+    #[test]
+    fn feed_follows_new_messages_and_keeps_the_reading_position() {
+        let mut window = Window::new(200);
+        window.settle();
+        window.append(201..=203);
+        assert!(window.settle().2, "位于末尾时应跟随新消息");
+        assert_eq!(window.view.visible, Some(203));
+
+        window.state.messages.drain(..100);
+        window.jump(0, 0);
+        window.frame(vec![]);
+        window.append(204..=205);
+        assert!(window.settle().2, "跳到末尾途中到达的消息也要跟随");
+        window.state.messages.clear();
+        window.append(1..=203);
+
+        window.jump(60, 0);
+        let (top, offset, bottom) = window.settle();
+        assert_eq!((top, offset, bottom), (60, 0, false));
+        window.append(204..=206);
+        assert_eq!(window.settle(), (60, 0, false));
+        window.state.messages[0].picture = Some(PictureStatus::Loading);
+        window.jump(60, 0);
+        assert_eq!(window.settle(), (60, 0, false), "上方行高变化后仍能定位");
+        window.jump(0, 0);
+        assert!(window.settle().2);
+        assert_eq!(window.view.visible, Some(206));
+    }
+
+    #[test]
+    fn an_idle_session_does_not_repaint() {
+        let model = Arc::new(Mutex::new(Model {
+            chat: Chat::at(String::new()),
+            window: None,
+        }));
+        let session = Arc::downgrade(&model);
+        let repaints = std::cell::Cell::new(0);
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(Duration::from_millis(400));
+                drop(model);
+            });
+            poll(&session, || repaints.set(repaints.get() + 1));
+        });
+        assert_eq!(repaints.get(), 0);
+    }
 
     #[test]
     fn cleared_password_cannot_be_restored_with_undo() {
