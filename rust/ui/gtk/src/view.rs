@@ -15,7 +15,10 @@ use relm4::{
         prelude::*,
     },
 };
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 type Events = Sender<Event>;
 
@@ -504,6 +507,38 @@ fn message_row(
     row
 }
 
+/// 等待定位的消息和它到顶部的距离，消息编号为 0 时定位到末尾。
+type Anchor = Rc<Cell<Option<(i64, i32)>>>;
+type Rows = Rc<RefCell<Vec<(i64, gtk::Box)>>>;
+
+/// 布局完成后、绘制之前调用，使新内容第一次出现时已在正确的位置。
+fn settle(timeline: &gtk::ScrolledWindow, rows: &Rows, anchor: &Anchor) {
+    let Some((message, offset)) = anchor.get() else {
+        return;
+    };
+    let rows = rows.borrow();
+    if !timeline.is_mapped() || rows.last().is_none_or(|(_, row)| row.height() == 0) {
+        return;
+    }
+    anchor.set(None);
+    let scroll = timeline.vadjustment();
+    if message == 0 {
+        scroll.set_value(scroll.upper() - scroll.page_size());
+    } else if let Some((_, row)) = rows.iter().find(|(id, _)| *id == message)
+        && let Some(rect) = row.compute_bounds(timeline)
+    {
+        scroll.set_value(scroll.value() + f64::from(rect.y()) - f64::from(offset));
+    }
+}
+
+/// 开头和末尾各有多少项可以沿用。加载更早的消息时，末尾的行不必重建。
+fn kept<T>(new: &[T], old: &[T], same: impl Fn(&T, &T) -> bool) -> (usize, usize) {
+    let shorter = new.len().min(old.len());
+    let start = new.iter().zip(old).take_while(|(a, b)| same(a, b)).count();
+    let pairs = new.iter().rev().zip(old.iter().rev()).take(shorter - start);
+    (start, pairs.take_while(|(a, b)| same(a, b)).count())
+}
+
 pub struct Conversation {
     page: gtk::Box,
     title: gtk::Label,
@@ -513,12 +548,13 @@ pub struct Conversation {
     pin: gtk::Box,
     history: gtk::Button,
     messages: gtk::Box,
+    rows: Rows,
     timeline: gtk::ScrolledWindow,
     newer: gtk::Button,
     selection: gtk::Button,
     latest: gtk::Button,
     back: gtk::Button,
-    anchor: Cell<Option<(i64, i32)>>,
+    anchor: Anchor,
     reply: gtk::Box,
     reply_preview: gtk::Label,
     compose: gtk::Box,
@@ -610,6 +646,19 @@ impl Conversation {
         let messages = gtk::Box::new(Vertical, 0);
         messages.add_css_class("messages");
         let timeline = scroll(&messages);
+        let rows = Rows::default();
+        let anchor = Anchor::default();
+        let (shown, target) = (rows.clone(), anchor.clone());
+        timeline.connect_realize(move |timeline| {
+            let (view, shown, target) = (timeline.downgrade(), shown.clone(), target.clone());
+            if let Some(clock) = timeline.frame_clock() {
+                clock.connect_layout(move |_| {
+                    if let Some(view) = view.upgrade() {
+                        settle(&view, &shown, &target);
+                    }
+                });
+            }
+        });
         page.append(&timeline);
         let hint = label("", "meta");
         hint.set_xalign(0.5);
@@ -664,12 +713,13 @@ impl Conversation {
             pin,
             history,
             messages,
+            rows,
             timeline,
             selection,
             back,
             newer,
             latest,
-            anchor: Cell::new(None),
+            anchor,
             reply,
             reply_preview,
             compose,
@@ -790,6 +840,7 @@ impl Conversation {
         self.latest.set_visible(state.more_newer);
         if state.anchor_revision != previous.anchor_revision {
             self.anchor.set(Some((state.anchor, state.anchor_offset)));
+            self.timeline.queue_allocate();
         } else if !state.more_newer
             && self.at_bottom()
             && state.feed().last().map(|m| m.id) != previous.feed().last().map(|m| m.id)
@@ -803,24 +854,24 @@ impl Conversation {
         {
             return;
         }
-        let start = state
-            .feed()
-            .zip(previous.feed())
-            .take_while(|(a, b)| {
-                a == b
-                    && state.selected.contains(&a.id) == previous.selected.contains(&b.id)
-                    && (a.id == state.first_unread) == (b.id == previous.first_unread)
-            })
-            .count();
-        for _ in start..previous.feed().count() {
-            if let Some(last) = self.messages.last_child() {
-                self.messages.remove(&last);
-            }
+        let same = |a: &&Message, b: &&Message| {
+            a == b
+                && state.selected.contains(&a.id) == previous.selected.contains(&b.id)
+                && (a.id == state.first_unread) == (b.id == previous.first_unread)
+        };
+        let mut rows = self.rows.borrow_mut();
+        let new: Vec<_> = state.feed().collect();
+        let old: Vec<_> = previous.feed().collect();
+        let (start, end) = kept(&new, &old, same);
+        for (_, row) in rows.drain(start..old.len() - end) {
+            self.messages.remove(&row);
         }
-        for message in state.feed().skip(start) {
+        for (index, message) in new.iter().enumerate().take(new.len() - end).skip(start) {
             let thumbnail = chat.thumbnail(message.id).map(|image| &**image);
-            self.messages
-                .append(&message_row(message, state, thumbnail, events));
+            let row = message_row(message, state, thumbnail, events);
+            let above = index.checked_sub(1).map(|index| &rows[index].1);
+            self.messages.insert_child_after(&row, above);
+            rows.insert(index, (message.id, row));
         }
     }
 }
@@ -1252,32 +1303,14 @@ impl View {
             return None;
         }
         let id = self.previous.active;
-        let scroll = chat.timeline.vadjustment();
-        if let Some((0, _)) = chat.anchor.get() {
-            if chat.messages.last_child()?.height() > 0 {
-                chat.anchor.set(None);
-                scroll.set_value(scroll.upper() - scroll.page_size());
-            }
+        if chat.anchor.get().is_some() {
             return None;
         }
-        let mut child = chat.messages.first_child();
         let mut top = None;
         let mut seen = None;
-        for m in &self.previous.messages {
-            let row = child?;
-            child = row.next_sibling();
+        for (m, (_, row)) in self.previous.messages.iter().zip(&*chat.rows.borrow()) {
             let rect = row.compute_bounds(&chat.timeline)?;
             let end = rect.y() + rect.height();
-            if let Some((message, offset)) = chat.anchor.get() {
-                if message == m.id {
-                    if rect.height() > 0. {
-                        chat.anchor.set(None);
-                        scroll.set_value(scroll.value() + f64::from(rect.y()) - f64::from(offset));
-                    }
-                    return None;
-                }
-                continue;
-            }
             if rect.y() >= chat.timeline.height() as f32 {
                 break;
             }
@@ -1288,7 +1321,6 @@ impl View {
                 }
             }
         }
-        chat.anchor.set(None);
         let (top, offset) = top?;
         if !root.is_active()
             || self.menu.is_visible()
@@ -1477,4 +1509,24 @@ pub fn confirm_leave(root: &gtk::ApplicationWindow, state: &State, events: &Even
         dialog.close();
     });
     dialog.present();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::kept;
+
+    #[test]
+    fn unchanged_rows_are_kept_at_both_ends() {
+        let check = |new: &str, old: &str| {
+            let chars = |s: &str| s.chars().collect::<Vec<_>>();
+            kept(&chars(new), &chars(old), |a, b| a == b)
+        };
+        assert_eq!(check("abc", "abc"), (3, 0));
+        assert_eq!(check("abcd", "abc"), (3, 0));
+        assert_eq!(check("xyabc", "abc"), (0, 3));
+        assert_eq!(check("aXc", "abc"), (1, 1));
+        assert_eq!(check("aa", "aaa"), (2, 0));
+        assert_eq!(check("", "abc"), (0, 0));
+        assert_eq!(check("xyz", "abc"), (0, 0));
+    }
 }
