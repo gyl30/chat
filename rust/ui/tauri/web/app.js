@@ -30,9 +30,11 @@ function list(id, items, render, empty) {
     byId(id).replaceChildren(...nodes);
 }
 
+const feed = view => [...view.messages, ...view.sending];
+
 function updateMessages(previous) {
     const container = byId("messages");
-    const messages = state.messages;
+    const messages = feed(state);
     if (!previous?.length || !messages.length || previous[0].id !== messages[0].id) {
         list("messages", messages, messageBubble, state.active === "0" ? "可在公开频道中订阅或创建频道"
             : state.loading ? "正在加载…" : "暂无消息");
@@ -217,7 +219,7 @@ function render(next, revision) {
     show("selection_menu",!!state.selected.length);
     label("selection_menu","已选 " + state.selected.length);
     byId("markdown").setAttribute("aria-pressed",String(state.markdown));
-    updateMessages(switched || previous?.first_unread !== state.first_unread ? null : previous?.messages);
+    updateMessages(switched || previous?.first_unread !== state.first_unread ? null : previous && feed(previous));
     for (const row of byId("messages").children) row.classList.toggle("chosen",state.selected.includes(row.dataset.message));
 }
 

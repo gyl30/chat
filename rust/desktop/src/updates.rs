@@ -275,7 +275,18 @@ impl App {
                 };
             }
             Event::Uploads(uploads) => self.files.uploads = uploads,
-            Event::Outbox(queue) => self.pending = queue,
+            Event::Outbox(queue) => {
+                self.pending = queue;
+                let timeline = &self.timeline;
+                if timeline.id != 0
+                    && timeline.anchor.is_none()
+                    && timeline.restore.is_none()
+                    && !timeline.scrolled_up
+                    && !timeline.has_newer
+                {
+                    return timeline.latest();
+                }
+            }
             Event::Draft(d) => self.draft(d),
             Event::DraftAdjusted { submitted, draft } => {
                 let id = draft.conversation;

@@ -83,7 +83,7 @@ Item {
             if (chat.anchor === "0") {
                 messages.scrollToLatest()
             } else {
-                const index = chat.messages.findIndex(m => m.id === chat.anchor)
+                const index = messages.rows.findIndex(m => m.id === chat.anchor)
                 if (index < 0) return
                 messages.forceLayout()
                 messages.positionViewAtIndex(index, ListView.Beginning)
@@ -98,7 +98,7 @@ Item {
         let seen
         for (let i = first; i < messages.count; ++i) {
             const row = messages.itemAtIndex(i)
-            if (!row || row.height <= 0 || row.objectName !== chat.messages[i].id) break
+            if (!row || row.height <= 0 || row.objectName !== messages.rows[i].id) break
             const y = row.y - messages.contentY
             if (i === first)
                 dispatch({type:"viewport",id:active,top:row.objectName,offset:Math.round(y),bottom:messages.atYEnd})
@@ -205,7 +205,7 @@ Item {
             Layout.fillHeight: true
             clip: true
             // 直接替换数组会重建列表，回执变化时也会跳回顶部。
-            readonly property var rows: panel.chat.messages
+            readonly property var rows: panel.chat.sending.length ? panel.chat.messages.concat(panel.chat.sending) : panel.chat.messages
             model: rows.length
             ScrollBar.vertical: ScrollBar {}
             property bool followLatest: true

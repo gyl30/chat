@@ -324,6 +324,12 @@ impl Chat {
             EditLast => self.edit_last(),
             Capture => self.capture_screen(),
             PastePicture => self.paste_picture(),
+            MessageMenu { message } if message < 0 => {
+                self.stop_typing();
+                self.save_drafts(true);
+                self.queue();
+                true
+            }
             MessageMenu { message } => self.message_menu(message),
             SelectionMenu => self.selection_menu(),
             Search | Attach | Emoji | Mention | Insert { .. } => self.quick_tool(action),
@@ -456,6 +462,7 @@ impl Chat {
             self.page_changes.begin(id);
         }
         self.state.active = id;
+        self.sync_sending();
         self.sync_room();
     }
 
@@ -525,6 +532,12 @@ impl Chat {
     }
 
     fn seen(&mut self, id: i64, message: i64) -> bool {
+        // 界面上最后可见的是待发送气泡时，已送达的消息都在它之前。
+        let message = if message < 0 {
+            self.state.messages.last().map_or(0, |m| m.id)
+        } else {
+            message
+        };
         if self.desktop.hidden()
             || !self.state.online
             || id == 0

@@ -105,6 +105,13 @@ impl Pending {
         }
     }
 
+    /// 完整正文，合并转发、转发和投票没有可直接显示的正文。
+    pub fn text(&self) -> Option<&str> {
+        self.params["text"]
+            .as_str()
+            .filter(|_| self.params["poll_options"].is_null())
+    }
+
     pub fn preview(&self) -> String {
         if let Some(ids) = self.params["bundle"].as_array() {
             format!("[合并转发] {} 条消息", ids.len())

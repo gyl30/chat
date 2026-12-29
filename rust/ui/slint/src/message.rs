@@ -247,7 +247,7 @@ pub(super) fn bind_selection(ui: &ChatWindow, chat: Rc<RefCell<Chat>>) {
         {
             let id = key.parse::<i64>().ok()?;
             let chat = chat.try_borrow().ok()?;
-            let msg = chat.state().messages.iter().find(|msg| msg.id == id)?;
+            let msg = chat.state().feed().find(|msg| msg.id == id)?;
             *cache = Some(Rc::new(BodyLayout::shape(
                 &weak.upgrade()?,
                 msg,

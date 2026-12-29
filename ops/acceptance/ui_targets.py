@@ -259,6 +259,10 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
         from ui_capture import check_capture
         await check_capture(args.name, win, controls.directory[1], xdo, click, capture, requested)
         return
+    if args.check_sending:
+        from ui_sending import check_sending
+        await check_sending(args.name, win, writer, group, direct, controls, click, type_text, xdo, capture, gate, requested)
+        return
     if args.check_compose:
         await click(controls.composer)
         await check_compose(args.check_compose, writer, group, requested, type_text, xdo, capture)
@@ -667,6 +671,7 @@ if __name__ == "__main__":
     checks.add_argument("--check-typing", action="store_true", help="检查多人输入提示和停止通知")
     checks.add_argument("--check-appearance", action="store_true", help="检查 125% 缩放和青绿聊天背景")
     checks.add_argument("--check-compose", choices=("enter", "ctrl"), help="检查换行与指定发送快捷键")
+    checks.add_argument("--check-sending", action="store_true", help="检查待发送消息立即显示和切回会话时的内容")
     checks.add_argument("--check-theme", choices=THEMES, help="只检查登录和群聊主题，跳过收发流程")
     parser.add_argument("--xvfb", action="store_true", help=argparse.SUPPRESS)
     checks.add_argument("--check-selection", action="store_true", help="检查消息正文正反向拖选复制")

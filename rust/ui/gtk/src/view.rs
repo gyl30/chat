@@ -758,32 +758,32 @@ impl Conversation {
             self.anchor.set(Some((state.anchor, state.anchor_offset)));
         } else if !state.more_newer
             && self.at_bottom()
-            && state.messages.last().map(|m| m.id) != previous.messages.last().map(|m| m.id)
+            && state.feed().last().map(|m| m.id) != previous.feed().last().map(|m| m.id)
         {
             self.anchor.set(Some((0, 0)));
         }
         if state.messages == previous.messages
+            && state.sending == previous.sending
             && state.first_unread == previous.first_unread
             && state.selected == previous.selected
         {
             return;
         }
         let start = state
-            .messages
-            .iter()
-            .zip(&previous.messages)
+            .feed()
+            .zip(previous.feed())
             .take_while(|(a, b)| {
                 a == b
                     && state.selected.contains(&a.id) == previous.selected.contains(&b.id)
                     && (a.id == state.first_unread) == (b.id == previous.first_unread)
             })
             .count();
-        for _ in start..previous.messages.len() {
+        for _ in start..previous.feed().count() {
             if let Some(last) = self.messages.last_child() {
                 self.messages.remove(&last);
             }
         }
-        for message in &state.messages[start..] {
+        for message in state.feed().skip(start) {
             self.messages.append(&message_row(message, state, events));
         }
     }

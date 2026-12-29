@@ -102,6 +102,12 @@ impl Chat {
                     self.state.notice = format!("发送失败：{reason}");
                 }
                 self.outbox = pending;
+                let previous = std::mem::take(&mut self.state.sending);
+                self.sync_sending();
+                let queued = |m: &Message| !previous.iter().any(|old| old.id == m.id);
+                if !self.state.more_newer && self.state.sending.iter().any(queued) {
+                    self.scroll_to_end();
+                }
                 self.refresh_queue(true);
             }
             Event::Notification(method, v) => {
@@ -217,6 +223,15 @@ impl Chat {
             } => self.reply(method, params, result),
             _ => {}
         }
+    }
+
+    pub(super) fn sync_sending(&mut self) {
+        self.state.sending = self
+            .outbox
+            .iter()
+            .filter(|item| item.params["conversation"] == self.state.active)
+            .filter_map(|item| Message::pending(item, self.state.user))
+            .collect();
     }
 
     fn sync_blocks(&mut self) {
@@ -639,6 +654,52 @@ mod tests {
             matches!(sent.try_recv(), Ok(Command::Call("get_conversations", _))),
             "未知会话需要重新拉取"
         );
+    }
+
+    #[test]
+    fn unsent_messages_stay_visible_in_their_room() {
+        use chat_client::{OutboxState, Pending};
+        let mut chat = Chat::default();
+        chat.event(Event::Online(1));
+        chat.rooms(
+            &json!({}),
+            &json!({"conversations":[{"kind":"group","id":7},{"kind":"group","id":8}]}),
+        );
+        chat.set_active(7);
+        chat.incoming(&json!({"id":3,"conversation":7,"from":2,"text":"收到"}));
+        let item = |id, room, params: Value, state| {
+            let mut params = params;
+            params["conversation"] = Value::from(room);
+            Pending {
+                id,
+                params,
+                state,
+                created: None,
+            }
+        };
+        let revision = chat.state.anchor_revision;
+        chat.event(Event::Outbox(vec![
+            item(5, 7, json!({"text":"两行\n正文"}), OutboxState::Sending),
+            item(6, 8, json!({"text":"别处"}), OutboxState::Queued),
+        ]));
+        assert_ne!(chat.state.anchor_revision, revision, "发送后跟随到末尾");
+        let feed: Vec<_> = chat.state().feed().map(|m| (m.id, &*m.body)).collect();
+        assert_eq!(feed, [(3, "收到"), (-5, "两行\n正文")]);
+        assert_eq!(chat.state.sending[0].time, "正在发送");
+        assert!(chat.state.sending[0].mine);
+
+        let failed = OutboxState::Failed("已被禁言".into());
+        chat.event(Event::Outbox(vec![
+            item(5, 7, json!({"text":"两行\n正文"}), failed),
+            item(6, 8, json!({"forward":4}), OutboxState::Queued),
+        ]));
+        assert!(chat.state.sending[0].time.starts_with("发送失败"));
+        assert!(chat.dispatch(Action::MessageMenu { message: -5 }));
+        assert_eq!(chat.state.tools.title, "草稿与发件箱");
+        chat.set_active(8);
+        assert_eq!(chat.state.sending[0].body, "[转发] 消息 #4");
+        chat.event(Event::Outbox(Vec::new()));
+        assert!(chat.state.sending.is_empty());
     }
 
     #[test]

@@ -856,11 +856,15 @@ impl Desktop {
                                 button(cx, "加载历史消息", Command(Action::History)).ghost(),
                             ))
                         })
-                        .when(state.messages.is_empty(), |list| {
-                            let hint = if state.loading { "正在加载…" } else { "暂无消息" };
+                        .when(state.feed().next().is_none(), |list| {
+                            let hint = if state.loading {
+                                "正在加载…"
+                            } else {
+                                "暂无消息"
+                            };
                             list.child(self.hint(hint).text_center())
                         })
-                        .children(state.messages.iter().map(|m| self.bubble(m, cx))),
+                        .children(state.feed().map(|m| self.bubble(m, cx))),
                 ),
         )
         .when(state.writable && !state.reply_preview.is_empty(), |col| {

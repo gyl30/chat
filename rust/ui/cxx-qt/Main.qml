@@ -87,11 +87,11 @@ ApplicationWindow {
         const switched = next.active !== chat.active || next.user !== chat.user
         if (switched)
             discovering = false
-        for (const key of ["rooms", "messages", "channels"]) {
+        for (const key of ["rooms", "messages", "sending", "channels"]) {
             if (JSON.stringify(next[key]) === JSON.stringify(chat[key]))
                 next[key] = chat[key]
         }
-        if (next.messages !== chat.messages)
+        if (next.messages !== chat.messages || next.sending !== chat.sending)
             conversation.recordPosition(next.active)
         if (next.tools.generation === chat.tools.generation && next.tools.title === chat.tools.title)
             next.tools.rows = chat.tools.rows

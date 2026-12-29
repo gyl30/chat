@@ -1,7 +1,7 @@
 use super::*;
 
 impl Chat {
-    pub(super) fn queue(&mut self) {
+    pub(crate) fn queue(&mut self) {
         self.show_tool(self.queue_page());
     }
 

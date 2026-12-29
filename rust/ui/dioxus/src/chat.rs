@@ -85,14 +85,14 @@ pub fn Conversation() -> Element {
                             "加载更早消息"
                         }
                     }
-                    if state.messages.is_empty() {
+                    if state.feed().next().is_none() {
                         div { class: "empty",
                             if state.active == 0 { "可在公开频道中订阅或创建频道" }
                             else if state.loading { "正在加载…" }
                             else { "暂无消息" }
                         }
                     }
-                    for message in &state.messages {
+                    for message in state.feed() {
                         article {
                             key: "{message.id}", "data-message": "{message.id}",
                             class: if message.mine { "mine" },

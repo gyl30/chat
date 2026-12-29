@@ -172,7 +172,7 @@ fn render(ui: &ChatWindow, s: &State) {
     ui.set_selected_index(index.map_or(-1, |i| i as i32));
     update_entries(
         ui.get_messages(),
-        s.messages.iter().map(|m| {
+        s.feed().map(|m| {
             let body = message::styled(m);
             MessageEntry {
                 reply_to: m.reply_to.to_string().into(),

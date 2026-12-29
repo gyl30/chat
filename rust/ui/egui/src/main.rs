@@ -1223,7 +1223,7 @@ impl View {
                 if s.more_history && ui.button("查看更早消息").clicked() {
                     self.action = Some(Action::History);
                 }
-                for m in &s.messages {
+                for m in s.feed() {
                     let y = ui.cursor().top();
                     if s.first_unread == m.id {
                         ui.vertical_centered(|ui| ui.weak("未读消息"));
@@ -1244,7 +1244,7 @@ impl View {
                     }
                     if restore
                         && (m.id == s.anchor
-                            || s.anchor == 0 && Some(m.id) == s.messages.last().map(|r| r.id))
+                            || s.anchor == 0 && Some(m.id) == s.feed().last().map(|r| r.id))
                     {
                         let (y, align) = if s.anchor == 0 {
                             (end, egui::Align::Max)

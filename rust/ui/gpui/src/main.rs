@@ -580,7 +580,7 @@ impl Desktop {
             .checked_sub(usize::from(bottom > px(1.)))
             .filter(|i| *i >= first)
             .and_then(|i| i.checked_sub(skip))
-            .and_then(|i| state.messages.get(i))
+            .and_then(|i| state.feed().nth(i))
             .map(|m| m.id);
         self.chat.dispatch(Action::Viewport {
             id,
@@ -606,7 +606,7 @@ impl Desktop {
         let selected = before.sidebar.iter().position(|room| room.selected);
         let (user, active) = (before.user, before.active);
         let revision = before.anchor_revision;
-        let latest = before.messages.last().map(|m| m.id);
+        let latest = before.feed().last().map(|m| m.id);
         let first = before.messages.first().map(|m| m.id);
         let clear = |input: &Entity<InputState>, window: &mut Window, cx: &mut Context<Self>| {
             input.update(cx, |input, cx| input.set_value("", window, cx));
@@ -695,9 +695,10 @@ impl Desktop {
                 .scroll_to_top_of_item(index + usize::from(state.more_history));
         } else if switched || revision != state.anchor_revision {
             self.timeline.scroll_to_bottom();
-        } else if latest != state.messages.last().map(|m| m.id) {
-            if latest.is_none() || self.at_bottom() || state.messages.last().is_some_and(|m| m.mine)
-            {
+        } else if let last = state.feed().last()
+            && latest != last.map(|m| m.id)
+        {
+            if latest.is_none() || self.at_bottom() || last.is_some_and(|m| m.mine) {
                 self.timeline.scroll_to_bottom();
             }
         } else if let Some(id) = first

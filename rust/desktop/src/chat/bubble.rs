@@ -401,6 +401,78 @@ impl App {
         .width(Fill)
         .into()
     }
+
+    /// 与送达后的自己消息占同一位置，确认时画面不会左右跳动。
+    pub(super) fn pending_bubble(&self, pending: &chat_client::Pending) -> Ui<'_> {
+        let metrics = &self.skin().metrics.message;
+        let font = &self.skin().metrics.font;
+        let fill = rgb(self.skin().colors.bubble_out);
+        let body = links::Message {
+            id: -pending.id,
+            on_click: Action::ToggleSelection(0),
+        }
+        .plain(
+            &pending
+                .text()
+                .map_or_else(|| pending.preview(), str::to_owned),
+            font,
+        );
+        let status = text(pending.status().to_owned())
+            .font(appearance::text_font(font))
+            .size(f32::from(font.small))
+            .style(|t| text::Style {
+                color: Some(rgb(skin(t).colors.message_muted)),
+            });
+        let bubble = container(
+            row![body, status]
+                .spacing(f32::from(metrics.time_gap))
+                .align_y(End)
+                .wrap()
+                .vertical_spacing(2)
+                .align_x(End),
+        )
+        .padding([
+            u16::from(metrics.padding_vertical),
+            u16::from(metrics.padding_horizontal),
+        ])
+        .style(move |theme: &Theme| container::Style {
+            background: Some(fill.into()),
+            text_color: Some(theme.palette().text),
+            border: border::rounded(f32::from(metrics.radius)),
+            ..Default::default()
+        });
+        let mut content = column![with_tail(bubble.into(), metrics, true, fill)]
+            .spacing(4)
+            .align_x(End);
+        let mut tools = row![].spacing(8);
+        if self.can_retry_pending(pending) {
+            tools = tools.push(link("重试", Action::Retry(pending.id)));
+        }
+        if pending.removable() {
+            content = content.push(tools.push(link("移除", Action::Remove(pending.id))));
+        }
+        let tail = tail_width(metrics, true);
+        let body = container(content).max_width(f32::from(metrics.max_width + tail));
+        let mut sent = self.timeline.messages.iter().rev();
+        let name = sent
+            .find(|m| m["from"] == self.user)
+            .map_or(self.account.username.as_str(), name);
+        container(
+            row![
+                container(body).width(Fill).align_x(End),
+                self.avatar_sized(name, self.user, false, metrics.avatar)
+            ]
+            .align_y(End)
+            .spacing(f32::from(metrics.avatar_skip - metrics.avatar - tail)),
+        )
+        .padding(
+            Padding::ZERO
+                .top(f32::from(metrics.margin_top))
+                .bottom(f32::from(metrics.margin_bottom)),
+        )
+        .width(Fill)
+        .into()
+    }
 }
 
 #[cfg(test)]

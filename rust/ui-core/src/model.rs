@@ -37,6 +37,9 @@ pub struct State {
     pub owner: bool,
     pub channel: bool,
     pub messages: Vec<Message>,
+    /// 当前会话中尚未送达的消息，接在 `messages` 之后显示。
+    /// 编号为本地发送编号的相反数，不会与服务端编号重复。
+    pub sending: Vec<Message>,
     /// 正在读取当前会话，且还没有可显示的内容。
     pub loading: bool,
     pub channels: Vec<Channel>,
@@ -400,6 +403,11 @@ impl State {
         }
     }
 
+    /// 按显示顺序列出会话中的全部气泡。
+    pub fn feed(&self) -> impl Iterator<Item = &Message> + Clone {
+        self.messages.iter().chain(&self.sending)
+    }
+
     pub fn visible_rooms(&self) -> impl Iterator<Item = &Room> {
         self.rooms.iter().filter(|room| !room.filtered_out)
     }
@@ -600,6 +608,23 @@ impl Message {
                 item.heading.clone_from(&item.author);
             }
         }
+    }
+
+    pub(crate) fn pending(item: &chat_client::Pending, user: i64) -> Option<Self> {
+        let text = item.text().map_or_else(|| item.preview(), str::to_owned);
+        let markdown = item.text().is_some() && item.params["markdown"] == true;
+        let mut message = Self::parse(
+            &serde_json::json!({"id":-item.id,"from":user,"text":text,"markdown":markdown}),
+            user,
+        )?;
+        message.time = if item.failure().is_some() {
+            "发送失败 · 右键处理"
+        } else {
+            item.status()
+        }
+        .into();
+        message.receipt = None;
+        Some(message)
     }
 
     pub(crate) fn parse(v: &Value, user: i64) -> Option<Self> {

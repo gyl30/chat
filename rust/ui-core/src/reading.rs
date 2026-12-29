@@ -126,6 +126,10 @@ impl Chat {
         }
     }
 
+    pub(super) fn scroll_to_end(&mut self) {
+        self.scroll_to(Position::default());
+    }
+
     fn scroll_to(&mut self, position: Position) {
         self.reading.last_visible_top = None;
         self.reading.top = position;

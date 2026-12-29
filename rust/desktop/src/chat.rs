@@ -152,7 +152,7 @@ impl App {
             .iter()
             .filter(|p| p.params["conversation"] == id)
         {
-            history = history.push(self.pending_row(pending));
+            history = history.push(self.pending_bubble(pending));
         }
         if let Some(tasks) = self.file_tasks(Some(id)) {
             history = history.push(tasks)

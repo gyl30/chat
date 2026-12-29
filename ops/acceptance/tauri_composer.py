@@ -18,7 +18,7 @@ BRIDGE = r"""
         rooms: [1, 2], channels: [], more_channels: false, title: "会话", subtitle: "", initial: "A",
         avatar_index: 0, pin: null, owner: false, channel: false, more_history: false, more_newer: false,
         can_go_back: false, anchor: "0", anchor_offset: 0, anchor_revision: 0, first_unread: "0",
-        selected: [], markdown: false, messages: [],
+        selected: [], markdown: false, loading: false, messages: [], sending: [],
         sidebar: [1, 2].map(id => ({id: String(id), key: "r" + id, title: "会话" + id, preview: "", time: "",
             initial: "A", avatar_index: 0, unread_label: "", selected: false})),
     };
@@ -269,6 +269,25 @@ def failure_stays_in_its_conversation(page):
     page.wait("document.getElementById('draft').value === '第一条'")
 
 
+def unsent_messages_follow_delivered_ones(page):
+    page.run("""
+        window.row = (id, text, time) => ({id, reply_to: "0", heading: "", initial: "", avatar_index: 0, time, day: "",
+            attached: false, show_avatar: false, body: text, activity: "", mine: true, receipt: null,
+            rich: {runs: [{text, bold: false, italic: false, strike: false, code: false, quote: false, link: null}]}});
+        window.show_rows = (messages, sending) => { Object.assign(bridge.state, {messages, sending}); bridge.dirty = true; };
+        window.shown = () => [...document.querySelectorAll("#messages article")].map(item =>
+            item.querySelector("p span").textContent + " " + item.querySelector("time").textContent);
+        show_rows([row("3", "已送达", "10:00")], [row("-5", "新消息", "正在发送")]); 0
+    """)
+    page.wait("shown().join('|') === '已送达 10:00|新消息 正在发送'")
+    page.run("window.first = document.querySelector('[data-message=\"3\"]');"
+             "show_rows([row('3', '已送达', '10:00')], [row('-5', '新消息', '发送失败')]); 0")
+    page.wait("shown()[1] === '新消息 发送失败'")
+    page.run("show_rows([row('3', '已送达', '10:00'), row('4', '新消息', '10:01')], []); 0")
+    page.wait("shown().join('|') === '已送达 10:00|新消息 10:01'")
+    assert page.run("first.isConnected"), "已送达的气泡不应重建"
+
+
 CASES = (
     typing_after_enter_is_kept,
     older_reply_does_not_bring_sent_text_back,
@@ -280,6 +299,7 @@ CASES = (
     composition_survives_success,
     composition_survives_rejection,
     failure_stays_in_its_conversation,
+    unsent_messages_follow_delivered_ones,
 )
 
 
