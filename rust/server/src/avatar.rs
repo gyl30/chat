@@ -1,4 +1,4 @@
-use crate::{Context, Error, RpcResult, View, contacts, conversations, now};
+use crate::{Context, Error, RpcResult, View, contacts, conversations, now, session::Memory};
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use flate2::{Decompress, FlushDecompress, Status};
 use rusqlite::{OptionalExtension, params};
@@ -49,7 +49,7 @@ struct Chunk {
     offset: usize,
 }
 
-pub fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResult {
+pub fn handle(ctx: &mut Context<'_>, memory: &mut Memory, method: &str, p: &Value) -> RpcResult {
     use Command::*;
     if !p.is_object() {
         return Err(Error::Invalid);
@@ -58,11 +58,11 @@ pub fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResult {
     match command {
         BeginAvatarUpload { size, conversation } if (1..=MAX_SIZE).contains(&size) => {
             authorize(ctx, conversation)?;
-            if ctx.avatars.contains_key(&ctx.id) {
+            if memory.avatars.contains_key(&ctx.id) {
                 return Err(Error::Rpc(-32011, "Avatar upload in progress"));
             }
             let id = rand::random_range(1..=i64::MAX);
-            ctx.avatars.insert(
+            memory.avatars.insert(
                 ctx.id,
                 Upload {
                     id,
@@ -78,7 +78,7 @@ pub fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResult {
             offset,
             data,
         } if upload > 0 && !data.is_empty() && data.len() <= 4 * CHUNK_SIZE.div_ceil(3) => {
-            let pending = ctx
+            let pending = memory
                 .avatars
                 .get_mut(&ctx.id)
                 .filter(|item| item.id == upload)
@@ -95,7 +95,7 @@ pub fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResult {
             Ok(json!({"offset":pending.data.len()}))
         }
         FinishAvatarUpload { upload } if upload > 0 => {
-            let pending = ctx
+            let pending = memory
                 .avatars
                 .get(&ctx.id)
                 .filter(|item| item.id == upload && item.data.len() == item.size)
@@ -104,29 +104,29 @@ pub fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResult {
                     "Avatar upload unavailable or incomplete",
                 ))?;
             let group = pending.group;
-            let data = ctx.avatars.remove(&ctx.id).ok_or(Error::Server)?.data;
+            let data = memory.avatars.remove(&ctx.id).ok_or(Error::Server)?.data;
             authorize(ctx, group)?;
             validate_png(&data)?;
             save(ctx, group, Some(data))
         }
         CancelAvatarUpload { upload } if upload > 0 => {
-            let cancelled = ctx
+            let cancelled = memory
                 .avatars
                 .get(&ctx.id)
                 .is_some_and(|item| item.id == upload);
             if cancelled {
-                ctx.avatars.remove(&ctx.id);
+                memory.avatars.remove(&ctx.id);
             }
             Ok(json!({"cancelled":cancelled}))
         }
         ClearAvatar { conversation } => {
             authorize(ctx, conversation)?;
-            if ctx
+            if memory
                 .avatars
                 .get(&ctx.id)
                 .is_some_and(|item| item.group == conversation)
             {
-                ctx.avatars.remove(&ctx.id);
+                memory.avatars.remove(&ctx.id);
             }
             save(ctx, conversation, None)
         }

@@ -1,8 +1,9 @@
 use super::groups::{consume_request, join as add_member, manager};
-use crate::{Context, Error, RpcResult, View, now};
+use crate::{Context, Error, RpcResult, View, now, session::Memory};
 use rand::Rng;
 use rusqlite::{OptionalExtension, params};
-use serde_json::json;
+use serde::Deserialize;
+use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     time::{Duration, Instant},
@@ -97,12 +98,26 @@ fn publish(ctx: &mut Context<'_>, group: i64, user: i64, state: &str) -> Result<
     Ok(())
 }
 
-pub(super) fn join(ctx: &mut Context<'_>, token: &str) -> RpcResult {
+pub(crate) fn join(
+    ctx: &mut Context<'_>,
+    memory: &mut Memory,
+    _: &str,
+    params: &Value,
+) -> RpcResult {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Join {
+        token: String,
+    }
+    if !params.is_object() {
+        return Err(Error::Invalid);
+    }
+    let Join { token } = Join::deserialize(params)?;
     if token.len() != 8 || !token.bytes().all(|b| ALPHABET.contains(&b)) {
         return Err(Error::Invalid);
     }
     let user = ctx.user;
-    ctx.invite_attempts.check(user)?;
+    memory.invites.check(user)?;
     let db = ctx.db;
     let info = db
         .prepare_cached(
@@ -122,7 +137,7 @@ pub(super) fn join(ctx: &mut Context<'_>, token: &str) -> RpcResult {
         })
         .optional()?;
     let Some((group, title, approval, mut count, member)) = info else {
-        ctx.invite_attempts.failed(user);
+        memory.invites.failed(user);
         return Err(Error::Rpc(-32014, "Invite unavailable"));
     };
     let state = if member {

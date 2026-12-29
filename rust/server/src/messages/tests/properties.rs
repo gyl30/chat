@@ -194,7 +194,7 @@ proptest! {
                 close: watch::channel(Status::Connected).0,
             },
         );
-        let result = state.transaction(1, |ctx| {
+        let result = state.transaction(1, |ctx, _| {
             for (index, &(user, all)) in events.iter().enumerate() {
                 let params = json!({"index":index});
                 if all {

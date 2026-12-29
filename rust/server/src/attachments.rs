@@ -218,18 +218,14 @@ pub async fn handle(db: &Database, id: u64, method: String, p: Value) -> RpcResu
     let method = method.strip_suffix("_attachment").ok_or(Error::NotFound)?;
     let command: Command = serde_json::from_value(json!({(method):p}))?;
     let (work, _lease) = db
-        .run(move |s| {
-            s.transaction(id, |ctx| {
-                let work = store::prepare(ctx, command)?;
-                let lease = match &work {
-                    Next::Cancel(t) | Next::Finish(t, _) => Some(UploadLease::acquire(t.id)?),
-                    Next::Grant(t, _) if t.multipart.is_empty() => {
-                        Some(UploadLease::acquire(t.id)?)
-                    }
-                    Next::Grant(_, _) | Next::Done(_) => None,
-                };
-                Ok((work, lease))
-            })
+        .write(id, move |ctx| {
+            let work = store::prepare(ctx, command)?;
+            let lease = match &work {
+                Next::Cancel(t) | Next::Finish(t, _) => Some(UploadLease::acquire(t.id)?),
+                Next::Grant(t, _) if t.multipart.is_empty() => Some(UploadLease::acquire(t.id)?),
+                Next::Grant(_, _) | Next::Done(_) => None,
+            };
+            Ok((work, lease))
         })
         .await?;
     match work {
@@ -245,8 +241,7 @@ pub async fn handle(db: &Database, id: u64, method: String, p: Value) -> RpcResu
                 .complete(&t)
                 .await
                 .map_err(|_| Error::Rpc(-32000, "Multipart completion failed"))?;
-            db.run(move |s| s.transaction(id, |ctx| t.finish(ctx, f)))
-                .await
+            db.write(id, move |ctx| t.finish(ctx, f)).await
         }
         Next::Grant(t, confirm) => grant(db, id, t, confirm).await,
     }
@@ -261,13 +256,11 @@ async fn grant(db: &Database, id: u64, mut t: Upload, confirm: Option<(u16, Stri
             .map_err(|_| Error::Rpc(-32000, "Could not initiate multipart upload"))?;
         let upload = t.id;
         t.multipart = multipart.clone();
-        db.run(move |s| {
-            s.transaction(id, |ctx| {
+        db.write(id, move |ctx| {
                 if ctx.db.execute("UPDATE attachment_uploads SET multipart=? WHERE id=? AND multipart='' AND state='active'", params![multipart, upload])? == 0 {
                     return Err(UNAVAILABLE);
                 }
                 Ok(())
-            })
         })
         .await?;
     }
@@ -290,8 +283,7 @@ async fn grant(db: &Database, id: u64, mut t: Upload, confirm: Option<(u16, Stri
             verified = Some((number, etag));
         }
     }
-    db.run(move |s| {
-        s.transaction(id, |ctx| {
+    db.write(id, move |ctx| {
             t.active(ctx)?;
             if let Some((number, etag)) = verified
                 && ctx.db.execute(
@@ -308,7 +300,6 @@ async fn grant(db: &Database, id: u64, mut t: Upload, confirm: Option<(u16, Stri
             };
             Ok(json!({"upload":t.client_id,"size":t.size,"part_size":t.part_size,"part_count":t.parts.len(),
             "number":number,"offset":offset,"length":length,"url":url}))
-        })
     })
     .await
 }

@@ -1,4 +1,7 @@
-use crate::{Error, State};
+use crate::{
+    Context, Error, State,
+    session::{self, Write},
+};
 use rusqlite::{Connection, OpenFlags, config::DbConfig, ffi, functions::FunctionFlags};
 use std::{
     cmp::Ordering,
@@ -19,9 +22,14 @@ const QUEUE: usize = 128;
 
 type Job<T> = Box<dyn FnOnce(&mut T) + Send>;
 
+enum Task {
+    Alone(Job<State>),
+    Write(Write),
+}
+
 #[derive(Clone)]
 pub struct Database {
-    writer: mpsc::Sender<Job<State>>,
+    writer: mpsc::Sender<Task>,
     readers: mpsc::Sender<Job<Connection>>,
 }
 
@@ -50,15 +58,13 @@ impl Database {
         migrate(&mut db)?;
         let (readers, queue) = mpsc::channel(QUEUE);
         let threads = start_readers(path, &directory, queue)?;
-        let (writer, mut jobs) = mpsc::channel::<Job<State>>(QUEUE);
+        let (writer, jobs) = mpsc::channel(QUEUE);
         thread::Builder::new()
             .name("chat-db".into())
             .spawn(move || {
                 let _lock = lock;
-                let mut state = State::new(db);
-                while let Some(job) = jobs.blocking_recv() {
-                    job(&mut state);
-                }
+                let state = &mut State::new(db);
+                run_writer(state, jobs);
                 // 写连接最后关闭，才能把日志合并回数据库文件。
                 for reader in threads {
                     let _ = reader.join();
@@ -71,31 +77,74 @@ impl Database {
         &self,
         work: impl FnOnce(&mut State) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, Error> {
-        submit(&self.writer, work).await
+        let (reply, result) = oneshot::channel();
+        submit(&self.writer, Task::Alone(answer(work, reply)), result).await
+    }
+
+    /// 以某个连接的身份执行写请求，排队的多个请求会合并提交。
+    pub async fn write<T: Send + 'static>(
+        &self,
+        id: u64,
+        work: impl FnOnce(&mut Context<'_>) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Error> {
+        let (reply, result) = oneshot::channel();
+        submit(
+            &self.writer,
+            Task::Write(session::write(id, work, reply)),
+            result,
+        )
+        .await
     }
 
     pub async fn read<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Connection) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, Error> {
-        submit(&self.readers, work).await
+        let (reply, result) = oneshot::channel();
+        submit(&self.readers, answer(work, reply), result).await
     }
 }
 
-async fn submit<S: 'static, T: Send + 'static>(
-    queue: &mpsc::Sender<Job<S>>,
+fn answer<S, T: Send + 'static>(
     work: impl FnOnce(&mut S) -> Result<T, Error> + Send + 'static,
+    reply: oneshot::Sender<Result<T, Error>>,
+) -> Job<S> {
+    Box::new(move |target| {
+        if !reply.is_closed() {
+            let _ = reply.send(work(target));
+        }
+    })
+}
+
+async fn submit<J, T>(
+    queue: &mpsc::Sender<J>,
+    job: J,
+    result: oneshot::Receiver<Result<T, Error>>,
 ) -> Result<T, Error> {
-    let (tx, rx) = oneshot::channel();
-    queue
-        .send(Box::new(move |target| {
-            if !tx.is_closed() {
-                let _ = tx.send(work(target));
+    queue.send(job).await.map_err(|_| Error::Server)?;
+    result.await.map_err(|_| Error::Server)?
+}
+
+fn run_writer(state: &mut State, mut tasks: mpsc::Receiver<Task>) {
+    let mut next = None;
+    while let Some(task) = next.take().or_else(|| tasks.blocking_recv()) {
+        match task {
+            Task::Alone(job) => job(state),
+            Task::Write(first) => {
+                let more = || match tasks.try_recv().ok()? {
+                    Task::Write(work) => Some(Ok(work)),
+                    Task::Alone(job) => Some(Err(job)),
+                };
+                next = match state.batch(first, more) {
+                    Ok(left) => left.map(Task::Alone),
+                    Err(error) => {
+                        eprintln!("SQLite: {error}");
+                        None
+                    }
+                };
             }
-        }))
-        .await
-        .map_err(|_| Error::Server)?;
-    rx.await.map_err(|_| Error::Server)?
+        }
+    }
 }
 
 fn start_readers(

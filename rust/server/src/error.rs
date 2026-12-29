@@ -2,7 +2,7 @@ use serde_json::Value;
 
 pub type RpcResult = Result<Value, Error>;
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     Invalid,
     NotFound,

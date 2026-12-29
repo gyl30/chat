@@ -203,7 +203,10 @@ async fn dispatch(db: &Database, client: &mut Client, method: String, p: Value) 
             session::read(db, id, peer, move |view| handler(view, &method, &p)).await
         }
         Route::Session(Handler::Write(handler)) => {
-            db.run(move |s| s.transaction(id, |ctx| handler(ctx, &method, &p)))
+            db.write(id, move |ctx| handler(ctx, &method, &p)).await
+        }
+        Route::Session(Handler::Alone(handler)) => {
+            db.run(move |s| s.transaction(id, |ctx, memory| handler(ctx, memory, &method, &p)))
                 .await
         }
     }

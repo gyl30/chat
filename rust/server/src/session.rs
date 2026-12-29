@@ -3,7 +3,7 @@ use crate::{
     now,
 };
 use axum::extract::ws::Utf8Bytes;
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, Transaction};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -13,7 +13,7 @@ use std::{
         atomic::{AtomicI64, Ordering::Relaxed},
     },
 };
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 
 const UNAUTHENTICATED: Error = Error::Rpc(-32001, "Authentication required");
 const ACTIVITY_INTERVAL: i64 = 60_000;
@@ -73,18 +73,22 @@ impl Peer {
             && self.login.expires > now()
     }
 
-    /// 返回数据库中的最近活动时间。
+    /// 登录仍有效时返回数据库中的最近活动时间，否则返回 EXPIRED。
     fn verify(&self, db: &Connection, time: i64) -> Result<i64, Error> {
-        let seen = db
-            .prepare_cached(
-                "SELECT last_seen FROM login_sessions WHERE id=? AND revoked_at IS NULL AND created_at>?",
-            )?
-            .query_row([self.login.id, time - account::LIFETIME], |r| r.get(0))
-            .optional()?;
-        seen.ok_or_else(|| {
+        db.prepare_cached(
+            "SELECT last_seen FROM login_sessions WHERE id=? AND revoked_at IS NULL AND created_at>?",
+        )?
+        .query_row([self.login.id, time - account::LIFETIME], |r| r.get(0))
+        .optional()?
+        .ok_or(account::EXPIRED)
+    }
+
+    /// 只能根据已经提交的结果断开失效的登录。
+    fn settle<T>(&self, result: Result<T, Error>) -> Result<T, Error> {
+        if matches!(&result, Err(error) if *error == account::EXPIRED) {
             self.close.send_replace(Status::Revoked);
-            account::EXPIRED
-        })
+        }
+        result
     }
 }
 
@@ -95,7 +99,7 @@ pub async fn read<T: Send + 'static>(
     work: impl FnOnce(&View<'_>) -> Result<T, Error> + Send + 'static,
 ) -> Result<T, Error> {
     if peer.login.seen.load(Relaxed) <= now() - ACTIVITY_INTERVAL {
-        db.run(move |s| s.transaction(id, |_| Ok(()))).await?;
+        db.write(id, |_| Ok(())).await?;
     }
     let peer = peer.clone();
     db.read(move |db| {
@@ -103,7 +107,7 @@ pub async fn read<T: Send + 'static>(
             return Err(UNAUTHENTICATED);
         }
         let snapshot = db.transaction()?;
-        peer.verify(&snapshot, now())?;
+        peer.settle(peer.verify(&snapshot, now()))?;
         work(&View {
             db: &snapshot,
             user: peer.login.user,
@@ -139,6 +143,13 @@ impl Peers {
         Some(peer)
     }
 
+    fn active(&self, id: u64) -> Result<&Arc<Peer>, Error> {
+        self.connections
+            .get(&id)
+            .filter(|peer| peer.active())
+            .ok_or(UNAUTHENTICATED)
+    }
+
     pub fn for_user(&self, user: i64) -> impl Iterator<Item = (u64, &Peer)> {
         self.by_user
             .get(&user)
@@ -151,8 +162,14 @@ impl Peers {
 pub struct State {
     pub db: Connection,
     pub peers: Peers,
-    avatars: HashMap<u64, avatar::Upload>,
-    invites: conversations::InviteAttempts,
+    memory: Memory,
+}
+
+/// 不随数据库回滚的状态，改动它的请求不能与其他写请求合并提交。
+#[derive(Default)]
+pub struct Memory {
+    pub avatars: HashMap<u64, avatar::Upload>,
+    pub invites: conversations::InviteAttempts,
 }
 
 impl State {
@@ -160,13 +177,12 @@ impl State {
         Self {
             db,
             peers: Peers::default(),
-            avatars: HashMap::new(),
-            invites: Default::default(),
+            memory: Memory::default(),
         }
     }
 
     pub fn disconnect(&mut self, id: u64) -> Result<(), Error> {
-        self.avatars.remove(&id);
+        self.memory.avatars.remove(&id);
         if let Some(peer) = self.peers.remove(id) {
             let user = peer.login.user;
             let device = &peer.login.device;
@@ -203,55 +219,149 @@ impl State {
     pub fn transaction<T>(
         &mut self,
         id: u64,
-        work: impl FnOnce(&mut Context<'_>) -> Result<T, Error>,
+        work: impl FnOnce(&mut Context<'_>, &mut Memory) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        let peer = self
-            .peers
-            .connections
-            .get(&id)
-            .filter(|p| p.active())
-            .ok_or(UNAUTHENTICATED)?;
-        let login = &peer.login;
+        let peer = self.peers.active(id)?;
         let db = self.db.transaction()?;
-        let time = now();
-        let seen = Login::touch(&db, login.id, peer.verify(&db, time)?, time)?;
-        let mut ctx = Context {
-            view: View {
-                db: &db,
-                user: login.user,
-                login: login.id,
-            },
-            device: &login.device,
-            username: &login.username,
-            id,
-            peers: &self.peers,
-            events: vec![],
-            revoked: vec![],
-            avatars: &mut self.avatars,
-            invite_attempts: &mut self.invites,
-        };
-        let result = work(&mut ctx)?;
-        let Context {
-            events, revoked, ..
-        } = ctx;
+        let result = attempt(&db, &self.peers, id, |ctx| work(ctx, &mut self.memory));
+        let (value, effects) = peer.settle(result)?;
         db.commit()?;
-        login.seen.store(seen, Relaxed);
+        effects.publish(&self.peers, id);
+        Ok(value)
+    }
+
+    /// 在一个事务中依次执行已经排队的写请求，提交成功后才发出回复和通知。
+    /// 返回取出后不能合并的任务。
+    pub fn batch<J>(
+        &mut self,
+        first: Write,
+        mut next: impl FnMut() -> Option<Result<Write, J>>,
+    ) -> rusqlite::Result<Option<J>> {
+        const LIMIT: usize = 64;
+        let mut db = self.db.transaction()?;
+        let mut settled = vec![first(&mut db, &self.peers)];
+        let mut left = None;
+        // SQLite 遇到磁盘写满等错误会自行回滚整个事务，之后不能再执行别的请求。
+        while !db.is_autocommit() && settled.len() < LIMIT {
+            match next() {
+                Some(Ok(work)) => settled.push(work(&mut db, &self.peers)),
+                Some(Err(job)) => {
+                    left = Some(job);
+                    break;
+                }
+                None => break,
+            }
+        }
+        match db.commit() {
+            Ok(()) => {
+                for settle in settled {
+                    settle(&self.peers);
+                }
+            }
+            // 丢弃尚未发出的回复，等待者会收到服务器错误。
+            Err(error) => eprintln!("SQLite: {error}"),
+        }
+        Ok(left)
+    }
+}
+
+type Settle = Box<dyn FnOnce(&Peers)>;
+pub type Write = Box<dyn FnOnce(&mut Transaction<'_>, &Peers) -> Settle + Send>;
+
+pub fn write<T: Send + 'static>(
+    id: u64,
+    work: impl FnOnce(&mut Context<'_>) -> Result<T, Error> + Send + 'static,
+    reply: oneshot::Sender<Result<T, Error>>,
+) -> Write {
+    Box::new(move |db, peers| {
+        if reply.is_closed() {
+            return Box::new(|_| {});
+        }
+        let result = (|| {
+            let point = db.savepoint()?;
+            let done = attempt(&point, peers, id, work)?;
+            point.commit()?;
+            Ok(done)
+        })();
+        Box::new(move |peers| {
+            let result = match peers.connections.get(&id) {
+                Some(peer) => peer.settle(result),
+                None => result,
+            };
+            let _ = reply.send(result.map(|(value, effects)| {
+                effects.publish(peers, id);
+                value
+            }));
+        })
+    })
+}
+
+/// 提交之后才能生效的内容。
+struct Effects {
+    seen: i64,
+    events: Vec<Event>,
+    revoked: Vec<i64>,
+}
+
+impl Effects {
+    fn publish(self, peers: &Peers, id: u64) {
+        let Self {
+            seen,
+            events,
+            revoked,
+        } = self;
+        if let Some(peer) = peers.connections.get(&id) {
+            peer.login.seen.store(seen, Relaxed);
+        }
         if !revoked.is_empty() {
-            for (&key, peer) in &self.peers.connections {
+            for (&key, peer) in &peers.connections {
                 if key != id && revoked.contains(&peer.login.id) {
                     peer.close.send_replace(Status::Revoked);
                 }
             }
         }
         for event in events {
-            for (key, peer) in self.peers.for_user(event.user) {
+            for (key, peer) in peers.for_user(event.user) {
                 if (event.include_sender || key != id) && !revoked.contains(&peer.login.id) {
                     peer.send(&event.text);
                 }
             }
         }
-        Ok(result)
     }
+}
+
+fn attempt<T>(
+    db: &Connection,
+    peers: &Peers,
+    id: u64,
+    work: impl FnOnce(&mut Context<'_>) -> Result<T, Error>,
+) -> Result<(T, Effects), Error> {
+    let peer = peers.active(id)?;
+    let login = &peer.login;
+    let time = now();
+    let seen = Login::touch(db, login.id, peer.verify(db, time)?, time)?;
+    let mut ctx = Context {
+        view: View {
+            db,
+            user: login.user,
+            login: login.id,
+        },
+        device: &login.device,
+        username: &login.username,
+        id,
+        peers,
+        events: vec![],
+        revoked: vec![],
+    };
+    let value = work(&mut ctx)?;
+    Ok((
+        value,
+        Effects {
+            seen,
+            events: ctx.events,
+            revoked: ctx.revoked,
+        },
+    ))
 }
 
 struct Event {
@@ -275,8 +385,6 @@ pub struct Context<'a> {
     peers: &'a Peers,
     events: Vec<Event>,
     pub revoked: Vec<i64>,
-    pub avatars: &'a mut HashMap<u64, avatar::Upload>,
-    pub invite_attempts: &'a mut conversations::InviteAttempts,
 }
 
 impl<'a> Deref for Context<'a> {
@@ -333,13 +441,15 @@ impl Context<'_> {
 }
 
 /// 只读函数在读线程的快照上执行，其余函数在唯一的写线程上执行。
+/// 排队的 Write 会合并提交，Alone 总是单独提交。
 pub enum Handler {
     Read(fn(&View<'_>, &str, &Value) -> RpcResult),
     Write(fn(&mut Context<'_>, &str, &Value) -> RpcResult),
+    Alone(fn(&mut Context<'_>, &mut Memory, &str, &Value) -> RpcResult),
 }
 
 pub fn route(method: &str) -> Result<Handler, Error> {
-    use Handler::{Read, Write};
+    use Handler::{Alone, Read, Write};
     Ok(match method {
         "list_login_sessions" => Read(account::sessions),
         "revoke_login_session" | "revoke_other_login_sessions" | "logout_session" => {
@@ -367,7 +477,7 @@ pub fn route(method: &str) -> Result<Handler, Error> {
         | "upload_avatar_chunk"
         | "finish_avatar_upload"
         | "cancel_avatar_upload"
-        | "clear_avatar" => Write(avatar::handle),
+        | "clear_avatar" => Alone(avatar::handle),
         "get_attachment" => Read(attachments::download),
         "get_message_bookmark"
         | "list_message_bookmarks"
@@ -394,6 +504,7 @@ pub fn route(method: &str) -> Result<Handler, Error> {
         | "get_group_join_requests"
         | "get_conversations"
         | "get_drafts" => Read(conversations::read),
+        "join_group" => Alone(conversations::join),
         "mark_conversations_read"
         | "set_notification_level"
         | "set_unread_mark"
@@ -409,7 +520,6 @@ pub fn route(method: &str) -> Result<Handler, Error> {
         | "create_group"
         | "create_group_invite"
         | "revoke_group_invite"
-        | "join_group"
         | "set_group_join_approval"
         | "respond_group_join_request"
         | "set_group_member_mute"
@@ -436,13 +546,16 @@ pub fn route(method: &str) -> Result<Handler, Error> {
 #[cfg(test)]
 pub fn call(state: &mut State, client: u64, method: &str, params: &Value) -> RpcResult {
     match route(method)? {
-        Handler::Read(handler) => state.transaction(client, |ctx| {
+        Handler::Read(handler) => state.transaction(client, |ctx, _| {
             ctx.db.pragma_update(None, "query_only", true)?;
             let result = handler(ctx, method, params);
             ctx.db.pragma_update(None, "query_only", false)?;
             result
         }),
-        Handler::Write(handler) => state.transaction(client, |ctx| handler(ctx, method, params)),
+        Handler::Write(handler) => state.transaction(client, |ctx, _| handler(ctx, method, params)),
+        Handler::Alone(handler) => {
+            state.transaction(client, |ctx, memory| handler(ctx, memory, method, params))
+        }
     }
 }
 
@@ -454,8 +567,8 @@ mod tests {
     struct Server {
         db: Database,
         peer: Arc<Peer>,
-        _inbox: mpsc::Receiver<Utf8Bytes>,
-        _files: tempfile::TempDir,
+        inbox: Arc<std::sync::Mutex<mpsc::Receiver<Utf8Bytes>>>,
+        files: tempfile::TempDir,
     }
 
     async fn server() -> Server {
@@ -471,19 +584,32 @@ mod tests {
                 device: String::new(),
                 seen: now().into(),
             },
-            events,
+            events: events.clone(),
             close: watch::channel(Status::Connected).0,
         });
+        let other = Peer {
+            login: Login {
+                user: 2,
+                id: 2,
+                expires: now() + 300_000,
+                username: "b".into(),
+                device: String::new(),
+                seen: now().into(),
+            },
+            events,
+            close: watch::channel(Status::Connected).0,
+        };
         let connected = peer.clone();
         db.run(move |s| {
             s.db.execute_batch(
-                "INSERT INTO users(username,password_hash) VALUES('a',printf('%060d',1));
+                "INSERT INTO users(username,password_hash) VALUES('a',printf('%060d',1)),('b',printf('%060d',2));
                 INSERT INTO login_sessions(user_id,token_hash,installation,device_name,client_type,created_at,last_seen)
-                    VALUES(1,printf('%064d',1),'','test','test',unixepoch()*1000,unixepoch()*1000);
-                INSERT INTO conversations(kind,title,owner_id,activity) VALUES('channel','test',NULL,1);
-                INSERT INTO conversation_members(conversation_id,user_id) VALUES(1,1);",
+                    SELECT id,printf('%064d',id),'','test','test',unixepoch()*1000,unixepoch()*1000 FROM users;
+                INSERT INTO conversations(kind,title,owner_id,activity) VALUES('group','test',NULL,1);
+                INSERT INTO conversation_members(conversation_id,user_id) VALUES(1,1),(1,2);",
             )?;
             s.peers.insert(1, connected);
+            s.peers.insert(2, other);
             Ok(())
         })
         .await
@@ -491,8 +617,8 @@ mod tests {
         Server {
             db,
             peer,
-            _inbox: inbox,
-            _files: files,
+            inbox: Arc::new(std::sync::Mutex::new(inbox)),
+            files,
         }
     }
 
@@ -512,6 +638,134 @@ mod tests {
             })
             .await
         }
+    }
+
+    type Work = Box<dyn FnOnce(&mut Context<'_>) -> RpcResult + Send>;
+
+    fn send(id: i64) -> Work {
+        Box::new(move |ctx| {
+            let message = json!({"conversation":1,"text":format!("第{id}条"),"client_id":id});
+            messages::handle(ctx, "send_message", &message)
+        })
+    }
+
+    impl Server {
+        /// 写线程忙时排好全部请求，使它们进入同一批。
+        async fn together(&self, works: Vec<Work>) -> Vec<RpcResult> {
+            let (release, held) = std::sync::mpsc::channel::<()>();
+            let busy = self.db.run(move |_| {
+                let _ = held.recv();
+                Ok(())
+            });
+            let requests = futures_util::future::join_all(
+                works.into_iter().map(|work| self.db.write(1, work)),
+            );
+            let queued = async { drop(release) };
+            let (_, results, ()) = tokio::join!(busy, requests, queued);
+            results
+        }
+
+        fn events(&self) -> Vec<i64> {
+            let mut inbox = self.inbox.lock().unwrap();
+            std::iter::from_fn(|| inbox.try_recv().ok())
+                .map(|text| serde_json::from_str::<Value>(&text).unwrap())
+                .map(|event| event["params"]["id"].as_i64().unwrap())
+                .collect()
+        }
+
+        /// 另一个连接看到的内容，即已经提交的内容。
+        fn committed(&self) -> impl Fn() -> Vec<i64> + Send + use<> {
+            let path = self.files.path().join("chat.sqlite");
+            move || {
+                Connection::open(&path)
+                    .unwrap()
+                    .prepare("SELECT client_id FROM messages ORDER BY id")
+                    .unwrap()
+                    .query_map([], |r| r.get(0))
+                    .unwrap()
+                    .collect::<rusqlite::Result<_>>()
+                    .unwrap()
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn queued_writes_share_a_commit_and_a_failed_one_leaves_no_trace() {
+        let server = server().await;
+        let (committed, inbox) = (server.committed(), server.inbox.clone());
+        let failing: Work = Box::new(move |ctx| {
+            send(2)(ctx)?;
+            assert!(committed().is_empty());
+            assert!(inbox.lock().unwrap().is_empty(), "提交之前不能发出通知");
+            Err(Error::Invalid)
+        });
+        let results = server.together(vec![send(1), failing, send(3)]).await;
+        assert_eq!(results[0].as_ref().unwrap()["client_id"], 1);
+        assert_eq!(results[1], Err(Error::Invalid));
+        assert_eq!(results[2].as_ref().unwrap()["client_id"], 3);
+        assert_eq!(server.committed()(), [1, 3]);
+        let ids = [&results[0], &results[2]].map(|r| r.as_ref().unwrap()["id"].as_i64().unwrap());
+        assert_eq!(server.events(), ids);
+    }
+
+    #[tokio::test]
+    async fn a_failed_commit_fails_the_whole_batch_without_events() {
+        let server = server().await;
+        // 群主不是成员，违反推迟到提交时才检查的外键。
+        let poison: Work = Box::new(|ctx| {
+            ctx.db.execute(
+                "INSERT INTO conversations(kind,title,owner_id,activity) VALUES('group','x',1,1)",
+                [],
+            )?;
+            Ok(Value::Null)
+        });
+        let revoke: Work = Box::new(|ctx| {
+            account::handle(ctx, "revoke_other_login_sessions", &json!({}))?;
+            ctx.revoked.push(2);
+            Ok(Value::Null)
+        });
+        let results = server
+            .together(vec![send(1), revoke, poison, send(2)])
+            .await;
+        assert!(results.iter().all(|r| *r == Err(Error::Server)));
+        assert!(server.committed()().is_empty());
+        assert!(server.events().is_empty());
+
+        assert!(server.together(vec![send(1)]).await[0].is_ok());
+        assert_eq!(server.committed()(), [1]);
+        assert_eq!(server.events().len(), 1, "提交失败时不能断开其他登录");
+    }
+
+    #[tokio::test]
+    async fn a_lost_transaction_ends_the_batch_before_later_writes() {
+        let server = server().await;
+        // SQLite 遇到磁盘写满等错误时同样会回滚整个事务。
+        let lost: Work = Box::new(|ctx| {
+            ctx.db.execute_batch("ROLLBACK")?;
+            Ok(Value::Null)
+        });
+        let results = server.together(vec![send(1), lost, send(2)]).await;
+        assert_eq!(results[0], Err(Error::Server));
+        assert_eq!(results[1], Err(Error::Server));
+        assert!(results[2].is_ok());
+        assert_eq!(server.committed()(), [2]);
+        assert_eq!(server.events().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_login_revoked_in_a_failed_batch_stays_connected() {
+        let server = server().await;
+        let revoked: Work = Box::new(|ctx| {
+            ctx.db.execute_batch(
+                "UPDATE login_sessions SET revoked_at=1 WHERE id=1;
+                INSERT INTO conversations(kind,title,owner_id,activity) VALUES('group','x',1,1);",
+            )?;
+            Ok(Value::Null)
+        });
+        let results = server.together(vec![revoked, send(1)]).await;
+        assert!(results.iter().all(|r| *r == Err(Error::Server)));
+        assert!(*server.peer.close.borrow() == Status::Connected);
+        assert!(server.together(vec![send(1)]).await[0].is_ok());
     }
 
     const DRAFT: &str =

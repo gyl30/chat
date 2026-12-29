@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-pub(crate) use access::InviteAttempts;
+pub(crate) use access::{InviteAttempts, join};
 pub(crate) use groups::{erase_and_notify, manager, remove_membership, transfer_ownership};
 
 const UNAVAILABLE: Error = Error::Rpc(-32006, "Conversation unavailable");
@@ -77,9 +77,6 @@ enum Command {
     SetTyping {
         conversation: Id,
         typing: bool,
-    },
-    JoinGroup {
-        token: String,
     },
     CreateGroupInvite {
         conversation: Id,
@@ -246,7 +243,6 @@ pub(crate) fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResul
             conversation: Id(c),
             typing,
         } => typing_event(ctx, c, typing),
-        JoinGroup { token } => access::join(ctx, &token),
         CreateGroupInvite {
             conversation: Id(c),
         } => access::create_invite(ctx, c),

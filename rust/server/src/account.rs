@@ -146,9 +146,8 @@ async fn verify(db: &Database, credentials: Credentials) -> Result<Option<NewSes
         return Err(Error::Invalid);
     }
     let account = db
-        .run(move |state| {
-            let row = state
-                .db
+        .read(move |db| {
+            let row = db
                 .query_row(
                     "SELECT id,password_hash FROM users WHERE username=? AND deleted_at IS NULL",
                     [username],
@@ -335,14 +334,12 @@ pub async fn update(db: &Database, id: u64, delete: bool, p: Value) -> RpcResult
         return Err(Error::Invalid);
     }
     let previous = db
-        .run(move |s| {
-            s.transaction(id, |ctx| {
-                Ok(ctx.db.query_row(
-                    "SELECT password_hash FROM users WHERE id=?",
-                    [ctx.user],
-                    |r| r.get::<_, String>(0),
-                )?)
-            })
+        .write(id, move |ctx| {
+            Ok(ctx.db.query_row(
+                "SELECT password_hash FROM users WHERE id=?",
+                [ctx.user],
+                |r| r.get::<_, String>(0),
+            )?)
         })
         .await?;
     let hash = previous.clone();
@@ -353,8 +350,7 @@ pub async fn update(db: &Database, id: u64, delete: bool, p: Value) -> RpcResult
         Some(secret) => compute(move || bcrypt::hash(secret, 12)).await?,
         None => "*".repeat(60),
     };
-    db.run(move |state| {
-        state.transaction(id, |ctx| {
+    db.write(id, move |ctx| {
             let updated = ctx.db.execute(
                 "UPDATE users SET password_hash=? WHERE id=? AND password_hash=? AND deleted_at IS NULL",
                 params![replacement, ctx.user, previous],
@@ -368,7 +364,6 @@ pub async fn update(db: &Database, id: u64, delete: bool, p: Value) -> RpcResult
             revoke(ctx, None)?;
             ctx.notify([ctx.user], "login_sessions_changed", Value::Null);
             Ok(json!({"changed": true}))
-        })
     }).await
 }
 
