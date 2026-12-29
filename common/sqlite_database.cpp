@@ -43,6 +43,14 @@ sqlite_error make_error(sqlite3_stmt* statement)
     return make_error(database, code);
 }
 
+bool has_unresolved_foreign_keys(sqlite3* database)
+{
+    int unresolved = 0;
+    int highest = 0;
+    sqlite3_db_status(database, SQLITE_DBSTATUS_DEFERRED_FKS, &unresolved, &highest, 0);
+    return unresolved != 0;
+}
+
 std::optional<std::string_view> lowercase(std::string_view input, std::string& lowered)
 {
     auto const* text = input.data();
@@ -405,6 +413,8 @@ sqlite_error sqlite_database::exec(std::string_view sql)
     return {};
 }
 
+bool sqlite_database::in_transaction() const noexcept { return database_ && !sqlite3_get_autocommit(database_.get()); }
+
 std::int64_t sqlite_database::last_insert_rowid() const noexcept { return database_ ? sqlite3_last_insert_rowid(database_.get()) : 0; }
 
 int sqlite_database::changes() const noexcept { return database_ ? sqlite3_changes(database_.get()) : 0; }
@@ -478,26 +488,28 @@ std::span<const std::byte> sqlite_statement::column_blob(int index) const
 
 bool sqlite_statement::column_is_null(int index) const { return sqlite3_column_type(statement_.get(), index) == SQLITE_NULL; }
 
-sqlite_transaction::sqlite_transaction(sqlite_transaction&& other) noexcept : database_(std::exchange(other.database_, nullptr)) {}
+sqlite_transaction::sqlite_transaction(sqlite_transaction&& other) noexcept
+    : database_(std::exchange(other.database_, nullptr)), nested_(other.nested_)
+{
+}
 
 sqlite_transaction::~sqlite_transaction() { rollback(); }
 
-std::expected<sqlite_transaction, sqlite_error> sqlite_transaction::begin_read(sqlite_database& database)
+std::expected<sqlite_transaction, sqlite_error> sqlite_transaction::begin(sqlite_database& database, std::string_view statement)
 {
-    if (auto error = database.exec("BEGIN"); error)
+    bool const nested = database.in_transaction();
+    if (auto error = database.exec(nested ? "SAVEPOINT nested" : statement); error)
     {
         return std::unexpected(std::move(error));
     }
-    return sqlite_transaction(&database);
+    return sqlite_transaction(&database, nested);
 }
+
+std::expected<sqlite_transaction, sqlite_error> sqlite_transaction::begin_read(sqlite_database& database) { return begin(database, "BEGIN"); }
 
 std::expected<sqlite_transaction, sqlite_error> sqlite_transaction::begin_immediate(sqlite_database& database)
 {
-    if (auto error = database.exec("BEGIN IMMEDIATE"); error)
-    {
-        return std::unexpected(std::move(error));
-    }
-    return sqlite_transaction(&database);
+    return begin(database, "BEGIN IMMEDIATE");
 }
 
 sqlite_error sqlite_transaction::commit()
@@ -506,7 +518,11 @@ sqlite_error sqlite_transaction::commit()
     {
         return {SQLITE_MISUSE, "transaction is not active"};
     }
-    auto error = database_->exec("COMMIT");
+    if (nested_ && has_unresolved_foreign_keys(database_->native_handle()))
+    {
+        return {SQLITE_CONSTRAINT_FOREIGNKEY, "FOREIGN KEY constraint failed"};
+    }
+    auto error = database_->exec(nested_ ? "RELEASE nested" : "COMMIT");
     if (!error)
     {
         database_ = nullptr;
@@ -517,13 +533,13 @@ sqlite_error sqlite_transaction::commit()
 void sqlite_transaction::rollback()
 {
     auto* const db = std::exchange(database_, nullptr);
-    if (!db || !db->is_open() || sqlite3_get_autocommit(db->database_.get()))
+    if (!db || !db->in_transaction())
     {
         return;
     }
-    if (auto error = db->exec("ROLLBACK"); error)
+    if (auto error = db->exec(nested_ ? "ROLLBACK TO nested; RELEASE nested" : "ROLLBACK"); error)
     {
-        if (!sqlite3_get_autocommit(db->database_.get()))
+        if (db->in_transaction())
         {
             db->database_.reset();
         }

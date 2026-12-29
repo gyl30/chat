@@ -107,6 +107,7 @@ ACCEPTANCE_ENTRIES = {
     "channels.py", "clear.py", "clear_reconnect.py", "connection_limit.py", "content_races.py",
     "conversation_folders.py", "deep_reply.py", "desktop.py", "dialog_lifecycle.py", "downloads.py",
     "draft_sync.py", "drafts.py", "folder_interaction.py", "group_moderation.py", "group_profiles.py",
+    "grouped_write_probe.cpp",
     "history.py", "history_filter_perf.py", "inflight_notifications.py", "invariants.py", "live_history.py",
     "login_sessions.py", "mention_all.py", "message_content.py", "message_content_probe.cpp",
     "message_interactions.py", "message_selection.py", "offline_compose.py", "ops_faults.py", "ordering.py",

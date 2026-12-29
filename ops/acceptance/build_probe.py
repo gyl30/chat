@@ -10,11 +10,13 @@ source = (
     if len(sys.argv) > 3
     else Path(__file__).with_name("qt_probe.cpp").resolve()
 )
+program = sys.argv[4] if len(sys.argv) > 4 else "client"
+folder = build / "qt" if program == "client" else build
 target.parent.mkdir(parents=True, exist_ok=True)
 unit = next(
     u
     for u in json.loads((build / "compile_commands.json").read_text())
-    if u["file"].endswith("/qt/src/main.cpp")
+    if f"/{program}.dir/src/main.cpp.o " in u["command"]
 )
 args = shlex.split(unit["command"])
 obj = target.with_suffix(".o")
@@ -27,17 +29,17 @@ subprocess.run(
 )
 if (build / "build.ninja").exists():
     line = subprocess.check_output(
-        ["ninja", "-t", "commands", "client"], cwd=build, text=True
+        ["ninja", "-t", "commands", program], cwd=build, text=True
     ).splitlines()[-1]
     args = shlex.split(line.split("&&")[1])
     cwd = build
 else:
-    cwd = build / "qt"
-    args = shlex.split((cwd / "CMakeFiles/client.dir/link.txt").read_text())
+    cwd = folder
+    args = shlex.split((cwd / f"CMakeFiles/{program}.dir/link.txt").read_text())
 args[args.index("-o") + 1] = str(target)
 (old,) = (a for a in args if a.endswith("/main.cpp.o"))
 args[args.index(old)] = str(obj)
 subprocess.run(args, cwd=cwd, check=True)
 themes = target.parent / "themes"
-if not themes.exists():
+if program == "client" and not themes.exists():
     themes.symlink_to(build / "qt/themes", target_is_directory=True)

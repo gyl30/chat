@@ -2,6 +2,9 @@
 
 #include <sqlite3.h>
 
+#include <algorithm>
+#include <cstddef>
+
 #include "schema.hpp"
 #include "archive_reader.hpp"
 
@@ -70,6 +73,106 @@ database::reader_lease::~reader_lease()
 {
     std::lock_guard lock(owner_.idle_mutex_);
     owner_.idle_readers_.push_back(index_);
+}
+
+std::optional<blocking_worker::unavailable> database::enqueue_write(pending_write& write)
+{
+    std::lock_guard lock(pending_mutex_);
+    if (pending_writes_.size() >= kMaxPendingWrites)
+    {
+        return blocking_worker::unavailable::kFull;
+    }
+    if (!writing_)
+    {
+        if (auto const error = writer_.enqueue([this] { write_pending(); }))
+        {
+            return error;
+        }
+        writing_ = true;
+    }
+    pending_writes_.push_back(&write);
+    return std::nullopt;
+}
+
+void database::write_pending()
+{
+    for (;;)
+    {
+        std::vector<pending_write*> writes;
+        {
+            std::lock_guard lock(pending_mutex_);
+            auto const end = pending_writes_.begin() + static_cast<std::ptrdiff_t>(std::min(pending_writes_.size(), kMaxGroupedWrites));
+            writes.assign(pending_writes_.begin(), end);
+            pending_writes_.erase(pending_writes_.begin(), end);
+            if (writes.empty())
+            {
+                writing_ = false;
+                return;
+            }
+        }
+        for (std::span remaining(writes); !remaining.empty();)
+        {
+            remaining = execute_group(remaining);
+        }
+    }
+}
+
+std::span<database::pending_write*> database::execute_group(std::span<pending_write*> writes)
+{
+    auto const finish = [writes](std::size_t count, sqlite_error const& error)
+    {
+        for (auto* write : writes.first(count))
+        {
+            if (error)
+            {
+                write->fail(error);
+            }
+            write->resume();
+        }
+        return writes.subspan(count);
+    };
+    if (!database_.is_open())
+    {
+        auto reopened = open_connection(path_, sqlite_database::open_mode::kIncrementalVacuum);
+        if (!reopened)
+        {
+            return finish(writes.size(), reopened.error());
+        }
+        database_ = std::move(*reopened);
+    }
+    if (writes.size() == 1)
+    {
+        writes.front()->execute(database_);
+        return finish(1, {});
+    }
+    auto group = sqlite_transaction::begin_immediate(database_);
+    if (!group)
+    {
+        return finish(writes.size(), group.error());
+    }
+    auto const execute = [this](pending_write& write) -> sqlite_error
+    {
+        auto savepoint = sqlite_transaction::begin_immediate(database_);
+        if (!savepoint)
+        {
+            return savepoint.error();
+        }
+        write.execute(database_);
+        return savepoint->commit();
+    };
+    for (std::size_t index = 0; index < writes.size(); ++index)
+    {
+        auto const error = execute(*writes[index]);
+        if (error)
+        {
+            writes[index]->fail(error);
+        }
+        if (!database_.in_transaction())
+        {
+            return finish(index + 1, error);
+        }
+    }
+    return finish(writes.size(), group->commit());
 }
 
 sqlite_error database::queue_error(blocking_worker::unavailable reason)

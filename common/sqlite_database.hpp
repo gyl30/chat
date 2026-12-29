@@ -79,6 +79,7 @@ class sqlite_database
 
     [[nodiscard]] sqlite3* native_handle() const noexcept { return database_.get(); }
     [[nodiscard]] bool is_open() const noexcept { return database_ != nullptr; }
+    [[nodiscard]] bool in_transaction() const noexcept;
 
     std::expected<sqlite_statement, sqlite_error> prepare(std::string_view sql);
 
@@ -270,10 +271,12 @@ class sqlite_transaction
     sqlite_error commit();
 
    private:
-    explicit sqlite_transaction(sqlite_database* database) noexcept : database_(database) {}
+    sqlite_transaction(sqlite_database* database, bool nested) noexcept : database_(database), nested_(nested) {}
+    static std::expected<sqlite_transaction, sqlite_error> begin(sqlite_database& database, std::string_view statement);
     void rollback();
 
     sqlite_database* database_ = nullptr;
+    bool nested_ = false;
 };
 
 #endif

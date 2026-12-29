@@ -70,8 +70,9 @@ class blocking_worker
         co_return co_await operation{*this, job, translate, {}, {}, {}};
     }
 
-   private:
     std::optional<unavailable> enqueue(std::function<void()> job);
+
+   private:
     void execute(std::stop_token stop);
 
     std::size_t capacity_;
