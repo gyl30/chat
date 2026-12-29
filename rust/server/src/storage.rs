@@ -1,5 +1,5 @@
 use crate::{Error, State};
-use rusqlite::{Connection, functions::FunctionFlags};
+use rusqlite::{Connection, config::DbConfig, functions::FunctionFlags};
 use std::{cmp::Ordering, fs::OpenOptions, path::Path};
 use tokio::sync::{mpsc, oneshot};
 
@@ -25,9 +25,7 @@ impl Database {
         #[cfg(not(windows))]
         lock.try_lock()?;
         let mut db = Connection::open(path)?;
-        db.execute_batch(
-            "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;",
-        )?;
+        configure(&db)?;
         let mut directory = path.canonicalize()?.into_os_string();
         directory.push(".archives");
         register_functions(&db, Some(directory.into()))?;
@@ -60,6 +58,12 @@ impl Database {
             .map_err(|_| Error::Server)?;
         rx.await.map_err(|_| Error::Server)?
     }
+}
+
+fn configure(db: &Connection) -> rusqlite::Result<()> {
+    // 查询计划不依赖绑定值，缓存的语句换参数后才不必重新编译。
+    db.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
+    db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")
 }
 
 fn register_functions(
@@ -109,7 +113,7 @@ fn register_functions(
 #[cfg(test)]
 pub fn test_database() -> Connection {
     let mut db = Connection::open_in_memory().unwrap();
-    db.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+    configure(&db).unwrap();
     register_functions(&db, None).unwrap();
     migrate(&mut db).unwrap();
     db
@@ -224,4 +228,23 @@ fn digits<'a>(input: &mut &'a [u8]) -> &'a [u8] {
     let (digits, rest) = input.split_at(n);
     *input = rest;
     &digits[digits.iter().take_while(|&&c| c == b'0').count()..]
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::StatementStatus;
+
+    #[test]
+    fn cached_statement_is_not_recompiled_for_new_parameters() {
+        let db = super::test_database();
+        let mut page = db
+            .prepare(
+                "SELECT id FROM messages WHERE conversation_id=?1 AND id<=?2 ORDER BY id DESC LIMIT 50",
+            )
+            .unwrap();
+        for conversation in 1..=10 {
+            assert!(!page.exists([conversation, i64::MAX]).unwrap());
+        }
+        assert_eq!(page.get_status(StatementStatus::RePrepare), 0);
+    }
 }

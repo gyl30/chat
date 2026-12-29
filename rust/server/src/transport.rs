@@ -30,6 +30,8 @@ use tokio_rustls::{
 const AUTH: Duration = Duration::from_secs(30);
 const HEARTBEAT: Duration = Duration::from_secs(30);
 const GRACE: Duration = Duration::from_secs(10);
+/// 每个连接常驻一份读缓冲和写缓冲，更长的消息会临时扩大缓冲。
+const SOCKET_BUFFER: usize = 4096;
 
 pub async fn serve(options: Options, db: Database) -> Result<(), Box<dyn std::error::Error>> {
     let tls = match (options.tls_cert, options.tls_key) {
@@ -96,7 +98,9 @@ pub async fn serve(options: Options, db: Database) -> Result<(), Box<dyn std::er
                     .route(
                         "/ws",
                         get(move |ws: WebSocketUpgrade| async move {
-                            ws.max_message_size(MAX_REQUEST_SIZE)
+                            ws.read_buffer_size(SOCKET_BUFFER)
+                                .write_buffer_size(SOCKET_BUFFER)
+                                .max_message_size(MAX_REQUEST_SIZE)
                                 .max_frame_size(MAX_REQUEST_SIZE)
                                 .on_upgrade(move |socket| async move {
                                     let _slot = slot;
