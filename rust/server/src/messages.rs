@@ -5,7 +5,7 @@ mod write;
 
 pub(crate) use write::attachment;
 
-use crate::{Context, Error, RpcResult};
+use crate::{Context, Error, RpcResult, View};
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -13,22 +13,26 @@ use serde_json::{Value, json};
 const UNAVAILABLE: Error = Error::Rpc(-32007, "Message unavailable");
 const NO_CONVERSATION: Error = Error::Rpc(-32006, "Conversation unavailable");
 
+pub(crate) fn read(ctx: &View<'_>, method: &str, p: &Value) -> RpcResult {
+    match method {
+        "get_messages" | "search_messages" => history::page(ctx, p, method == "search_messages"),
+        "message_search_scopes" => history::scopes(ctx),
+        "search_all_messages" => history::search(ctx, p),
+        "list_message_bookmarks" => history::bookmarks(ctx, p),
+        "get_message_bookmark" => history::bookmark(ctx, p),
+        "get_forwarded_messages" => bundles::page(ctx, p),
+        "get_poll" | "get_poll_voters" => polls::read(ctx, method, p),
+        _ => Err(Error::NotFound),
+    }
+}
+
 pub(crate) fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResult {
     match method {
         "send_message" => write::send(ctx, p),
         "edit_message" | "delete_message" => write::update(ctx, p, method == "delete_message"),
         "set_message_reaction" => write::react(ctx, p),
-        "get_messages" | "search_messages" => history::page(ctx, p, method == "search_messages"),
-        "message_search_scopes" => history::scopes(ctx),
-        "search_all_messages" => history::search(ctx, p),
-        "list_message_bookmarks" => history::bookmarks(ctx, p),
-        "set_message_bookmark" | "get_message_bookmark" => {
-            history::bookmark(ctx, p, method == "set_message_bookmark")
-        }
-        "get_forwarded_messages" => bundles::page(ctx, p),
-        "get_poll" | "get_poll_voters" | "vote_poll" | "close_poll" => {
-            polls::handle(ctx, method, p)
-        }
+        "set_message_bookmark" => history::set_bookmark(ctx, p),
+        "vote_poll" | "close_poll" => polls::change(ctx, method, p),
         _ => Err(Error::NotFound),
     }
 }

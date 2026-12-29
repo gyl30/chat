@@ -1,5 +1,5 @@
 use super::{Id, groups, valid_title};
-use crate::{Context, Error, RpcResult, now};
+use crate::{Context, Error, RpcResult, View, now};
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -10,40 +10,25 @@ const UNAVAILABLE: Error = Error::Rpc(-32006, "Channel unavailable");
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
-    CreateChannel {
-        title: String,
-    },
-    ListChannels {
-        #[serde(default)]
-        query: String,
-        before: Option<Id>,
-    },
-    SubscribeChannel {
-        conversation: Id,
-    },
-    UnsubscribeChannel {
-        conversation: Id,
-    },
-    DeleteChannel {
-        conversation: Id,
-    },
+    Create { title: String },
+    Subscribe { conversation: Id },
+    Unsubscribe { conversation: Id },
+    Delete { conversation: Id },
 }
 
 pub(crate) fn handle(ctx: &mut Context<'_>, method: &str, params: &Value) -> RpcResult {
     use Command::*;
-    let command: Command = serde_json::from_value(json!({(method):params}))?;
+    let action = method.strip_suffix("_channel").ok_or(Error::NotFound)?;
+    let command: Command = serde_json::from_value(json!({(action):params}))?;
     match command {
-        CreateChannel { title } if valid_title(&title) => create(ctx, title),
-        ListChannels { query, before } if query.len() <= 256 && !query.contains('\0') => {
-            list(ctx, &query, before.map_or(0, |id| id.0))
-        }
-        SubscribeChannel {
+        Create { title } if valid_title(&title) => create(ctx, title),
+        Subscribe {
             conversation: Id(id),
         } => subscribe(ctx, id),
-        UnsubscribeChannel {
+        Unsubscribe {
             conversation: Id(id),
         } => unsubscribe(ctx, id),
-        DeleteChannel {
+        Delete {
             conversation: Id(id),
         } => delete(ctx, id),
         _ => Err(Error::Invalid),
@@ -64,7 +49,19 @@ fn create(ctx: &mut Context<'_>, title: String) -> RpcResult {
     Ok(json!({"conversation":id}))
 }
 
-fn list(ctx: &Context<'_>, query: &str, before: i64) -> RpcResult {
+pub(crate) fn list(ctx: &View<'_>, _: &str, params: &Value) -> RpcResult {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct List {
+        #[serde(default)]
+        query: String,
+        before: Option<Id>,
+    }
+    let List { query, before } = List::deserialize(params)?;
+    if query.len() > 256 || query.contains('\0') {
+        return Err(Error::Invalid);
+    }
+    let before = before.map_or(0, |id| id.0);
     let mut stmt = ctx
         .db
         .prepare_cached(include_str!("../../../../common/sql/list_channels.sql"))?;
@@ -89,7 +86,7 @@ fn list(ctx: &Context<'_>, query: &str, before: i64) -> RpcResult {
     Ok(json!({"channels":channels,"next":next}))
 }
 
-fn owner(ctx: &Context<'_>, id: i64) -> Result<Option<i64>, Error> {
+fn owner(ctx: &View<'_>, id: i64) -> Result<Option<i64>, Error> {
     Ok(ctx.db.prepare_cached(
         "SELECT owner_id FROM conversations WHERE id=? AND kind='channel' AND owner_id IS NOT NULL",
     )?.query_row([id], |row| row.get(0)).optional()?)

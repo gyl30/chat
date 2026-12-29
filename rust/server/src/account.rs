@@ -1,5 +1,5 @@
 use crate::{
-    Context, Error, RpcResult, State, contacts, conversations, now,
+    Context, Error, RpcResult, State, View, contacts, conversations, now,
     session::{Login, Peer, Status},
     storage::Database,
 };
@@ -8,6 +8,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::sync::Arc;
 use tokio::sync::{Semaphore, mpsc, watch};
 
 pub const LIFETIME: i64 = 30 * 24 * 3600 * 1000;
@@ -20,7 +21,7 @@ pub struct Client {
     pub id: u64,
     pub events: mpsc::Sender<Value>,
     pub close: watch::Sender<Status>,
-    pub expires: Option<i64>,
+    pub peer: Option<Arc<Peer>>,
 }
 
 #[derive(Deserialize)]
@@ -179,8 +180,8 @@ fn load_login(
     device: &str,
     time: i64,
 ) -> Result<Login, Error> {
-    let login = db.query_row(
-        "SELECT s.id,s.created_at,u.id,u.username FROM login_sessions s JOIN users u ON u.id=s.user_id
+    let mut login = db.query_row(
+        "SELECT s.id,s.created_at,u.id,u.username,s.last_seen FROM login_sessions s JOIN users u ON u.id=s.user_id
          WHERE s.token_hash=? AND s.installation=? AND s.revoked_at IS NULL
            AND s.created_at>? AND u.deleted_at IS NULL",
         params![hash, device, time - LIFETIME],
@@ -190,17 +191,16 @@ fn load_login(
             user: r.get(2)?,
             username: r.get(3)?,
             device: device.to_owned(),
+            seen: r.get::<_, i64>(4)?.into(),
         }),
     ).optional()?.ok_or(EXPIRED)?;
-    db.execute(
-        "UPDATE login_sessions SET last_seen=? WHERE id=? AND last_seen<=?",
-        [time, login.id, time - 60_000],
-    )?;
+    let seen = login.seen.get_mut();
+    *seen = Login::touch(db, login.id, *seen, time)?;
     Ok(login)
 }
 
 pub async fn authenticate(db: &Database, client: &mut Client, resume: bool, p: Value) -> RpcResult {
-    if client.expires.is_some() {
+    if client.peer.is_some() {
         return Err(Error::Rpc(-32003, "Already authenticated"));
     }
     let (token, installation, creation) = if resume {
@@ -222,7 +222,7 @@ pub async fn authenticate(db: &Database, client: &mut Client, resume: bool, p: V
     let hash = token_digest(&token)?;
     let id = client.id;
     let (events, close) = (client.events.clone(), client.close.clone());
-    let (result, expires) = db
+    let (result, peer) = db
         .run(move |state| {
             let time = now();
             let tx = state.db.transaction()?;
@@ -239,25 +239,20 @@ pub async fn authenticate(db: &Database, client: &mut Client, resume: bool, p: V
                 "avatar_revision": profile["avatar_revision"], "has_avatar": profile["has_avatar"],
                 "token": if resume { "" } else { &token }
             });
-            let expires = login.expires;
-            connect(
-                state,
-                id,
-                Peer {
-                    login,
-                    events,
-                    close,
-                },
-                resume,
-            )?;
-            Ok((result, Some(expires)))
+            let peer = Arc::new(Peer {
+                login,
+                events,
+                close,
+            });
+            connect(state, id, peer.clone(), resume)?;
+            Ok((result, Some(peer)))
         })
         .await?;
-    client.expires = expires;
+    client.peer = peer;
     Ok(result)
 }
 
-fn connect(s: &mut State, id: u64, peer: Peer, resume: bool) -> Result<(), Error> {
+fn connect(s: &mut State, id: u64, peer: Arc<Peer>, resume: bool) -> Result<(), Error> {
     let user = peer.login.user;
     if s.peers.for_user(user).next().is_none() {
         s.presence(user, true)?;
@@ -271,17 +266,18 @@ fn connect(s: &mut State, id: u64, peer: Peer, resume: bool) -> Result<(), Error
     Ok(())
 }
 
+pub fn sessions(ctx: &View<'_>, _: &str, _: &Value) -> RpcResult {
+    let rows=ctx.db.prepare_cached("SELECT id,device_name,client_type,created_at,last_seen,id=?2 FROM login_sessions
+        WHERE user_id=?1 AND revoked_at IS NULL AND created_at>?3 ORDER BY id=?2 DESC,last_seen DESC,id DESC")?
+        .query_map([ctx.user,ctx.login,now()-LIFETIME],|r| Ok(json!({
+            "id":r.get::<_,i64>(0)?, "device_name":r.get::<_,String>(1)?, "client_type":r.get::<_,String>(2)?,
+            "created_at":r.get::<_,i64>(3)?, "last_seen":r.get::<_,i64>(4)?, "current":r.get::<_,bool>(5)?
+        })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({"sessions":rows}))
+}
+
 pub fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResult {
     let target = match method {
-        "list_login_sessions" => {
-            let rows=ctx.db.prepare_cached("SELECT id,device_name,client_type,created_at,last_seen,id=?2 FROM login_sessions
-                WHERE user_id=?1 AND revoked_at IS NULL AND created_at>?3 ORDER BY id=?2 DESC,last_seen DESC,id DESC")?
-                .query_map([ctx.user,ctx.login,now()-LIFETIME],|r| Ok(json!({
-                    "id":r.get::<_,i64>(0)?, "device_name":r.get::<_,String>(1)?, "client_type":r.get::<_,String>(2)?,
-                    "created_at":r.get::<_,i64>(3)?, "last_seen":r.get::<_,i64>(4)?, "current":r.get::<_,bool>(5)?
-                })))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            return Ok(json!({"sessions":rows}));
-        }
         "logout_session" => Some(ctx.login),
         "revoke_login_session" if p.as_object().is_none_or(|obj| obj.len() != 1) => {
             return Err(Error::Invalid);

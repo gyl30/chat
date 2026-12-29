@@ -11,7 +11,7 @@ mod transport;
 
 use clap::Parser;
 use error::{Error, RpcResult};
-use session::{Context, State};
+use session::{Context, State, View};
 use std::{
     num::{NonZeroU16, NonZeroUsize},
     path::PathBuf,

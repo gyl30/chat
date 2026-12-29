@@ -3,7 +3,7 @@ pub(crate) mod channels;
 mod groups;
 mod personal;
 
-use crate::{Context, Error, RpcResult, now};
+use crate::{Context, Error, RpcResult, View, now};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -40,11 +40,27 @@ struct Cursor {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-enum Command {
-    GetConversations {
+enum Query {
+    Conversations {
         before: Option<Cursor>,
         include_hidden: Option<bool>,
     },
+    Members {
+        conversation: Id,
+    },
+    GroupInvite {
+        conversation: Id,
+    },
+    GroupJoinRequests {
+        conversation: Id,
+        before: Option<Id>,
+    },
+    Drafts {},
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum Command {
     OpenDirectConversation {
         user: Id,
         #[serde(default)]
@@ -58,18 +74,12 @@ enum Command {
         #[serde(default)]
         user: i64,
     },
-    GetMembers {
-        conversation: Id,
-    },
     SetTyping {
         conversation: Id,
         typing: bool,
     },
     JoinGroup {
         token: String,
-    },
-    GetGroupInvite {
-        conversation: Id,
     },
     CreateGroupInvite {
         conversation: Id,
@@ -80,10 +90,6 @@ enum Command {
     SetGroupJoinApproval {
         conversation: Id,
         required: bool,
-    },
-    GetGroupJoinRequests {
-        conversation: Id,
-        before: Option<Id>,
     },
     RespondGroupJoinRequest {
         conversation: Id,
@@ -150,7 +156,6 @@ enum Command {
         folder: Option<i64>,
     },
     SetDraft(personal::Draft),
-    GetDrafts {},
     CreateConversationFolder {
         name: String,
     },
@@ -192,6 +197,32 @@ enum Command {
     },
 }
 
+pub(crate) fn read(ctx: &View<'_>, method: &str, p: &Value) -> RpcResult {
+    use Query::*;
+    if !p.is_object() {
+        return Err(Error::Invalid);
+    }
+    let subject = method.strip_prefix("get_").ok_or(Error::NotFound)?;
+    match serde_json::from_value(json!({(subject):p}))? {
+        Conversations {
+            before,
+            include_hidden,
+        } if !p["before"].is_array() => list(ctx, before, include_hidden.unwrap_or(false)),
+        Members {
+            conversation: Id(c),
+        } => members(ctx, c),
+        GroupInvite {
+            conversation: Id(c),
+        } => access::invite(ctx, c),
+        GroupJoinRequests {
+            conversation: Id(c),
+            before,
+        } => access::requests(ctx, c, before.map(|x| x.0)),
+        Drafts {} => personal::drafts(ctx),
+        _ => Err(Error::Invalid),
+    }
+}
+
 pub(crate) fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResult {
     use Command::*;
     use groups::Change;
@@ -201,10 +232,6 @@ pub(crate) fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResul
     }
     let command: Command = serde_json::from_value(json!({(method):p}))?;
     match command {
-        GetConversations {
-            before,
-            include_hidden,
-        } if !p["before"].is_array() => list(ctx, before, include_hidden.unwrap_or(false)),
         OpenDirectConversation {
             user: Id(peer),
             title,
@@ -215,31 +242,21 @@ pub(crate) fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResul
             members,
             user: 0,
         } if valid_title(&title) => groups::create(ctx, title, invitees(ctx.user, members)?),
-        GetMembers {
-            conversation: Id(c),
-        } => members(ctx, c),
         SetTyping {
             conversation: Id(c),
             typing,
         } => typing_event(ctx, c, typing),
         JoinGroup { token } => access::join(ctx, &token),
-        GetGroupInvite {
-            conversation: Id(c),
-        } => access::invite(ctx, c, access::Invite::Inspect),
         CreateGroupInvite {
             conversation: Id(c),
-        } => access::invite(ctx, c, access::Invite::Create),
+        } => access::create_invite(ctx, c),
         RevokeGroupInvite {
             conversation: Id(c),
-        } => access::invite(ctx, c, access::Invite::Revoke),
+        } => access::revoke_invite(ctx, c),
         SetGroupJoinApproval {
             conversation: Id(c),
             required,
         } => groups::change(ctx, c, Change::Approval(required)),
-        GetGroupJoinRequests {
-            conversation: Id(c),
-            before,
-        } => access::requests(ctx, c, before.map(|x| x.0)),
         RespondGroupJoinRequest {
             conversation: Id(c),
             user: Id(user),
@@ -307,7 +324,6 @@ pub(crate) fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResul
             folder,
         } => personal::bulk_read(ctx, conversation.map(|x| x.0), folder),
         SetDraft(draft) => personal::save(ctx, draft),
-        GetDrafts {} => personal::drafts(ctx),
         CreateConversationFolder { name } => personal::folder(ctx, Folder::Create(name)),
         RenameConversationFolder {
             folder: Id(f),
@@ -346,7 +362,7 @@ pub(crate) fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResul
     }
 }
 
-fn list(ctx: &Context<'_>, before: Option<Cursor>, include_hidden: bool) -> RpcResult {
+fn list(ctx: &View<'_>, before: Option<Cursor>, include_hidden: bool) -> RpcResult {
     let (pinned, activity, id) = before.map_or((2, i64::MAX, i64::MAX), |c| {
         (i64::from(c.pinned), c.activity.0, c.id.0)
     });
@@ -360,7 +376,7 @@ fn list(ctx: &Context<'_>, before: Option<Cursor>, include_hidden: bool) -> RpcR
     serde_json::from_str(&page).map_err(|_| Error::Server)
 }
 
-fn open_direct(ctx: &Context<'_>, peer: i64) -> RpcResult {
+fn open_direct(ctx: &mut Context<'_>, peer: i64) -> RpcResult {
     let db = ctx.db;
     let user = ctx.user;
     if db
@@ -395,7 +411,7 @@ fn open_direct(ctx: &Context<'_>, peer: i64) -> RpcResult {
     Ok(json!({"conversation":id}))
 }
 
-fn members(ctx: &Context<'_>, c: i64) -> RpcResult {
+fn members(ctx: &View<'_>, c: i64) -> RpcResult {
     let mut stmt = ctx.db.prepare_cached(
         "SELECT u.id,u.username,u.id IS c.owner_id,m.is_admin,u.avatar_revision,a.user_id IS NOT NULL,
              coalesce(p.until,0),u.nickname,coalesce(ct.remark,''),m.joined_message_id
@@ -452,7 +468,7 @@ fn check_blocks(db: &Connection, actor: i64, peers: &[i64]) -> Result<(), Error>
     Ok(())
 }
 
-pub(crate) fn can_send(ctx: &Context<'_>, conversation: i64) -> Result<(), Error> {
+pub(crate) fn can_send(ctx: &View<'_>, conversation: i64) -> Result<(), Error> {
     let (muted, peer, deleted): (bool, Option<i64>, bool) = ctx
         .db
         .prepare_cached(

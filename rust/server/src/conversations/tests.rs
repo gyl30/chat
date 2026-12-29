@@ -29,6 +29,7 @@ fn with_group(check: impl FnOnce(&mut State, i64)) {
                     expires: now() + 60000,
                     username,
                     device: String::new(),
+                    seen: Default::default(),
                 },
                 events,
                 close: watch::channel(Status::Connected).0,
@@ -47,8 +48,7 @@ fn with_group(check: impl FnOnce(&mut State, i64)) {
 }
 
 fn call(state: &mut State, actor: u64, method: &str, params: Value) -> RpcResult {
-    let handler = crate::session::route(method)?;
-    state.transaction(actor, |ctx| handler(ctx, method, &params))
+    crate::session::call(state, actor, method, &params)
 }
 
 #[test]

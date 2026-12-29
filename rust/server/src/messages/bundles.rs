@@ -1,10 +1,10 @@
 use super::{NO_CONVERSATION, parse, voice};
-use crate::{Context, Error, RpcResult};
+use crate::{Context, Error, RpcResult, View};
 use rusqlite::params;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-pub(super) fn save(ctx: &Context<'_>, parent: i64, ids: &[i64]) -> Result<(), Error> {
+pub(super) fn save(ctx: &mut Context<'_>, parent: i64, ids: &[i64]) -> Result<(), Error> {
     let mut insert = ctx.db.prepare_cached(
         "INSERT INTO bundle_items(parent,position,author,created,body,markdown,object_key,caption)
             SELECT ?1,?2,coalesce(nullif(u.nickname,''),u.username),m.created_at,m.body,m.markdown,ref.object_key,
@@ -32,7 +32,7 @@ pub(super) fn save(ctx: &Context<'_>, parent: i64, ids: &[i64]) -> Result<(), Er
     Ok(())
 }
 
-pub(super) fn page(ctx: &Context<'_>, p: &Value) -> RpcResult {
+pub(super) fn page(ctx: &View<'_>, p: &Value) -> RpcResult {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Page {

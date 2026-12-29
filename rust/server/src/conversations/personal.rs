@@ -1,5 +1,5 @@
 use super::{Id, UNAVAILABLE, valid_name};
-use crate::{Context, Error, RpcResult, now};
+use crate::{Context, Error, RpcResult, View, now};
 use rusqlite::{OptionalExtension, Row, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -60,7 +60,7 @@ pub(super) fn save(ctx: &mut Context<'_>, draft: Draft) -> RpcResult {
     Ok(stored)
 }
 
-pub(super) fn drafts(ctx: &Context<'_>) -> RpcResult {
+pub(super) fn drafts(ctx: &View<'_>) -> RpcResult {
     let drafts = ctx
         .db
         .prepare_cached(

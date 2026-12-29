@@ -1,5 +1,5 @@
 use super::{DELETED, DENIED, GROUP_MISSING, check_blocks};
-use crate::{Context, Error, RpcResult, now};
+use crate::{Context, Error, RpcResult, View, now};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::json;
 
@@ -29,14 +29,14 @@ fn role(db: &Connection, group: i64, user: i64) -> Result<Option<Role>, Error> {
         .optional()?)
 }
 
-pub(crate) fn manager(ctx: &Context<'_>, group: i64) -> Result<(), Error> {
+pub(crate) fn manager(ctx: &View<'_>, group: i64) -> Result<(), Error> {
     match role(ctx.db, group, ctx.user)?.ok_or(GROUP_MISSING)? {
         Role::Member => Err(DENIED),
         _ => Ok(()),
     }
 }
 
-fn check_contacts(ctx: &Context<'_>, members: &[i64], creating: bool) -> Result<(), Error> {
+fn check_contacts(ctx: &View<'_>, members: &[i64], creating: bool) -> Result<(), Error> {
     let mut contacts = ctx.db.prepare_cached(
         "SELECT EXISTS(SELECT 1 FROM contacts WHERE owner_id=?1 AND contact_id=?2),
             EXISTS(SELECT 1 FROM users WHERE id=?2 AND deleted_at IS NOT NULL)",

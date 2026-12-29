@@ -1,5 +1,5 @@
 use super::{NO_CONVERSATION, UNAVAILABLE, message, parse};
-use crate::{Context, Error, RpcResult, now, storage::page_ceiling};
+use crate::{Context, Error, RpcResult, View, now, storage::page_ceiling};
 use rusqlite::{OptionalExtension, Row, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -96,7 +96,7 @@ enum Range {
     From,
 }
 
-pub(super) fn page(ctx: &Context<'_>, p: &Value, searching: bool) -> RpcResult {
+pub(super) fn page(ctx: &View<'_>, p: &Value, searching: bool) -> RpcResult {
     let page: Page = parse(p)?;
     page.validate(searching)?;
     let db = ctx.db;
@@ -197,7 +197,7 @@ pub(super) fn page(ctx: &Context<'_>, p: &Value, searching: bool) -> RpcResult {
 const TITLE: &str = "coalesce(c.title,nullif((SELECT remark FROM contacts WHERE owner_id=?1 AND contact_id=peer.id),''),nullif(peer.nickname,''),peer.username)";
 const PEER: &str = "LEFT JOIN users peer ON peer.id=CASE WHEN c.direct_user_low=?1 THEN c.direct_user_high ELSE c.direct_user_low END";
 
-pub(super) fn scopes(ctx: &Context<'_>) -> RpcResult {
+pub(super) fn scopes(ctx: &View<'_>) -> RpcResult {
     let sql = format!(
         "SELECT c.id,{TITLE} FROM conversation_members own JOIN conversations c ON c.id=own.conversation_id
         {PEER} WHERE own.user_id=?1 ORDER BY c.activity DESC,c.id DESC"
@@ -234,7 +234,7 @@ fn paginated(field: &str, mut rows: Vec<Value>) -> Value {
     json!({(field):rows,"next_before":cursor})
 }
 
-pub(super) fn search(ctx: &Context<'_>, p: &Value) -> RpcResult {
+pub(super) fn search(ctx: &View<'_>, p: &Value) -> RpcResult {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Search {
@@ -335,7 +335,7 @@ pub(super) fn search(ctx: &Context<'_>, p: &Value) -> RpcResult {
     Ok(paginated("messages", rows))
 }
 
-pub(super) fn bookmarks(ctx: &Context<'_>, p: &Value) -> RpcResult {
+pub(super) fn bookmarks(ctx: &View<'_>, p: &Value) -> RpcResult {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct List {
@@ -368,57 +368,74 @@ pub(super) fn bookmarks(ctx: &Context<'_>, p: &Value) -> RpcResult {
     Ok(paginated("bookmarks", rows))
 }
 
-pub(super) fn bookmark(ctx: &mut Context<'_>, p: &Value, setting: bool) -> RpcResult {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Bookmark {
-        message: i64,
-        bookmarked: Option<bool>,
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Bookmark {
+    message: i64,
+    bookmarked: Option<bool>,
+}
+
+impl Bookmark {
+    fn parse(p: &Value) -> Result<Self, Error> {
+        let bookmark: Self = parse(p)?;
+        if bookmark.message <= 0 {
+            return Err(Error::Invalid);
+        }
+        Ok(bookmark)
     }
-    let Bookmark {
-        message,
-        bookmarked,
-    } = parse(p)?;
-    if message <= 0 || bookmarked.is_some() != setting {
+
+    fn exists(&self, ctx: &View<'_>) -> Result<bool, Error> {
+        Ok(ctx.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM message_bookmarks WHERE user_id=? AND message_id=?)",
+            [ctx.user, self.message],
+            |r| r.get(0),
+        )?)
+    }
+}
+
+pub(super) fn bookmark(ctx: &View<'_>, p: &Value) -> RpcResult {
+    let bookmark = Bookmark::parse(p)?;
+    if bookmark.bookmarked.is_some() {
         return Err(Error::Invalid);
     }
+    Ok(json!({"message":bookmark.message,"bookmarked":bookmark.exists(ctx)?}))
+}
+
+pub(super) fn set_bookmark(ctx: &mut Context<'_>, p: &Value) -> RpcResult {
+    let bookmark = Bookmark::parse(p)?;
+    let value = bookmark.bookmarked.ok_or(Error::Invalid)?;
+    let message = bookmark.message;
     let db = ctx.db;
     let keys = [ctx.user, message];
-    let current = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM message_bookmarks WHERE user_id=? AND message_id=?)",
-        keys,
-        |r| r.get::<_, bool>(0),
-    )?;
-    if let Some(value) = bookmarked {
-        if value {
-            let visible = db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM messages m JOIN conversation_members own ON own.conversation_id=m.conversation_id
-                WHERE own.user_id=? AND m.id=? AND m.id>own.visible_after AND NOT m.deleted)",
-                keys,
-                |r| r.get::<_, bool>(0),
-            )?;
-            if !visible {
-                return Err(UNAVAILABLE);
-            }
-            if !current {
-                db.execute(
-                    "INSERT INTO message_bookmarks(user_id,message_id,created_at) VALUES(?,?,?)",
-                    [ctx.user, message, now()],
-                )?;
-            }
-        } else if current {
+    let current = bookmark.exists(ctx)?;
+    if value {
+        let visible = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages m JOIN conversation_members own ON own.conversation_id=m.conversation_id
+            WHERE own.user_id=? AND m.id=? AND m.id>own.visible_after AND NOT m.deleted)",
+            keys,
+            |r| r.get::<_, bool>(0),
+        )?;
+        if !visible {
+            return Err(UNAVAILABLE);
+        }
+        if !current {
             db.execute(
-                "DELETE FROM message_bookmarks WHERE user_id=? AND message_id=?",
-                keys,
+                "INSERT INTO message_bookmarks(user_id,message_id,created_at) VALUES(?,?,?)",
+                [ctx.user, message, now()],
             )?;
         }
-        if current != value {
-            ctx.notify_all(
-                ctx.user,
-                "message_bookmark_changed",
-                json!({"message":message}),
-            );
-        }
+    } else if current {
+        db.execute(
+            "DELETE FROM message_bookmarks WHERE user_id=? AND message_id=?",
+            keys,
+        )?;
     }
-    Ok(json!({"message":message,"bookmarked":bookmarked.unwrap_or(current)}))
+    if current != value {
+        ctx.notify_all(
+            ctx.user,
+            "message_bookmark_changed",
+            json!({"message":message}),
+        );
+    }
+    Ok(json!({"message":message,"bookmarked":value}))
 }

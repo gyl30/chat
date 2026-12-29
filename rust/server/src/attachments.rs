@@ -2,7 +2,7 @@ mod recovery;
 mod s3;
 mod store;
 
-use crate::{Error, RpcResult, now, storage::Database};
+use crate::{Error, RpcResult, View, now, storage::Database};
 use rusqlite::params;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -181,11 +181,6 @@ enum Command {
         upload: i64,
     },
     Finish(Publish),
-    Get {
-        conversation: i64,
-        message: i64,
-        item: Option<i64>,
-    },
 }
 
 impl Command {
@@ -193,7 +188,6 @@ impl Command {
         match self {
             Self::Begin(b) => b.client_id,
             Self::Finish(f) => f.upload,
-            Self::Get { .. } => 0,
             Self::Confirm { upload, .. }
             | Self::Resume { upload }
             | Self::Query { upload }
@@ -208,6 +202,13 @@ enum Next {
     Cancel(Upload),
     Finish(Upload, Publish),
     Grant(Upload, Option<(u16, String)>),
+}
+
+pub fn download(ctx: &View<'_>, _: &str, p: &Value) -> RpcResult {
+    if !p.is_object() {
+        return Err(Error::Invalid);
+    }
+    store::download(ctx, store::Download::deserialize(p)?)
 }
 
 pub async fn handle(db: &Database, id: u64, method: String, p: Value) -> RpcResult {

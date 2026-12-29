@@ -1,6 +1,12 @@
 use crate::{Error, State};
-use rusqlite::{Connection, config::DbConfig, functions::FunctionFlags};
-use std::{cmp::Ordering, fs::OpenOptions, path::Path};
+use rusqlite::{Connection, OpenFlags, config::DbConfig, ffi, functions::FunctionFlags};
+use std::{
+    cmp::Ordering,
+    fs::OpenOptions,
+    path::Path,
+    sync::{Arc, Mutex},
+    thread,
+};
 use tokio::sync::{mpsc, oneshot};
 
 /// 无游标的首页包含最大编号，显式游标本身不参与倒序分页。
@@ -8,10 +14,16 @@ pub(crate) fn page_ceiling(before: Option<i64>) -> i64 {
     before.map_or(i64::MAX, |id| id.saturating_sub(1))
 }
 
-type Job = Box<dyn FnOnce(&mut State) + Send>;
+const READERS: usize = 4;
+const QUEUE: usize = 128;
+
+type Job<T> = Box<dyn FnOnce(&mut T) + Send>;
 
 #[derive(Clone)]
-pub struct Database(mpsc::Sender<Job>);
+pub struct Database {
+    writer: mpsc::Sender<Job<State>>,
+    readers: mpsc::Sender<Job<Connection>>,
+}
 
 impl Database {
     pub fn start(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
@@ -24,46 +36,104 @@ impl Database {
         lock_server_region(&lock)?;
         #[cfg(not(windows))]
         lock.try_lock()?;
+        // 内存统计由全进程共用一把锁，并行读取会争用它。必须在首次打开数据库之前关闭。
+        unsafe { ffi::sqlite3_config(ffi::SQLITE_CONFIG_MEMSTATUS, 0) };
         let mut db = Connection::open(path)?;
         configure(&db)?;
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;",
+        )?;
         let mut directory = path.canonicalize()?.into_os_string();
         directory.push(".archives");
-        register_functions(&db, Some(directory.into()))?;
+        let directory = std::path::PathBuf::from(directory);
+        register_functions(&db, Some(directory.clone()))?;
         migrate(&mut db)?;
-        let (tx, mut rx) = mpsc::channel::<Job>(128);
-        std::thread::Builder::new()
+        let (readers, queue) = mpsc::channel(QUEUE);
+        let threads = start_readers(path, &directory, queue)?;
+        let (writer, mut jobs) = mpsc::channel::<Job<State>>(QUEUE);
+        thread::Builder::new()
             .name("chat-db".into())
             .spawn(move || {
                 let _lock = lock;
                 let mut state = State::new(db);
-                while let Some(job) = rx.blocking_recv() {
+                while let Some(job) = jobs.blocking_recv() {
                     job(&mut state);
                 }
+                // 写连接最后关闭，才能把日志合并回数据库文件。
+                for reader in threads {
+                    let _ = reader.join();
+                }
             })?;
-        Ok(Self(tx))
+        Ok(Self { writer, readers })
     }
 
     pub async fn run<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut State) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, Error> {
-        let (tx, rx) = oneshot::channel();
-        self.0
-            .send(Box::new(move |state| {
-                if !tx.is_closed() {
-                    let _ = tx.send(work(state));
-                }
-            }))
-            .await
-            .map_err(|_| Error::Server)?;
-        rx.await.map_err(|_| Error::Server)?
+        submit(&self.writer, work).await
     }
+
+    pub async fn read<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Connection) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Error> {
+        submit(&self.readers, work).await
+    }
+}
+
+async fn submit<S: 'static, T: Send + 'static>(
+    queue: &mpsc::Sender<Job<S>>,
+    work: impl FnOnce(&mut S) -> Result<T, Error> + Send + 'static,
+) -> Result<T, Error> {
+    let (tx, rx) = oneshot::channel();
+    queue
+        .send(Box::new(move |target| {
+            if !tx.is_closed() {
+                let _ = tx.send(work(target));
+            }
+        }))
+        .await
+        .map_err(|_| Error::Server)?;
+    rx.await.map_err(|_| Error::Server)?
+}
+
+fn start_readers(
+    path: &Path,
+    archives: &Path,
+    queue: mpsc::Receiver<Job<Connection>>,
+) -> Result<Vec<thread::JoinHandle<()>>, Box<dyn std::error::Error>> {
+    let queue = Arc::new(Mutex::new(queue));
+    let mut threads = Vec::with_capacity(READERS);
+    for _ in 0..READERS {
+        let mut db = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | OpenFlags::SQLITE_OPEN_URI,
+        )?;
+        configure(&db)?;
+        register_functions(&db, Some(archives.to_owned()))?;
+        let queue = queue.clone();
+        threads.push(
+            thread::Builder::new()
+                .name("chat-read".into())
+                .spawn(move || {
+                    let next = || queue.lock().ok()?.blocking_recv();
+                    while let Some(job) = next() {
+                        job(&mut db);
+                    }
+                })?,
+        );
+    }
+    Ok(threads)
 }
 
 fn configure(db: &Connection) -> rusqlite::Result<()> {
     // 查询计划不依赖绑定值，缓存的语句换参数后才不必重新编译。
     db.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
-    db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")
+    db.set_prepared_statement_cache_capacity(64);
+    Ok(())
 }
 
 fn register_functions(
@@ -96,8 +166,7 @@ fn register_functions(
                     .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
                 let month = Connection::open_with_flags(
                     directory.join(format!("{key}.sqlite3")),
-                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
-                        | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
+                    OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
                 )?;
                 *open = Some((key, month));
             }
@@ -114,6 +183,7 @@ fn register_functions(
 pub fn test_database() -> Connection {
     let mut db = Connection::open_in_memory().unwrap();
     configure(&db).unwrap();
+    db.execute_batch("PRAGMA foreign_keys=ON").unwrap();
     register_functions(&db, None).unwrap();
     migrate(&mut db).unwrap();
     db

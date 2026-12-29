@@ -1,6 +1,7 @@
 use super::{Command, Next, Publish, Start, UNAVAILABLE, Voice, objects};
-use crate::{Context, Error, RpcResult, conversations::can_send, messages, now};
+use crate::{Context, Error, RpcResult, View, conversations::can_send, messages, now};
 use rusqlite::{OptionalExtension, params};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub(super) const RETENTION: i64 = 15 * 24 * 60 * 60 * 1000;
@@ -200,7 +201,20 @@ fn begin(ctx: &Context<'_>, input: &Start) -> Result<(), Error> {
     Ok(())
 }
 
-fn download(ctx: &Context<'_>, conversation: i64, message: i64, item: Option<i64>) -> RpcResult {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Download {
+    conversation: i64,
+    message: i64,
+    item: Option<i64>,
+}
+
+pub(super) fn download(ctx: &View<'_>, target: Download) -> RpcResult {
+    let Download {
+        conversation,
+        message,
+        item,
+    } = target;
     if conversation <= 0 || message <= 0 || item.is_some_and(|v| !(1..=50).contains(&v)) {
         return Err(Error::Invalid);
     }
@@ -244,14 +258,6 @@ fn prepare_finish(ctx: &Context<'_>, finish: Publish) -> Result<Next, Error> {
 
 pub(super) fn prepare(ctx: &Context<'_>, command: Command) -> Result<Next, Error> {
     use Command::*;
-    if let Get {
-        conversation,
-        message,
-        item,
-    } = command
-    {
-        return download(ctx, conversation, message, item).map(Next::Done);
-    }
     if let Finish(finish) = command {
         return prepare_finish(ctx, finish);
     }

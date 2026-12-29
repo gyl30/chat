@@ -1,4 +1,4 @@
-use crate::{Context, Error, RpcResult, now};
+use crate::{Context, Error, RpcResult, View, now};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -23,14 +23,19 @@ pub fn audience(db: &Connection, id: i64) -> Result<BTreeSet<i64>, Error> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-enum ContactCommand {
+enum ContactQuery {
     GetContacts {},
-    GetPresence {},
     GetFriendRequests {},
     ListBlockedUsers {},
     GetUserProfile { user: i64 },
-    SetUserProfile { nickname: String, signature: String },
     SearchUsers { query: String },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum ContactCommand {
+    GetPresence {},
+    SetUserProfile { nickname: String, signature: String },
     BlockUser { user: i64 },
     UnblockUser { user: i64 },
     SendFriendRequest { user: i64 },
@@ -51,14 +56,31 @@ fn group_name(name: &str) -> bool {
     label(name) && !name.trim().is_empty() && name != "我的好友"
 }
 
+pub fn read(ctx: &View<'_>, method: &str, p: &Value) -> RpcResult {
+    use ContactQuery::*;
+    match serde_json::from_value(json!({(method):p}))? {
+        GetContacts {} => list(ctx),
+        GetFriendRequests {} => requests(ctx),
+        GetUserProfile { user } if user > 0 => profile(ctx, user),
+        SearchUsers { query } if !query.is_empty() => users(ctx, Some(query)),
+        ListBlockedUsers {} => users(ctx, None),
+        _ => Err(Error::Invalid),
+    }
+}
+
+fn profile(ctx: &View<'_>, id: i64) -> RpcResult {
+    let can_view = audience(ctx.db, ctx.user)?.contains(&id);
+    ctx.db.query_row("SELECT username,nickname,CASE WHEN ? THEN signature ELSE '' END FROM users WHERE id=?",
+        params![can_view,id],|r|Ok(json!({"id":id,"username":r.get::<_,String>(0)?,"nickname":r.get::<_,String>(1)?,"signature":r.get::<_,String>(2)?})))
+        .optional()?.ok_or(Error::Rpc(-32006,"User unavailable"))
+}
+
 pub fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResult {
     use ContactCommand::*;
     let db = ctx.db;
     let u = ctx.user;
     let request: ContactCommand = serde_json::from_value(json!({(method):p}))?;
     let change = match request {
-        GetContacts {} => return list(ctx),
-        GetFriendRequests {} => return requests(ctx),
         GetPresence {} => {
             let rows = db
                 .prepare_cached(
@@ -70,12 +92,6 @@ pub fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResult {
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             return Ok(json!({"users":rows}));
-        }
-        GetUserProfile { user: id } if id > 0 => {
-            let can_view = audience(db, u)?.contains(&id);
-            return db.query_row("SELECT username,nickname,CASE WHEN ? THEN signature ELSE '' END FROM users WHERE id=?",
-                params![can_view,id],|r|Ok(json!({"id":id,"username":r.get::<_,String>(0)?,"nickname":r.get::<_,String>(1)?,"signature":r.get::<_,String>(2)?})))
-                .optional()?.ok_or(Error::Rpc(-32006,"User unavailable"));
         }
         SetUserProfile {
             nickname,
@@ -90,8 +106,6 @@ pub fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResult {
             }
             return Ok(json!({"changed":true}));
         }
-        SearchUsers { query } if !query.is_empty() => return users(ctx, Some(query)),
-        ListBlockedUsers {} => return users(ctx, None),
         BlockUser { user } | UnblockUser { user } if user > 0 && user != u => {
             return block(ctx, user, method == "block_user");
         }
@@ -134,7 +148,7 @@ pub fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResult {
     Ok(json!({"changed":true}))
 }
 
-fn list(ctx: &Context<'_>) -> RpcResult {
+fn list(ctx: &View<'_>) -> RpcResult {
     let groups = ctx
         .db
         .prepare_cached(
@@ -151,7 +165,7 @@ fn list(ctx: &Context<'_>) -> RpcResult {
     Ok(json!({"users":users,"groups":groups}))
 }
 
-fn users(ctx: &Context<'_>, query: Option<String>) -> RpcResult {
+fn users(ctx: &View<'_>, query: Option<String>) -> RpcResult {
     let (sql, args) = if query.is_some() {
         ("SELECT id FROM users WHERE id<>?1 AND deleted_at IS NULL AND (instr(chat_lower(username),chat_lower(?2))=1
          OR instr(chat_lower(nickname),chat_lower(?2))>0) ORDER BY (username=?2) DESC,username COLLATE chat_natural,id LIMIT 20", params![ctx.user, query])
@@ -170,7 +184,7 @@ fn users(ctx: &Context<'_>, query: Option<String>) -> RpcResult {
     Ok(json!({"users":users}))
 }
 
-fn requests(ctx: &Context<'_>) -> RpcResult {
+fn requests(ctx: &View<'_>) -> RpcResult {
     let (mut incoming, mut outgoing) = (vec![], vec![]);
     let mut stmt=ctx.db.prepare_cached("SELECT requester_id,recipient_id,created_at FROM friend_requests WHERE requester_id=?1 OR recipient_id=?1
         ORDER BY created_at DESC, max(requester_id,recipient_id) DESC,min(requester_id,recipient_id) DESC")?;

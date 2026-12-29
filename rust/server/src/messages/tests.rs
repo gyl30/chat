@@ -26,6 +26,7 @@ fn room() -> (State, mpsc::Receiver<Value>) {
             expires: now() + 300_000,
             username: if id == 1 { "a" } else { "b" }.to_owned(),
             device: String::new(),
+            seen: Default::default(),
         };
         let peer = Peer {
             login,
@@ -38,7 +39,7 @@ fn room() -> (State, mpsc::Receiver<Value>) {
 }
 
 fn call(state: &mut State, client: u64, method: &str, params: Value) -> RpcResult {
-    state.transaction(client, |ctx| super::handle(ctx, method, &params))
+    crate::session::call(state, client, method, &params)
 }
 
 #[test]

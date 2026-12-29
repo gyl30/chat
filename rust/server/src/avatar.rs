@@ -1,4 +1,4 @@
-use crate::{Context, Error, RpcResult, contacts, conversations, now};
+use crate::{Context, Error, RpcResult, View, contacts, conversations, now};
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use flate2::{Decompress, FlushDecompress, Status};
 use rusqlite::{OptionalExtension, params};
@@ -38,12 +38,15 @@ enum Command {
     ClearAvatar {
         conversation: Option<i64>,
     },
-    GetAvatar {
-        user: Option<i64>,
-        conversation: Option<i64>,
-        revision: i64,
-        offset: usize,
-    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Chunk {
+    user: Option<i64>,
+    conversation: Option<i64>,
+    revision: i64,
+    offset: usize,
 }
 
 pub fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResult {
@@ -127,23 +130,11 @@ pub fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResult {
             }
             save(ctx, conversation, None)
         }
-        GetAvatar {
-            user,
-            conversation,
-            revision,
-            offset,
-        } if revision >= 0
-            && offset <= MAX_SIZE
-            && user.is_some() != conversation.is_some()
-            && user.or(conversation).is_some_and(|id| id > 0) =>
-        {
-            read(ctx, user, conversation, revision, offset)
-        }
         _ => Err(Error::Invalid),
     }
 }
 
-fn authorize(ctx: &Context<'_>, group: Option<i64>) -> Result<(), Error> {
+fn authorize(ctx: &View<'_>, group: Option<i64>) -> Result<(), Error> {
     if let Some(group) = group {
         if group <= 0 {
             return Err(Error::Invalid);
@@ -156,13 +147,23 @@ fn authorize(ctx: &Context<'_>, group: Option<i64>) -> Result<(), Error> {
     Ok(())
 }
 
-fn read(
-    ctx: &Context<'_>,
-    user: Option<i64>,
-    group: Option<i64>,
-    revision: i64,
-    offset: usize,
-) -> RpcResult {
+pub fn read(ctx: &View<'_>, _: &str, p: &Value) -> RpcResult {
+    if !p.is_object() {
+        return Err(Error::Invalid);
+    }
+    let Chunk {
+        user,
+        conversation: group,
+        revision,
+        offset,
+    } = Chunk::deserialize(p)?;
+    if revision < 0
+        || offset > MAX_SIZE
+        || user.is_some() == group.is_some()
+        || user.or(group).is_none_or(|id| id <= 0)
+    {
+        return Err(Error::Invalid);
+    }
     let mut stmt = ctx.db.prepare_cached(
         "WITH target AS (
             SELECT u.avatar_revision,a.size,a.media_type,a.data

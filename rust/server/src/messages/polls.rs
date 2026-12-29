@@ -1,5 +1,5 @@
 use super::{audience, parse};
-use crate::{Context, Error, RpcResult};
+use crate::{Context, Error, RpcResult, View};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -164,7 +164,7 @@ impl Ballot {
         )
     }
 
-    fn voters(&self, ctx: &Context<'_>, id: i64, choice: usize, after: i64) -> RpcResult {
+    fn voters(&self, ctx: &View<'_>, id: i64, choice: usize, after: i64) -> RpcResult {
         if self.settings.anonymous || (!self.closed && self.selection(ctx.user) == 0) {
             return Err(FORBIDDEN);
         }
@@ -191,7 +191,7 @@ impl Ballot {
         Ok(json!({"members":members,"next":next}))
     }
 
-    fn vote(&mut self, ctx: &Context<'_>, id: i64, choices: i64) -> Result<bool, Error> {
+    fn vote(&mut self, ctx: &mut Context<'_>, id: i64, choices: i64) -> Result<bool, Error> {
         if self.closed {
             return Err(Error::Rpc(-32009, "Poll closed"));
         }
@@ -229,72 +229,106 @@ pub(super) fn summary(db: &Connection, id: i64, user: i64) -> RpcResult {
     Ballot::load(db, id)?.project(db, id, user)
 }
 
-pub(super) fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResult {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Query {
-        conversation: i64,
-        message: i64,
-        choice: Option<usize>,
-        choices: Option<i64>,
-        after: Option<i64>,
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Query {
+    conversation: i64,
+    message: i64,
+    choice: Option<usize>,
+    choices: Option<i64>,
+    after: Option<i64>,
+}
+
+impl Query {
+    fn parse(method: &str, p: &Value) -> Result<Self, Error> {
+        let query: Self = parse(p)?;
+        if query.message <= 0
+            || query.conversation <= 0
+            || query.choice.is_some() != (method == "get_poll_voters")
+            || query.choices.is_some() != (method == "vote_poll")
+            || query.choice == Some(0)
+            || query.after.is_some_and(|v| v < 0 || query.choice.is_none())
+            || query.choices.is_some_and(|v| v < 0)
+        {
+            return Err(Error::Invalid);
+        }
+        Ok(query)
     }
-    let Query {
-        conversation,
-        message: id,
-        choice,
-        choices,
-        after,
-    } = parse(p)?;
-    if id <= 0
-        || conversation <= 0
-        || choice.is_some() != (method == "get_poll_voters")
-        || choices.is_some() != (method == "vote_poll")
-        || choice == Some(0)
-        || after.is_some_and(|v| v < 0 || choice.is_none())
-        || choices.is_some_and(|v| v < 0)
-    {
-        return Err(Error::Invalid);
-    }
-    let db = ctx.db;
-    let (question, can_close) = db
-        .prepare_cached(
-            "SELECT m.body,m.sender_id=?1 OR c.owner_id=?1 OR own.is_admin
+}
+
+struct Opened {
+    question: String,
+    can_close: bool,
+    ballot: Ballot,
+}
+
+impl Opened {
+    fn load(ctx: &View<'_>, query: &Query) -> Result<Self, Error> {
+        let (question, can_close) = ctx
+            .db
+            .prepare_cached(
+                "SELECT m.body,m.sender_id=?1 OR c.owner_id=?1 OR own.is_admin
         FROM readable_messages m JOIN conversations c ON c.id=m.conversation_id
         JOIN conversation_members own ON own.conversation_id=c.id AND own.user_id=?1
         WHERE c.id=?2 AND m.id=?3 AND NOT m.deleted AND m.id>own.visible_after AND m.content='poll'",
-        )?
-        .query_row([ctx.user, conversation, id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))
-        .optional()?
-        .ok_or(MISSING)?;
-    let mut ballot = Ballot::load(db, id)?;
-    if let Some(choice) = choice {
-        return ballot.voters(ctx, id, choice, after.unwrap_or(0));
+            )?
+            .query_row([ctx.user, query.conversation, query.message], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()?
+            .ok_or(MISSING)?;
+        Ok(Self {
+            question,
+            can_close,
+            ballot: Ballot::load(ctx.db, query.message)?,
+        })
     }
-    let changed = if let Some(mask) = choices {
+
+    fn reply(self, ctx: &View<'_>, id: i64) -> RpcResult {
+        Ok(
+            json!({"summary":self.ballot.project(ctx.db,id,ctx.user)?,"can_close":self.can_close,"question":self.question}),
+        )
+    }
+}
+
+pub(super) fn read(ctx: &View<'_>, method: &str, p: &Value) -> RpcResult {
+    let query = Query::parse(method, p)?;
+    let poll = Opened::load(ctx, &query)?;
+    match query.choice {
+        Some(choice) => poll
+            .ballot
+            .voters(ctx, query.message, choice, query.after.unwrap_or(0)),
+        None => poll.reply(ctx, query.message),
+    }
+}
+
+pub(super) fn change(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResult {
+    let query = Query::parse(method, p)?;
+    let mut poll = Opened::load(ctx, &query)?;
+    let id = query.message;
+    let ballot = &mut poll.ballot;
+    let changed = if let Some(mask) = query.choices {
         ballot.vote(ctx, id, mask)?
-    } else if method == "close_poll" {
-        if !can_close {
+    } else {
+        if !poll.can_close {
             return Err(FORBIDDEN);
         }
         !std::mem::replace(&mut ballot.closed, true)
-    } else {
-        false
     };
     if changed {
         ballot.revision += 1;
-        db.execute(
+        ctx.db.execute(
             "UPDATE polls SET revision=?,closed=? WHERE message=?",
             params![ballot.revision, ballot.closed, id],
         )?;
-        for (user, _) in audience(ctx, conversation, id)? {
-            let summary = ballot.project(db, id, user)?;
+        for (user, _) in audience(ctx, query.conversation, id)? {
+            let summary = ballot.project(ctx.db, id, user)?;
             ctx.notify(
                 user,
                 "poll_updated",
-                json!({"conversation":conversation,"message":id,"summary":summary}),
+                json!({"conversation":query.conversation,"message":id,"summary":summary}),
             );
         }
     }
-    Ok(json!({"summary":ballot.project(db,id,ctx.user)?,"can_close":can_close,"question":question}))
+    poll.reply(ctx, id)
 }

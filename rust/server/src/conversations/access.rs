@@ -1,5 +1,5 @@
 use super::groups::{consume_request, join as add_member, manager};
-use crate::{Context, Error, RpcResult, now};
+use crate::{Context, Error, RpcResult, View, now};
 use rand::Rng;
 use rusqlite::{OptionalExtension, params};
 use serde_json::json;
@@ -35,51 +35,49 @@ impl InviteAttempts {
     }
 }
 
-pub(super) enum Invite {
-    Inspect,
-    Create,
-    Revoke,
-}
-
-pub(super) fn invite(ctx: &mut Context<'_>, group: i64, action: Invite) -> RpcResult {
+fn token(ctx: &View<'_>, group: i64) -> Result<Option<String>, Error> {
     manager(ctx, group)?;
-    let mut token: Option<String> = ctx.db.query_row(
+    Ok(ctx.db.query_row(
         "SELECT invite_token FROM conversations WHERE id=?",
         [group],
         |r| r.get(0),
-    )?;
-    match action {
-        Invite::Create if token.is_none() => {
-            let mut rng = rand::rng();
-            for _ in 0..5 {
-                let code: String = (0..8)
-                    .map(|_| ALPHABET[rng.random_range(0..ALPHABET.len())] as char)
-                    .collect();
-                if ctx.db.execute(
-                    "UPDATE OR IGNORE conversations SET invite_token=? WHERE id=?",
-                    params![code, group],
-                )? > 0
-                {
-                    token = Some(code);
-                    break;
-                }
-            }
-            if token.is_none() {
-                return Err(Error::Server);
-            }
-            ctx.changed(group)?;
-        }
-        Invite::Revoke if token.is_some() => {
-            ctx.db.execute(
-                "UPDATE conversations SET invite_token=NULL WHERE id=?",
-                [group],
-            )?;
-            token = None;
-            ctx.changed(group)?;
-        }
-        _ => {}
+    )?)
+}
+
+pub(super) fn invite(ctx: &View<'_>, group: i64) -> RpcResult {
+    Ok(json!({"token":token(ctx, group)?}))
+}
+
+pub(super) fn create_invite(ctx: &mut Context<'_>, group: i64) -> RpcResult {
+    if let Some(token) = token(ctx, group)? {
+        return Ok(json!({"token":token}));
     }
-    Ok(json!({"token":token}))
+    let mut rng = rand::rng();
+    for _ in 0..5 {
+        let code: String = (0..8)
+            .map(|_| ALPHABET[rng.random_range(0..ALPHABET.len())] as char)
+            .collect();
+        if ctx.db.execute(
+            "UPDATE OR IGNORE conversations SET invite_token=? WHERE id=?",
+            params![code, group],
+        )? > 0
+        {
+            ctx.changed(group)?;
+            return Ok(json!({"token":code}));
+        }
+    }
+    Err(Error::Server)
+}
+
+pub(super) fn revoke_invite(ctx: &mut Context<'_>, group: i64) -> RpcResult {
+    if token(ctx, group)?.is_some() {
+        ctx.db.execute(
+            "UPDATE conversations SET invite_token=NULL WHERE id=?",
+            [group],
+        )?;
+        ctx.changed(group)?;
+    }
+    Ok(json!({"token":null}))
 }
 
 fn publish(ctx: &mut Context<'_>, group: i64, user: i64, state: &str) -> Result<(), Error> {
@@ -153,7 +151,7 @@ pub(super) fn join(ctx: &mut Context<'_>, token: &str) -> RpcResult {
     Ok(json!({"conversation":group,"title":title,"member_count":count,"state":state}))
 }
 
-pub(super) fn requests(ctx: &Context<'_>, group: i64, before: Option<i64>) -> RpcResult {
+pub(super) fn requests(ctx: &View<'_>, group: i64, before: Option<i64>) -> RpcResult {
     manager(ctx, group)?;
     let mut stmt = ctx.db.prepare_cached(
         "SELECT u.id,u.username,u.avatar_revision,a.user_id IS NOT NULL,r.created_at,u.nickname

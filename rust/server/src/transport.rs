@@ -1,7 +1,8 @@
 use crate::{
     Database, Error, Options, RpcResult,
     account::{self, Client},
-    attachments, now, session,
+    attachments, now,
+    session::{self, Handler},
 };
 use axum::{
     Router,
@@ -164,7 +165,7 @@ enum Route {
     Login,
     Account,
     Attachment,
-    Session(session::Handler),
+    Session(Handler),
 }
 
 impl Route {
@@ -174,7 +175,7 @@ impl Route {
             "authenticate" | "resume_session" => return Ok(Self::Login),
             "delete_account" | "change_password" => Self::Account,
             "begin_attachment" | "query_attachment" | "confirm_attachment"
-            | "finish_attachment" | "get_attachment" | "pause_attachment" | "resume_attachment"
+            | "finish_attachment" | "pause_attachment" | "resume_attachment"
             | "cancel_attachment" => Self::Attachment,
             _ => Self::Session(session::route(method)?),
         };
@@ -187,7 +188,7 @@ impl Route {
 
 async fn dispatch(db: &Database, client: &mut Client, method: String, p: Value) -> RpcResult {
     let id = client.id;
-    let route = Route::resolve(&method, client.expires.is_some())?;
+    let route = Route::resolve(&method, client.peer.is_some())?;
     if !p.is_object() {
         return Err(Error::Invalid);
     }
@@ -196,7 +197,11 @@ async fn dispatch(db: &Database, client: &mut Client, method: String, p: Value) 
         Route::Login => account::authenticate(db, client, method == "resume_session", p).await,
         Route::Account => account::update(db, id, method == "delete_account", p).await,
         Route::Attachment => attachments::handle(db, id, method, p).await,
-        Route::Session(handler) => {
+        Route::Session(Handler::Read(handler)) => {
+            let peer = client.peer.as_ref().ok_or(Error::Server)?;
+            session::read(db, id, peer, move |view| handler(view, &method, &p)).await
+        }
+        Route::Session(Handler::Write(handler)) => {
             db.run(move |s| s.transaction(id, |ctx| handler(ctx, &method, &p)))
                 .await
         }
@@ -227,7 +232,7 @@ async fn process(db: &Database, client: &mut Client, input: &[u8]) -> Option<Rep
     };
     Some(Reply {
         value,
-        expires: client.expires,
+        expires: client.peer.as_ref().map(|peer| peer.login.expires),
         logout,
     })
 }
@@ -240,7 +245,7 @@ async fn exchange(mut socket: WebSocket, db: &Database, id: u64, mut deadline: I
         id,
         events,
         close,
-        expires: None,
+        peer: None,
     };
     let (enqueue, requests) = mpsc::channel::<axum::body::Bytes>(128);
     let results = stream::unfold(

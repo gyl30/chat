@@ -15,7 +15,6 @@ proptest! {
             prop_assert_eq!(message["id"].as_i64(), Some(id));
             prop_assert_eq!(&inbox.try_recv().unwrap()["method"], "message");
         }
-        let read = crate::session::route("mark_read").unwrap();
         let mut through = 0;
         let mut deleted = std::collections::HashSet::new();
         for (id, delete) in retries {
@@ -24,9 +23,7 @@ proptest! {
                 call(&mut state, 1, "delete_message", params).unwrap();
                 deleted.insert(id).then_some("message_updated")
             } else {
-                let result = state
-                    .transaction(2, |ctx| read(ctx, "mark_read", &params))
-                    .unwrap();
+                let result = call(&mut state, 2, "mark_read", params).unwrap();
                 let advanced = id > through;
                 through = through.max(id);
                 prop_assert_eq!(result["message"].as_i64(), Some(through));
@@ -161,11 +158,8 @@ proptest! {
                 json!({"conversation":1}),
             ),
         ] {
-            let handler = crate::session::route(method).unwrap();
             for count in [1, 0] {
-                let result = state
-                    .transaction(1, |ctx| handler(ctx, method, &params))
-                    .unwrap();
+                let result = call(&mut state, 1, method, params.clone()).unwrap();
                 prop_assert_eq!(
                     result[key].as_array().unwrap().len(),
                     count,
@@ -194,6 +188,7 @@ proptest! {
                     expires: now() + 300_000,
                     username: "a".into(),
                     device: "other".into(),
+                    seen: Default::default(),
                 },
                 events: tx,
                 close: watch::channel(Status::Connected).0,
