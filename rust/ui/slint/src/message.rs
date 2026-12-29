@@ -102,7 +102,7 @@ impl BodyLayout {
             pixel_size: Some(i_slint_core::lengths::LogicalLength::new(skin.body)),
             ..Default::default()
         };
-        let line_height = text_line_height(&mut fonts, &request).map(|h| h.get() / skin.body);
+        let line_height = text_line_height(&mut fonts, &request, None).map(|h| h.get() / skin.body);
         let families = [
             FontFamilyName::named(&skin.family),
             FontFamilyName::Generic(GenericFamily::SansSerif),
@@ -385,6 +385,34 @@ mod tests {
         window.dispatch_event(WindowEvent::PointerPressed { position, button });
         window.dispatch_event(WindowEvent::PointerReleased { position, button });
         opened.take()
+    }
+
+    #[test]
+    fn a_title_is_redrawn_after_many_other_texts_changed() {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
+        slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
+        let ui = ChatWindow::new().unwrap();
+        super::super::apply_theme(&ui, Preference::default(), false);
+        ui.set_connected(true);
+        ui.set_active("1".into());
+        ui.set_room_title("讨论组 100".into());
+        ui.show().unwrap();
+        window.set_size(SIZE);
+        let mut pixels = vec![Rgb8Pixel::default(); (SIZE.width * SIZE.height) as usize];
+        let mut draw = || {
+            slint::platform::update_timers_and_animations();
+            window.draw_if_needed(|renderer| {
+                renderer.render(&mut pixels, SIZE.width as usize);
+            });
+            pixels.clone()
+        };
+        for round in 0..2000 {
+            ui.set_notice(round.to_string().into());
+            draw();
+        }
+        let before = draw();
+        ui.set_room_title("讨论组 101".into());
+        assert!(draw() != before, "标题没有重画");
     }
 
     #[test]
