@@ -1,3 +1,4 @@
+mod bubble;
 mod tools;
 
 use super::Event;
@@ -401,17 +402,6 @@ fn message_row(
         jump.set_halign(Align::Start);
         row.append(&jump);
     }
-    let line = gtk::Box::new(Horizontal, 0);
-    line.set_halign(if message.mine {
-        Align::End
-    } else {
-        Align::Start
-    });
-    line.add_css_class(if message.attached {
-        "continuation"
-    } else {
-        "first"
-    });
     let bubble = gtk::Box::new(Vertical, 0);
     bubble.add_css_class("bubble");
     let mid = message.id;
@@ -464,7 +454,6 @@ fn message_row(
         .use_markup(true)
         .wrap(true)
         .wrap_mode(pango::WrapMode::WordChar)
-        .max_width_chars(54)
         .selectable(true)
         .xalign(0.0)
         .build();
@@ -476,8 +465,6 @@ fn message_row(
         }
         glib::Propagation::Stop
     });
-    let content = gtk::Box::new(Horizontal, 0);
-    content.append(&body);
     let meta = gtk::Box::new(Horizontal, 3);
     meta.add_css_class("message-meta");
     meta.set_valign(Align::End);
@@ -490,29 +477,29 @@ fn message_row(
     if let Some(status) = message.receipt {
         meta.append(&receipt(status));
     }
-    content.append(&meta);
-    bubble.append(&content);
-    if message.show_avatar {
+    let content = bubble::content(&bubble, body, meta);
+    let line = if message.show_avatar {
         let frame = gtk::Overlay::builder().child(&bubble).build();
         frame.add_overlay(&bubble_tail(message.mine));
-        line.append(&frame);
         let picture = avatar(&message.initial, message.avatar_index, "author");
         picture.set_valign(Align::End);
         picture.add_css_class(if message.mine { "outgoing" } else { "incoming" });
-        if message.mine {
-            line.append(&picture);
-        } else {
-            line.prepend(&picture);
-        }
+        bubble::line(&frame, bubble, content, Some(picture), message.mine)
     } else {
         bubble.add_css_class("joined");
-        line.append(&bubble);
+        let line = bubble::line(&bubble.clone(), bubble, content, None, message.mine);
         line.add_css_class(if message.mine {
             "reserve-right"
         } else {
             "reserve-left"
         });
-    }
+        line
+    };
+    line.add_css_class(if message.attached {
+        "continuation"
+    } else {
+        "first"
+    });
     row.append(&line);
     row
 }
