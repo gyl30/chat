@@ -203,7 +203,7 @@ impl App {
         {
             self.timeline.last_read = seen;
         }
-        Task::none()
+        self.load_pictures()
     }
 
     pub fn remember(&mut self) {

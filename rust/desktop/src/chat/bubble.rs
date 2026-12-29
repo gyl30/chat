@@ -265,7 +265,10 @@ impl App {
                 id,
                 on_click: select.clone(),
             };
-            let rendered: Ui<'_> = if let Some(markdown) = self.timeline.markdown.get(&id) {
+            let picture = self.picture(m);
+            let rendered: Ui<'_> = if picture.is_some() {
+                message.plain(string(&m["caption"]), font)
+            } else if let Some(markdown) = self.timeline.markdown.get(&id) {
                 iced::widget::markdown::view_with(markdown, self.theme(), &message)
             } else if let Some(file) = m["attachment"]["filename"].as_str() {
                 message.plain(&format!("附件　{file} {}", string(&m["caption"])), font)
@@ -303,7 +306,7 @@ impl App {
             } else {
                 colors.bubble_in
             });
-            let mut contents = row![inner.push(body)];
+            let mut contents = row![inner.push(picture).push(body)];
             if show_avatar {
                 let padding = u16::from(metrics.padding_vertical) * 2;
                 contents = contents.push(
@@ -339,12 +342,6 @@ impl App {
                 && let Some(tasks) = self.download_rows(id, None)
             {
                 content = content.push(tasks);
-            }
-            if string(&m["attachment"]["media_type"]).starts_with("image/") {
-                content = content.push(link(
-                    "查看图片",
-                    Action::Files(files::FileAction::Preview(id, None)),
-                ));
             }
             if m["attachment"]["voice"].is_object() {
                 content = content.push(self.voice(m));

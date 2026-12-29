@@ -10,6 +10,7 @@ pub mod preferences;
 pub mod rich_text;
 pub mod scale;
 pub mod screen;
+pub mod thumbnails;
 pub mod voice;
 
 pub fn decode_picture(path: &std::path::Path) -> Result<image::DynamicImage, String> {

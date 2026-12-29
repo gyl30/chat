@@ -1,6 +1,7 @@
 mod avatar;
 mod notifications;
-use chat_ui_media::voice;
+mod pictures;
+use chat_ui_media::{thumbnails::{Status, Thumbnails}, voice};
 
 use super::*;
 use crate::view::{self, Ui};
@@ -37,6 +38,7 @@ enum Sound {
 pub(super) struct Media {
     session: Option<Session>,
     avatars: avatar::Avatars,
+    pictures: Thumbnails<Handle>,
     notices: notifications::Notices,
     sound: Sound,
     task: Option<iced::task::Handle>,
@@ -46,6 +48,14 @@ pub(super) struct Media {
 impl Media {
     pub fn recording(&self) -> bool {
         matches!(self.sound, Sound::Recording { .. })
+    }
+    /// 连接变化后重建会话相关状态，已加载的图片继续使用。
+    fn reconnect(&mut self) {
+        self.pictures.restart();
+        *self = Self {
+            pictures: std::mem::take(&mut self.pictures),
+            ..Self::default()
+        };
     }
     pub fn sending(&self) -> bool {
         matches!(self.sound, Sound::Sending)
@@ -70,6 +80,8 @@ pub(super) enum MediaAction {
     Choose(bool),
     Uploaded(u64, Avatar, Result<Option<i64>, String>),
     Fetched(u64, Avatar, i64, Option<(i64, Option<Handle>)>),
+    Loaded(u64, i64, Result<Handle, Status>),
+    Reload(i64),
     Record,
     Stop,
     Submit,
@@ -82,7 +94,7 @@ impl App {
         static SESSION: AtomicU64 = AtomicU64::new(1);
         match event {
             Event::Online(_) => {
-                self.media = Media::default();
+                self.media.reconnect();
                 if let Some(client) = self.client.as_ref() {
                     match client.transfer() {
                         Ok(transfer) => {
@@ -96,13 +108,13 @@ impl App {
                     }
                 }
             }
-            Event::Offline | Event::LoggedOut(_) => self.media = Media::default(),
-            Event::Notification(kind, p)
-                if kind == "message_updated"
-                    && p["deleted"] == true
-                    && matches!(self.media.sound, Sound::Playing {message, ..} if p["id"]==message) =>
-            {
-                self.media.stop()
+            Event::Offline => self.media.reconnect(),
+            Event::LoggedOut(_) => self.media = Media::default(),
+            Event::Notification(kind, p) if kind == "message_updated" && p["deleted"] == true => {
+                self.media.pictures.forget(number(&p["id"]));
+                if matches!(self.media.sound, Sound::Playing {message, ..} if p["id"]==message) {
+                    self.media.stop()
+                }
             }
             _ => {}
         }
@@ -164,6 +176,14 @@ impl App {
             }
             Fetched(s, key, revision, picture) if s == id => {
                 self.media.avatars.received(key, revision, picture)
+            }
+            Loaded(s, message, image) if s == id => {
+                self.media.pictures.finish(message, image);
+                return self.load_pictures();
+            }
+            Reload(message) => {
+                self.media.pictures.forget(message);
+                return self.load_pictures();
             }
             Play(mid) if matches!(self.media.sound,Sound::Playing {message, ..} if message==mid) => {
                 if let Sound::Playing { pause, .. } = &self.media.sound {

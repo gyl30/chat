@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+base64.workspace = true
 chat-client.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 rfd = "0.17"
