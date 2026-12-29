@@ -35,6 +35,29 @@ async def check_page_ceiling(db, reader, owner, group):
     print("PASS 首页包含最大编号，显式游标排除自身")
 
 
+async def check_sparse_pages(db, reader, other, direct):
+    hidden = (await other.ok("create_group", title="不可见", members=[3]))["conversation"]
+    with sqlite3.connect(db) as conn:
+        conn.executemany(
+            "INSERT INTO messages(conversation_id,sender_id,body,created_at) VALUES(?,2,'稀疏关键词',1)",
+            [(direct if n % 13 == 0 else hidden,) for n in range(1400)],
+        )
+        expected = [
+            row[0]
+            for row in conn.execute(
+                "SELECT id FROM messages WHERE conversation_id=? AND body='稀疏关键词' ORDER BY id DESC", (direct,)
+            )
+        ]
+    pages = []
+    cursor = {}
+    while cursor is not None:
+        page = await reader.ok("search_all_messages", query="稀疏关键词", **cursor)
+        pages.append([row["id"] for row in page["messages"]])
+        cursor = {"before": page["next_before"]} if page.get("next_before") else None
+    assert pages == [expected[:50], expected[50:100], expected[100:]], pages
+    print("PASS 稀疏命中跨越最近消息范围时分页完整")
+
+
 async def run():
     async with fixture() as (db, login, a, b, direct, _):
         c = await login("c", "c", True)
@@ -151,6 +174,7 @@ async def run():
             "messages"
         ]
         assert "error" in await a.ask("get_messages", conversation=group, around=fresh)
+        await check_sparse_pages(db, a, b, direct)
         await check_page_ceiling(db, a, b, group)
         print(
             "PASS combined and filter-only global search, mixed-case schemes, literal spaces/%/_/quotes, hidden scope, dates, pagination and permission",
