@@ -13,7 +13,8 @@ use axum::{
 use chat_protocol::{MAX_REQUEST_SIZE, Request};
 use futures_util::{StreamExt, stream};
 use hyper_util::{rt::TokioIo, service::TowerToHyperService};
-use serde_json::{Value, json};
+use serde::Serialize;
+use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 use tokio::{
     net::TcpListener,
@@ -208,30 +209,42 @@ async fn dispatch(db: &Database, client: &mut Client, method: String, p: Value) 
     }
 }
 
+#[derive(Serialize)]
+struct Success<'a> {
+    id: &'a Value,
+    jsonrpc: &'static str,
+    result: &'a Value,
+}
+
 struct Reply {
-    value: Value,
+    text: String,
     expires: Option<i64>,
     logout: bool,
 }
 
 async fn process(db: &Database, client: &mut Client, input: &[u8]) -> Option<Reply> {
     let mut logout = false;
-    let value = match Request::parse(std::str::from_utf8(input).unwrap_or_default()) {
-        Err(response) => response,
+    let text = match Request::parse(std::str::from_utf8(input).unwrap_or_default()) {
+        Err(response) => response.to_string(),
         Ok(None) => return None,
         Ok(Some(Request { id, method, params })) => {
             let ending = matches!(method.as_str(), "logout_session" | "delete_account");
             match dispatch(db, client, method, params).await {
                 Ok(result) => {
                     logout = ending;
-                    json!({"jsonrpc":"2.0","id":id,"result":result})
+                    let success = Success {
+                        id: &id,
+                        jsonrpc: "2.0",
+                        result: &result,
+                    };
+                    serde_json::to_string(&success).ok()?
                 }
-                Err(error) => error.response(id),
+                Err(error) => error.response(id).to_string(),
             }
         }
     };
     Some(Reply {
-        value,
+        text,
         expires: client.peer.as_ref().map(|peer| peer.login.expires),
         logout,
     })
@@ -282,7 +295,7 @@ async fn exchange(mut socket: WebSocket, db: &Database, id: u64, mut deadline: I
                     authenticated = true;
                     deadline = Instant::now() + Duration::from_millis((expires - now()).max(0) as u64);
                 }
-                let message = Message::text(reply.value.to_string());
+                let message = Message::text(reply.text);
                 if reply.logout {
                     if !send(&mut socket, message).await {
                         return;

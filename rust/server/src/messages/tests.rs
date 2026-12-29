@@ -225,4 +225,56 @@ fn one_frame_is_shared_unless_the_quote_is_hidden() {
     assert_eq!(serde_json::from_str::<Value>(&hidden).unwrap(), full);
 }
 
+#[test]
+fn history_page_matches_each_message_read_alone() {
+    let (mut state, _inbox) = room();
+    let send = |state: &mut State, id: i64, extra: Value| {
+        let mut params = json!({"conversation":1,"client_id":id});
+        params
+            .as_object_mut()
+            .unwrap()
+            .append(&mut extra.as_object().unwrap().clone());
+        call(state, 1 + id as u64 % 2, "send_message", params).unwrap();
+    };
+    let poll = json!({"text":"问","poll_options":["a","b"]});
+    send(
+        &mut state,
+        1,
+        json!({"text":"@a @b 你好","mention_all":false}),
+    );
+    send(&mut state, 2, json!({"text":"回复","reply_to":1}));
+    send(&mut state, 3, poll);
+    send(&mut state, 4, json!({"forward":1}));
+    send(&mut state, 5, json!({"text":"@a","markdown":true}));
+    send(&mut state, 6, json!({"bundle":[1, 2]}));
+    send(&mut state, 7, json!({"text":"删除","reply_to":5}));
+    for (client, id, emoji) in [(2, 5, "🎉"), (1, 5, "👍"), (1, 2, "👍"), (2, 2, "👍")] {
+        let reaction = json!({"conversation":1,"message":id,"emoji":emoji});
+        call(&mut state, client, "set_message_reaction", reaction).unwrap();
+    }
+    let gone = json!({"conversation":1,"message":7});
+    call(&mut state, 2, "delete_message", gone).unwrap();
+    for user in 1..=2 {
+        let page = call(&mut state, user, "get_messages", json!({"conversation":1})).unwrap();
+        let messages = page["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 7);
+        for (index, message) in messages.iter().enumerate() {
+            let alone = super::message(&state.db, user as i64, index as i64 + 1).unwrap();
+            assert_eq!(*message, alone);
+        }
+        assert_eq!(messages[0]["mentions"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            messages[1]["reactions"],
+            json!([{"emoji":"👍","users":[1,2]}])
+        );
+        assert_eq!(
+            messages[4]["reactions"][0],
+            json!({"emoji":"🎉","users":[2]})
+        );
+        assert_eq!(messages[4]["mentions"], json!([{"user":1,"username":"a"}]));
+        assert_eq!(messages[2]["poll"]["participants"], 0);
+        assert_eq!(messages[6]["deleted"], true);
+    }
+}
+
 mod properties;

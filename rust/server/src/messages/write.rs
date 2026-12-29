@@ -439,7 +439,10 @@ pub(super) fn react(ctx: &mut Context<'_>, p: &Value) -> RpcResult {
         [id],
         |r| r.get(0),
     )?;
-    let result = json!({"conversation":conversation,"message":id,"reaction_revision":revision,"reactions":reactions(db,id)?});
+    let reactions = reactions(db, &format!("[{id}]"))?
+        .remove(&id)
+        .unwrap_or_else(|| json!([]));
+    let result = json!({"conversation":conversation,"message":id,"reaction_revision":revision,"reactions":reactions});
     if previous != emoji {
         let users = audience(ctx, conversation, id)?;
         ctx.notify(

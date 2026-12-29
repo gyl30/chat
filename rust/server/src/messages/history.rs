@@ -1,4 +1,4 @@
-use super::{NO_CONVERSATION, UNAVAILABLE, message, parse};
+use super::{NO_CONVERSATION, UNAVAILABLE, messages, parse};
 use crate::{Context, Error, RpcResult, View, now, storage::page_ceiling};
 use rusqlite::{OptionalExtension, Row, params};
 use serde::Deserialize;
@@ -102,11 +102,13 @@ pub(super) fn page(ctx: &View<'_>, p: &Value, searching: bool) -> RpcResult {
     let db = ctx.db;
     let conversation = page.conversation;
     let (visible_after, hidden, read) = db
-        .query_row(
+        .prepare_cached(
             "SELECT own.visible_after,coalesce(own.hidden_at>=c.activity,0),own.last_read_message_id
          FROM conversation_members own JOIN conversations c ON c.id=own.conversation_id
          WHERE c.id=?1 AND own.user_id=?2 AND (?3 IS NULL OR (?3>own.visible_after AND
          EXISTS(SELECT 1 FROM messages WHERE id=?3 AND conversation_id=?1 AND NOT deleted)))",
+        )?
+        .query_row(
             params![conversation, ctx.user, page.around],
             |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?, r.get::<_, i64>(2)?)),
         )
@@ -123,7 +125,7 @@ pub(super) fn page(ctx: &View<'_>, p: &Value, searching: bool) -> RpcResult {
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let first_unread = if page.capture_unread == Some(true) {
-        db.query_row("SELECT id FROM messages WHERE conversation_id=? AND id>? AND NOT deleted AND sender_id<>? ORDER BY id LIMIT 1", [conversation, read.max(visible_after), ctx.user], |r| {
+        db.prepare_cached("SELECT id FROM messages WHERE conversation_id=? AND id>? AND NOT deleted AND sender_id<>? ORDER BY id LIMIT 1")?.query_row([conversation, read.max(visible_after), ctx.user], |r| {
             r.get::<_, i64>(0)
         })
         .optional()?
@@ -184,14 +186,16 @@ pub(super) fn page(ctx: &View<'_>, p: &Value, searching: bool) -> RpcResult {
             false,
         )
     };
-    let messages = ids
-        .into_iter()
-        .map(|id| message(db, ctx.user, id))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(
-        json!({"messages":messages,"read_positions":positions,"has_more":has_more,"has_newer":has_newer,
-        "visible_after":visible_after,"hidden":hidden,"first_unread":first_unread}),
-    )
+    let messages = messages(db, ctx.user, &ids)?;
+    if messages.len() != ids.len() {
+        return Err(UNAVAILABLE);
+    }
+    let mut result = json!({"has_more":has_more,"has_newer":has_newer,
+        "visible_after":visible_after,"hidden":hidden,"first_unread":first_unread});
+    // json! 会把变量整个复制一遍，较大的数组直接移入。
+    result["messages"] = messages.into();
+    result["read_positions"] = positions.into();
+    Ok(result)
 }
 
 const TITLE: &str = "coalesce(c.title,nullif((SELECT remark FROM contacts WHERE owner_id=?1 AND contact_id=peer.id),''),nullif(peer.nickname,''),peer.username)";

@@ -61,7 +61,7 @@ pub(super) fn page(ctx: &View<'_>, p: &Value) -> RpcResult {
     }
     let mut stmt = ctx.db.prepare_cached(
         "SELECT b.position,b.created,b.author,b.body,b.markdown,coalesce(f.filename,''),coalesce(f.media_type,''),f.size,coalesce(b.caption,''),
-              f.duration_ms,lower(hex(f.waveform)) AS waveform
+              f.duration_ms,lower(hex(f.waveform))
        FROM bundle_items b LEFT JOIN files f ON f.object_key=b.object_key WHERE b.parent=? AND b.position>? ORDER BY b.position LIMIT 11",
     )?;
     let mut rows = stmt.query([message, after])?;
@@ -73,7 +73,7 @@ pub(super) fn page(ctx: &View<'_>, p: &Value) -> RpcResult {
             "position":r.get::<_,i64>(0)?,"created":r.get::<_,i64>(1)?,"author":r.get::<_,String>(2)?,
             "body":r.get::<_,String>(3)?,"markdown":r.get::<_,bool>(4)?,"filename":r.get::<_,String>(5)?,
             "media_type":r.get::<_,String>(6)?,"size":r.get::<_,Option<i64>>(7)?,
-            "caption":r.get::<_,String>(8)?,"voice":voice(r)?
+            "caption":r.get::<_,String>(8)?,"voice":voice(r, 9)?
         });
         bytes += serde_json::to_vec(&item)?.len();
         if let Some(last) = items.last()
