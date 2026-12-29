@@ -50,7 +50,7 @@ class chat_server
     connection_slots slots_;
     online_users users_;
     invite_attempts invite_attempts_;
-    blocking_worker passwords_{64, std::max(2U, std::thread::hardware_concurrency() / 2)};
+    blocking_worker passwords_{64, std::max(2U, std::thread::hardware_concurrency() / 4)};
     boost::corosio::tcp_server server_;
 };
 
