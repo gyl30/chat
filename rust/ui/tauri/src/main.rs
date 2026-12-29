@@ -88,6 +88,17 @@ fn stroke_preview(
 }
 
 #[tauri::command]
+fn picture(chat: tauri::State<'_, Mutex<Model>>, message: String) -> Option<String> {
+    let image = chat
+        .lock()
+        .ok()?
+        .chat
+        .thumbnail(message.parse().ok()?)?
+        .clone();
+    Some(image.uri().to_owned())
+}
+
+#[tauri::command]
 fn appearance(index: Option<usize>) -> Result<Value, String> {
     let mode = match index {
         None => Preference::load(),
@@ -139,7 +150,12 @@ fn main() {
             chat: Chat::new(),
             pending_render: false,
         }))
-        .invoke_handler(tauri::generate_handler![update, appearance, stroke_preview])
+        .invoke_handler(tauri::generate_handler![
+            update,
+            appearance,
+            picture,
+            stroke_preview
+        ])
         .setup(|app| {
             let scale = f64::from(chat_ui_core::UiScale::factor());
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())

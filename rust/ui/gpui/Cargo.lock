@@ -1017,6 +1017,7 @@ version = "0.1.0"
 dependencies = [
  "arboard",
  "ashpd 0.14.3",
+ "base64 0.22.1",
  "block2 0.6.2",
  "chat-client",
  "cosmic-text 0.15.0",

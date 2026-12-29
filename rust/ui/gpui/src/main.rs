@@ -85,6 +85,7 @@ impl ToolWidget {
 
 struct Desktop {
     wallpaper: chat_ui_core::theme::Wallpaper<Arc<gpui::RenderImage>>,
+    pictures: chat_ui_core::NativePictures<Arc<gpui::RenderImage>>,
     chat: Chat,
     preference: Preference,
     skin: &'static Theme,
@@ -344,6 +345,7 @@ impl Desktop {
         });
         Self {
             wallpaper: Default::default(),
+            pictures: Default::default(),
             chat,
             preference,
             skin,
@@ -707,6 +709,12 @@ impl Desktop {
         {
             self.timeline
                 .scroll_to_top_of_item(index + usize::from(state.more_history));
+        }
+        let unused = self.pictures.sync(&self.chat, |w, h, pixels| {
+            ToolWidget::texture((w, h, pixels.to_vec())).expect("缩略图像素完整")
+        });
+        for image in unused {
+            cx.drop_image(image, Some(window));
         }
         cx.notify();
     }

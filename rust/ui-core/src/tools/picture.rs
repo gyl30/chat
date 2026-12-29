@@ -1,4 +1,5 @@
 use super::*;
+use chat_client::Transfer;
 use image::{DynamicImage, ImageFormat, RgbaImage, imageops};
 use std::io::Cursor;
 
@@ -21,6 +22,22 @@ impl Preview {
         };
         view.scale = view.fit();
         view
+    }
+
+    pub(super) async fn load(
+        transfer: Arc<Transfer>,
+        room: i64,
+        message: i64,
+        item: Option<i64>,
+    ) -> Result<(Self, Vec<u8>), String> {
+        let dir = tempfile::tempdir().map_err(|_| "无法创建预览目录")?;
+        let path = dir.path().join("image");
+        transfer
+            .download_item(room, message, item, &path, 32 * 1024 * 1024)
+            .await?;
+        let view = Self::new(chat_ui_media::decode_picture(&path)?);
+        let png = view.render()?;
+        Ok((view, png))
     }
 
     fn fit(&self) -> f64 {
@@ -109,6 +126,18 @@ impl Preview {
 }
 
 impl Chat {
+    pub(crate) fn view_picture(&mut self, message: i64) {
+        let mut page = Page::new("图片预览");
+        page.note("正在加载图片…", "");
+        self.show_tool(page);
+        let room = self.state.active;
+        self.media_task(
+            false,
+            move |t| Preview::load(t, room, message, None),
+            |chat, (view, png)| chat.replace_tool(view.page(png)),
+        );
+    }
+
     pub(super) fn refresh_picture(&mut self, view: Preview) {
         if let Some(PageKind::Picture(old)) = self.tools.history.last().map(|page| &page.kind)
             && old.scale == view.scale

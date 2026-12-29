@@ -1,7 +1,10 @@
 mod tools;
 
 use super::Event;
-use chat_ui_core::{Action, Message, Receipt, SidebarRow as Room, State, theme::TitleBar};
+use chat_ui_core::{
+    Action, Chat, Message, PICTURE_SIZE, Receipt, SidebarRow as Room, State, Thumbnail,
+    theme::TitleBar,
+};
 use relm4::{
     Sender,
     gtk::{
@@ -344,7 +347,42 @@ fn message_markup(message: &Message) -> String {
     markup
 }
 
-fn message_row(message: &Message, state: &State, events: &Events) -> gtk::Box {
+fn picture(hint: &str, thumbnail: Option<&Thumbnail>) -> gtk::Button {
+    let [width, height] = PICTURE_SIZE.map(i32::from);
+    let content: gtk::Widget = match thumbnail {
+        Some(thumbnail) => {
+            let pixels = thumbnail.pixels();
+            let texture = gtk::gdk::MemoryTexture::new(
+                pixels.width() as i32,
+                pixels.height() as i32,
+                gtk::gdk::MemoryFormat::R8g8b8a8,
+                &glib::Bytes::from(pixels.as_raw()),
+                pixels.width() as usize * 4,
+            );
+            gtk::Picture::for_paintable(&texture).upcast()
+        }
+        None => gtk::Label::new(Some(hint)).upcast(),
+    };
+    // 图片的自然尺寸是逻辑尺寸的两倍，由外框限定大小。
+    let frame = gtk::Overlay::new();
+    frame.set_size_request(width, height);
+    frame.add_overlay(&content);
+    let button = gtk::Button::builder()
+        .child(&frame)
+        .halign(Align::Start)
+        .css_classes(["picture"])
+        .build();
+    button.set_cursor_from_name(Some("pointer"));
+    button.update_property(&[gtk::accessible::Property::Label("查看图片")]);
+    button
+}
+
+fn message_row(
+    message: &Message,
+    state: &State,
+    thumbnail: Option<&Thumbnail>,
+    events: &Events,
+) -> gtk::Box {
     let row = gtk::Box::new(Vertical, 0);
     if !message.day.is_empty() {
         let day = label(&message.day, "day");
@@ -412,6 +450,14 @@ fn message_row(message: &Message, state: &State, events: &Events) -> gtk::Box {
     }
     if !message.heading.is_empty() {
         bubble.append(&label(&message.heading, "sender"));
+    }
+    if let Some(status) = message.picture {
+        let picture = picture(status.hint(), thumbnail);
+        let output = events.clone();
+        picture.connect_clicked(move |_| {
+            let _ = output.send(Event::OpenPicture(mid));
+        });
+        bubble.append(&picture);
     }
     let body = gtk::Label::builder()
         .label(message_markup(message))
@@ -682,7 +728,8 @@ impl Conversation {
         scrollbar.value() + scrollbar.page_size() >= scrollbar.upper() - 1.0
     }
 
-    fn render(&mut self, state: &State, previous: &State, events: &Events) {
+    fn render(&mut self, chat: &Chat, previous: &State, events: &Events) {
+        let state = chat.state();
         if state.background != previous.background || state.user != previous.user {
             self.timeline
                 .remove_css_class(&format!("wallpaper-{}", previous.background.name()));
@@ -784,7 +831,9 @@ impl Conversation {
             }
         }
         for message in state.feed().skip(start) {
-            self.messages.append(&message_row(message, state, events));
+            let thumbnail = chat.thumbnail(message.id).map(|image| &**image);
+            self.messages
+                .append(&message_row(message, state, thumbnail, events));
         }
     }
 }
@@ -1292,7 +1341,8 @@ impl View {
         self.workspace_title.layout(false);
     }
 
-    pub fn render(&mut self, state: &State, events: &Events) {
+    pub fn render(&mut self, chat: &Chat, events: &Events) {
+        let state = chat.state();
         if self.previous.reduce_motion != state.reduce_motion
             && let Some(settings) = gtk::Settings::default()
         {
@@ -1402,7 +1452,7 @@ impl View {
         if self.previous.channels != state.channels {
             self.channels.render(state, events);
         }
-        self.conversation.render(state, &self.previous, events);
+        self.conversation.render(chat, &self.previous, events);
         self.previous = state.clone();
     }
 }

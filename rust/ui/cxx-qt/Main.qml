@@ -495,7 +495,7 @@ ApplicationWindow {
             Layout.fillWidth: true
             Layout.fillHeight: true
             currentIndex: window.discovering ? 1 : 0
-            Conversation { skin: window.skin; id: conversation; chat: window.chat; dispatch: window.dispatch }
+            Conversation { skin: window.skin; id: conversation; chat: window.chat; dispatch: window.dispatch; picture: id => bridge.picture(id) }
             Channels {
                 skin: window.skin
                 chat: window.chat

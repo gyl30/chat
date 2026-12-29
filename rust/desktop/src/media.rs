@@ -1,7 +1,10 @@
 mod avatar;
 mod notifications;
 mod pictures;
-use chat_ui_media::{thumbnails::{Status, Thumbnails}, voice};
+use chat_ui_media::{
+    thumbnails::{Status, Thumbnails},
+    voice,
+};
 
 use super::*;
 use crate::view::{self, Ui};

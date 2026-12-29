@@ -98,6 +98,13 @@ impl Chat {
         self.state.anchor_offset = 0;
     }
 
+    /// 首条可见消息的下标，停在末尾时为空。
+    pub(super) fn top_visible(&self) -> Option<usize> {
+        let anchor = Some(self.state.anchor).filter(|id| *id > 0);
+        let id = self.reading.last_visible_top.or(anchor)?;
+        self.state.messages.binary_search_by_key(&id, |m| m.id).ok()
+    }
+
     pub(super) fn record_viewport(&mut self, id: i64, top: i64, offset: i32, bottom: bool) {
         if id != self.state.active || id == 0 {
             return;

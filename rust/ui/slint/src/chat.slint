@@ -167,6 +167,7 @@ export struct MessageEntry {
     receipt: DeliveryMark, reply-to: string, unread: bool, selected:bool,
     key: string, heading: string, body: styled-text, plain: string, formatted: bool, mine: bool,
     initial: string, avatar-index: int, time: string, day: string, attached: bool, show-avatar: bool,
+    has-picture: bool, picture: image, picture-hint: string,
 }
 
 export struct ChannelEntry {
@@ -231,6 +232,7 @@ component MessageBubble inherits Rectangle {
     in property <bool> picking;
     callback pick(bool);
     callback quick-reply();
+    callback open-picture();
     border-width: root.msg.selected ? 2px : 0px;
     border-color: Appearance.skin.link;
     callback link(string);
@@ -284,12 +286,38 @@ component MessageBubble inherits Rectangle {
             font-size: Appearance.skin.meta;
             color: Appearance.skin.sender;
         }
+        if root.msg.has-picture: HorizontalLayout {
+            alignment: start;
+            Rectangle {
+                width: 240px;
+                height: 180px;
+                border-radius: 4px;
+                background: Appearance.skin.subtle;
+                if root.msg.picture-hint == "": Image {
+                    width: 100%;
+                    height: 100%;
+                    source: root.msg.picture;
+                }
+                if root.msg.picture-hint != "": Hint {
+                    text: root.msg.picture-hint;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    accessible-role: button;
+                    accessible-label: "查看图片";
+                    clicked => { root.open-picture(); }
+                }
+            }
+        }
         HorizontalLayout {
             spacing: Appearance.skin.time-gap;
             min-height: max(floor(Appearance.skin.body * 1.5 / 1px) * 1px,
                 root.msg.show-avatar && root.msg.heading == "" ? Appearance.skin.message-avatar - 2 * Appearance.skin.pad-y : 0px);
             Rectangle {
                 min-width: 0px;
+                horizontal-stretch: 1;
                 min-height: root.msg.formatted ? formatted.preferred-height : input.preferred-height;
                 preferred-width: root.msg.formatted ? formatted.preferred-width : input.preferred-width;
                 property <bool> selecting: input.has-focus && input.cursor-position-byte-offset != input.anchor-position-byte-offset;
@@ -660,6 +688,7 @@ export component ChatWindow inherits Window {
     callback latest();
     callback edit-last();
     callback quick-reply(string);
+    callback open-picture(string);
     callback cancel-reply();
     in property <string> reply-preview;
     private property <int> reply-focus;
@@ -1304,6 +1333,7 @@ export component ChatWindow inherits Window {
                                         picking: root.picking;
                                         pick(right) => { root.pick-message(message.key,right,root.extend-selection); }
                                         link(target) => { root.review-link(message.key, target); }
+                                        open-picture => { root.open-picture(message.key); }
                                         quick-reply => {
                                             root.quick-reply(message.key);
                                             if root.reply-preview != "" { root.reply-focus += 1; }

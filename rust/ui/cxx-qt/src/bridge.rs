@@ -28,6 +28,8 @@ mod ffi {
         #[qinvokable]
         fn stroke_preview(self: &ChatBridge, generation: i32, points: &QString) -> QString;
         #[qinvokable]
+        fn picture(self: &ChatBridge, message: &QString) -> QString;
+        #[qinvokable]
         fn poll(self: Pin<&mut ChatBridge>) -> bool;
         #[qinvokable]
         fn hide_on_close(self: &ChatBridge) -> bool;
@@ -86,6 +88,12 @@ impl ffi::ChatBridge {
             return QString::from(&sketch.uri(&points));
         }
         QString::default()
+    }
+
+    fn picture(&self, message: &QString) -> QString {
+        let message = message.to_string().parse().unwrap_or_default();
+        let image = self.rust().chat.thumbnail(message);
+        image.map_or_else(QString::default, |image| QString::from(image.uri()))
     }
 
     fn hide_on_close(&self) -> bool {

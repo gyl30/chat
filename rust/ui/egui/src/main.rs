@@ -1,7 +1,10 @@
 mod tools;
 
 use chat_ui_core::theme::{Colors, Preference, Rgb, Theme};
-use chat_ui_core::{Action, Chat, Message, Receipt, SidebarRow as Room, State};
+use chat_ui_core::{
+    Action, Chat, Message, NativePictures, PICTURE_SIZE, PictureStatus, Receipt,
+    SidebarRow as Room, State,
+};
 use eframe::egui::{
     self, Align, Align2, Color32, FontId, Frame, Margin, Panel, Rect, RichText, ScrollArea,
     TextEdit, Ui,
@@ -559,11 +562,41 @@ fn message_content(ui: &mut Ui, theme: &Theme, message: &Message, action: &mut O
     }
 }
 
+fn picture(
+    ui: &mut Ui,
+    theme: &Theme,
+    message: i64,
+    status: PictureStatus,
+    texture: Option<&egui::TextureHandle>,
+    action: &mut Option<Action>,
+) {
+    let c = &theme.colors;
+    let size = egui::Vec2::from(PICTURE_SIZE.map(f32::from));
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    ui.painter().rect_filled(rect, 4., color(c.subtle));
+    if let Some(texture) = texture {
+        egui::Image::new((texture.id(), size)).paint_at(ui, rect);
+    } else {
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            status.hint(),
+            FontId::proportional(theme.metrics.font.meta.into()),
+            color(c.text_secondary),
+        );
+    }
+    if response.clicked() && ui.input(|i| i.modifiers.is_none()) {
+        *action = Some(Action::OpenPicture { message });
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand);
+}
+
 fn message_row(
     ui: &mut Ui,
     theme: &Theme,
     message: &Message,
     selected: bool,
+    texture: Option<&egui::TextureHandle>,
     action: &mut Option<Action>,
 ) {
     let c = &theme.colors;
@@ -646,6 +679,9 @@ fn message_row(
                             .truncate(),
                         );
                     }
+                    if let Some(status) = message.picture {
+                        picture(ui, theme, message.id, status, texture, action);
+                    }
                     message_content(ui, theme, message, action);
                 })
                 .response
@@ -711,6 +747,7 @@ fn message_row(
 #[derive(Default)]
 struct View {
     wallpaper: chat_ui_core::theme::Wallpaper<egui::TextureHandle>,
+    pictures: NativePictures<egui::TextureHandle>,
     preference: Preference,
     tools: tools::Tools,
     server: String,
@@ -1234,7 +1271,9 @@ impl View {
                             message: m.reply_to,
                         });
                     }
-                    message_row(ui, theme, m, s.selected.contains(&m.id), &mut self.action);
+                    let texture = self.pictures.get(m.id);
+                    let selected = s.selected.contains(&m.id);
+                    message_row(ui, theme, m, selected, texture, &mut self.action);
                     let end = ui.cursor().top();
                     if end > viewport.top() && y < viewport.bottom() {
                         top.get_or_insert((m.id, (y - viewport.top()).round() as i32));
@@ -1515,6 +1554,11 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let s = self.chat.state();
         let view = &mut self.view;
+        view.pictures.sync(&self.chat, |w, h, pixels| {
+            let image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], pixels);
+            ui.ctx()
+                .load_texture("message-picture", image, egui::TextureOptions::LINEAR)
+        });
         let mode = view
             .preference
             .resolve(ui.ctx().system_theme() == Some(egui::Theme::Dark));

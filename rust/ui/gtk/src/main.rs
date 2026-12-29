@@ -56,6 +56,7 @@ enum Event {
     PastePicture,
     Search,
     ReviewLink { id: i64, index: usize },
+    OpenPicture(i64),
     Adjacent { previous: bool },
     History,
     SelectionMenu,
@@ -178,7 +179,7 @@ impl Component for Desktop {
                 if !changed {
                     return;
                 }
-                view.render(self.chat.state(), sender.input_sender());
+                view.render(&self.chat, sender.input_sender());
                 return;
             }
             Event::ToggleRegistration => {
@@ -205,7 +206,7 @@ impl Component for Desktop {
                     .chat
                     .dispatch(Action::ToolStroke { generation, points })
                 {
-                    view.render(self.chat.state(), sender.input_sender());
+                    view.render(&self.chat, sender.input_sender());
                 }
                 return;
             }
@@ -247,6 +248,7 @@ impl Component for Desktop {
             Event::PastePicture => Action::PastePicture,
             Event::Search => Action::Search,
             Event::ReviewLink { id, index } => Action::ReviewLink { id, index },
+            Event::OpenPicture(message) => Action::OpenPicture { message },
             Event::Sidebar(ref key) => Action::Sidebar { key: key.clone() },
             Event::SearchKey(ref key) => Action::SearchKey { key: key.clone() },
             Event::Escape => Action::Escape,
@@ -295,7 +297,7 @@ impl Component for Desktop {
                 _ => {}
             }
         }
-        view.render(self.chat.state(), sender.input_sender());
+        view.render(&self.chat, sender.input_sender());
         if matches!(event, Event::Escape) && self.chat.state().active == 0 {
             view.room_search.grab_focus();
         }

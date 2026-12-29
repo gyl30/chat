@@ -110,6 +110,23 @@ pub fn Conversation() -> Element {
                                         }
                                     }
                                     if !message.heading.is_empty() { strong { class: "sender", "{message.heading}" } }
+                                    if let Some(status) = message.picture {
+                                        button { class: "picture", aria_label: "查看图片",
+                                            onclick: {
+                                                let message = message.id;
+                                                move |event: MouseEvent| {
+                                                    if event.modifiers().is_empty() {
+                                                        client.dispatch(Action::OpenPicture { message });
+                                                    }
+                                                }
+                                            },
+                                            if let Some(image) = client.chat.read().thumbnail(message.id) {
+                                                img { alt: "", src: image.uri() }
+                                            } else {
+                                                {status.hint()}
+                                            }
+                                        }
+                                    }
                                     p {
                                         for run in &message.rich.runs {
                                             span {

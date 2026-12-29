@@ -3,6 +3,7 @@ mod activity;
 mod drafts;
 mod events;
 mod model;
+mod pictures;
 mod sidebar;
 pub use sidebar::SidebarRow;
 mod reading;
@@ -13,7 +14,9 @@ pub use chat_client::Receipt;
 pub use chat_theme as theme;
 pub use chat_ui_media::desktop::{ActivationToken, ClosePolicy, WindowAction};
 pub use chat_ui_media::scale::UiScale;
+pub use chat_ui_media::thumbnails::{SIZE as PICTURE_SIZE, Status as PictureStatus, Thumbnail};
 pub use model::{Action, Channel, Message, PinBar, Room, State};
+pub use pictures::NativePictures;
 pub use tools::image_pixels;
 pub use tools::{Sketch, ToolKind, ToolPage, ToolRow};
 
@@ -52,6 +55,7 @@ pub struct Chat {
     creating: bool,
     seen: i64,
     reading: reading::Reading,
+    pictures: pictures::Pictures,
     drafts: drafts::Drafts,
     tools: tools::Navigator,
     downloads: chat_ui_media::downloads::Downloads,
@@ -331,6 +335,7 @@ impl Chat {
                 true
             }
             MessageMenu { message } => self.message_menu(message),
+            OpenPicture { message } => self.open_picture(message),
             SelectionMenu => self.selection_menu(),
             Search | Attach | Emoji | Mention | Insert { .. } => self.quick_tool(action),
             Refresh => {
@@ -600,6 +605,7 @@ impl Chat {
         self.flush_notifications();
         changed |= self.poll_search(now);
         changed |= self.poll_downloads();
+        changed |= self.poll_pictures();
         changed |= self.poll_tools();
         if changed {
             self.sync_reply_preview();

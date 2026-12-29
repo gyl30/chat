@@ -24,7 +24,7 @@ impl Chat {
                 .messages
                 .iter()
                 .find(|m| m.id == draft.reply_to)
-                .map(|m| preview_prefix(&m.body, 120).to_owned())
+                .map(|m| preview_prefix(m.summary(), 120).to_owned())
                 .unwrap_or_else(|| format!("消息 #{}", draft.reply_to));
             page.note("回复", quoted);
         }

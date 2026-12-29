@@ -817,7 +817,7 @@ impl Chat {
         let ids: Vec<_> = rows.iter().map(|m| m.id).collect();
         let lines = rows
             .iter()
-            .map(|m| m.source.as_deref().unwrap_or(&m.body))
+            .map(|m| m.source.as_deref().unwrap_or(m.summary()))
             .collect::<Vec<_>>()
             .join("\n");
         let mut p = Page::new(format!("已选 {} 条消息", ids.len()));

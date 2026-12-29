@@ -51,6 +51,7 @@ impl Chat {
                 self.seen = 0;
                 self.page_changes = Default::default();
                 self.reading.disconnected();
+                self.pictures.disconnected();
                 self.creating = false;
                 self.refreshing = None;
                 self.refresh_again = false;
@@ -179,6 +180,7 @@ impl Chat {
                                 self.adjust_unread();
                             }
                             if v["deleted"] == true {
+                                self.pictures.forget(id);
                                 self.state.selected.retain(|&mid| mid != id);
                                 for row in &mut self.state.messages {
                                     if row.reply_to == id {

@@ -52,7 +52,8 @@ impl Chat {
             .binary_search_by_key(&target, |m| m.id)
             .map(|i| {
                 let row = &self.state.messages[i];
-                let text = chat_client::preview_prefix(&row.body, 80).replace(['\n', '\r'], " ");
+                let text =
+                    chat_client::preview_prefix(row.summary(), 80).replace(['\n', '\r'], " ");
                 format!("回复 {}：{text}", row.author)
             })
             .unwrap_or_else(|_| format!("回复消息 #{target}"));

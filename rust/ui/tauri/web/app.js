@@ -35,6 +35,8 @@ const feed = view => [...view.messages, ...view.sending];
 function updateMessages(previous) {
     const container = byId("messages");
     const messages = feed(state);
+    const shown = new Set(messages.filter(message => message.picture === "").map(message => message.id));
+    for (const id of pictures.keys()) if (!shown.has(id)) pictures.delete(id);
     if (!previous?.length || !messages.length || previous[0].id !== messages[0].id) {
         list("messages", messages, messageBubble, state.active === "0" ? "可在公开频道中订阅或创建频道"
             : state.loading ? "正在加载…" : "暂无消息");
@@ -92,6 +94,29 @@ function receiptIcon(receipt) {
     return svg;
 }
 
+// 气泡会因已读、编辑等变化重建，已取得的图片保留到离开会话。
+const pictures = new Map();
+
+function pictureFrame(message) {
+    const button = element("button", "picture", message.picture);
+    button.setAttribute("aria-label", "查看图片");
+    button.onclick = event => {
+        if (!event.ctrlKey && !event.shiftKey && !event.metaKey) update({type: "open_picture", message: message.id});
+    };
+    if (message.picture !== "") return button;
+    const image = element("img", "");
+    image.alt = "";
+    button.append(image);
+    const known = pictures.get(message.id);
+    if (known) image.src = known;
+    else window.__TAURI__.core.invoke("picture", {message: message.id}).then(uri => {
+        if (!uri) return;
+        pictures.set(message.id, uri);
+        image.src = uri;
+    });
+    return button;
+}
+
 function messageBubble(message) {
     const item = element("article", message.mine ? "mine" : "");
     item.dataset.message = message.id;
@@ -108,6 +133,7 @@ function messageBubble(message) {
         bubble.append(quote);
     }
     if (message.heading) bubble.append(element("strong", "sender", message.heading));
+    if (message.picture !== null) bubble.append(pictureFrame(message));
     const body = element("p", "");
     for (const run of message.rich.runs) {
         const classes = ["bold", "italic", "strike", "code", "quote"].filter(key => run[key]).join(" ");

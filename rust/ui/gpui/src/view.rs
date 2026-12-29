@@ -3,8 +3,8 @@ mod tools;
 
 use chat_ui_core::{Action, Channel, Message, Receipt, SidebarRow as Room, theme::Preference};
 use gpui::{
-    App, Context, Div, Window, canvas, div, linear_color_stop, linear_gradient, point, prelude::*,
-    px, rgb,
+    App, ClickEvent, Context, Div, Window, canvas, div, linear_color_stop, linear_gradient, point,
+    prelude::*, px, rgb,
 };
 use gpui_component::{
     Disableable, IconName, Sizable, StyledExt, Theme, ThemeMode,
@@ -1052,6 +1052,37 @@ impl Desktop {
         .into_any_element()
     }
 
+    fn picture(
+        &self,
+        message: i64,
+        status: chat_ui_core::PictureStatus,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let [width, height] = chat_ui_core::PICTURE_SIZE.map(|n| px(n.into()));
+        let c = &self.skin.colors;
+        let frame = h_flex()
+            .id(("message-picture", message as u64))
+            .flex_none()
+            .justify_center()
+            .w(width)
+            .h(height)
+            .rounded(px(4.))
+            .bg(rgb(c.subtle.0))
+            .text_color(rgb(c.text_secondary.0))
+            .text_size(px(self.skin.metrics.font.meta.into()))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                // 按住修饰键点按由气泡处理为多选。
+                if !event.modifiers().modified() {
+                    this.update_chat(Some(Action::OpenPicture { message }), window, cx);
+                }
+            }));
+        match self.pictures.get(message) {
+            Some(image) => frame.child(gpui::img(image.clone()).w(width).h(height)),
+            None => frame.child(status.hint()),
+        }
+    }
+
     fn bubble(&self, message: &Message, cx: &Context<Self>) -> Div {
         let c = &self.skin.colors;
         let font = &self.skin.metrics.font;
@@ -1132,6 +1163,9 @@ impl Desktop {
                         .truncate()
                         .child(message.heading.clone()),
                 )
+            })
+            .when_some(message.picture, |col, status| {
+                col.child(self.picture(mid, status, cx))
             })
             .child(
                 h_flex()

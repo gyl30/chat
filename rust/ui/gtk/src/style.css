@@ -24,6 +24,7 @@ entry placeholder { color: {text_secondary}; }
 .card { background: {panel}; padding: 36px; border-radius: {dialog}; }
 .bubble.picked { outline: 2px solid {focus}; }
 .bubble { background: {bubble_in}; padding: {pad-y} {pad-x}; border-radius: {bubble}; }
+button.picture { background: {subtle}; color: {text_secondary}; padding: 0; min-height: 0; border: none; border-radius: 4px; font-size: {meta}; }
 .mine { background: {bubble_out}; }
 .sidebar { background: {chat_sidebar}; min-width: {sidebar-width}; border: none; }
 .sidebar + separator { background: {border}; min-width: 1px; }

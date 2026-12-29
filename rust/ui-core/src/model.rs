@@ -1,4 +1,5 @@
 use chat_client::{MessageRevision, Posting, Readers, Receipt, channel};
+use chat_ui_media::thumbnails::{Status, picture};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::Instant;
@@ -150,6 +151,12 @@ pub struct Message {
     #[serde(skip)]
     pub(crate) source: Option<String>,
     pub receipt: Option<Receipt>,
+    /// 图片消息在正文上方显示图片。网页类界面收到说明文字，空字符串表示就绪。
+    #[serde(serialize_with = "serialize_picture")]
+    pub picture: Option<Status>,
+    /// 图片消息的文件名和说明，`body` 只保留说明。
+    #[serde(skip)]
+    pub(crate) file: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -220,6 +227,10 @@ pub enum Action {
         #[serde(deserialize_with = "deserialize_id")]
         message: i64,
         extend: bool,
+    },
+    OpenPicture {
+        #[serde(deserialize_with = "deserialize_id")]
+        message: i64,
     },
     ReviewLink {
         #[serde(deserialize_with = "deserialize_id")]
@@ -550,8 +561,15 @@ impl Message {
             .as_i64()
             .filter(|_| v["reply"]["deleted"] != true && revision != MessageRevision::Deleted)
             .unwrap_or_default();
+        self.picture = picture(v);
+        self.file = self.picture.map(|_| body(v));
+        let shown = if self.picture.is_some() {
+            v["caption"].as_str().unwrap_or_default().to_owned()
+        } else {
+            body(v)
+        };
         self.rich = chat_ui_media::rich_text::RichText::parse(
-            &body(v),
+            &shown,
             v["markdown"] == true && v["attachment"].is_null() && v["deleted"] != true,
         );
         self.body = self.rich.text();
@@ -565,6 +583,11 @@ impl Message {
             MessageRevision::Edited(_) => self.time.insert_str(0, "已编辑 "),
             MessageRevision::Original => {}
         }
+    }
+
+    /// 复制和引用时使用的单条消息内容。
+    pub(crate) fn summary(&self) -> &str {
+        self.file.as_deref().unwrap_or(&self.body)
     }
 
     pub(crate) fn update_receipt(&mut self, receipts: &chat_client::Receipts) {
@@ -652,6 +675,13 @@ impl Message {
 // QML 和 WebView 使用双精度数字，界面边界上的 64 位编号始终按十进制字符串传递。
 fn serialize_ids<S: serde::Serializer>(ids: &[i64], serializer: S) -> Result<S::Ok, S::Error> {
     serializer.collect_seq(ids.iter().map(i64::to_string))
+}
+
+fn serialize_picture<S: serde::Serializer>(
+    picture: &Option<Status>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    picture.map(Status::hint).serialize(serializer)
 }
 
 pub(crate) fn serialize_id<S: serde::Serializer>(

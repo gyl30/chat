@@ -24,7 +24,7 @@ BRIDGE = r"""
     };
     const waiting = [];
     const bridge = window.bridge = {
-        state, sent: [], mode: "accept", hold: false, dirty: true,
+        state, sent: [], opened: [], pictures: [], mode: "accept", hold: false, dirty: true,
         held: () => waiting.length,
         release() { bridge.hold = false; waiting.splice(0).forEach(resume => resume()); },
         fail_queue(text) { if (!state.draft) { state.draft = text; bridge.dirty = true; } },
@@ -39,6 +39,10 @@ BRIDGE = r"""
             const changed = action.id === state.active && action.text !== state.draft;
             if (changed) state.draft = action.text;
             return [changed, false];
+        }
+        if (action.type === "open_picture") {
+            bridge.opened.push(action.message);
+            return [true, false];
         }
         if (action.type === "sidebar") {
             drafts[state.active] = state.draft;
@@ -58,8 +62,12 @@ BRIDGE = r"""
         }
         return [false, false];
     }
-    window.__TAURI__ = {core: {async invoke(name, {action}) {
+    window.__TAURI__ = {core: {async invoke(name, {action, message}) {
         if (name === "appearance") return {rules: [], labels: ["浅色"], index: 0};
+        if (name === "picture") {
+            bridge.pictures.push(message);
+            return "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+        }
         const [accepted, changed] = apply(action);
         const reply = [accepted, changed ? structuredClone(state) : null];
         if (bridge.hold) await new Promise(resume => waiting.push(resume));
@@ -269,12 +277,40 @@ def failure_stays_in_its_conversation(page):
     page.wait("document.getElementById('draft').value === '第一条'")
 
 
-def unsent_messages_follow_delivered_ones(page):
+def show_rows(page):
     page.run("""
-        window.row = (id, text, time) => ({id, reply_to: "0", heading: "", initial: "", avatar_index: 0, time, day: "",
+        window.row = (id, text, time) => ({picture: null, id, reply_to: "0", heading: "", initial: "", avatar_index: 0, time, day: "",
             attached: false, show_avatar: false, body: text, activity: "", mine: true, receipt: null,
             rich: {runs: [{text, bold: false, italic: false, strike: false, code: false, quote: false, link: null}]}});
         window.show_rows = (messages, sending) => { Object.assign(bridge.state, {messages, sending}); bridge.dirty = true; };
+        0
+    """)
+
+
+def picture_replaces_its_placeholder(page):
+    show_rows(page)
+    page.run("""
+        window.picture = (hint, time) => ({...row("3", "", time), picture: hint});
+        window.box = () => { const box = document.querySelector("#messages .picture").getBoundingClientRect();
+            return [box.width, box.height].join("×"); };
+        show_rows([picture("正在加载图片…", "10:00")], []); 0
+    """)
+    page.wait("document.querySelector('#messages .picture')?.textContent === '正在加载图片…'")
+    assert page.run("box()") == "240×180" and not page.run("bridge.pictures.length")
+    page.run("show_rows([picture('', '10:00')], []); 0")
+    page.wait("document.querySelector('#messages .picture img')?.complete && bridge.pictures.join() === '3'")
+    assert page.run("box()") == "240×180", "图片加载后尺寸改变"
+    page.run("show_rows([picture('', '10:01')], []); 0")
+    page.wait("document.querySelector('#messages time').textContent === '10:01'")
+    assert page.run("document.querySelector('#messages .picture img').src.startsWith('data:')")
+    assert page.run("bridge.pictures.length") == 1, "气泡重建时重复取图"
+    page.run("document.querySelector('#messages .picture').click(); 0")
+    page.wait("bridge.opened.join() === '3'")
+
+
+def unsent_messages_follow_delivered_ones(page):
+    show_rows(page)
+    page.run("""
         window.shown = () => [...document.querySelectorAll("#messages article")].map(item =>
             item.querySelector("p span").textContent + " " + item.querySelector("time").textContent);
         show_rows([row("3", "已送达", "10:00")], [row("-5", "新消息", "正在发送")]); 0
@@ -299,6 +335,7 @@ CASES = (
     composition_survives_success,
     composition_survives_rejection,
     failure_stays_in_its_conversation,
+    picture_replaces_its_placeholder,
     unsent_messages_follow_delivered_ones,
 )
 

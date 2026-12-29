@@ -2,7 +2,7 @@ mod message;
 use chat_ui_core::theme::{Preference, Rgb};
 use slint::winit_030::{EventResult, winit};
 
-use chat_ui_core::{Action, Chat, Receipt, State, ToolKind, ToolPage};
+use chat_ui_core::{Action, Chat, NativePictures, Receipt, ToolKind, ToolPage};
 use slint::{Model, ModelRc, Timer, TimerMode, VecModel, winit_030::WinitWindowAccessor};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -67,7 +67,14 @@ fn render_tools(ui: &ChatWindow, page: &ToolPage) {
     ui.set_tool_title(page.title.as_str().into());
 }
 
-fn render(ui: &ChatWindow, s: &State) {
+type Pictures = Rc<RefCell<NativePictures<slint::Image>>>;
+
+fn render(ui: &ChatWindow, chat: &Chat, pictures: &Pictures) {
+    let s = chat.state();
+    let mut pictures = pictures.borrow_mut();
+    pictures.sync(chat, |w, h, pixels| {
+        slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(pixels, w, h))
+    });
     render_tools(ui, &s.tools);
     ui.set_wallpaper(s.background as i32);
     if s.user == 0 && ui.get_connected() {
@@ -195,6 +202,9 @@ fn render(ui: &ChatWindow, s: &State) {
                 day: m.day.as_str().into(),
                 attached: m.attached,
                 show_avatar: m.show_avatar,
+                has_picture: m.picture.is_some(),
+                picture_hint: m.picture.map_or("", |status| status.hint()).into(),
+                picture: pictures.get(m.id).cloned().unwrap_or_default(),
             }
         }),
     );
@@ -395,8 +405,10 @@ fn main() -> Result<(), slint::PlatformError> {
     let chat = Rc::new(RefCell::new(Chat::new()));
     ui.set_server(chat.borrow().state().server.as_str().into());
     ui.set_username(chat.borrow().state().username.as_str().into());
+    let pictures = Pictures::default();
     let dispatch = {
         let chat = chat.clone();
+        let pictures = pictures.clone();
         let weak = ui.as_weak();
         move |action: Action| {
             let Some(ui) = weak.upgrade() else { return };
@@ -404,7 +416,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let edit = matches!(action, Action::Edit { .. } | Action::ToolInput { .. });
             chat.dispatch(action);
             if !edit {
-                render(&ui, chat.state());
+                render(&ui, &chat, &pictures);
             }
         }
     };
@@ -584,6 +596,9 @@ fn main() -> Result<(), slint::PlatformError> {
     bind!(on_quick_reply, |message| Action::QuickReply {
         message: message.parse().unwrap_or_default()
     });
+    bind!(on_open_picture, |message| Action::OpenPicture {
+        message: message.parse().unwrap_or_default()
+    });
     bind!(on_cancel_reply, || Action::ReplyTo { message: 0 });
     bind!(on_escape, || Action::Escape);
     bind!(on_unpin, |message| Action::Unpin {
@@ -619,7 +634,7 @@ fn main() -> Result<(), slint::PlatformError> {
     timer.start(TimerMode::Repeated, Duration::from_millis(120), move || {
         let Some(ui) = weak.upgrade() else { return };
         if chat.borrow_mut().poll() {
-            render(&ui, chat.borrow().state());
+            render(&ui, &chat.borrow(), &pictures);
         }
         let action = chat.borrow_mut().window_action();
         match action {

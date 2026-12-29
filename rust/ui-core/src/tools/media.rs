@@ -58,37 +58,40 @@ impl Chat {
     ) where
         F: Future<Output = Result<T, String>> + 'static,
     {
-        let Some(session) = &self.session else { return };
-        let transfer = match session.client.transfer() {
-            Ok(x) => Arc::new(x),
-            Err(e) => return self.tool_error(e),
-        };
-        let (mut tx, result) = oneshot::channel();
-        let worker = std::thread::Builder::new()
-            .name("chat-media".into())
-            .spawn(move || {
-                let runtime = match tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                {
-                    Ok(rt) => rt,
-                    Err(_) => {
-                        let _ = tx.send(Err("无法启动媒体任务".into()));
-                        return;
-                    }
-                };
-                runtime.block_on(async move {
-                    tokio::select! {
-                        biased;
-                        _=tx.closed()=>{},
-                        outcome=task(transfer)=>{let _=tx.send(outcome);}
-                    }
-                });
-            });
-        if worker.is_err() {
-            return self.tool_error("无法启动媒体任务");
+        if self.session.is_none() {
+            return;
         }
-        self.wait_for(result, success, interactive);
+        let (mut tx, result) = oneshot::channel();
+        let started = self.spawn_transfer(async move |transfer| {
+            tokio::select! {
+                biased;
+                _=tx.closed()=>{},
+                outcome=task(transfer)=>{let _=tx.send(outcome);}
+            }
+        });
+        match started {
+            Ok(()) => self.wait_for(result, success, interactive),
+            Err(reason) => self.tool_error(reason),
+        }
+    }
+
+    /// 在独立线程中运行传输任务。
+    pub(crate) fn spawn_transfer(
+        &self,
+        task: impl AsyncFnOnce(Arc<Transfer>) + Send + 'static,
+    ) -> Result<(), String> {
+        const FAILED: &str = "无法启动媒体任务";
+        let session = self.session.as_ref().ok_or(FAILED)?;
+        let transfer = Arc::new(session.client.transfer()?);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| FAILED)?;
+        std::thread::Builder::new()
+            .name("chat-media".into())
+            .spawn(move || runtime.block_on(task(transfer)))
+            .map_err(|_| FAILED)?;
+        Ok(())
     }
 
     pub(super) fn transfer_task<F>(
@@ -338,15 +341,7 @@ impl Chat {
             p.button("预览图片", "", move |c, _| {
                 c.media_task(
                     false,
-                    move |t| async move {
-                        let dir = tempfile::tempdir().map_err(|_| "无法创建预览目录")?;
-                        let path = dir.path().join("image");
-                        t.download_item(room, id, position, &path, 32 * 1024 * 1024)
-                            .await?;
-                        let view = picture::Preview::new(chat_ui_media::decode_picture(&path)?);
-                        let png = view.render()?;
-                        Ok((view, png))
-                    },
+                    move |t| picture::Preview::load(t, room, id, position),
                     |c, (view, png)| c.show_tool(view.page(png)),
                 );
             });

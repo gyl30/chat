@@ -9,6 +9,7 @@ Item {
     required property var skin
     required property var chat
     required property var dispatch
+    required property var picture
     readonly property string active: chat.active === "0" ? "" : chat.active
 
     Item {
@@ -293,7 +294,7 @@ Item {
                     y: (day.visible ? day.y + day.height + metrics.date_margin_bottom : 0)
                        + (message.modelData.attached ? metrics.margin_top_attached : metrics.margin_top)
                     width: Math.min(metrics.max_width, message.width - 2 * message.inset,
-                                    Math.max(meta.implicitWidth, body.implicitWidth + stampSpace) + 2 * metrics.padding_horizontal)
+                                    Math.max(meta.implicitWidth, picture.visible ? picture.width : 0, body.implicitWidth + stampSpace) + 2 * metrics.padding_horizontal)
                     height: Math.max(message.modelData.show_avatar ? metrics.avatar : 0,
                                      body.y + body.height + metrics.padding_vertical)
                     color: message.modelData.mine ? panel.skin.colors.bubble_out : panel.skin.colors.bubble_in
@@ -356,6 +357,33 @@ Item {
                         font.bold: true
                         color: panel.skin.colors.message_sender
                     }
+                    Rectangle {
+                        id: picture
+                        visible: message.modelData.picture !== null
+                        x: bubble.metrics.padding_horizontal
+                        y: meta.visible ? meta.y + meta.height + bubble.metrics.name_gap : bubble.metrics.padding_vertical
+                        width: Math.min(240, message.width - 2 * message.inset - 2 * bubble.metrics.padding_horizontal)
+                        height: width * 3 / 4
+                        radius: 4
+                        color: panel.skin.colors.subtle
+                        Accessible.role: Accessible.Button
+                        Accessible.name: "查看图片"
+                        Image {
+                            anchors.fill: parent
+                            source: message.modelData.picture === "" ? panel.picture(message.modelData.id) : ""
+                        }
+                        Label {
+                            anchors.centerIn: parent
+                            text: message.modelData.picture || ""
+                            font.pixelSize: panel.skin.metrics.font.meta
+                            color: panel.skin.colors.text_secondary
+                        }
+                        HoverHandler { cursorShape: Qt.PointingHandCursor }
+                        TapHandler {
+                            acceptedModifiers: Qt.NoModifier
+                            onTapped: panel.dispatch({type:"open_picture", message:message.modelData.id})
+                        }
+                    }
                     TextEdit {
                         id: body
                         TapHandler {
@@ -366,7 +394,8 @@ Item {
                             }
                         }
                         x: bubble.metrics.padding_horizontal
-                        y: meta.visible ? meta.y + meta.height + bubble.metrics.name_gap : bubble.metrics.padding_vertical
+                        y: picture.visible ? picture.y + picture.height + bubble.metrics.name_gap
+                           : meta.visible ? meta.y + meta.height + bubble.metrics.name_gap : bubble.metrics.padding_vertical
                         width: parent.width - 2 * bubble.metrics.padding_horizontal - bubble.stampSpace
                         readOnly: true
                         selectByMouse: true
