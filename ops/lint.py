@@ -112,8 +112,8 @@ ACCEPTANCE_ENTRIES = {
     "message_interactions.py", "message_selection.py", "offline_compose.py", "ops_faults.py", "ordering.py",
     "polls.py", "privacy_join.py", "profile_media.py", "properties.py", "qt_channels.py",
     "read_receipts.py", "reading_navigation.py", "recovery.py", "retire_group_files.py", "rust_interop.py",
-    "schema_upgrade.py", "screen_capture_probe.cpp", "search_bench.py", "search_filters.py", "ui_core.py",
-    "ui_targets.py", "user_blocks.py", "user_profiles.py", "voice_desktop.py", "voice_messages.py",
+    "schema_upgrade.py", "screen_capture_probe.cpp", "search_bench.py", "search_filters.py",
+    "sqlite_statement_probe.cpp", "ui_core.py", "ui_targets.py", "user_blocks.py", "user_profiles.py", "voice_desktop.py", "voice_messages.py",
     "wal.py",
 }
 

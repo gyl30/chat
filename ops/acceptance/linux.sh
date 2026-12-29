@@ -14,6 +14,8 @@ cmake --build "$build" --target server sdk client -j "${JOBS:-8}"
 export CHAT_TEST_SERVER="$build/server"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
+python3 ops/acceptance/build_probe.py "$build" "$work/statement-probe" ops/acceptance/sqlite_statement_probe.cpp
+"$work/statement-probe"
 python3 ops/acceptance/build_probe.py "$build" "$work/probe"
 python3 ops/acceptance/login_sessions.py "$work/probe"
 python3 ops/acceptance/group_moderation.py "$work/probe"

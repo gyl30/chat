@@ -29,9 +29,33 @@ struct sqlite3_deleter
     void operator()(sqlite3* database) const noexcept;
 };
 
+class sqlite_statement_cache;
+
 struct sqlite3_stmt_deleter
 {
+    sqlite_statement_cache* cache = nullptr;
+
     void operator()(sqlite3_stmt* statement) const noexcept;
+};
+
+class sqlite_statement_cache
+{
+   public:
+    sqlite_statement_cache() { idle_.reserve(kCapacity); }
+
+    sqlite3_stmt* take(std::string_view sql) noexcept;
+    void put(sqlite3_stmt* statement) noexcept;
+
+   private:
+    static constexpr std::size_t kCapacity = 64;
+
+    struct idle_statement
+    {
+        std::string_view sql;
+        std::unique_ptr<sqlite3_stmt, sqlite3_stmt_deleter> statement;
+    };
+
+    std::vector<idle_statement> idle_;
 };
 
 class sqlite_statement;
@@ -76,6 +100,7 @@ class sqlite_database
     friend class sqlite_transaction;
 
     std::unique_ptr<sqlite3, sqlite3_deleter> database_;
+    std::unique_ptr<sqlite_statement_cache> statements_;
 };
 
 class sqlite_statement
@@ -106,7 +131,7 @@ class sqlite_statement
    private:
     friend class sqlite_database;
 
-    explicit sqlite_statement(sqlite3_stmt* statement) noexcept : statement_(statement) {}
+    sqlite_statement(sqlite3_stmt* statement, sqlite_statement_cache* cache) noexcept : statement_(statement, sqlite3_stmt_deleter{cache}) {}
 
     std::unique_ptr<sqlite3_stmt, sqlite3_stmt_deleter> statement_;
 };

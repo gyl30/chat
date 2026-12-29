@@ -2,6 +2,7 @@
 #include <spdlog/spdlog.h>
 #include <utf8proc.h>
 
+#include <algorithm>
 #include <bitset>
 #include <optional>
 #include <string_view>
@@ -228,10 +229,37 @@ void sqlite3_deleter::operator()(sqlite3* database) const noexcept
 
 void sqlite3_stmt_deleter::operator()(sqlite3_stmt* statement) const noexcept
 {
-    if (statement)
+    if (cache)
+    {
+        cache->put(statement);
+    }
+    else
     {
         sqlite3_finalize(statement);
     }
+}
+
+sqlite3_stmt* sqlite_statement_cache::take(std::string_view sql) noexcept
+{
+    auto const found = std::ranges::find(idle_, sql, &idle_statement::sql);
+    if (found == idle_.end())
+    {
+        return nullptr;
+    }
+    auto* statement = found->statement.release();
+    idle_.erase(found);
+    return statement;
+}
+
+void sqlite_statement_cache::put(sqlite3_stmt* statement) noexcept
+{
+    sqlite3_reset(statement);
+    sqlite3_clear_bindings(statement);
+    if (idle_.size() == kCapacity)
+    {
+        idle_.erase(idle_.begin());
+    }
+    idle_.emplace_back(sqlite3_sql(statement), std::unique_ptr<sqlite3_stmt, sqlite3_stmt_deleter>(statement));
 }
 
 std::expected<sqlite_database, sqlite_error> sqlite_database::open(std::string const& path, open_mode access)
@@ -246,6 +274,7 @@ std::expected<sqlite_database, sqlite_error> sqlite_database::open(std::string c
         return std::unexpected(make_error(handle, status));
     }
 
+    result.statements_ = std::make_unique<sqlite_statement_cache>();
     sqlite3_extended_result_codes(handle, 1);
     struct sql_function
     {
@@ -332,8 +361,13 @@ std::expected<sqlite_statement, sqlite_error> sqlite_database::prepare(std::stri
         return std::unexpected(sqlite_error{SQLITE_MISUSE, "database is not open"});
     }
 
+    if (auto* cached = statements_->take(sql))
+    {
+        return sqlite_statement(cached, statements_.get());
+    }
+
     sqlite3_stmt* statement = nullptr;
-    int const status = sqlite3_prepare_v2(database_.get(), sql.data(), static_cast<int>(sql.size()), &statement, nullptr);
+    int const status = sqlite3_prepare_v3(database_.get(), sql.data(), static_cast<int>(sql.size()), SQLITE_PREPARE_PERSISTENT, &statement, nullptr);
     if (status != SQLITE_OK)
     {
         return std::unexpected(make_error(database_.get(), status));
@@ -342,7 +376,7 @@ std::expected<sqlite_statement, sqlite_error> sqlite_database::prepare(std::stri
     {
         return std::unexpected(sqlite_error{SQLITE_ERROR, "statement is empty"});
     }
-    return sqlite_statement(statement);
+    return sqlite_statement(statement, statements_.get());
 }
 
 sqlite_error sqlite_database::exec(std::string_view sql)
