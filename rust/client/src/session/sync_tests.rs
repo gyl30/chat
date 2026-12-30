@@ -536,3 +536,27 @@ async fn logging_out_erases_the_local_copy() {
     store.login(5, None).unwrap();
     assert!(store.replica().unwrap().1.is_empty());
 }
+
+#[tokio::test]
+async fn a_renamed_member_is_renamed_in_the_pinned_message() {
+    let dir = tempfile::tempdir().unwrap();
+    with_session_at(dir.path(), async |listener, tx, mut rx| {
+        let mut peer = Peer::accept(&listener, "authenticate").await;
+        let sync = peer.request("sync").await;
+        let mut pinned = room(7, 5, 1);
+        pinned["pinned_message"] = json!({"id":1,"from":3,"username":"bob","nickname":"旧名"});
+        peer.synced(&sync, json!({"revision":5,"conversations":[pinned]}))
+            .await;
+        assert!(list(&mut rx).await.settled);
+        notify(&mut peer, "profile_changed", json!({"user":3})).await;
+        let sync = peer.request("sync").await;
+        let person = json!({"id":3,"username":"bob","nickname":"新名","avatar_revision":0,"has_avatar":false});
+        peer.synced(&sync, json!({"revision":6,"people":[person]}))
+            .await;
+        let update = list(&mut rx).await;
+        assert_eq!(update.conversations[0]["pinned_message"]["nickname"], "新名");
+        assert_eq!(update.conversations[0]["last"]["nickname"], Value::Null);
+        peer.logout_after(tx, rx).await;
+    })
+    .await;
+}

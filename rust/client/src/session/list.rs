@@ -77,18 +77,21 @@ fn reconcile(entry: &mut Value, current: &Value, live: Option<&Live>) {
     }
 }
 
-/// 改名后更新摘要中的发送者，返回是否有变化。
+/// 改名后更新摘要和置顶消息的发送者，返回是否有变化。
 fn rename(room: &mut Value, people: &[Value]) -> bool {
-    let Some(person) = people
-        .iter()
-        .find(|p| p["id"].is_number() && p["id"] == room["last"]["from"])
-    else {
-        return false;
-    };
-    for key in ["username", "nickname", "avatar_revision", "has_avatar"] {
-        room["last"][key] = person[key].clone();
+    let mut changed = false;
+    for part in ["last", "pinned_message"] {
+        if let Some(person) = people
+            .iter()
+            .find(|p| p["id"].is_number() && p["id"] == room[part]["from"])
+        {
+            for key in ["username", "nickname", "avatar_revision", "has_avatar"] {
+                room[part][key] = person[key].clone();
+            }
+            changed = true;
+        }
     }
-    true
+    changed
 }
 
 impl Session<'_> {
