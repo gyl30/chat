@@ -32,6 +32,7 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::time::Instant;
 
 fn main() -> iced::Result {
+    appearance::allow_upright_italics();
     iced::application(App::boot, App::update, App::view)
         .title("Chat")
         .window(frame::settings())

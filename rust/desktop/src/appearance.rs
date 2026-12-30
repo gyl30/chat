@@ -28,6 +28,32 @@ pub fn text_font(font: &'static chat_theme::Font) -> iced::Font {
         .map_or(iced::Font::DEFAULT, |name| iced::Font::with_name(name))
 }
 
+/// cosmic-text 只在带斜体的字体中查找斜体字，而中文字体通常没有斜体。
+/// 让这些字体以正体充当斜体，避免显示为方框。
+pub fn allow_upright_italics() {
+    use iced::advanced::graphics::text::{cosmic_text::fontdb::Style, font_system};
+    use std::collections::HashSet;
+
+    let Ok(mut fonts) = font_system().write() else {
+        return;
+    };
+    let db = fonts.raw().db_mut();
+    let slanted: HashSet<String> = db
+        .faces()
+        .filter(|face| face.style != Style::Normal)
+        .flat_map(|face| face.families.iter().map(|(name, _)| name.clone()))
+        .collect();
+    let upright: Vec<_> = db
+        .faces()
+        .filter(|face| !face.families.iter().any(|(name, _)| slanted.contains(name)))
+        .cloned()
+        .collect();
+    for mut face in upright {
+        face.style = Style::Italic;
+        db.push_face_info(face);
+    }
+}
+
 pub fn semibold(font: &'static chat_theme::Font) -> iced::Font {
     iced::Font {
         weight: iced::font::Weight::Semibold,
