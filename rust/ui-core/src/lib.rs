@@ -336,6 +336,8 @@ impl Chat {
                 }
             }
             SelectMessage { message, extend } => self.select_message(message, extend),
+            Sidebar { key } => self.sidebar_action(&key),
+            SearchKey { key } => self.sidebar_key(&key),
             Open { id } => self.select_room(id),
             Adjacent { previous } => {
                 let ids = self
@@ -386,8 +388,6 @@ impl Chat {
                 self.review_link(url);
                 true
             }
-            Sidebar { key } => self.sidebar_action(&key),
-            SearchKey { key } => self.sidebar_key(&key),
             DropRoom { id, target } => self
                 .state
                 .drop_folder(&target)

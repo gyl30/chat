@@ -673,7 +673,8 @@ mod tests {
         }));
         assert_eq!(chat.state().user, 1);
         assert!(!chat.state().online);
-        assert!(chat.dispatch(Action::Open { id: 7 }));
+        let key = chat.state().sidebar[0].key.clone();
+        assert!(chat.dispatch(Action::Sidebar { key }));
         let page = json!({"has_more":true,"has_newer":false,"messages":[
             {"id":2,"conversation":7,"from":2,"text":"早"},
             {"id":3,"conversation":7,"from":1,"text":"安"},
