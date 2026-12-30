@@ -78,7 +78,7 @@ async def main(root):
 
                 await upload(a, conv, 14, b"latest image", "latest.png")
                 latest = await a.ok("finish_attachment", upload=14, caption="最新说明")
-                listing = (await b.ok("get_conversations"))["conversations"]
+                listing = await b.conversations()
                 room = next(c for c in listing if c["id"] == conv)
                 assert room["last"]["id"] == latest["id"], room
                 assert room["last"]["caption"] == "最新说明", room

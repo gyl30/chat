@@ -25,6 +25,8 @@ python3 ops/acceptance/privacy_join.py "$work/probe"
 python3 ops/acceptance/ordering.py "$work/probe"
 python3 ops/acceptance/retire_group_files.py "$work/probe"
 python3 ops/acceptance/clear.py
+python3 ops/acceptance/sync.py
+python3 ops/acceptance/parallel_requests.py
 python3 ops/acceptance/invariants.py 1 5 100
 python3 ops/acceptance/properties.py 1
 python3 ops/acceptance/clear_reconnect.py "$work/probe"

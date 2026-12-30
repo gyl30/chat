@@ -110,11 +110,11 @@ ACCEPTANCE_ENTRIES = {
     "grouped_write_probe.cpp",
     "history.py", "history_filter_perf.py", "inflight_notifications.py", "invariants.py", "live_history.py",
     "login_sessions.py", "mention_all.py", "message_content.py", "message_content_probe.cpp",
-    "message_interactions.py", "message_selection.py", "offline_compose.py", "ops_faults.py", "ordering.py",
+    "message_interactions.py", "message_selection.py", "offline_compose.py", "ops_faults.py", "ordering.py", "parallel_requests.py",
     "polls.py", "privacy_join.py", "profile_media.py", "properties.py", "qt_channels.py",
     "read_receipts.py", "reading_navigation.py", "recovery.py", "retire_group_files.py", "rust_interop.py",
     "schema_upgrade.py", "screen_capture_probe.cpp", "search_bench.py", "search_filters.py",
-    "sqlite_statement_probe.cpp", "ui_core.py", "ui_targets.py", "user_blocks.py", "user_profiles.py", "voice_desktop.py", "voice_messages.py",
+    "sqlite_statement_probe.cpp", "sync.py", "ui_core.py", "ui_targets.py", "user_blocks.py", "user_profiles.py", "voice_desktop.py", "voice_messages.py",
     "wal.py",
 }
 

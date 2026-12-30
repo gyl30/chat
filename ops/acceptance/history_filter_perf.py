@@ -2,10 +2,9 @@ import argparse
 import asyncio
 import json
 from pathlib import Path
-import sqlite3
 import time
 
-from fixture import fixture
+from fixture import database, fixture
 from search_bench import quantiles, seed
 
 
@@ -13,7 +12,7 @@ async def compare(binary, baseline, rounds, rows):
     async with fixture(binary) as (db, login, reader, _, direct, _):
         writer = await login("a", "c")
         seed(db, rows)
-        with sqlite3.connect(db) as conn:
+        with database(db) as conn:
             target = conn.execute(
                 "INSERT INTO messages(conversation_id,sender_id,body,created_at) VALUES(?,1,'https://old.test',0)",
                 (direct,),

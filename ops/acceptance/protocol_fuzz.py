@@ -98,7 +98,7 @@ def seeds(ids):
         "unpin_group_message": dict(conversation=g),
         "set_group_announcement": dict(conversation=g, text="a"),
         "set_group_description": dict(conversation=g, text="d"),
-        "get_conversations": dict(before=dict(activity=1, id=c, pinned=False), include_hidden=True),
+        "sync": dict(since=1),
         "set_draft": dict(conversation=c, text="d", reply_to=m, markdown=True, mention_all=False, edited=1_700_000_000_000),
         "get_drafts": {},
         "block_user": dict(user=v),
@@ -112,7 +112,7 @@ def seeds(ids):
         "close_poll": dict(conversation=g, message=p),
         "get_poll_voters": dict(conversation=g, message=p, option=0, after=0),
         "get_forwarded_messages": dict(conversation=c, message=ids["bundle"], after=0),
-        "get_messages": dict(conversation=c, before=m, after=0, around=m, query="m", category="file", capture_unread=True, limit=5),
+        "get_messages": dict(conversation=c, before=m, after=0, around=m, query="m", category="file", capture_unread=True, limit=5, since=1),
         "search_messages": dict(conversation=c, query="m"),
         "search_all_messages": dict(query="m", before=m, conversation=c, category="link", sender=u, start=0, end=2**40, mentions_me=True),
         "message_search_scopes": {},
@@ -305,7 +305,7 @@ async def prepare(login, round_index):
     bundle = (await a.ok("send_message", conversation=group, bundle=[message, second], client_id=4))["id"]
     token = (await a.ok("create_group_invite", conversation=group))["token"]
     await a.ok("create_conversation_folder", name="f")
-    folder = (await a.ok("get_conversations")).get("folders", [{"id": 1}])[0]["id"]
+    folder = (await a.folders())[0]["id"]
     await a.ok("create_friend_group", name="grp")
     await x.ok("send_friend_request", user=other)
     await c.ok("respond_friend_request", user=foreigner, accept=True)
@@ -473,7 +473,7 @@ async def envelope_conformance(client, findings):
 
 async def health(login, round_index, findings):
     probe = await login(f"h{round_index}", "f", True)
-    await probe.ok("get_conversations")
+    await probe.ok("sync", since=0)
     await probe.ok("search_all_messages", query="m")
     await probe.ws.close()
 

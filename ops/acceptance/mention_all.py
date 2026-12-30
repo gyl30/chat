@@ -27,7 +27,7 @@ async def run():
             ]
 
         async def unread(actor):
-            rooms = (await actor.ok("get_conversations"))["conversations"]
+            rooms = await actor.conversations()
             return next(r for r in rooms if r["id"] == group)["unread_mention"]
 
         assert "error" in await b.ask(

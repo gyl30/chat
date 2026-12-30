@@ -52,7 +52,7 @@ async def verify_delivery(recipient, sender, reader, room, completion, release):
     await asyncio.wait_for(pong, 3)
     requests = list(range(recipient.ident + 1, recipient.ident + 81))
     for request_id in requests:
-        await recipient.ws.send(json.dumps(dict(jsonrpc="2.0", id=request_id, method="get_conversations")))
+        await recipient.ws.send(json.dumps(dict(jsonrpc="2.0", id=request_id, method="sync", params=dict(since=0))))
     marker = (await sender.ok("send_message", conversation=room, client_id=1080,
                               text="notification while requests wait"))["id"]
     await until(lambda: any(event.get("method") == "message" and event["params"]["id"] == marker
@@ -60,13 +60,13 @@ async def verify_delivery(recipient, sender, reader, room, completion, release):
     assert not completion.done()
     release.set()
     assert (await completion)["id"] > marker
-    for request_id in requests:
-        while True:
-            reply = json.loads(await asyncio.wait_for(recipient.ws.recv(), 3))
-            if "id" in reply:
-                assert reply["id"] == request_id and "result" in reply, reply
-                break
-    print("PASS held attachment, 81 ordered notifications, edit/recall/read, ping/pong and 80 ordered pipelined RPCs", flush=True)
+    waiting = set(requests)
+    while waiting:
+        reply = json.loads(await asyncio.wait_for(recipient.ws.recv(), 3))
+        if "id" in reply:
+            assert "result" in reply, reply
+            waiting.remove(reply["id"])
+    print("PASS held attachment, 81 ordered notifications, edit/recall/read, ping/pong and 80 pipelined RPCs", flush=True)
 
 
 

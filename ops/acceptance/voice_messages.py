@@ -113,7 +113,7 @@ async def publication(a, b, conv, unbound):
     assert history[-1]["id"] == sent["id"] and history[-1]["attachment"]["voice"] == expected, history[-1]
     pushed = [m for m in only(b.events, "message") if m["id"] == sent["id"]]
     assert pushed and pushed[0]["attachment"]["voice"] == expected, b.events
-    room = next(c for c in (await b.ok("get_conversations"))["conversations"] if c["id"] == conv)
+    room = next(c for c in await b.conversations() if c["id"] == conv)
     assert room["last"]["id"] == sent["id"] and room["last"]["attachment"]["voice"] == expected, room
     reply = await b.ok("send_message", conversation=conv, client_id=201, text="收到", reply_to=sent["id"])
     assert reply["reply"]["id"] == sent["id"], reply

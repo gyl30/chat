@@ -120,7 +120,7 @@ async def seed(args):
         if args.unread_navigation:
             reader = UNREAD_ROLES["reader"]
             await clients[reader].ok("create_conversation_folder", name=FOLDER_NAME)
-            folders = (await clients[reader].ok("get_conversations"))["folders"]
+            folders = await clients[reader].folders()
             actors[reader]["unread_folder"] = next(folder["id"] for folder in folders if folder["name"] == FOLDER_NAME)
         if args.invite_file:
             owner, member = GROUP_ROLES.values()

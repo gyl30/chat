@@ -26,7 +26,7 @@ async def run():
         new = (await peer.ok("send_message", conversation=direct, text="之后", client_id=5))["id"]
         await sender.ok("set_unread_mark", conversation=direct, marked=True)
         assert await clear(cutoff) == cutoff
-        (snapshot,) = (await sender.ok("get_conversations"))["conversations"]
+        (snapshot,) = await sender.conversations()
         assert snapshot["marked_unread"] and snapshot["unread"] == 1 and cursor() == read
         assert await sender.ok("send_message", **params) == {
             "conversation": direct,

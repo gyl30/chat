@@ -229,8 +229,7 @@ class Run:
                 self.expect(m["deleted"] == model["deleted"], f"撤回状态不符：message={i}")
                 if not model["deleted"]:
                     self.expect(m["text"] == model["text"], f"正文不符：message={i} 服务端={m['text']!r} 模型={model['text']!r}")
-            listing = await client.ok("get_conversations")
-            room = next((c for c in listing["conversations"] if c["id"] == self.group), None)
+            room = next((c for c in await client.conversations() if c["id"] == self.group), None)
             self.expect(room is not None, f"成员的会话列表缺少群：user={user}")
             assert room is not None
             candidates = [

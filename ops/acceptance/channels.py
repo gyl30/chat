@@ -74,7 +74,7 @@ async def run():
         assert sorted(result["changed"] for result in responses) == [False, True]
         assert (await other.ok("subscribe_channel", **scope))["changed"]
         assert (await reader.ok("list_channels", query="项目"))["channels"][0]["subscriber_count"] == 2
-        listed = (await reader.ok("get_conversations"))["conversations"]
+        listed = await reader.conversations()
         channel, = [c for c in listed if c["id"] == room]
         assert channel["kind"] == "channel" and channel["speech_role"] == 0 and channel["unread"] == 0
         assert [m["id"] for m in (await reader.ok("get_members", **scope))["members"]] == [1]
@@ -91,7 +91,7 @@ async def run():
         await reader.ok("vote_poll", **scope, message=vote["id"], choices=1)
         await reader.ok("mark_conversations_read", **scope)
         for user in (other, second, owner):
-            await user.ok("get_conversations")
+            await user.ok("sync", since=0)
             seen = [e["params"]["message"] for e in user.events
                     if e.get("method") == "read" and e["params"]["conversation"] == room]
             assert seen == ([later, vote["id"]] if user is second else []), seen
@@ -101,7 +101,7 @@ async def run():
         assert any(e.get("method") == "conversation" and e["params"].get("removed")
                    and e["params"]["conversation"] == room for e in second.events)
         unseen = await owner.ok("send_message", **scope, client_id=4, text="退订之后")
-        await reader.ok("get_conversations")
+        await reader.ok("sync", since=0)
         assert not any(e.get("method") == "message" and e["params"]["id"] == unseen["id"] for e in reader.events)
         await reader.ok("subscribe_channel", **scope)
         assert len((await reader.ok("get_messages", **scope))["messages"]) == 4

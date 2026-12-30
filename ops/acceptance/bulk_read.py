@@ -10,7 +10,7 @@ async def main():
         g = (await a.ok("create_group", title="工作", members=[2]))["conversation"]
         hidden = (await a.ok("create_group", title="隐藏", members=[2]))["conversation"]
         await a.ok("create_conversation_folder", name="文件夹")
-        folder = (await a.ok("get_conversations"))["folders"][0]["id"]
+        folder = (await a.folders())[0]["id"]
         await a.ok("move_conversation_to_folder", conversation=g, folder=folder)
         await a.ok("set_notification_level", conversation=g, level=2, until=0)
 
@@ -38,13 +38,13 @@ async def main():
             and position(dm) == (0, None)
             and position(hidden) == (0, None)
         )
-        await b.ok("get_conversations")
+        await b.ok("sync", since=0)
         assert any(
             e.get("method") == "read"
             and e["params"] == dict(user=1, conversation=g, message=g1)
             for e in b.events
         )
-        await other.ok("get_conversations")
+        await other.ok("sync", since=0)
         assert any(
             e.get("method") == "conversation_view" and e["params"]["action"] == "read"
             for e in other.events
@@ -77,7 +77,7 @@ async def main():
             extra.append(room)
             await a.ok("move_conversation_to_folder", conversation=room, folder=folder)
             await send(room, 200 + n)
-        assert (await a.ok("get_conversations"))["next"]
+        assert len(await a.conversations()) > 50
         await a.ok("mark_conversations_read", folder=folder)
         assert all(position(room)[0] > 0 for room in extra)
         for room in extra:

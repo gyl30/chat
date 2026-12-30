@@ -1,12 +1,11 @@
 import asyncio
-import sqlite3
 
-from fixture import fixture
+from fixture import database, fixture
 
 
 async def check_page_ceiling(db, reader, owner, group):
     highest = 2**63 - 1
-    with sqlite3.connect(db) as conn:
+    with database(db) as conn:
         conn.execute(
             "INSERT INTO messages(id,conversation_id,sender_id,body,created_at) VALUES(?,?,2,'上界',1)",
             (highest, group),
@@ -37,7 +36,7 @@ async def check_page_ceiling(db, reader, owner, group):
 
 async def check_sparse_pages(db, reader, other, direct):
     hidden = (await other.ok("create_group", title="不可见", members=[3]))["conversation"]
-    with sqlite3.connect(db) as conn:
+    with database(db) as conn:
         conn.executemany(
             "INSERT INTO messages(conversation_id,sender_id,body,created_at) VALUES(?,2,'稀疏关键词',1)",
             [(direct if n % 13 == 0 else hidden,) for n in range(1400)],
@@ -66,7 +65,7 @@ async def run():
         group = (await b.ok("create_group", title="权限验证", members=[3]))[
             "conversation"
         ]
-        with sqlite3.connect(db) as conn:
+        with database(db) as conn:
             start = 1767225600000
             conn.executemany(
                 "INSERT INTO messages(conversation_id,sender_id,body,created_at) VALUES(?,?,?,?)",

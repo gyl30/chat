@@ -45,7 +45,7 @@ async def text_round_trip(rng, a, b, conversation, client_ids):
         if "error" in response:
             if response["error"]["code"] != -32602:
                 fail("超长或非法正文没有按参数错误拒绝", length=length, error=response["error"])
-            await a.ok("get_conversations")
+            await a.ok("sync", since=0)
             continue
         message = response["result"]["id"]
         if response["result"]["text"] != text:
@@ -68,14 +68,14 @@ async def text_round_trip(rng, a, b, conversation, client_ids):
 async def repeated_delete(rng, a, b, conversation, client_ids):
     for _ in range(10):
         message = (await a.ok("send_message", conversation=conversation, text="撤回", client_id=next(client_ids)))["id"]
-        await b.ok("get_conversations")
+        await b.ok("sync", since=0)
         b.events.clear()
         results = [await a.ask("delete_message", conversation=conversation, message=message) for _ in range(rng.randint(2, 4))]
         if any("error" in r for r in results):
             fail("重复撤回本人消息没有幂等成功", results=results)
         if len({json.dumps(r["result"], sort_keys=True) for r in results}) != 1:
             fail("重复撤回返回了不同的结果")
-        await b.ok("get_conversations")
+        await b.ok("sync", since=0)
         updates = [e for e in b.events if e.get("method") == "message_updated" and e["params"]["id"] == message]
         if len(updates) != 1:
             fail("其他成员收到的撤回通知不是恰好一次", count=len(updates))

@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import sqlite3
 import tempfile
 
 from websockets.asyncio.client import connect
@@ -28,6 +29,38 @@ class Client:
         response = await self.ask(method, **params)
         assert "error" not in response, (method, response)
         return response["result"]
+
+    async def conversations(self, hidden=False):
+        entries = {}
+        since, more = 0, True
+        while more:
+            page = await self.ok("sync", since=since)
+            entries.update((entry["id"], entry) for entry in page["conversations"])
+            for removed in page["removed"]:
+                entries.pop(removed, None)
+            since, more = page["revision"], page["more"]
+        listed = [entry for entry in entries.values() if hidden or not entry["hidden"]]
+        return sorted(listed, key=lambda entry: (entry["pinned"], entry["activity"], entry["id"]), reverse=True)
+
+    async def folders(self):
+        return (await self.ok("sync", since=0))["folders"]
+
+
+def search_tokens(text):
+    if text is None:
+        return None
+    lowered = "".join(character.lower()[:1] for character in text)
+    return " ".join(dict.fromkeys(f"{ord(a):x}x{ord(b):x}" for a, b in zip(lowered, lowered[1:])))
+
+
+def database(path):
+    def archived(_key, _message):
+        raise ValueError("archived bodies are not available here")
+
+    conn = sqlite3.connect(path)
+    conn.create_function("chat_search_tokens", 1, search_tokens, deterministic=True)
+    conn.create_function("chat_archive_body", 2, archived)
+    return conn
 
 
 @contextlib.asynccontextmanager
