@@ -23,12 +23,12 @@ STORAGE = dict(
 
 async def check_routes(client):
     source = Path(__file__).resolve().parents[2] / "src/chat_session.cpp"
-    routes = re.findall(r'\{"(\w+)", &chat_session::\w+(, true)?\}', source.read_text())
+    routes = re.findall(r'\{"(\w+)", &chat_session::\w+(?:, request_access::k(\w+))?\}', source.read_text())
     assert routes
-    for name, public in routes:
+    for name, access in routes:
         response = await client.ask(name)
         code = response.get("error", {}).get("code")
-        assert code == (-32602 if public else -32001), (name, code)
+        assert code == (-32602 if access == "SignIn" else -32001), (name, code)
     assert (await client.ask("unknown_method"))["error"]["code"] == -32601
     print(f"PASS {len(routes)} C++ routes and access checks")
 
