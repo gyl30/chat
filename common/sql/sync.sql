@@ -1,20 +1,37 @@
-WITH page AS (
-    SELECT own.pinned,c.activity,c.id
-    FROM conversation_members own JOIN conversations c ON c.id=own.conversation_id
-    WHERE own.user_id=?1 AND (?5 OR own.hidden_at IS NULL OR c.activity>own.hidden_at)
-      AND (c.kind IN ('group','channel') OR EXISTS(SELECT 1 FROM users peer WHERE peer.id=
-              CASE WHEN c.direct_user_low=?1 THEN c.direct_user_high ELSE c.direct_user_low END
-              AND (peer.deleted_at IS NOT NULL OR EXISTS(SELECT 1 FROM contacts WHERE owner_id=?1 AND contact_id=peer.id))))
-      AND (own.pinned,c.activity,c.id)<(?2,?3,?4)
-    ORDER BY own.pinned DESC,c.activity DESC,c.id DESC LIMIT 51
-), visible AS (
-    SELECT * FROM page ORDER BY pinned DESC,activity DESC,id DESC LIMIT 50
+WITH base AS MATERIALIZED (
+    SELECT epoch,revision,iif(?2>revision,0,?2) AS since FROM sync_state
+), changed AS MATERIALIZED (
+    SELECT c.id,max(c.revision,own.revision,coalesce(peer.revision,0)) AS revision,
+           max(own.last_read_message_id,own.visible_after) AS read_through,
+           c.kind<>'direct' OR peer.deleted_at IS NOT NULL
+               OR EXISTS(SELECT 1 FROM contacts WHERE owner_id=?1 AND contact_id=peer.id) AS listed
+    FROM base CROSS JOIN conversation_members own JOIN conversations c ON c.id=own.conversation_id
+    LEFT JOIN users peer ON peer.id=iif(c.direct_user_low=?1,c.direct_user_high,c.direct_user_low)
+    WHERE own.user_id=?1 AND max(c.revision,own.revision,coalesce(peer.revision,0))>base.since
+    ORDER BY 2 LIMIT 201
+), span AS MATERIALIZED (
+    SELECT since,iif((SELECT count(*) FROM changed)>200,(SELECT revision FROM changed ORDER BY revision LIMIT 1 OFFSET 199),revision) AS through FROM base
+), page AS MATERIALIZED (
+    SELECT * FROM changed WHERE revision<=(SELECT through FROM span)
 )
 SELECT concat(
-    '{"folders":',(SELECT json_group_array(json_object('id',id,'name',name)) FROM
-        (SELECT id,name FROM conversation_folders WHERE owner_id=?1 AND (SELECT count(*) FROM page)<=50 ORDER BY position,id)),
+    '{"epoch":',(SELECT json_quote(epoch) FROM base),',"revision":',(SELECT through FROM span),
+    ',"more":',iif((SELECT count(*) FROM changed)>200,'true','false'),
+    ',"reset":',(SELECT iif(?2>revision,'true','false') FROM base),
+    ',"server_time":',CAST(unixepoch('subsec')*1000 AS INTEGER),
+    ',"folders":',(SELECT json_group_array(json_object('id',id,'name',name)) FROM
+        (SELECT id,name FROM conversation_folders WHERE owner_id=?1 ORDER BY position,id)),
+    ',"removed":',(SELECT json_group_array(id) FROM (
+        SELECT id FROM page WHERE NOT listed
+        UNION ALL SELECT conversation_id FROM span CROSS JOIN conversation_exits
+        WHERE user_id=?1 AND revision>since AND revision<=through)),
+    ',"people":',(SELECT json_group_array(json_object('id',u.id,'username',u.username,'nickname',u.nickname,'avatar_revision',u.avatar_revision,
+        'has_avatar',json(iif(EXISTS(SELECT 1 FROM user_avatars WHERE user_id=u.id),'true','false'))))
+        FROM span CROSS JOIN users u WHERE span.since>0 AND u.revision>span.since AND u.revision<=span.through AND EXISTS(
+            SELECT 1 FROM conversation_members theirs JOIN conversation_members own
+            ON own.conversation_id=theirs.conversation_id AND own.user_id=?1 WHERE theirs.user_id=u.id)),
     ',"conversations":[',(SELECT group_concat(concat(
-        '{"id":',c.id,',"hidden":',iif(own.hidden_at>=c.activity,'true','false'),
+        '{"id":',c.id,',"revision":',changed.revision,',"hidden":',iif(own.hidden_at>=c.activity,'true','false'),
         ',"join_requests":',CASE WHEN c.owner_id=?1 OR own.is_admin THEN
             (SELECT count(*) FROM group_join_requests r WHERE r.conversation_id=c.id) ELSE 0 END,
         ',"folder":',coalesce(own.folder_id,0),',"kind":"',c.kind,'","user":',coalesce(u.id,'null'),
@@ -30,7 +47,6 @@ SELECT concat(
         ',"speech_role":',CASE WHEN c.owner_id=?1 THEN 2 WHEN own.is_admin THEN 1 ELSE 0 END,
         ',"group_muted":',iif(g.conversation_id IS NOT NULL,'true','false'),
         ',"speech_until":',coalesce(p.until,0),
-        ',"server_time":',CAST(unixepoch('subsec')*1000 AS INTEGER),
         ',"join_approval":',iif(c.join_approval,'true','false'),
         ',"pinned_message":',coalesce((SELECT json_object('id',pm.id,'from',pm.sender_id,'username',pu.username,'nickname',pu.nickname,
             'text',substr(pm.body,1,160),'edited_at',pm.edited_at,'deleted',json('false'))
@@ -38,7 +54,7 @@ SELECT concat(
             WHERE pm.id=c.pinned_message_id AND pm.conversation_id=c.id AND pm.deleted=0 AND pm.id>own.visible_after),'null'),
         ',"last":',coalesce((SELECT concat('{"id":',m.id,',"conversation":',m.conversation_id,',"from":',m.sender_id,
             ',"username":',json_quote(author.username),',"nickname":',json_quote(author.nickname),',"timestamp":',m.created_at,
-            ',"text":',json_quote(m.body),',"content":"',m.content,'","mention_all":',iif(m.mention_all AND NOT m.deleted,'true','false'),
+            ',"revision":',m.revision,',"text":',json_quote(substr(m.body,1,256)),',"content":"',m.content,'","mention_all":',iif(m.mention_all AND NOT m.deleted,'true','false'),
             ',"markdown":',iif(m.markdown,'true','false'),
             ',"forwarded_user":',CASE WHEN m.deleted=0 THEN coalesce(m.original_sender,0) ELSE 0 END,
             ',"forwarded_from":',json_quote(coalesce((SELECT coalesce(nullif(nickname,''),username) FROM users WHERE id=m.original_sender AND m.deleted=0),'')),
@@ -59,7 +75,7 @@ SELECT concat(
             ',"attachment":',CASE WHEN ref.message_id IS NULL THEN 'null' ELSE json_object(
                 'filename',a.filename,'media_type',a.media_type,'size',a.size,'object_key',a.object_key,
                 'voice',CASE WHEN a.duration_ms IS NULL THEN NULL ELSE json_object('duration_ms',a.duration_ms,'waveform',lower(hex(a.waveform))) END) END,
-            ',"caption":',json_quote(CASE WHEN ref.message_id IS NOT NULL THEN m.caption END),'}')
+            ',"caption":',json_quote(CASE WHEN ref.message_id IS NOT NULL THEN substr(m.caption,1,256) END),'}')
             FROM readable_messages m JOIN users author ON author.id=m.sender_id
             LEFT JOIN readable_messages r ON r.id=m.reply_to_id AND r.id>own.visible_after
             LEFT JOIN users ra ON ra.id=r.sender_id
@@ -67,16 +83,19 @@ SELECT concat(
             LEFT JOIN message_attachments ref ON ref.message_id=m.id AND m.deleted=0
             LEFT JOIN files a ON a.object_key=ref.object_key
             WHERE m.conversation_id=c.id AND m.id>own.visible_after ORDER BY m.id DESC LIMIT 1),'null'),
-        (SELECT concat(',"unread_mention":',iif(max(m.mention_all
-                OR EXISTS(SELECT 1 FROM message_mentions mm WHERE mm.message_id=m.id AND mm.user_id=?1)),'true','false'),',"unread":',count(*))
-            FROM messages m WHERE m.conversation_id=c.id AND m.deleted=0
-            AND m.id>max(own.last_read_message_id,own.visible_after) AND m.sender_id<>?1),'}'),',')
-        FROM visible CROSS JOIN conversations c ON c.id=visible.id CROSS JOIN conversation_members own ON own.conversation_id=c.id AND own.user_id=?1
+        ',"unread":',(SELECT count(*) FROM (SELECT 1 FROM messages m WHERE m.conversation_id=c.id AND m.deleted=0
+            AND m.id>changed.read_through AND m.sender_id<>?1 LIMIT 999)),
+        ',"unread_mention":',iif(
+            EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=c.id AND m.mention_all AND m.deleted=0
+                AND m.id>changed.read_through AND m.sender_id<>?1)
+            OR EXISTS(SELECT 1 FROM message_mentions mm CROSS JOIN messages m ON m.id=mm.message_id WHERE mm.user_id=?1
+                AND mm.message_id>changed.read_through AND m.conversation_id=c.id AND m.deleted=0 AND m.sender_id<>?1),'true','false'),
+        '}'),',' ORDER BY own.pinned DESC,c.activity DESC,c.id DESC)
+        FROM page changed CROSS JOIN conversations c ON c.id=changed.id CROSS JOIN conversation_members own ON own.conversation_id=c.id AND own.user_id=?1
         LEFT JOIN users u ON u.id=CASE WHEN c.direct_user_low=?1 THEN c.direct_user_high ELSE c.direct_user_low END LEFT JOIN contacts ct ON ct.owner_id=?1 AND ct.contact_id=u.id
         LEFT JOIN user_avatars avatar ON avatar.user_id=u.id
         LEFT JOIN group_avatars ga ON ga.conversation_id=c.id
         LEFT JOIN group_mutes g ON g.conversation_id=c.id
-        LEFT JOIN group_member_mutes p ON p.conversation_id=c.id AND p.user_id=?1),
-    '],"next":',CASE WHEN (SELECT count(*) FROM page)>50 THEN
-        (SELECT json_object('pinned',json(iif(pinned,'true','false')),'activity',activity,'id',id)
-         FROM visible ORDER BY pinned,activity,id LIMIT 1) ELSE 'null' END,'}')
+        LEFT JOIN group_member_mutes p ON p.conversation_id=c.id AND p.user_id=?1
+        WHERE changed.listed),
+    ']}')

@@ -12,7 +12,7 @@ if [[ -e "$prefix" || -L "$prefix" ]]; then
 fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-"${CC:-cc}" -O2 -fPIC -shared -DSQLITE_THREADSAFE=1 -pthread \
+"${CC:-cc}" -O2 -fPIC -shared -DSQLITE_THREADSAFE=1 -DSQLITE_ENABLE_FTS5 -pthread \
     -Wl,-soname,libsqlite3.so.0 "$source_dir/sqlite3.c" -ldl -lm \
     -o "$work/libsqlite3.so.0"
 mkdir -p -- "$(dirname -- "$prefix")"

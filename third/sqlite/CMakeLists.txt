@@ -1,7 +1,7 @@
 add_library(sqlite STATIC sqlite3.c)
 add_library(SQLite::SQLite3 ALIAS sqlite)
 target_include_directories(sqlite PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_compile_definitions(sqlite PRIVATE SQLITE_THREADSAFE=1 SQLITE_DEFAULT_MEMSTATUS=0)
+target_compile_definitions(sqlite PRIVATE SQLITE_THREADSAFE=1 SQLITE_ENABLE_FTS5 SQLITE_DEFAULT_MEMSTATUS=0)
 target_compile_options(sqlite PRIVATE -w)
 target_link_libraries(sqlite PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 if(UNIX)

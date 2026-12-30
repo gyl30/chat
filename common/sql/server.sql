@@ -1,3 +1,10 @@
+CREATE TABLE IF NOT EXISTS sync_state (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    epoch TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO sync_state(id,epoch) VALUES(1,lower(hex(randomblob(8))));
+
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL UNIQUE,
@@ -5,8 +12,10 @@ CREATE TABLE IF NOT EXISTS users (
     signature TEXT NOT NULL DEFAULT '' CHECK(length(signature)<=128),
     password_hash TEXT NOT NULL CHECK (length(password_hash) = 60),
     avatar_revision INTEGER NOT NULL DEFAULT 0 CHECK (avatar_revision >= 0),
-    deleted_at INTEGER
+    deleted_at INTEGER,
+    revision INTEGER NOT NULL DEFAULT 0
 );
+CREATE INDEX IF NOT EXISTS users_revision ON users(revision) WHERE revision>0;
 
 CREATE TABLE IF NOT EXISTS login_sessions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -85,6 +94,7 @@ CREATE TABLE IF NOT EXISTS conversations (
     avatar_revision INTEGER NOT NULL DEFAULT 0 CHECK(avatar_revision>=0),
     invite_token TEXT UNIQUE,
     join_approval INTEGER NOT NULL DEFAULT 0 CHECK (join_approval IN (0, 1)),
+    revision INTEGER NOT NULL DEFAULT 0,
     CHECK (
         (kind = 'direct' AND direct_user_low IS NOT NULL AND direct_user_high IS NOT NULL
             AND direct_user_low <= direct_user_high AND title IS NULL AND owner_id IS NULL
@@ -136,11 +146,18 @@ CREATE TABLE IF NOT EXISTS conversation_members (
     mute_until INTEGER NOT NULL DEFAULT 0 CHECK(mute_until>=0 AND (notification_level=2 OR mute_until=0)),
     unread_mark_message_id INTEGER CHECK(unread_mark_message_id>=0),
     pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+    revision INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY(user_id,folder_id) REFERENCES conversation_folders(owner_id,id),
     PRIMARY KEY (conversation_id, user_id)
 );
 
 CREATE INDEX IF NOT EXISTS conversation_members_user_idx ON conversation_members (user_id, conversation_id);
+CREATE TABLE IF NOT EXISTS conversation_exits (
+    user_id INTEGER NOT NULL,
+    conversation_id INTEGER NOT NULL,
+    revision INTEGER NOT NULL,
+    PRIMARY KEY(user_id,conversation_id)
+) WITHOUT ROWID;
 
 CREATE TRIGGER IF NOT EXISTS ungroup_conversations BEFORE DELETE ON conversation_folders BEGIN
     UPDATE conversation_members SET folder_id=NULL WHERE user_id=OLD.owner_id AND folder_id=OLD.id;
@@ -197,6 +214,7 @@ CREATE TABLE IF NOT EXISTS messages (
     reaction_revision INTEGER NOT NULL DEFAULT 0 CHECK (reaction_revision >= 0),
     client_id INTEGER CHECK (client_id IS NULL OR client_id > 0),
     caption TEXT CHECK (caption IS NULL OR (deleted=0 AND length(caption) > 0)),
+    revision INTEGER NOT NULL DEFAULT 0,
     CHECK ((forward_source IS NULL) = (original_sender IS NULL)),
     CHECK ((archive_key IS NOT NULL AND body IS NULL AND deleted=0) OR
            (archive_key IS NULL AND body IS NOT NULL AND ((deleted=1 AND body='') OR (deleted=0 AND length(body)>0))))
@@ -204,10 +222,11 @@ CREATE TABLE IF NOT EXISTS messages (
 
 CREATE VIEW IF NOT EXISTS readable_messages AS
     SELECT id,conversation_id,sender_id,coalesce(body,chat_archive_body(archive_key,id)) AS body,
-           created_at,reply_to_id,edited_at,deleted,reaction_revision,client_id,forward_source,original_sender,markdown,mention_all,content,caption FROM messages;
+           created_at,reply_to_id,edited_at,deleted,reaction_revision,client_id,forward_source,original_sender,markdown,mention_all,content,caption,revision FROM messages;
 
 CREATE INDEX IF NOT EXISTS messages_conversation_idx ON messages (conversation_id, id DESC);
-CREATE INDEX IF NOT EXISTS messages_mention_all ON messages(id) WHERE mention_all AND deleted=0;
+CREATE INDEX IF NOT EXISTS messages_revision ON messages(conversation_id,revision) WHERE revision>0;
+CREATE INDEX IF NOT EXISTS messages_mention_all ON messages(conversation_id,id) WHERE mention_all AND deleted=0;
 CREATE UNIQUE INDEX IF NOT EXISTS messages_sender_client_id ON messages (sender_id, client_id) WHERE client_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS message_bookmarks (
@@ -369,3 +388,99 @@ CREATE TABLE IF NOT EXISTS attachment_parts (
     confirmed_at INTEGER,
     PRIMARY KEY(upload, number)
 );
+
+CREATE VIRTUAL TABLE IF NOT EXISTS message_index USING fts5(tokens, content='', contentless_delete=1, detail=none, tokenize='ascii');
+CREATE TRIGGER IF NOT EXISTS revise_added_message AFTER INSERT ON messages BEGIN
+    UPDATE sync_state SET revision=revision+1;
+    UPDATE messages SET revision=(SELECT revision FROM sync_state) WHERE id=NEW.id;
+    UPDATE conversations SET revision=(SELECT revision FROM sync_state) WHERE id=NEW.conversation_id;
+    INSERT INTO message_index(rowid,tokens)
+        SELECT id,concat_ws(' ','c'||conversation_id,chat_search_tokens(body),chat_search_tokens(caption)) FROM readable_messages WHERE id=NEW.id AND NOT deleted;
+END;
+CREATE TRIGGER IF NOT EXISTS revise_changed_message AFTER UPDATE OF edited_at,caption,deleted,reaction_revision ON messages BEGIN
+    UPDATE sync_state SET revision=revision+1;
+    UPDATE messages SET revision=(SELECT revision FROM sync_state) WHERE id=NEW.id;
+    UPDATE conversations SET revision=(SELECT revision FROM sync_state) WHERE id=NEW.conversation_id;
+END;
+CREATE TRIGGER IF NOT EXISTS index_changed_message AFTER UPDATE OF edited_at,caption,deleted ON messages BEGIN
+    DELETE FROM message_index WHERE rowid=NEW.id;
+    INSERT INTO message_index(rowid,tokens)
+        SELECT id,concat_ws(' ','c'||conversation_id,chat_search_tokens(body),chat_search_tokens(caption)) FROM readable_messages WHERE id=NEW.id AND NOT deleted;
+END;
+CREATE TRIGGER IF NOT EXISTS unindex_removed_message AFTER DELETE ON messages BEGIN
+    DELETE FROM message_index WHERE rowid=OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS revise_changed_poll AFTER UPDATE OF revision ON polls BEGIN
+    UPDATE sync_state SET revision=revision+1;
+    UPDATE messages SET revision=(SELECT revision FROM sync_state) WHERE id=NEW.message;
+END;
+CREATE TRIGGER IF NOT EXISTS revise_changed_conversation AFTER UPDATE OF title,owner_id,pinned_message_id,announcement,description,avatar_revision,join_approval ON conversations BEGIN
+    UPDATE sync_state SET revision=revision+1;
+    UPDATE conversations SET revision=(SELECT revision FROM sync_state) WHERE id=NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS revise_muted_group AFTER INSERT ON group_mutes BEGIN
+    UPDATE sync_state SET revision=revision+1;
+    UPDATE conversations SET revision=(SELECT revision FROM sync_state) WHERE id=NEW.conversation_id;
+END;
+CREATE TRIGGER IF NOT EXISTS revise_unmuted_group AFTER DELETE ON group_mutes BEGIN
+    UPDATE sync_state SET revision=revision+1;
+    UPDATE conversations SET revision=(SELECT revision FROM sync_state) WHERE id=OLD.conversation_id;
+END;
+CREATE TRIGGER IF NOT EXISTS revise_added_join_request AFTER INSERT ON group_join_requests BEGIN
+    UPDATE sync_state SET revision=revision+1;
+    UPDATE conversations SET revision=(SELECT revision FROM sync_state) WHERE id=NEW.conversation_id;
+END;
+CREATE TRIGGER IF NOT EXISTS revise_removed_join_request AFTER DELETE ON group_join_requests BEGIN
+    UPDATE sync_state SET revision=revision+1;
+    UPDATE conversations SET revision=(SELECT revision FROM sync_state) WHERE id=OLD.conversation_id;
+END;
+CREATE TRIGGER IF NOT EXISTS revise_added_member AFTER INSERT ON conversation_members BEGIN
+    UPDATE sync_state SET revision=revision+1;
+    UPDATE conversation_members SET revision=(SELECT revision FROM sync_state) WHERE conversation_id=NEW.conversation_id AND user_id=NEW.user_id;
+    UPDATE conversations SET revision=(SELECT revision FROM sync_state) WHERE id=NEW.conversation_id;
+    DELETE FROM conversation_exits WHERE user_id=NEW.user_id AND conversation_id=NEW.conversation_id;
+END;
+CREATE TRIGGER IF NOT EXISTS revise_changed_member AFTER UPDATE OF last_read_message_id,joined_message_id,cleared_message_id,hidden_at,folder_id,is_admin,
+    notification_level,mute_until,unread_mark_message_id,pinned ON conversation_members BEGIN
+    UPDATE sync_state SET revision=revision+1;
+    UPDATE conversation_members SET revision=(SELECT revision FROM sync_state) WHERE conversation_id=NEW.conversation_id AND user_id=NEW.user_id;
+END;
+CREATE TRIGGER IF NOT EXISTS revise_removed_member AFTER DELETE ON conversation_members BEGIN
+    UPDATE sync_state SET revision=revision+1;
+    UPDATE conversations SET revision=(SELECT revision FROM sync_state) WHERE id=OLD.conversation_id;
+    INSERT INTO conversation_exits(user_id,conversation_id,revision) SELECT OLD.user_id,OLD.conversation_id,revision FROM sync_state;
+END;
+CREATE TRIGGER IF NOT EXISTS revise_muted_member AFTER INSERT ON group_member_mutes BEGIN
+    UPDATE sync_state SET revision=revision+1;
+    UPDATE conversation_members SET revision=(SELECT revision FROM sync_state) WHERE conversation_id=NEW.conversation_id AND user_id=NEW.user_id;
+END;
+CREATE TRIGGER IF NOT EXISTS revise_remuted_member AFTER UPDATE ON group_member_mutes BEGIN
+    UPDATE sync_state SET revision=revision+1;
+    UPDATE conversation_members SET revision=(SELECT revision FROM sync_state) WHERE conversation_id=NEW.conversation_id AND user_id=NEW.user_id;
+END;
+CREATE TRIGGER IF NOT EXISTS revise_unmuted_member AFTER DELETE ON group_member_mutes BEGIN
+    UPDATE sync_state SET revision=revision+1;
+    UPDATE conversation_members SET revision=(SELECT revision FROM sync_state) WHERE conversation_id=OLD.conversation_id AND user_id=OLD.user_id;
+END;
+CREATE TRIGGER IF NOT EXISTS revise_changed_user AFTER UPDATE OF username,nickname,avatar_revision,deleted_at ON users BEGIN
+    UPDATE sync_state SET revision=revision+1;
+    UPDATE users SET revision=(SELECT revision FROM sync_state) WHERE id=NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS revise_added_contact AFTER INSERT ON contacts BEGIN
+    UPDATE sync_state SET revision=revision+1;
+    UPDATE conversation_members SET revision=(SELECT revision FROM sync_state) WHERE user_id=NEW.owner_id AND conversation_id=
+        (SELECT id FROM conversations WHERE kind='direct' AND direct_user_low=min(NEW.owner_id,NEW.contact_id)
+            AND direct_user_high=max(NEW.owner_id,NEW.contact_id));
+END;
+CREATE TRIGGER IF NOT EXISTS revise_changed_contact AFTER UPDATE OF remark ON contacts BEGIN
+    UPDATE sync_state SET revision=revision+1;
+    UPDATE conversation_members SET revision=(SELECT revision FROM sync_state) WHERE user_id=NEW.owner_id AND conversation_id=
+        (SELECT id FROM conversations WHERE kind='direct' AND direct_user_low=min(NEW.owner_id,NEW.contact_id)
+            AND direct_user_high=max(NEW.owner_id,NEW.contact_id));
+END;
+CREATE TRIGGER IF NOT EXISTS revise_removed_contact AFTER DELETE ON contacts BEGIN
+    UPDATE sync_state SET revision=revision+1;
+    UPDATE conversation_members SET revision=(SELECT revision FROM sync_state) WHERE user_id=OLD.owner_id AND conversation_id=
+        (SELECT id FROM conversations WHERE kind='direct' AND direct_user_low=min(OLD.owner_id,OLD.contact_id)
+            AND direct_user_high=max(OLD.owner_id,OLD.contact_id));
+END;
