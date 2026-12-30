@@ -18,7 +18,6 @@ import urllib.request
 from websockets.asyncio.server import serve
 from desktop import Desktop, Gate, until
 from isolated import Store, begin, chat, login, put
-from retire_group_files import migrate
 
 
 def admin(*args, env=None):
@@ -41,7 +40,7 @@ def volume_digest(root):
     return manifest.hexdigest()
 
 
-async def drill(root, gate, entry, probe, *, source_probe=None, source_server=None):
+async def drill(root, gate, entry, probe):
     ui = Desktop()
     store = Store()
     db = root / "source.sqlite"
@@ -49,7 +48,7 @@ async def drill(root, gate, entry, probe, *, source_probe=None, source_server=No
     large = b"R" * (17 * 1024 * 1024)
     with store.node(root / "source-silo") as (s3, env):
         s3.create_bucket(Bucket=store.bucket)
-        with chat(db, env, server=source_server) as url:
+        with chat(db, env) as url:
             async with AsyncExitStack() as stack:
                 a = await login(stack, url, "a", "a", True)
                 b = await login(stack, url, "b", "b", True)
@@ -79,7 +78,7 @@ async def drill(root, gate, entry, probe, *, source_probe=None, source_server=No
                 forwarded = await a.ok("send_message", conversation=g, client_id=101, forward=f["id"])
                 gate.upstream = url
                 gate.hold.add("confirm_attachment")
-                await ui.start(source_probe or probe, root, entry)
+                await ui.start(probe, root, entry)
                 stack.push_async_callback(ui.stop)
                 await ui.wait("select", lambda r: r["ok"], conv=g)
                 source_path = root / "原设备续传.bin"
@@ -131,15 +130,6 @@ async def drill(root, gate, entry, probe, *, source_probe=None, source_server=No
     db = root / "restored/chat.sqlite3"
     admin("--db", db, "check")
     admin("--db", db, "archive-check")
-    if source_server:
-        for candidate, table, component in (
-            (db, "conversation_files", "server"),
-            (journal, "group_file_tasks", "client"),
-        ):
-            with sqlite3.connect(candidate) as conn:
-                legacy = conn.execute("SELECT 1 FROM sqlite_schema WHERE name=?", (table,)).fetchone()
-            if legacy:
-                migrate(candidate, component)
     shutil.copytree(root / "silo-backup", root / "restored-silo")
     assert volume_sha256 == volume_digest(root / "restored-silo")
     with store.node(root / "restored-silo") as (s3, env):
@@ -232,20 +222,13 @@ async def drill(root, gate, entry, probe, *, source_probe=None, source_server=No
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Quiescent, paired Chat/Silo backup, cold restore and business-level verification.")
     parser.add_argument("probe")
-    parser.add_argument("--source-server")
-    parser.add_argument("--source-probe")
     args = parser.parse_args()
-    if bool(args.source_server) != bool(args.source_probe):
-        parser.error("--source-server and --source-probe must be supplied together")
     with tempfile.TemporaryDirectory() as directory:
 
         async def run():
             gate = Gate(None)
             async with serve(gate.handle, "127.0.0.1", 0) as proxy:
                 entry = f"ws://127.0.0.1:{proxy.sockets[0].getsockname()[1]}/ws"
-                await drill(
-                    Path(directory), gate, entry, args.probe,
-                    source_probe=args.source_probe, source_server=args.source_server,
-                )
+                await drill(Path(directory), gate, entry, args.probe)
 
         asyncio.run(run())

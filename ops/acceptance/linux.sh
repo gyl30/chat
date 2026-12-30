@@ -26,7 +26,6 @@ python3 ops/acceptance/login_sessions.py "$work/probe"
 python3 ops/acceptance/group_moderation.py "$work/probe"
 python3 ops/acceptance/privacy_join.py "$work/probe"
 python3 ops/acceptance/ordering.py "$work/probe"
-python3 ops/acceptance/retire_group_files.py "$work/probe"
 python3 ops/acceptance/clear.py
 python3 ops/acceptance/sync.py
 python3 ops/acceptance/parallel_requests.py
@@ -43,7 +42,7 @@ python3 ops/acceptance/drafts.py "$work/probe"
 python3 ops/acceptance/draft_sync.py "$work/probe"
 python3 ops/acceptance/user_blocks.py "$work/probe"
 python3 ops/acceptance/account_deletion.py "$work/probe"
-python3 ops/acceptance/schema_upgrade.py
+python3 ops/acceptance/schema_version.py
 python3 ops/acceptance/voice_messages.py
 python3 ops/acceptance/voice_desktop.py "$work/probe"
 python3 ops/acceptance/deep_reply.py "$work/probe"

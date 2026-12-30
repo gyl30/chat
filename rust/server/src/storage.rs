@@ -57,7 +57,7 @@ impl Database {
         directory.push(".archives");
         let directory = std::path::PathBuf::from(directory);
         register_functions(&db, Some(directory.clone()))?;
-        migrate(&mut db)?;
+        initialize(&mut db)?;
         let (readers, queue) = mpsc::channel(QUEUE);
         let threads = start_readers(path, &directory, queue)?;
         let (writer, jobs) = mpsc::channel(QUEUE);
@@ -246,7 +246,7 @@ pub fn test_database() -> Connection {
     configure(&db).unwrap();
     db.execute_batch("PRAGMA foreign_keys=ON").unwrap();
     register_functions(&db, None).unwrap();
-    migrate(&mut db).unwrap();
+    initialize(&mut db).unwrap();
     db
 }
 
@@ -274,22 +274,17 @@ fn lock_server_region(file: &std::fs::File) -> std::io::Result<()> {
     Ok(())
 }
 
-fn migrate(db: &mut Connection) -> Result<(), Box<dyn std::error::Error>> {
+fn initialize(db: &mut Connection) -> Result<(), Box<dyn std::error::Error>> {
     const VERSION: i64 = 5;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     let empty = !db.prepare("SELECT 1 FROM sqlite_schema")?.exists([])?;
-    if !matches!((version, empty), (0, true) | (4 | VERSION, _)) {
-        return Err(format!("Unsupported database schema version {version}").into());
+    if !matches!((version, empty), (0, true) | (VERSION, _)) {
+        return Err(
+            format!("Unsupported database schema version {version}, reset the database").into(),
+        );
     }
-    let upgrade = version == 4;
     let tx = db.transaction()?;
-    if upgrade {
-        tx.execute_batch(include_str!("../../../common/sql/revision_prepare.sql"))?;
-    }
     tx.execute_batch(include_str!("../../../common/sql/server.sql"))?;
-    if upgrade {
-        tx.execute_batch(include_str!("../../../common/sql/revision_restore.sql"))?;
-    }
     tx.pragma_update(None, "user_version", VERSION)?;
     tx.commit()?;
     Ok(())

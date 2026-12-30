@@ -10,7 +10,6 @@ namespace
 {
 
 constexpr std::int64_t kSchemaVersion = 5;
-constexpr std::int64_t kUpgradableVersion = 4;
 
 }
 
@@ -32,28 +31,13 @@ sqlite_error initialize_schema(sqlite_database& database)
         return populated.error();
     }
     auto const current = version->value_or(0);
-    bool const upgrading = current == kUpgradableVersion;
-    if (!upgrading && current != kSchemaVersion && (current != 0 || *populated))
+    if (current != kSchemaVersion && (current != 0 || *populated))
     {
-        return {SQLITE_SCHEMA, "Unsupported database schema version " + std::to_string(current)};
-    }
-    if (upgrading)
-    {
-        if (auto error = database.exec(kPrepareRevisions); error)
-        {
-            return error;
-        }
+        return {SQLITE_SCHEMA, "Unsupported database schema version " + std::to_string(current) + ", reset the database"};
     }
     if (auto error = database.exec(kSchema); error)
     {
         return error;
-    }
-    if (upgrading)
-    {
-        if (auto error = database.exec(kRestoreRevisions); error)
-        {
-            return error;
-        }
     }
     if (auto error = database.exec("PRAGMA user_version=" + std::to_string(kSchemaVersion)); error)
     {

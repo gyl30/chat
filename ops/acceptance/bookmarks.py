@@ -3,7 +3,6 @@ import asyncio
 import base64
 from contextlib import AsyncExitStack
 from pathlib import Path
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -11,7 +10,7 @@ import tempfile
 from websockets.asyncio.server import serve
 
 from desktop import Desktop, Gate
-from fixture import Client, connect, database, fixture
+from fixture import Client, connect, database
 from isolated import Store, begin, chat, login, put
 from isolated_x11 import run_x11
 
@@ -37,47 +36,7 @@ async def attach(client, conversation, ident, name, kind, data):
     return (await client.ok("finish_attachment", upload=ident))["id"]
 
 
-async def migration(root, previous_server):
-    migrated = root / "migrated.sqlite3"
-    async with fixture(previous_server) as (old, _, _, peer, direct, _):
-        message = (
-            await peer.ok(
-                "send_message", conversation=direct, text="迁移前消息", client_id=101
-            )
-        )["id"]
-        assert not rows(
-            old, "SELECT name FROM sqlite_schema WHERE name='message_bookmarks'"
-        )
-        with sqlite3.connect(old) as source, sqlite3.connect(migrated) as destination:
-            source.backup(destination)
-
-    storage = dict(
-        CHAT_S3_ENDPOINT="127.0.0.1:1",
-        CHAT_S3_BUCKET="migration",
-        CHAT_S3_ACCESS_KEY="isolated",
-        CHAT_S3_SECRET_KEY="isolated",
-        CHAT_S3_HTTPS="0",
-    )
-    with chat(migrated, storage) as url:
-        async with AsyncExitStack() as stack:
-            a = await login(stack, url, "a", "a")
-            assert not (await page(a))["bookmarks"]
-            await set_bookmark(a, message)
-            assert (await page(a))["bookmarks"][0]["source"]["snippet"] == "迁移前消息"
-    with chat(migrated, storage) as url:
-        async with AsyncExitStack() as stack:
-            a = await login(stack, url, "a", "a")
-            assert (await page(a))["bookmarks"][0]["message"] == message
-            assert not rows(migrated, "PRAGMA foreign_key_check")
-    print(
-        "PASS old server database migration, restart persistence, and foreign keys",
-        flush=True,
-    )
-
-
-async def run(root, probe, previous_server):
-    if previous_server:
-        await migration(root, previous_server)
+async def run(root, probe):
     db = root / "chat.sqlite3"
     store = Store()
     with store.node(root / "silo") as (api, storage):
@@ -539,16 +498,12 @@ if __name__ == "__main__":
     parser.add_argument(
         "--probe", help="run Qt cases with a freshly linked probe in an isolated X11 session"
     )
-    parser.add_argument(
-        "--previous-server",
-        help="optional pre-bookmark chat_server to verify migration",
-    )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="chat-bookmarks-") as tmp:
         if args.probe:
             script = (
                 "import asyncio; from pathlib import Path; from bookmarks import run; "
-                "asyncio.run(run(Path(sys.argv[1]), sys.argv[2], sys.argv[3] or None))"
+                "asyncio.run(run(Path(sys.argv[1]), sys.argv[2]))"
             )
-            sys.exit(run_x11(Path(tmp), script, tmp, args.probe, args.previous_server or ""))
-        asyncio.run(run(Path(tmp), None, args.previous_server))
+            sys.exit(run_x11(Path(tmp), script, tmp, args.probe))
+        asyncio.run(run(Path(tmp), None))

@@ -147,7 +147,7 @@ if(CHAT_BUILD_CLIENT)
     add_subdirectory(qt)
 endif()
 
-foreach(schema IN ITEMS server revision_prepare revision_restore sync list_channels)
+foreach(schema IN ITEMS server sync list_channels)
     set(sql_file "${CMAKE_CURRENT_SOURCE_DIR}/common/sql/${schema}.sql")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${sql_file}")
     file(READ "${sql_file}" ${schema}_sql)

@@ -1,6 +1,0 @@
-ALTER TABLE users ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE conversations ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE conversation_members ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE messages ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
-DROP VIEW readable_messages;
-DROP INDEX messages_mention_all;

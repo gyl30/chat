@@ -533,31 +533,18 @@ async def offline_start(binary, folder):
             probe.do("send", conversation=10, text="later", client=77)
             await probe.next("queued")
 
+        for version in (0, 99):
+            with database(folder) as db:
+                db.execute(f"PRAGMA user_version={version}")
+            async with run() as probe:
+                probe.do("connect", url=peer.url)
+                await probe.next("connected")
+                probe.do("resume", username="a")
+                refused = await probe.next("login")
+                assert "请删除" in refused["error"] and folder in refused["error"], refused
         with database(folder) as db:
-            for table in ("list_cursors", "stored_conversations", "message_cursors", "stored_messages"):
-                db.execute(f"DROP TABLE {table}")
-            db.execute("ALTER TABLE login_credentials DROP COLUMN user")
-            db.commit()
-        async with run() as probe:
-            probe.do("saved", url=peer.url, username="a")
-            await probe.next("saved", user=0)
-            probe.do("connect", url=peer.url)
-            await probe.next("connected")
-            probe.do("resume", username="a")
-            await probe.next("login", user=ME)
-            assert peer.log[-1]["method"] != "authenticate"
-            packets = [await asyncio.wait_for(peer.requests.get(), 5) for _ in range(2)]
-            assert [packet["method"] for packet in packets] == ["sync", "send_message"], packets
-            assert packets[1]["params"]["client_id"] == 77
-            await peer.reply(packets[0], peer.list(9, room(10, 9, message(4, 9), unread=1)))
-            await probe.next("list")
-            probe.do("stored", user=ME)
-            assert (await probe.next("drafts"))["texts"] == ["草稿"]
-            await probe.next("texts", texts=["later"])
-            probe.do("open", conversation=10)
-            await peer.reply(await peer.expect("get_messages", conversation=10, since=0), page(9, message(4, 9), reset=True))
-            await probe.next("page")
-        print("PASS a database from the previous version keeps login, outbox and draft")
+            db.execute("PRAGMA user_version=1")
+        print("PASS local data of another version is refused with the folder to delete")
 
         async with run() as probe:
             count = len(peer.log)
@@ -575,6 +562,11 @@ async def offline_start(binary, folder):
             probe.do("resume", username="a")
             await probe.next("login", user=ME)
             await peer.expect("sync", since=9)
+            resent = await asyncio.wait_for(peer.requests.get(), 5)
+            assert (resent["method"], resent["params"]["client_id"]) == ("send_message", 77), resent
+            probe.do("stored", user=ME)
+            await probe.next("drafts", texts=["草稿"])
+            await probe.next("texts", texts=["later"])
         print("PASS a saved login shows the stored list and messages without a connection")
 
         del peer.auto["resume_session"]

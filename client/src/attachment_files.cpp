@@ -26,6 +26,8 @@ namespace chat::detail
 namespace fs = std::filesystem;
 namespace
 {
+constexpr std::int64_t kJournalVersion = 1;
+
 auto failed(std::string text) { return std::unexpected(error{error_kind::kFileTransfer, 0, std::move(text)}); }
 std::string hex(unsigned char const* bytes, std::size_t n)
 {
@@ -158,16 +160,21 @@ file_result<sqlite_database> open_transfer_journal(std::string const& directory,
         return failed("无法保护本地任务凭证");
     }
 #endif
+    auto transaction = sqlite_transaction::begin_immediate(*db);
+    if (!transaction)
     {
-        auto found = row_exists(*db, "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='group_file_tasks'");
-        if (!found)
-        {
-            return failed("无法检查本地上传记录");
-        }
-        if (*found)
-        {
-            return std::unexpected(error{error_kind::kLocalStorage, 0, "请先迁移旧版上传记录（ops/retire_group_files_client.sql）"});
-        }
+        return failed("无法检查本地数据版本");
+    }
+    auto version = query_row(*db, "PRAGMA user_version", [](sqlite_statement const& row) { return row.column_int64(0); });
+    auto populated = row_exists(*db, "SELECT 1 FROM sqlite_schema");
+    if (!version || !populated)
+    {
+        return failed("无法检查本地数据版本");
+    }
+    auto const current = version->value_or(0);
+    if (current != kJournalVersion && (current != 0 || *populated))
+    {
+        return std::unexpected(error{error_kind::kLocalStorage, 0, "本地数据版本不符，请删除 " + base.string()});
     }
     if (db->exec(R"SQL(CREATE TABLE IF NOT EXISTS login_credentials(username TEXT PRIMARY KEY,token TEXT NOT NULL,user INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS installation(id INTEGER PRIMARY KEY CHECK(id=1),secret TEXT NOT NULL);
@@ -181,27 +188,10 @@ file_result<sqlite_database> open_transfer_journal(std::string const& directory,
     CREATE TABLE IF NOT EXISTS compose_drafts(
         user INTEGER NOT NULL,conversation INTEGER NOT NULL,revision INTEGER NOT NULL,reply INTEGER NOT NULL,
         body TEXT NOT NULL,updated INTEGER NOT NULL,markdown INTEGER NOT NULL DEFAULT 0,mention_all INTEGER NOT NULL DEFAULT 0,
-        edited INTEGER NOT NULL DEFAULT 0,synced INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user,conversation));)SQL"))
+        edited INTEGER NOT NULL DEFAULT 0,synced INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user,conversation));)SQL") ||
+        db->exec("PRAGMA user_version=" + std::to_string(kJournalVersion)) || transaction->commit())
     {
         return failed("无法初始化上传记录");
-    }
-    auto login_users = row_exists(*db, "SELECT 1 FROM pragma_table_info('login_credentials') WHERE name='user'");
-    if (!login_users || (!*login_users && db->exec("ALTER TABLE login_credentials ADD COLUMN user INTEGER NOT NULL DEFAULT 0")))
-    {
-        return failed("无法升级本地登录凭证");
-    }
-    auto synced_drafts = row_exists(*db, "SELECT 1 FROM pragma_table_info('compose_drafts') WHERE name='synced'");
-    if (!synced_drafts || (!*synced_drafts && db->exec(R"SQL(ALTER TABLE compose_drafts ADD COLUMN edited INTEGER NOT NULL DEFAULT 0;
-        ALTER TABLE compose_drafts ADD COLUMN synced INTEGER NOT NULL DEFAULT 0;
-        UPDATE compose_drafts SET edited=updated*1000;)SQL")))
-    {
-        return failed("无法升级本地草稿记录");
-    }
-    auto voice_tasks = row_exists(*db, "SELECT 1 FROM pragma_table_info('tasks') WHERE name='voice_duration'");
-    if (!voice_tasks || (!*voice_tasks && db->exec(R"SQL(ALTER TABLE tasks ADD COLUMN voice_duration INTEGER;
-        ALTER TABLE tasks ADD COLUMN voice_waveform TEXT;)SQL")))
-    {
-        return failed("无法升级本地上传记录");
     }
     if (db->exec("DELETE FROM tasks WHERE touched<=CAST(strftime('%s','now') AS INTEGER)-?", kUploadRetentionSeconds))
     {

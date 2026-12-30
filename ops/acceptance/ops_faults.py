@@ -17,7 +17,6 @@ from urllib.request import urlopen
 from websockets.asyncio.server import serve
 from desktop import Desktop, Gate, until
 from isolated import Store, begin, chat, login, port, process, put
-from retire_group_files import migrate
 from s3_transport import direct
 
 
@@ -69,8 +68,8 @@ def reject_start(db, config, *, listen=None, diagnostic=b"Silo"):
 
 
 @asynccontextmanager
-async def connected(db, env, *, server=None):
-    with chat(db, env, server=server) as url:
+async def connected(db, env):
+    with chat(db, env) as url:
         async with AsyncExitStack() as stack:
             yield url, stack
 
@@ -513,72 +512,10 @@ async def outbox(root, probe):
     print("PASS real Qt Outbox after pre-commit and post-commit SIGKILL, identical client IDs, no duplicate or residue")
 
 
-async def upgrade(root, previous):
-    store = Store()
-    volume = root / "source-silo"
-    db = root / "source.sqlite3"
-    original = b"legacy attachment survives migration"
-    with store.node(volume) as (api, env):
-        async with connected(db, env, server=previous) as (url, stack):
-            sender, conv = await direct(stack, url)
-            text = await sender.ok("send_message", conversation=conv, client_id=610, text="旧库归档")
-            sent = await send_attachment(sender, conv, 611, original)
-            await send_attachment(sender, conv, 612, b"retained part", finish=False)
-            await sender.ok("pause_attachment", upload=612)
-            with sqlite3.connect(db) as sqlite:
-                sqlite.execute("UPDATE messages SET created_at=1736942400000 WHERE id=?", (text["id"],))
-                key, multipart = sqlite.execute("SELECT object_key,multipart FROM attachment_uploads").fetchone()
-            success(admin("--db", db, "archive", "2025-01"))
-            assert api.list_parts(Bucket=store.bucket, Key=key, UploadId=multipart)["Parts"][0]["Size"] == 13
-        reject_start(db, env, diagnostic=b"Legacy group files")
-
-    point = datetime.now(timezone.utc).isoformat()
-    success(admin("--db", db, "backup", root / "rollback"))
-    shutil.copytree(volume, root / "rollback-silo")
-    migrate(db, "server")
-    try:
-        migrate(db, "server")
-    except sqlite3.OperationalError as error:
-        assert "no such trigger" in str(error)
-    else:
-        raise AssertionError("one-time migration unexpectedly ran twice")
-    with store.node(volume) as (api, env):
-        async with connected(db, env) as (url, stack):
-            sender = await login(stack, url, "a", "a")
-            history = await sender.ok("get_messages", conversation=conv, around=text["id"])
-            assert any(line["id"] == text["id"] and line["text"] == "旧库归档" for line in history["messages"])
-            auth = await sender.ok("get_attachment", conversation=conv, message=sent["id"])
-            with urlopen(auth["url"], timeout=2) as response:
-                assert response.read() == original
-            assert api.list_parts(Bucket=store.bucket, Key=key, UploadId=multipart)["Parts"][0]["Size"] == 13
-            assert (await sender.ok("resume_attachment", upload=612))["number"] == 0
-            await sender.ok("finish_attachment", upload=612)
-            await sender.ok("send_message", conversation=conv, client_id=613, text="升级之后")
-    success(admin("restore", root / "rollback", root / "restored"))
-    restore_db = root / "restored/chat.sqlite3"
-    with store.node(root / "rollback-silo") as (api, env):
-        async with connected(restore_db, env, server=previous) as (url, stack):
-            sender = await login(stack, url, "a", "a")
-            history = (await sender.ok("get_messages", conversation=conv))["messages"]
-            assert {line["id"] for line in history} == {text["id"], sent["id"]}
-            assert api.list_parts(Bucket=store.bucket, Key=key, UploadId=multipart)["Parts"][0]["Size"] == 13
-            auth = await sender.ok("get_attachment", conversation=conv, message=sent["id"])
-            with urlopen(auth["url"], timeout=2) as response:
-                assert response.read() == original
-    with sqlite3.connect(db) as sqlite:
-        assert sqlite.execute("SELECT body FROM messages WHERE client_id=613").fetchone() == ("升级之后",)
-    success(admin("--db", restore_db, "check"))
-    print(f"PASS historical server, offline upgrade, rejected repeat migration and paired rollback to an independent copy at {point}")
-
-
-async def main(section, previous, probe):
+async def main(section, probe):
     if section == "outbox":
         with tempfile.TemporaryDirectory(prefix="chat-outbox-crash-") as folder:
             await outbox(Path(folder), probe)
-        return
-    if section == "upgrade":
-        with tempfile.TemporaryDirectory(prefix="chat-upgrade-") as folder:
-            await upgrade(Path(folder), previous)
         return
     portable = (startup, objects, archives, restart)
     for case in (*portable, disk_full, readonly_silo):
@@ -589,12 +526,9 @@ async def main(section, previous, probe):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Loopback-only operational regressions for archive and object recovery.")
-    parser.add_argument("section", choices=("startup", "objects", "archives", "restart", "disk_full", "readonly_silo", "outbox", "upgrade"), nargs="?")
-    parser.add_argument("--previous-server", type=Path)
+    parser.add_argument("section", choices=("startup", "objects", "archives", "restart", "disk_full", "readonly_silo", "outbox"), nargs="?")
     parser.add_argument("--probe", type=Path)
     options = parser.parse_args()
-    if options.section == "upgrade" and options.previous_server is None:
-        parser.error("upgrade requires --previous-server")
     if options.section == "outbox" and options.probe is None:
         parser.error("outbox requires --probe")
-    asyncio.run(main(options.section, options.previous_server, options.probe))
+    asyncio.run(main(options.section, options.probe))

@@ -46,6 +46,8 @@ fn remove_recording(upload: &Upload) -> Result<()> {
     }
 }
 
+const VERSION: i64 = 1;
+
 impl Store {
     pub fn directory(server: &str, username: &str) -> Result<PathBuf, String> {
         let dirs =
@@ -68,7 +70,14 @@ impl Store {
         private_directory(dir)?;
         let path = dir.join("local.sqlite");
         options.create(true).append(true).open(&path)?;
-        Self::initialize(Connection::open(path)?)
+        let db = Connection::open(path)?;
+        // 先查表再查版本，另一个窗口正好建完表时才不会误判。
+        let empty = !db.prepare("SELECT 1 FROM sqlite_schema")?.exists([])?;
+        let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version != VERSION && (version != 0 || !empty) {
+            return Err(format!("数据版本不符，请删除 {}", dir.display()).into());
+        }
+        Self::initialize(db)
     }
 
     fn initialize(mut db: Connection) -> Result<Self, Box<dyn std::error::Error>> {
@@ -76,11 +85,12 @@ impl Store {
         db.pragma_update(None, "journal_mode", "wal")?;
         // 先读后写的事务若中途才取写锁，另一个窗口刚写过时会直接失败而不等待。
         db.set_transaction_behavior(TransactionBehavior::Immediate);
-        db.execute_batch(
+        db.execute_batch("PRAGMA secure_delete=ON")?;
+        let tables = db.transaction()?;
+        tables.execute_batch(
             "
-            PRAGMA secure_delete=ON;
             CREATE TABLE IF NOT EXISTS installation (
-                id INTEGER PRIMARY KEY CHECK(id=1), secret TEXT NOT NULL, token TEXT
+                id INTEGER PRIMARY KEY CHECK(id=1), secret TEXT NOT NULL, token TEXT, user INTEGER
             );
             CREATE TABLE IF NOT EXISTS ended_logins (digest TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS outbox (
@@ -100,18 +110,9 @@ impl Store {
                 PRIMARY KEY(user,conversation)
             );",
         )?;
-        db.execute_batch(local::SCHEMA)?;
-        let migration = db.transaction()?;
-        if !migration.column_exists(None, "installation", "user")? {
-            migration.execute("ALTER TABLE installation ADD COLUMN user INTEGER", [])?;
-        }
-        if !migration.column_exists(None, "outbox", "failure_code")? {
-            migration.execute("ALTER TABLE outbox ADD COLUMN failure_code INTEGER", [])?;
-        }
-        if !migration.column_exists(None, "outbox", "created")? {
-            migration.execute("ALTER TABLE outbox ADD COLUMN created INTEGER", [])?;
-        }
-        migration.commit()?;
+        tables.execute_batch(local::SCHEMA)?;
+        tables.pragma_update(None, "user_version", VERSION)?;
+        tables.commit()?;
         db.execute(
             "DELETE FROM transfers WHERE json_extract(payload, '$.temporary') = 1",
             [],
@@ -396,61 +397,31 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn legacy_outbox_preserves_failed_and_queued_messages() {
+    fn a_store_of_another_version_is_refused_unchanged() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Connection::open(dir.path().join("local.sqlite")).unwrap();
-        db.execute_batch(r#"
-            CREATE TABLE outbox(
-                seq INTEGER PRIMARY KEY, user INTEGER NOT NULL, client_id INTEGER UNIQUE NOT NULL,
-                payload TEXT NOT NULL, failure TEXT
-            );
-            INSERT INTO outbox VALUES
-                (1,1,7,'{"conversation":12,"text":"旧消息","reply_to":3,"client_id":7}', '群聊禁言，解除后可手动重试'),
-                (2,1,8,'{"conversation":12,"text":"待发送","client_id":8}',NULL);
-        "#).unwrap();
-        drop(db);
-        for _ in 0..2 {
-            let mut store = Store::at(dir.path()).unwrap();
-            store.login(1, None).unwrap();
-            assert!(!store.has_muted().unwrap());
-            let items = store.pending().unwrap();
-            assert_eq!(items.len(), 2);
-            assert_eq!(items[0].params["reply_to"], 3);
-            assert!(items[0].failure().is_some());
-            assert_eq!(items[0].created, None);
-            assert_eq!(items[1].state, OutboxState::Queued);
-            assert_eq!(store.ready(&[], 1).unwrap()[0]["text"], "待发送");
+        let mut store = Store::at(dir.path()).unwrap();
+        store.login(1, Some("token")).unwrap();
+        store
+            .enqueue(
+                &json!({"conversation":1,"client_id":10,"text":"待发送"}),
+                None,
+            )
+            .unwrap();
+        drop(store);
+        let path = dir.path().join("local.sqlite");
+        for version in [0, VERSION + 1] {
+            let db = Connection::open(&path).unwrap();
+            db.pragma_update(None, "user_version", version).unwrap();
+            drop(db);
+            let error = Store::at(dir.path()).err().unwrap().to_string();
+            assert!(error.contains(&dir.path().display().to_string()), "{error}");
         }
-    }
-
-    #[test]
-    fn a_database_without_local_copies_keeps_login_outbox_and_drafts() {
-        let dir = tempfile::tempdir().unwrap();
-        let db = Connection::open(dir.path().join("local.sqlite")).unwrap();
-        db.execute_batch(r#"
-            CREATE TABLE installation(id INTEGER PRIMARY KEY CHECK(id=1),secret TEXT NOT NULL,token TEXT);
-            CREATE TABLE ended_logins(digest TEXT PRIMARY KEY);
-            CREATE TABLE outbox(seq INTEGER PRIMARY KEY,user INTEGER NOT NULL,client_id INTEGER UNIQUE NOT NULL,
-                payload TEXT NOT NULL,failure TEXT,failure_code INTEGER,created INTEGER);
-            CREATE TABLE transfers(user INTEGER NOT NULL,client_id INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(user,client_id));
-            CREATE TABLE drafts(user INTEGER NOT NULL,conversation INTEGER NOT NULL,edited INTEGER NOT NULL,
-                payload TEXT NOT NULL,dirty INTEGER NOT NULL,PRIMARY KEY(user,conversation));
-            INSERT INTO installation VALUES(1,'secret','token');
-            INSERT INTO outbox VALUES(1,4,7,'{"conversation":12,"text":"待发送","client_id":7}',NULL,NULL,9);
-            INSERT INTO drafts VALUES(4,12,3,'{"conversation":12,"text":"草稿","edited":3}',1);
-        "#).unwrap();
+        let db = Connection::open(&path).unwrap();
+        db.pragma_update(None, "user_version", VERSION).unwrap();
         drop(db);
         let mut store = Store::at(dir.path()).unwrap();
-        assert_eq!(
-            store.credentials().unwrap(),
-            ("secret".into(), Some("token".into()))
-        );
-        assert_eq!(store.last_user().unwrap(), None);
-        store.login(4, None).unwrap();
-        assert_eq!(store.last_user().unwrap(), Some(4));
+        assert_eq!(store.last_user().unwrap(), Some(1));
         assert_eq!(store.pending().unwrap()[0].params["text"], "待发送");
-        assert_eq!(store.drafts(true).unwrap()[0]["text"], "草稿");
-        assert!(store.replica().unwrap().1.is_empty());
     }
 
     #[test]
