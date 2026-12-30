@@ -621,3 +621,19 @@ async fn an_older_page_overtaken_by_newer_changes_is_not_kept() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_restored_server_backup_replaces_newer_local_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    with_session_at(dir.path(), async |listener, tx, mut rx| {
+        let first = [message(1, 4, "一"), message(2, 50, "备份之后")];
+        let mut peer = seeded(&listener, &tx, &mut rx, 50, &first).await;
+        open(&tx);
+        let request = peer.request("get_messages").await;
+        assert_eq!(request["params"]["since"], 50);
+        answer(&mut peer, &request, page(20, true, &[message(1, 4, "一")])).await;
+        assert_eq!(ids(&reply(&mut rx, "get_messages").await), [1]);
+        peer.logout_after(tx, rx).await;
+    })
+    .await;
+}

@@ -389,6 +389,11 @@ impl Store {
                 return Ok(false);
             }
             let revision = int(&page["revision"]);
+            // 服务端恢复了旧备份，之后的本地消息已不存在。
+            if since > revision {
+                room.forget()?;
+                history = History::default();
+            }
             history.visible_after = history.visible_after.max(int(&page["visible_after"]));
             if page["reset"] == true {
                 if history.revision > revision {
