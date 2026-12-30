@@ -348,7 +348,8 @@ async fn exchange(mut socket: WebSocket, db: &Database, id: u64, mut deadline: I
     let mut authenticated = false;
     let revoked = loop {
         while let Some((access, request)) = lanes.start() {
-            running.push(process(db, &client, access, request));
+            // 已完成的任务要到下一个请求才释放，装箱后空闲连接只留下一个指针。
+            running.push(Box::pin(process(db, &client, access, request)));
         }
         let outgoing = tokio::select! {
             biased;
