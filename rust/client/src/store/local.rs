@@ -186,6 +186,13 @@ impl Room<'_> {
                 "DELETE FROM messages WHERE user=?1 AND conversation=?2 AND (id<?3 OR id<=?4)",
             )?
             .execute([self.user, self.id, history.oldest, history.visible_after])?;
+        // 引用者还在，但被引用的内容已经清除。
+        self.db
+            .prepare_cached(
+                "UPDATE messages SET quoted=NULL,payload=json_set(payload,'$.reply',NULL)
+                 WHERE user=?1 AND conversation=?2 AND quoted<=?3",
+            )?
+            .execute([self.user, self.id, history.visible_after])?;
         Ok(())
     }
 
@@ -626,6 +633,35 @@ mod tests {
         assert_eq!(rows[0]["deleted"], true);
         assert_eq!(rows[1]["reply"]["deleted"], true);
         assert_eq!(rows[1]["reply"]["text"], "");
+    }
+
+    #[test]
+    fn cleared_messages_are_no_longer_quoted() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = store(dir.path());
+        let quoting = |id: i64, quoted: i64| {
+            let mut reply = message(id, id, "回复");
+            reply["reply"] = json!({"id":quoted,"from":1,"username":"u1","nickname":"","text":"原文","edited_at":null,"deleted":false});
+            reply
+        };
+        let rows = [
+            message(1, 1, "原文"),
+            message(2, 2, "原文"),
+            quoting(3, 1),
+            quoting(4, 2),
+            quoting(5, 3),
+        ];
+        let page = json!({"revision":5,"reset":true,"has_more":false,"messages":rows});
+        store.save_changes(7, 0, &page).unwrap();
+        store.clear_history(7, 1).unwrap();
+        let rows = latest(&store);
+        assert_eq!(rows[1]["reply"], Value::Null, "本机清除");
+        assert_eq!(rows[2]["reply"]["text"], "原文");
+        let page = json!({"revision":6,"reset":false,"visible_after":2,"messages":[]});
+        store.save_changes(7, 5, &page).unwrap();
+        let rows = latest(&store);
+        assert_eq!(rows[1]["reply"], Value::Null, "其他设备清除");
+        assert_eq!(rows[2]["reply"]["id"], 3);
     }
 
     #[test]
