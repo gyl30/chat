@@ -145,7 +145,7 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
         xdo("key", "ctrl+a")
         await type_text("pass")
         xdo("key", "Return")
-        await until(lambda: requested("get_conversations"), "确认密码后未登录")
+        await until(lambda: requested("sync"), "确认密码后未登录")
         accounts = [r["params"] for r in gate.messages if r.get("method") == "register"]
         assert accounts == [{"username": "newuser", "password": "pass"}]
         print(f"PASS {args.name} 注册确认、密码不一致拦截和账号登录")
@@ -156,9 +156,15 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
         await type_text("b")
     xdo("key", "Tab")
     await asyncio.sleep(0.2)
+    if args.check_offline and args.restarted:
+        from ui_offline import check_offline
+        xdo("key", "Return")
+        await check_offline(args.name, win, writer, group, controls, click, type_text, xdo, capture, gate,
+                            args.port, args.shown)
+        return
     await type_text("pass")
     xdo("key", "Return")
-    await until(lambda: requested("get_conversations"), "登录失败")
+    await until(lambda: requested("sync"), "登录失败")
     if args.check_recent:
         auth = next(r["params"] for r in gate.messages if r["method"] == "authenticate")
         assert auth["username"] == "b"
@@ -168,7 +174,7 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
     await click(controls.group)
     await until(lambda: requested("get_messages", group), "未打开群聊")
     async def unread():
-        rows = (await reader.ok("get_conversations"))["conversations"]
+        rows = await reader.conversations()
         return next(row["unread"] for row in rows if row["id"] == group)
 
     async def read():
@@ -200,6 +206,10 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
         print(f"PASS {args.name} {args.check_theme} 主题")
         return
     await until(read, "打开群聊后未读数未清零")
+    if args.check_offline:
+        from ui_offline import fill
+        args.shown = await fill(win, writer, group, controls, click, xdo, capture)
+        return
     if args.check_reply:
         from ui_keyboard import check_reply
         await check_reply(args.name, win, writer, group, controls, click, type_text, xdo, capture)
@@ -219,16 +229,13 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
         await capture("pinned")
         start = len(gate.messages)
         await click((535, 112))
-        await until(lambda: any(r.get("method") == "get_messages"
-                               and r["params"].get("conversation") == group
-                               and r["params"].get("around") == mid
-                               for r in gate.messages[start:]), "没有定位到群置顶消息")
+        await until(lambda: requested("get_messages", group, start), "没有定位到群置顶消息")
         await capture("located")
         await click((982, 112))
         await until(lambda: requested("unpin_group_message", group, start), "没有请求取消置顶")
 
         async def unpinned():
-            rooms = (await writer.ok("get_conversations"))["conversations"]
+            rooms = await writer.conversations()
             return next(r for r in rooms if r["id"] == group)["pinned_message"] is None
 
         await until(unpinned, "其他成员仍看到置顶消息")
@@ -286,7 +293,7 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
         await until(lambda: requested("set_conversation_pinned", direct, start), "右键置顶失败")
 
         async def pinned():
-            rooms = (await reader.ok("get_conversations"))["conversations"]
+            rooms = await reader.conversations()
             return rooms[0]["id"] == direct and rooms[0]["pinned"]
 
         await until(pinned, "置顶没有同步至其他设备")
@@ -384,7 +391,7 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
         assert sent()[6:] == [(channel, True), (channel, False)]
 
         async def delivered():
-            await writer.ok("get_conversations")
+            await writer.conversations()
             notices = [e["params"] for e in writer.events if e.get("method") == "typing"]
             return [(e["conversation"], e["typing"]) for e in notices if e["user"] == 2] == sent()
 
@@ -594,7 +601,8 @@ async def run(args, storage=None):
             await writer.ok("send_message", conversation=group, client_id=i + 1000, text=body)
         gate = Gate(f"ws://127.0.0.1:{writer.ws.remote_address[1]}/ws")
         async with serve(gate.handle, "127.0.0.1", 0) as proxy:
-            url = f"ws://127.0.0.1:{proxy.sockets[0].getsockname()[1]}/ws"
+            args.port = proxy.sockets[0].getsockname()[1]
+            url = f"ws://127.0.0.1:{args.port}/ws"
             with tempfile.TemporaryDirectory() as data:
                 args.data = Path(data)
                 env = dict(os.environ, XDG_DATA_HOME=data, XDG_CONFIG_HOME=data, XDG_CACHE_HOME=data,
@@ -626,14 +634,19 @@ async def run(args, storage=None):
                     settings = Path(data) / "chat-rust" / "appearance.json"
                     settings.parent.mkdir(exist_ok=True)
                     settings.write_text(json.dumps(args.check_theme), encoding="utf-8")
-                for args.restarted in (False, True) if args.check_picture else (False,):
+                for args.restarted in (False, True) if args.check_picture or args.check_offline else (False,):
                     gate.messages.clear()
+                    if args.check_offline and args.restarted:
+                        proxy.close()
+                        await proxy.wait_closed()
                     proc = await asyncio.create_subprocess_exec(args.binary, url, env=env, start_new_session=True)
                     try:
                         await exercise(args, proc, gate, writer, reader, direct, group, channel, peers)
                         if args.check_recent or args.check_registration:
                             accounts = ["b", "a"] if args.check_recent else ["newuser"]
-                            assert json.loads(history.read_text()) == {"accounts": accounts, "server": url}
+                            expected = {"accounts": accounts, "server": url}
+                            await until(lambda: history.exists() and json.loads(history.read_text()) == expected,
+                                        "没有保存最近账号")
                     finally:
                         if proc.returncode is None:
                             proc.terminate()
@@ -684,6 +697,7 @@ if __name__ == "__main__":
     checks.add_argument("--check-appearance", action="store_true", help="检查 125% 缩放和青绿聊天背景")
     checks.add_argument("--check-compose", choices=("enter", "ctrl"), help="检查换行与指定发送快捷键")
     checks.add_argument("--check-sending", action="store_true", help="检查待发送消息立即显示和切回会话时的内容")
+    checks.add_argument("--check-offline", action="store_true", help="检查离线启动、翻阅本机历史和重连后的增量同步")
     checks.add_argument("--check-theme", choices=THEMES, help="只检查登录和群聊主题，跳过收发流程")
     parser.add_argument("--xvfb", action="store_true", help=argparse.SUPPRESS)
     checks.add_argument("--check-selection", action="store_true", help="检查消息正文正反向拖选复制")

@@ -113,7 +113,7 @@ async def check_pictures(win, writer, group, composer, click, type_text, xdo, ca
     assert pixels() > 500 and not requested("begin_attachment") and not requested("send_message")
     start = len(gate.messages)
     await gate.release("resume_session")
-    await until(lambda: requested("get_conversations", start=start), "没有重新连接")
+    await until(lambda: requested("sync", start=start), "没有重新连接")
     await capture("online")
     assert pixels() > 500 and not requested("begin_attachment") and not requested("send_message")
     gate.hold.add("begin_attachment")

@@ -108,12 +108,12 @@ class Desktop:
         await hide()
         await writer.ok("send_message", conversation=group, client_id=4321, text="后台消息")
         await asyncio.sleep(1)
-        rows = (await reader.ok("get_conversations"))["conversations"]
+        rows = await reader.conversations()
         assert next(r["unread"] for r in rows if r["id"] == group) == 1, "隐藏窗口上报了已读"
         await until(lambda: self.notifications.alerts, "没有收到后台通知")
         assert self.notifications.alerts[-1][0] == "后台消息"
         assert "default" in self.notifications.alerts[-1][1]
-        rows = (await reader.ok("get_conversations"))["conversations"]
+        rows = await reader.conversations()
         assert next(r["unread"] for r in rows if r["id"] == group) == 1
         self.notifications.ActivationToken(len(self.notifications.alerts), "synthetic-token")
         self.notifications.ActionInvoked(len(self.notifications.alerts), "unrelated")

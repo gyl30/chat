@@ -57,7 +57,7 @@ async def exercise(name, process, gate, writer, group, screenshots):
     else:
         xdo("key", "Return")
     await capture("authenticated")
-    await until(lambda: requested("get_conversations"), "登录失败")
+    await until(lambda: requested("sync"), "登录失败")
     await asyncio.sleep(1)
     await capture("rooms")
     await click((110, 151) if name in {"gtk", "tauri", "dioxus", "cxx-qt"} else controls.group)
