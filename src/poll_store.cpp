@@ -272,6 +272,13 @@ std::expected<poll_outcome, sqlite_error> access_poll(sqlite_database& db, std::
         return std::unexpected(summary.error());
     }
     result.state.summary = std::move(*summary);
+    auto revision =
+        query_row(db, "SELECT revision FROM messages WHERE id=?1", [](sqlite_statement const& row) { return row.column_int64(0); }, p.message);
+    if (!revision)
+    {
+        return std::unexpected(revision.error());
+    }
+    result.revision = revision->value_or(0);
     if (result.changed)
     {
         if (auto err = load_poll_recipients(db, p, result); err)

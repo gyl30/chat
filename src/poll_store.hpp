@@ -36,6 +36,7 @@ enum class poll_rejection
 struct poll_change
 {
     chat::poll_state state;
+    std::int64_t revision = 0;
     bool changed = false;
     std::vector<std::pair<std::int64_t, std::int64_t>> recipients;
 };

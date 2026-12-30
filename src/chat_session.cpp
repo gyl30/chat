@@ -455,7 +455,7 @@ chat_session::route const* chat_session::find_route(std::string_view method)
         {"unpin_group_message", &chat_session::handle_group_management},
         {"set_group_announcement", &chat_session::handle_group_management},
         {"set_group_description", &chat_session::handle_group_management},
-        {"get_conversations", &chat_session::handle_get_conversations},
+        {"sync", &chat_session::handle_sync},
         {"set_draft", &chat_session::handle_drafts},
         {"get_drafts", &chat_session::handle_drafts},
         {"block_user", &chat_session::handle_user_blocks},

@@ -4,12 +4,9 @@
 #include <string_view>
 
 inline constexpr std::string_view kSchema = R"SQL(@server_sql@)SQL";
-inline constexpr std::string_view kConversationList = R"SQL(@conversations_sql@)SQL";
-inline constexpr std::string_view kRebuildFiles = R"SQL(@voice_sql@)SQL";
-inline constexpr std::string_view kIndexAttachmentsByConversation = R"SQL(@attachments_sql@)SQL";
-
-inline constexpr std::string_view kPrepareChannels = R"SQL(@channel_prepare_sql@)SQL";
-inline constexpr std::string_view kRestoreChannels = R"SQL(@channel_restore_sql@)SQL";
+inline constexpr std::string_view kPrepareRevisions = R"SQL(@revision_prepare_sql@)SQL";
+inline constexpr std::string_view kRestoreRevisions = R"SQL(@revision_restore_sql@)SQL";
+inline constexpr std::string_view kSyncConversations = R"SQL(@sync_sql@)SQL";
 inline constexpr std::string_view kListChannels = R"SQL(@list_channels_sql@)SQL";
 
 #endif

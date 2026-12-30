@@ -11,6 +11,7 @@
 
 #include "json_codec.hpp"
 #include "json_rpc.hpp"
+#include "message_history.hpp"
 
 struct message_payload
 {
@@ -18,6 +19,7 @@ struct message_payload
     std::int64_t forwarded_user = 0;
     std::string forwarded_from{};
     std::int64_t id = 0;
+    std::int64_t revision = 0;
     std::int64_t conversation = 0;
     std::int64_t from = 0;
     std::string username;
@@ -40,12 +42,13 @@ struct message_payload
     std::optional<std::int64_t> client_id;
 };
 
-inline message_payload make_message_payload(chat::message const& message, bool include_client_id = false)
+inline message_payload make_message_payload(stored_message const& message, bool include_client_id = false)
 {
     message_payload value;
     value.forwarded_user = message.forwarded_user;
     value.forwarded_from = message.forwarded_from;
     value.id = message.id;
+    value.revision = message.revision;
     value.conversation = message.conversation;
     value.from = message.from;
     value.username = message.username;

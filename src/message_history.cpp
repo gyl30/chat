@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <optional>
 #include <span>
+#include <string>
 #include <utility>
 
 #include "timestamp.hpp"
@@ -11,6 +12,8 @@
 namespace
 {
 constexpr std::size_t kPageSize = 50;
+constexpr std::int64_t kMaxMessageChanges = 100;
+
 std::string_view category_predicate(chat::message_category kind)
 {
     using enum chat::message_category;
@@ -33,7 +36,7 @@ constexpr std::string_view kMessageSelect = R"SQL(
            m.body,m.created_at,m.edited_at,m.deleted,m.reaction_revision,m.client_id,
            r.id,r.sender_id,author.username,substr(r.body,1,160),r.edited_at,r.deleted,
            a.filename,a.media_type,a.size,a.object_key,coalesce(nullif(origin.nickname,''),origin.username),u.nickname,author.nickname,origin.id,m.markdown,m.mention_all,m.content,m.caption,
-           a.duration_ms,lower(hex(a.waveform))
+           a.duration_ms,lower(hex(a.waveform)),m.revision
 )SQL";
 
 constexpr std::string_view kMessageJoins = R"SQL(
@@ -123,7 +126,7 @@ std::optional<std::int64_t> optional_integer(sqlite_statement const& row, int co
     return row.column_is_null(column) ? std::nullopt : std::optional(row.column_int64(column));
 }
 
-std::expected<void, sqlite_error> populate_interactions(sqlite_database& db, std::span<chat::message> messages, std::int64_t viewer)
+std::expected<void, sqlite_error> populate_interactions(sqlite_database& db, std::span<stored_message> messages, std::int64_t viewer)
 {
     if (messages.empty())
     {
@@ -186,9 +189,10 @@ std::expected<void, sqlite_error> populate_interactions(sqlite_database& db, std
         ids);
 }
 
-chat::message read_message_row(sqlite_statement const& row, std::int64_t user, std::int64_t conversation)
+stored_message read_message_row(sqlite_statement const& row, std::int64_t user, std::int64_t conversation)
 {
-    chat::message message;
+    stored_message message;
+    message.revision = row.column_int64(31);
     message.id = row.column_int64(0);
     message.markdown = row.column_int64(25) != 0;
     message.content = row.column_text(27);
@@ -231,25 +235,41 @@ chat::message read_message_row(sqlite_statement const& row, std::int64_t user, s
     }
     return message;
 }
+
+std::expected<std::optional<std::string>, sqlite_error> read_changed_ids(
+    sqlite_database& db, std::int64_t conversation, std::int64_t since, message_page const& page)
+{
+    if (since == 0 || since > page.revision)
+    {
+        return std::nullopt;
+    }
+    return query_row(
+               db,
+               R"SQL(
+        SELECT json_group_array(id),count(*) FROM (
+            SELECT id FROM messages INDEXED BY messages_revision
+            WHERE conversation_id=?1 AND revision>0 AND revision>?2 AND id>?3 LIMIT ?4)
+    )SQL",
+               [](sqlite_statement const& row)
+               { return row.column_int64(1) > kMaxMessageChanges ? std::nullopt : std::optional(std::string(row.column_text(0))); },
+               conversation,
+               since,
+               page.visible_after,
+               kMaxMessageChanges + 1)
+        .transform([](auto ids) { return std::move(ids).value_or(std::nullopt); });
+}
 }
 
-std::expected<std::optional<chat::messages_result>, sqlite_error> read_message_history(sqlite_database& db,
-                                                                                       std::int64_t user,
-                                                                                       std::int64_t conversation,
-                                                                                       std::optional<std::int64_t> before,
-                                                                                       std::optional<std::int64_t> after,
-                                                                                       std::string_view search,
-                                                                                       std::optional<std::int64_t> around,
-                                                                                       std::optional<chat::message_category> category,
-                                                                                       bool capture_unread,
-                                                                                       std::size_t limit)
+std::expected<std::optional<message_page>, sqlite_error> read_message_history(sqlite_database& db, std::int64_t user, message_page_query const& query)
 {
     auto snapshot = sqlite_transaction::begin_read(db);
     if (!snapshot)
     {
         return std::unexpected(std::move(snapshot.error()));
     }
-    chat::messages_result result;
+    auto const conversation = query.conversation;
+    auto around = query.around;
+    message_page result;
     auto readers = for_each_row(
         db,
         R"SQL(
@@ -279,7 +299,7 @@ std::expected<std::optional<chat::messages_result>, sqlite_error> read_message_h
         return std::nullopt;
     }
 
-    if (capture_unread)
+    if (query.capture_unread)
     {
         auto const own = std::ranges::find(result.read_positions, user, &chat::read_position::user);
         auto unread = query_row(
@@ -296,55 +316,90 @@ std::expected<std::optional<chat::messages_result>, sqlite_error> read_message_h
         if (*unread)
         {
             result.first_unread = **unread;
-            around = result.first_unread;
+            if (!query.since)
+            {
+                around = result.first_unread;
+            }
         }
     }
 
-    auto const kind = attachment_kind(category);
+    std::optional<std::string> changed;
+    if (query.since)
+    {
+        auto revision = query_row(db, "SELECT revision FROM sync_state", [](sqlite_statement const& row) { return row.column_int64(0); });
+        if (!revision)
+        {
+            return std::unexpected(std::move(revision.error()));
+        }
+        result.revision = revision->value_or(0);
+        auto ids = read_changed_ids(db, conversation, *query.since, result);
+        if (!ids)
+        {
+            return std::unexpected(std::move(ids.error()));
+        }
+        changed = std::move(*ids);
+        result.reset = !changed;
+    }
+
+    auto const kind = attachment_kind(query.category);
+    auto const add_message = [&](sqlite_statement const& row) { result.messages.push_back(read_message_row(row, user, conversation)); };
     auto read_page = [&](page_direction direction, std::optional<std::int64_t> cursor, std::size_t limit) -> std::expected<bool, sqlite_error>
     {
-        auto query = kind ? attachment_query() : message_query();
-        query += "WHERE m.conversation_id=?2 AND (?5='' OR (m.deleted=0 AND " + matches("5") + "))";
+        auto sql = kind ? attachment_query() : message_query();
+        sql += "WHERE m.conversation_id=?2 AND (?5='' OR (m.deleted=0 AND " + matches("5") + "))";
         if (kind)
         {
-            query += " AND m.deleted=0 AND ref.conversation_id=?2 AND ref.kind='" + std::string(*kind) + "'";
+            sql += " AND m.deleted=0 AND ref.conversation_id=?2 AND ref.kind='" + std::string(*kind) + "'";
         }
-        else if (category)
+        else if (query.category)
         {
-            query += " AND m.deleted=0";
-            query += category_predicate(*category);
+            sql += " AND m.deleted=0";
+            sql += category_predicate(*query.category);
         }
-        query += " AND ";
-        query += page_range(kind ? "ref.message_id" : "m.id", direction);
-        query += " LIMIT ?4";
+        sql += " AND ";
+        sql += page_range(kind ? "ref.message_id" : "m.id", direction);
+        sql += " LIMIT ?4";
         std::size_t count = 0;
         return for_each_row(
                    db,
-                   query,
+                   sql,
                    [&](sqlite_statement const& row)
                    {
                        if (count++ < limit)
                        {
-                           result.messages.push_back(read_message_row(row, user, conversation));
+                           add_message(row);
                        }
                    },
                    user,
                    conversation,
                    cursor,
                    static_cast<std::int64_t>(limit + 1),
-                   search)
+                   query.search)
             .transform([&] { return count > limit; });
     };
-    auto more = read_page(after ? page_direction::kNewer : page_direction::kOlder, around ? around : (after ? after : before), around ? 20 : limit);
-    if (!more)
+    if (changed)
     {
-        return std::unexpected(std::move(more.error()));
+        auto const sql = message_query() + "WHERE m.conversation_id=?2 AND m.id IN (SELECT value FROM json_each(?3)) ORDER BY m.id";
+        if (auto read = for_each_row(db, sql, add_message, user, conversation, *changed); !read)
+        {
+            return std::unexpected(std::move(read.error()));
+        }
     }
-    result.has_more = *more;
-    result.has_newer = after.has_value() && *more;
-    if (!after)
+    else
     {
-        std::ranges::reverse(result.messages);
+        auto more = read_page(query.after ? page_direction::kNewer : page_direction::kOlder,
+                              around ? around : (query.after ? query.after : query.before),
+                              around ? 20 : query.limit);
+        if (!more)
+        {
+            return std::unexpected(std::move(more.error()));
+        }
+        result.has_more = *more;
+        result.has_newer = query.after.has_value() && *more;
+        if (!query.after)
+        {
+            std::ranges::reverse(result.messages);
+        }
     }
     if (around)
     {
@@ -366,10 +421,10 @@ std::expected<std::optional<chat::messages_result>, sqlite_error> read_message_h
     return result;
 }
 
-std::expected<std::optional<chat::message>, sqlite_error> read_message(sqlite_database& db,
-                                                                       std::int64_t user,
-                                                                       std::int64_t conversation,
-                                                                       std::int64_t message)
+std::expected<std::optional<stored_message>, sqlite_error> read_message(sqlite_database& db,
+                                                                        std::int64_t user,
+                                                                        std::int64_t conversation,
+                                                                        std::int64_t message)
 {
     auto query = message_query();
     query += "WHERE m.conversation_id=?2 AND m.id=?3";

@@ -4,9 +4,13 @@
 
 #include <algorithm>
 #include <bitset>
+#include <cstdint>
+#include <format>
+#include <iterator>
 #include <optional>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <boost/locale/utf.hpp>
 
@@ -105,6 +109,39 @@ void unicode_lower(sqlite3_context* context, int, sqlite3_value** arguments)
             sqlite3_result_text64(context, lowered->data(), lowered->size(), SQLITE_TRANSIENT, SQLITE_UTF8);
         }
     }
+}
+
+void search_tokens(sqlite3_context* context, int, sqlite3_value** arguments)
+{
+    auto const input = sql_text(arguments[0]);
+    if (!input)
+    {
+        return;
+    }
+    std::string buffer;
+    auto const lowered = lowercase(*input, buffer).value_or(std::string_view{});
+    std::vector<std::uint64_t> pairs;
+    pairs.reserve(lowered.size());
+    std::uint64_t previous = 0;
+    for (auto const *text = lowered.data(), *const begin = text, *const end = text + lowered.size(); text != end;)
+    {
+        bool const first = text == begin;
+        auto const codepoint = boost::locale::utf::utf_traits<char>::decode(text, end);
+        if (!first)
+        {
+            pairs.push_back(previous << 32 | codepoint);
+        }
+        previous = codepoint;
+    }
+    std::ranges::sort(pairs);
+    auto const repeated = std::ranges::unique(pairs);
+    std::string tokens;
+    tokens.reserve(pairs.size() * 10);
+    for (auto const pair : std::ranges::subrange(pairs.begin(), repeated.begin()))
+    {
+        std::format_to(std::back_inserter(tokens), "{}{:x}x{:x}", tokens.empty() ? "" : " ", pair >> 32, pair & 0xffffffff);
+    }
+    sqlite3_result_text64(context, tokens.data(), tokens.size(), SQLITE_TRANSIENT, SQLITE_UTF8);
 }
 
 bool ascii_digit(char value) { return value >= '0' && value <= '9'; }
@@ -291,6 +328,7 @@ std::expected<sqlite_database, sqlite_error> sqlite_database::open(std::string c
         void (*callback)(sqlite3_context*, int, sqlite3_value**);
     };
     for (auto const& function : {sql_function{"chat_lower", 1, unicode_lower},
+                                 sql_function{"chat_search_tokens", 1, search_tokens},
                                  sql_function{"chat_search_literal", 1, search_literal},
                                  sql_function{"chat_search_contains", 3, search_contains}})
     {

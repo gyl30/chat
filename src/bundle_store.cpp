@@ -31,7 +31,7 @@ std::expected<bool, sqlite_error> store_bundle(sqlite_database& db, std::int64_t
         }
     }
     auto e = db.exec(R"SQL(
-        UPDATE messages SET body='聊天记录'||char(10)||(SELECT group_concat(line,char(10)) FROM
+        UPDATE messages SET caption=NULL,body='聊天记录'||char(10)||(SELECT group_concat(line,char(10)) FROM
             (SELECT author||'：'||CASE WHEN f.duration_ms IS NOT NULL THEN printf('[语音] %d:%02d',max(1,f.duration_ms/1000)/60,max(1,f.duration_ms/1000)%60)
                                       WHEN b.object_key IS NULL THEN substr(b.body,1,64)
                                       ELSE '[文件] '||substr(coalesce(b.caption,b.body),1,64) END AS line

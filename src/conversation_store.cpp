@@ -2,6 +2,7 @@
 
 #include <utility>
 
+#include "server_sql.hpp"
 #include "timestamp.hpp"
 #include "user_block_store.hpp"
 #include "user_store.hpp"
@@ -175,6 +176,12 @@ std::expected<std::variant<std::int64_t, group_member_rejection>, sqlite_error> 
         return std::unexpected(std::move(error));
     }
     return id;
+}
+
+std::expected<std::string, sqlite_error> read_changed_conversations(sqlite_database& db, std::int64_t user, std::int64_t since)
+{
+    return query_row(db, kSyncConversations, [](sqlite_statement const& row) { return std::string(row.column_text(0)); }, user, since)
+        .transform([](auto json) { return std::move(json).value_or(std::string{}); });
 }
 
 std::expected<std::vector<chat::conversation_member>, sqlite_error> read_conversation_members(sqlite_database& db,

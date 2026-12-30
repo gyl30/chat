@@ -3,6 +3,27 @@
 #include "json_codec.hpp"
 #include <variant>
 
+namespace
+{
+
+struct poll_update
+{
+    std::int64_t conversation = 0;
+    std::int64_t message = 0;
+    std::int64_t revision = 0;
+    chat::poll_summary summary;
+};
+
+struct poll_change_result
+{
+    std::int64_t revision = 0;
+    chat::poll_summary summary;
+    bool can_close = false;
+    std::string question;
+};
+
+}
+
 boost::capy::task<simdjson::error_code> chat_session::handle_poll(json_rpc_request& request, std::string& response)
 {
     auto invalid = [&] { return serialize_json_rpc_invalid_params(std::move(request.id), response); };
@@ -18,7 +39,9 @@ boost::capy::task<simdjson::error_code> chat_session::handle_poll(json_rpc_reque
                            : request.method == "vote_poll"  ? poll_operation::kVote
                            : request.method == "close_poll" ? poll_operation::kClose
                                                             : poll_operation::kRead;
-    auto result = co_await run_db([&, user = *user_id_](sqlite_database& db) { return access_poll(db, user, p, operation); });
+    auto access = [&, user = *user_id_](sqlite_database& db) { return access_poll(db, user, p, operation); };
+    bool const writing = operation == poll_operation::kVote || operation == poll_operation::kClose;
+    auto result = writing ? co_await run_db(access) : co_await read_db(access);
     if (!result)
     {
         co_return serialize_json_rpc_server_error(std::move(request.id), response);
@@ -52,7 +75,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_poll(json_rpc_reque
             {
                 continue;
             }
-            chat::poll_update update{p.conversation, p.message, poll.state.summary};
+            poll_update update{p.conversation, p.message, poll.revision, poll.state.summary};
             project_ballot(update.summary, choice);
             std::string json;
             if (auto err = json_rpc_notification("poll_updated", update).get(json))
@@ -69,5 +92,11 @@ boost::capy::task<simdjson::error_code> chat_session::handle_poll(json_rpc_reque
         }
     }
     project_ballot(poll.state.summary, poll.state.summary.selection);
-    co_return serialize_json_rpc_value(poll.state, std::move(request.id), response);
+    if (operation == poll_operation::kRead)
+    {
+        co_return serialize_json_rpc_value(poll.state, std::move(request.id), response);
+    }
+    auto& [summary, can_close, question] = poll.state;
+    co_return serialize_json_rpc_value(
+        poll_change_result{poll.revision, std::move(summary), can_close, std::move(question)}, std::move(request.id), response);
 }

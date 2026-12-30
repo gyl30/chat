@@ -153,5 +153,5 @@ std::expected<std::variant<changed_reaction, message_change_rejection>, sqlite_e
     {
         return kUnavailable;
     }
-    return changed_reaction{{conversation, message, (*latest)->reaction_revision, std::move((*latest)->reactions)}, changed};
+    return changed_reaction{{conversation, message, (*latest)->revision, (*latest)->reaction_revision, std::move((*latest)->reactions)}, changed};
 }

@@ -21,11 +21,7 @@ enum class direct_rejection
 };
 std::expected<std::variant<std::int64_t, direct_rejection>, sqlite_error> open_direct(sqlite_database& db, std::int64_t user, std::int64_t peer);
 
-
-std::expected<std::string, sqlite_error> read_conversation_list(sqlite_database& db,
-                                                                std::int64_t user,
-                                                                std::optional<chat::conversation_cursor> before,
-                                                                bool include_hidden);
+std::expected<std::string, sqlite_error> read_changed_conversations(sqlite_database& db, std::int64_t user, std::int64_t since);
 
 std::expected<std::vector<chat::conversation_member>, sqlite_error> read_conversation_members(sqlite_database& db,
                                                                                               std::int64_t conversation,

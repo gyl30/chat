@@ -1,9 +1,12 @@
 #ifndef CHAT_SRC_MESSAGE_CHANGES_HPP
 #define CHAT_SRC_MESSAGE_CHANGES_HPP
 
+#include <cstdint>
 #include <optional>
 #include <variant>
+#include <vector>
 #include <chat/message.hpp>
+#include "message_history.hpp"
 #include "sqlite_database.hpp"
 
 enum class message_change_rejection
@@ -16,7 +19,7 @@ enum class message_change_rejection
 
 struct changed_message
 {
-    chat::message message;
+    stored_message message;
     bool cleared_pin = false;
     bool changed = true;
 };
@@ -24,9 +27,18 @@ struct changed_message
 std::expected<std::variant<changed_message, message_change_rejection>, sqlite_error> change_message_body(
     sqlite_database& db, std::int64_t user, std::int64_t conversation, std::int64_t message, std::optional<std::string_view> new_text);
 
+struct reaction_payload
+{
+    std::int64_t conversation = 0;
+    std::int64_t message = 0;
+    std::int64_t revision = 0;
+    std::int64_t reaction_revision = 0;
+    std::vector<chat::reaction> reactions;
+};
+
 struct changed_reaction
 {
-    chat::reaction_update update;
+    reaction_payload update;
     bool changed = false;
 };
 

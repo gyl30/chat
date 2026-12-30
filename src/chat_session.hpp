@@ -121,7 +121,7 @@ class chat_session
     boost::capy::task<simdjson::error_code> handle_begin_avatar_upload(json_rpc_request& request, std::string& response);
     boost::capy::task<simdjson::error_code> handle_get_avatar(json_rpc_request& request, std::string& response);
 
-    boost::capy::task<simdjson::error_code> handle_get_conversations(json_rpc_request& request, std::string& response);
+    boost::capy::task<simdjson::error_code> handle_sync(json_rpc_request& request, std::string& response);
     boost::capy::task<simdjson::error_code> handle_conversation_folder(json_rpc_request& request, std::string& response);
     boost::capy::task<simdjson::error_code> handle_conversation_preference(json_rpc_request& request, std::string& response);
     boost::capy::task<simdjson::error_code> handle_conversation_view(json_rpc_request& request, std::string& response);

@@ -2,6 +2,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -26,6 +27,7 @@ struct get_messages_params
     std::optional<std::string> category;
     std::optional<bool> capture_unread;
     std::optional<std::int64_t> limit;
+    std::optional<std::int64_t> since;
 };
 
 struct search_all_params
@@ -52,6 +54,30 @@ struct bookmark_list_params
     std::optional<std::int64_t> before;
 };
 
+struct messages_result
+{
+    std::vector<message_payload> messages;
+    std::vector<chat::read_position> read_positions;
+    bool has_more;
+    bool has_newer;
+    std::int64_t visible_after;
+    bool hidden;
+    std::optional<std::int64_t> first_unread;
+};
+
+struct message_changes_result
+{
+    std::vector<message_payload> messages;
+    std::vector<chat::read_position> read_positions;
+    bool has_more;
+    bool has_newer;
+    std::int64_t visible_after;
+    bool hidden;
+    std::optional<std::int64_t> first_unread;
+    std::int64_t revision;
+    bool reset;
+};
+
 bool valid_search(std::string_view query) { return !query.empty() && query.size() <= 1024 && !query.contains('\0'); }
 
 }
@@ -68,7 +94,8 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_messages(json_r
         (params.around && (*params.around <= 0 || params.before || params.after || searching || category)) || (category && params.after) ||
         (params.capture_unread.value_or(false) && (searching || params.before || params.after || params.around || category)) ||
         (params.query && (!valid_search(*params.query) || (!searching && !category))) || (searching && (!params.query || params.after || category)) ||
-        (params.limit && (!category || limit < 1 || limit > static_cast<std::int64_t>(kMessageHistoryPageSize))))
+        (params.limit && (!category || limit < 1 || limit > static_cast<std::int64_t>(kMessageHistoryPageSize))) ||
+        (params.since && (*params.since < 0 || searching || category || params.before || params.after || params.around)))
     {
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
@@ -77,14 +104,15 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_messages(json_r
     {
         return read_message_history(db,
                                     user,
-                                    params.conversation,
-                                    params.before,
-                                    params.after,
-                                    params.query ? std::string_view(*params.query) : "",
-                                    params.around,
-                                    category,
-                                    params.capture_unread.value_or(false),
-                                    static_cast<std::size_t>(limit));
+                                    {.conversation = params.conversation,
+                                     .before = params.before,
+                                     .after = params.after,
+                                     .search = params.query ? std::string_view(*params.query) : "",
+                                     .around = params.around,
+                                     .category = category,
+                                     .capture_unread = params.capture_unread.value_or(false),
+                                     .limit = static_cast<std::size_t>(limit),
+                                     .since = params.since});
     };
     auto history = category || searching || params.around ? co_await database_.read(read) : co_await read_db(read);
     if (!history || !*history)
@@ -93,29 +121,28 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_messages(json_r
             ? serialize_json_rpc_error(chat::rpc_error::kConversationUnavailable, "Conversation unavailable", std::move(request.id), response)
             : serialize_json_rpc_server_error(std::move(request.id), response);
     }
-    struct result
+    auto& page = **history;
+    std::vector<message_payload> messages;
+    messages.reserve(page.messages.size());
+    for (auto const& message : page.messages)
     {
-        std::vector<message_payload> messages;
-        decltype(chat::messages_result::read_positions) read_positions;
-        bool has_more;
-        bool has_newer;
-        std::int64_t visible_after;
-        bool hidden;
-        std::optional<std::int64_t> first_unread;
-    };
-    result value{{},
-                 std::move((*history)->read_positions),
-                 (*history)->has_more,
-                 (*history)->has_newer,
-                 (*history)->visible_after,
-                 (*history)->hidden,
-                 (*history)->first_unread};
-    value.messages.reserve((*history)->messages.size());
-    for (auto const& message : (*history)->messages)
-    {
-        value.messages.push_back(make_message_payload(message, true));
+        messages.push_back(make_message_payload(message, true));
     }
-    co_return serialize_json_rpc_value(value, std::move(request.id), response);
+    auto const reply = [&]<class TResult>(std::type_identity<TResult>, auto... extra)
+    {
+        return serialize_json_rpc_value(TResult{std::move(messages),
+                                                std::move(page.read_positions),
+                                                page.has_more,
+                                                page.has_newer,
+                                                page.visible_after,
+                                                page.hidden,
+                                                page.first_unread,
+                                                extra...},
+                                        std::move(request.id),
+                                        response);
+    };
+    co_return params.since ? reply(std::type_identity<message_changes_result>{}, page.revision, page.reset)
+                           : reply(std::type_identity<messages_result>{});
 }
 
 boost::capy::task<simdjson::error_code> chat_session::handle_search_all_messages(json_rpc_request& request, std::string& response)

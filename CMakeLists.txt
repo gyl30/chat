@@ -144,7 +144,7 @@ if(CHAT_BUILD_CLIENT)
     add_subdirectory(qt)
 endif()
 
-foreach(schema IN ITEMS server voice attachments conversations channel_prepare channel_restore list_channels)
+foreach(schema IN ITEMS server revision_prepare revision_restore sync list_channels)
     set(sql_file "${CMAKE_CURRENT_SOURCE_DIR}/common/sql/${schema}.sql")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${sql_file}")
     file(READ "${sql_file}" ${schema}_sql)
@@ -155,7 +155,6 @@ add_executable(server
     src/attachment_access.cpp
     src/upload_store.cpp
     src/attachment_cleanup.cpp
-    src/conversation_list.cpp
     src/conversation_store.cpp
     src/database.cpp
     src/friendship_store.cpp
@@ -205,7 +204,6 @@ add_executable(server
     src/account_request.cpp
     src/typing_request.cpp
     src/get_contacts_request.cpp
-    src/get_conversations_request.cpp
     src/get_messages_request.cpp
     src/get_presence_request.cpp
     src/mark_read_request.cpp
@@ -218,6 +216,7 @@ add_executable(server
     src/online_users.cpp
     src/server.cpp
     src/server_options.cpp
+    src/sync_request.cpp
     src/tls_config.cpp
     src/websocket.cpp
 )
