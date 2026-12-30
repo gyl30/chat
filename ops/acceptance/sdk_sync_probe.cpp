@@ -97,6 +97,7 @@ QJsonObject to_json(chat::conversation_update const& update)
                                          {"text", QString::fromStdString(item.last.text)},
                                          {"unread", static_cast<qint64>(item.unread)},
                                          {"mention", item.unread_mention},
+                                         {"pinned", item.pinned_message ? QString::fromStdString(item.pinned_message->nickname) : QString{}},
                                          {"hidden", item.hidden},
                                          {"activity", qint64{item.activity}},
                                          {"clock_delta", qint64{item.clock_delta}}});

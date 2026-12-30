@@ -231,9 +231,17 @@ void local_store::merge(dom::element reply, sync_page& page)
                         return false;
                     }
                 }
-                if (auto const people = find_field(reply, "people"); !page.people.empty() && !patch_people(*people))
+                if (auto const people = find_field(reply, "people"); !page.people.empty())
                 {
-                    return false;
+                    if (!patch_people(*people))
+                    {
+                        return false;
+                    }
+                    merged = bodies<conversation>(R"SQL(UPDATE stored_conversations SET body=json_set(body,
+                            '$.pinned_message.username',value->>'$.username','$.pinned_message.nickname',value->>'$.nickname')
+                        FROM json_each(?2) WHERE user=?1 AND body->>'$.pinned_message.from'=value->>'$.id' RETURNING body)SQL",
+                                                  user_,
+                                                  text_of(*people));
                 }
                 dom::array entries;
                 if (auto const value = find_field(reply, "conversations"); !value || value->get(entries))

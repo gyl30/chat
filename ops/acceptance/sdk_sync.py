@@ -454,6 +454,20 @@ async def reconnect_rules(binary, folder):
     print("PASS offline pages, older pages from the server until the conversation caught up, deltas after a reconnect, sequential background refresh of changed known rooms")
 
 
+async def renamed_pin(binary, folder):
+    async with start(binary, folder) as (peer, probe):
+        await login(peer, probe)
+        await peer.sync(0, 10, room(10, 10, message(4, 10), pinned_message=quote(4)), room(11, 9, pinned_message=quote(5, **{"from": 3})))
+        await probe.next("list")
+        probe.do("sync")
+        await peer.sync(10, 11, people=[{"id": PEER, "username": "u2", "nickname": "新名", "avatar_revision": 0, "has_avatar": False}])
+        update = await probe.next("list", complete=False, people=["新名"])
+        assert [(item["id"], item["pinned"]) for item in update["conversations"]] == [(10, "新名")], update
+        stored = "SELECT body->>'$.pinned_message.nickname' FROM stored_conversations ORDER BY id"
+        assert rows(folder, stored) == [("新名",), ("n2",)]
+    print("PASS a renamed member is renamed in the pinned message")
+
+
 async def replaced_database(binary, folder):
     async with start(binary, folder) as (peer, probe):
         await login(peer, probe)
@@ -577,7 +591,7 @@ async def offline_start(binary, folder):
 
 
 async def main(binary):
-    checks = (list_rules, message_rules, older_rules, poll_rules, reconnect_rules, replaced_database, offline_start)
+    checks = (list_rules, message_rules, older_rules, poll_rules, reconnect_rules, renamed_pin, replaced_database, offline_start)
     chosen = [check for check in checks if len(sys.argv) < 3 or check.__name__ in sys.argv[2:]]
     for check in chosen:
         with tempfile.TemporaryDirectory(prefix="chat-sdk-sync-") as folder:
