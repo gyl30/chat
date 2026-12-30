@@ -11,11 +11,15 @@ use axum::{
     routing::get,
 };
 use chat_protocol::{MAX_REQUEST_SIZE, Request};
-use futures_util::{StreamExt, stream};
+use futures_util::{StreamExt, stream::FuturesUnordered};
 use hyper_util::{rt::TokioIo, service::TowerToHyperService};
 use serde::Serialize;
 use serde_json::Value;
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 use tokio::{
     net::TcpListener,
     sync::{Semaphore, mpsc, watch},
@@ -34,6 +38,10 @@ const HEARTBEAT: Duration = Duration::from_secs(30);
 const GRACE: Duration = Duration::from_secs(10);
 /// 每个连接常驻一份读缓冲和写缓冲，更长的消息会临时扩大缓冲。
 const SOCKET_BUFFER: usize = 4096;
+/// 每个连接等待执行的请求数，达到后暂停读取。
+const QUEUE: usize = 128;
+/// 每个连接同时执行的只读请求数。
+const READS: usize = 8;
 
 pub async fn serve(options: Options, db: Database) -> Result<(), Box<dyn std::error::Error>> {
     let tls = match (options.tls_cert, options.tls_key) {
@@ -187,9 +195,9 @@ impl Route {
     }
 }
 
-async fn dispatch(db: &Database, client: &mut Client, method: String, p: Value) -> RpcResult {
+async fn dispatch(db: &Database, client: &Client, method: String, p: Value) -> RpcResult {
     let id = client.id;
-    let route = Route::resolve(&method, client.peer.is_some())?;
+    let route = Route::resolve(&method, client.peer.get().is_some())?;
     if !p.is_object() {
         return Err(Error::Invalid);
     }
@@ -199,7 +207,7 @@ async fn dispatch(db: &Database, client: &mut Client, method: String, p: Value) 
         Route::Account => account::update(db, id, method == "delete_account", p).await,
         Route::Attachment => attachments::handle(db, id, method, p).await,
         Route::Session(Handler::Read(handler)) => {
-            let peer = client.peer.as_ref().ok_or(Error::Server)?;
+            let peer = client.peer.get().ok_or(Error::Server)?;
             session::read(db, id, peer, move |view| handler(view, &method, &p)).await
         }
         Route::Session(Handler::Write(handler)) => {
@@ -212,6 +220,81 @@ async fn dispatch(db: &Database, client: &mut Client, method: String, p: Value) 
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Access {
+    Read,
+    Write,
+    /// 改变登录状态的请求，与同一连接的其他请求都不重叠。
+    Alone,
+}
+
+impl Access {
+    fn of(method: &str) -> Self {
+        match method {
+            "register" | "authenticate" | "resume_session" | "logout_session"
+            | "delete_account" | "change_password" => Self::Alone,
+            "begin_attachment" | "query_attachment" | "confirm_attachment"
+            | "finish_attachment" | "pause_attachment" | "resume_attachment"
+            | "cancel_attachment" => Self::Write,
+            _ => match session::route(method) {
+                Ok(Handler::Write(_) | Handler::Alone(_)) => Self::Write,
+                Ok(Handler::Read(_)) | Err(_) => Self::Read,
+            },
+        }
+    }
+}
+
+/// 一个连接的请求顺序：只读请求在此前的写请求完成后并行执行，写请求依次执行。
+struct Lanes<T> {
+    waiting: VecDeque<(Access, T)>,
+    reads: usize,
+    writing: bool,
+    alone: bool,
+}
+
+impl<T> Lanes<T> {
+    fn new() -> Self {
+        Self {
+            waiting: VecDeque::new(),
+            reads: 0,
+            writing: false,
+            alone: false,
+        }
+    }
+
+    /// 取出下一个可以开始的请求。
+    fn start(&mut self) -> Option<(Access, T)> {
+        if self.writing || self.alone {
+            return None;
+        }
+        let index = match self.waiting.front()?.0 {
+            // 只读请求已满时，排在它们后面的写请求不必等待。
+            Access::Read if self.reads == READS => self
+                .waiting
+                .iter()
+                .position(|(access, _)| *access != Access::Read)
+                .filter(|&index| self.waiting[index].0 == Access::Write)?,
+            Access::Alone if self.reads > 0 => return None,
+            _ => 0,
+        };
+        let next = self.waiting.remove(index)?;
+        match next.0 {
+            Access::Read => self.reads += 1,
+            Access::Write => self.writing = true,
+            Access::Alone => self.alone = true,
+        }
+        Some(next)
+    }
+
+    fn finish(&mut self, access: Access) {
+        match access {
+            Access::Read => self.reads -= 1,
+            Access::Write => self.writing = false,
+            Access::Alone => self.alone = false,
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct Success<'a> {
     id: &'a Value,
@@ -220,37 +303,32 @@ struct Success<'a> {
 }
 
 struct Reply {
+    access: Access,
     text: String,
-    expires: Option<i64>,
     logout: bool,
 }
 
-async fn process(db: &Database, client: &mut Client, input: &[u8]) -> Option<Reply> {
-    let mut logout = false;
-    let text = match Request::parse(std::str::from_utf8(input).unwrap_or_default()) {
-        Err(response) => response.to_string(),
-        Ok(None) => return None,
-        Ok(Some(Request { id, method, params })) => {
-            let ending = matches!(method.as_str(), "logout_session" | "delete_account");
-            match dispatch(db, client, method, params).await {
-                Ok(result) => {
-                    logout = ending;
-                    let success = Success {
-                        id: &id,
-                        jsonrpc: "2.0",
-                        result: &result,
-                    };
-                    serde_json::to_string(&success).ok()?
-                }
-                Err(error) => error.response(id).to_string(),
-            }
+async fn process(db: &Database, client: &Client, access: Access, request: Request) -> Reply {
+    let Request { id, method, params } = request;
+    let ending = matches!(method.as_str(), "logout_session" | "delete_account");
+    let (text, logout) = match dispatch(db, client, method, params).await {
+        Ok(result) => {
+            let success = Success {
+                id: &id,
+                jsonrpc: "2.0",
+                result: &result,
+            };
+            let text = serde_json::to_string(&success)
+                .unwrap_or_else(|_| Error::Server.response(id).to_string());
+            (text, ending)
         }
+        Err(error) => (error.response(id).to_string(), false),
     };
-    Some(Reply {
+    Reply {
+        access,
         text,
-        expires: client.peer.as_ref().map(|peer| peer.login.expires),
         logout,
-    })
+    }
 }
 
 async fn exchange(mut socket: WebSocket, db: &Database, id: u64, mut deadline: Instant) {
@@ -261,25 +339,17 @@ async fn exchange(mut socket: WebSocket, db: &Database, id: u64, mut deadline: I
         id,
         events,
         close,
-        peer: None,
+        peer: OnceLock::new(),
     };
-    let (enqueue, requests) = mpsc::channel::<axum::body::Bytes>(128);
-    let results = stream::unfold(
-        (client, requests),
-        |(mut client, mut requests)| async move {
-            while let Some(input) = requests.recv().await {
-                if let Some(reply) = process(db, &mut client, &input).await {
-                    return Some((reply, (client, requests)));
-                }
-            }
-            None
-        },
-    );
-    tokio::pin!(results);
+    let mut lanes = Lanes::new();
+    let mut running = FuturesUnordered::new();
     let mut probe = None;
     let mut ping_at = Instant::now() + HEARTBEAT;
     let mut authenticated = false;
     let revoked = loop {
+        while let Some((access, request)) = lanes.start() {
+            running.push(process(db, &client, access, request));
+        }
         let outgoing = tokio::select! {
             biased;
             _ = closed.changed() => break *closed.borrow() == Status::Revoked,
@@ -293,10 +363,12 @@ async fn exchange(mut socket: WebSocket, db: &Database, id: u64, mut deadline: I
                 probe = Some(nonce.clone());
                 Message::Ping(nonce)
             },
-            Some(reply) = results.next() => {
-                if let Some(expires) = reply.expires {
+            Some(reply) = running.next() => {
+                lanes.finish(reply.access);
+                if let Some(peer) = client.peer.get() {
                     authenticated = true;
-                    deadline = Instant::now() + Duration::from_millis((expires - now()).max(0) as u64);
+                    let left = (peer.login.expires - now()).max(0) as u64;
+                    deadline = Instant::now() + Duration::from_millis(left);
                 }
                 let message = Message::text(reply.text);
                 if reply.logout {
@@ -308,7 +380,7 @@ async fn exchange(mut socket: WebSocket, db: &Database, id: u64, mut deadline: I
                 message
             },
             Some(event) = inbox.recv() => Message::Text(event),
-            incoming = socket.recv(), if enqueue.capacity() > 0 => {
+            incoming = socket.recv(), if lanes.waiting.len() < QUEUE => {
                 let input = match incoming {
                     Some(Ok(Message::Text(text))) => axum::body::Bytes::from(text),
                     Some(Ok(Message::Binary(bytes))) => bytes,
@@ -322,10 +394,14 @@ async fn exchange(mut socket: WebSocket, db: &Database, id: u64, mut deadline: I
                     Some(Ok(Message::Ping(_))) => continue,
                     _ => break false,
                 };
-                if enqueue.try_send(input).is_err() {
-                    break false;
+                match Request::parse(std::str::from_utf8(&input).unwrap_or_default()) {
+                    Ok(Some(request)) => {
+                        lanes.waiting.push_back((Access::of(&request.method), request));
+                        continue;
+                    }
+                    Ok(None) => continue,
+                    Err(response) => Message::text(response.to_string()),
                 }
-                continue;
             }
         };
         if !send(&mut socket, outgoing).await {
@@ -341,4 +417,101 @@ async fn exchange(mut socket: WebSocket, db: &Database, id: u64, mut deadline: I
 
 async fn send(socket: &mut WebSocket, message: Message) -> bool {
     matches!(timeout(GRACE, socket.send(message)).await, Ok(Ok(())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn lanes(requests: &[Access]) -> Lanes<usize> {
+        let mut lanes = Lanes::new();
+        lanes
+            .waiting
+            .extend(requests.iter().enumerate().map(|(i, &access)| (access, i)));
+        lanes
+    }
+
+    fn started(lanes: &mut Lanes<usize>) -> Vec<usize> {
+        std::iter::from_fn(|| lanes.start())
+            .map(|(_, index)| index)
+            .collect()
+    }
+
+    #[test]
+    fn methods_are_classified_by_their_effect() {
+        for (method, access) in [
+            ("sync", Access::Read),
+            ("get_messages", Access::Read),
+            ("get_attachment", Access::Read),
+            ("unknown", Access::Read),
+            ("send_message", Access::Write),
+            ("begin_attachment", Access::Write),
+            ("join_group", Access::Write),
+            ("authenticate", Access::Alone),
+            ("logout_session", Access::Alone),
+        ] {
+            assert_eq!(Access::of(method), access, "{method}");
+        }
+    }
+
+    #[test]
+    fn reads_overlap_and_a_write_passes_them_but_not_an_earlier_write() {
+        use Access::*;
+        let mut group = lanes(&[Read, Read, Write, Read, Write, Read]);
+        assert_eq!(started(&mut group), [0, 1, 2]);
+        group.finish(Read);
+        assert_eq!(started(&mut group), [0; 0]);
+        group.finish(Write);
+        assert_eq!(started(&mut group), [3, 4]);
+        group.finish(Write);
+        assert_eq!(started(&mut group), [5]);
+
+        let mut full = lanes(&[[Read; READS + 1].as_slice(), &[Write]].concat());
+        let expected = (0..READS).chain([READS + 1]).collect::<Vec<_>>();
+        assert_eq!(started(&mut full), expected);
+    }
+
+    proptest! {
+        #[test]
+        fn every_request_starts_as_soon_as_its_order_allows(
+            kinds in prop::collection::vec(0..8u8, 1..60),
+            picks in prop::collection::vec(any::<prop::sample::Index>(), 60)
+        ) {
+            let kinds = kinds
+                .into_iter()
+                .map(|kind| match kind {
+                    0 => Access::Alone,
+                    1 | 2 => Access::Write,
+                    _ => Access::Read,
+                })
+                .collect::<Vec<_>>();
+            let mut lanes = lanes(&kinds);
+            let mut running = Vec::<usize>::new();
+            let mut finished = vec![false; kinds.len()];
+            for pick in picks {
+                while let Some((access, index)) = lanes.start() {
+                    prop_assert_eq!(access, kinds[index]);
+                    for earlier in 0..index {
+                        let overlaps = match (kinds[earlier], access) {
+                            (Access::Alone, _) | (_, Access::Alone) => false,
+                            (Access::Write, _) => false,
+                            (Access::Read, _) => true,
+                        };
+                        prop_assert!(finished[earlier] || overlaps);
+                    }
+                    running.push(index);
+                    let reads = running.iter().filter(|&&i| kinds[i] == Access::Read).count();
+                    prop_assert!(reads <= READS);
+                }
+                if running.is_empty() {
+                    break;
+                }
+                let index = running.swap_remove(pick.index(running.len()));
+                finished[index] = true;
+                lanes.finish(kinds[index]);
+            }
+            prop_assert!(finished.iter().all(|done| *done));
+        }
+    }
 }

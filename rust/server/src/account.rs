@@ -9,7 +9,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tokio::sync::{Semaphore, mpsc, watch};
 
 pub const LIFETIME: i64 = 30 * 24 * 3600 * 1000;
@@ -22,7 +22,7 @@ pub struct Client {
     pub id: u64,
     pub events: mpsc::Sender<Utf8Bytes>,
     pub close: watch::Sender<Status>,
-    pub peer: Option<Arc<Peer>>,
+    pub peer: OnceLock<Arc<Peer>>,
 }
 
 #[derive(Deserialize)]
@@ -199,8 +199,8 @@ fn load_login(
     Ok(login)
 }
 
-pub async fn authenticate(db: &Database, client: &mut Client, resume: bool, p: Value) -> RpcResult {
-    if client.peer.is_some() {
+pub async fn authenticate(db: &Database, client: &Client, resume: bool, p: Value) -> RpcResult {
+    if client.peer.get().is_some() {
         return Err(Error::Rpc(-32003, "Already authenticated"));
     }
     let (token, installation, creation) = if resume {
@@ -248,7 +248,9 @@ pub async fn authenticate(db: &Database, client: &mut Client, resume: bool, p: V
             Ok((result, Some(peer)))
         })
         .await?;
-    client.peer = peer;
+    if let Some(peer) = peer {
+        let _ = client.peer.set(peer);
+    }
     Ok(result)
 }
 
