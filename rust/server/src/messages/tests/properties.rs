@@ -75,8 +75,10 @@ proptest! {
             0..3usize, 1..3i64, "[你好世aAbBİ😂 1]{1,8}", prop::option::of("[你好aB😂]{1,6}"), 0..8u8
         ), 60..160),
         queries in prop::collection::vec(("[你好世aAbBİ😂 1]{1,3}", 0..8u8), 1..6),
-        cleared in 0..20i64
+        cleared in 0..20i64,
+        step in 1..20i64
     ) {
+        let cleared = cleared * step;
         let (mut state, _inbox) = room();
         let archives = tempfile::tempdir().unwrap();
         crate::storage::register_functions(&state.db, Some(archives.path().to_owned())).unwrap();
@@ -93,7 +95,7 @@ proptest! {
         month.execute_batch("BEGIN;CREATE TABLE messages(id INTEGER PRIMARY KEY,body TEXT NOT NULL)").unwrap();
         let mut expected = Vec::new();
         for (index, (room, sender, text, caption, fate)) in rows.into_iter().enumerate() {
-            let id = index as i64 + 1;
+            let id = (index as i64 + 1) * step;
             let conversation = [1, 2, rooms][room];
             let mut body = text;
             tx.execute("INSERT INTO messages(id,conversation_id,sender_id,body,caption,created_at) VALUES(?1,?2,?3,?4,?5,?1)",
@@ -135,7 +137,7 @@ proptest! {
             let mut request = json!({"query":query});
             let scope = (filter & 1 != 0).then_some(1);
             let sender = (filter & 2 != 0).then_some(2);
-            let start = if filter & 4 != 0 { 30 } else { 1 };
+            let start = if filter & 4 != 0 { 30 * step } else { 1 };
             if let Some(c) = scope { request["conversation"] = json!(c); }
             if let Some(s) = sender { request["sender"] = json!(s); }
             if start > 1 { request["start"] = json!(start); }
@@ -162,7 +164,7 @@ proptest! {
         }
         state.db.execute("DELETE FROM message_index", []).unwrap();
         for (query, _) in &queries {
-            let page = call(&mut state, 1, "search_all_messages", json!({"query":query})).unwrap();
+            let page = call(&mut state, 1, "search_all_messages", json!({"conversation":1,"query":query})).unwrap();
             if query.chars().count() > 1 {
                 prop_assert_eq!(&page["messages"], &json!([]), "两个字符以上必须使用索引");
             }

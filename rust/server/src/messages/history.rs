@@ -58,6 +58,23 @@ fn index_query(text: Option<&str>, conversations: &[i64]) -> Option<String> {
     Some(query)
 }
 
+/// 用来缩小全文索引范围的会话。会话太多时逐个列出反而更慢，返回空表示不限制。
+fn search_scopes(ctx: &View<'_>, conversation: Option<i64>) -> Result<Vec<i64>, Error> {
+    const LIMIT: usize = 200;
+    if let Some(conversation) = conversation {
+        return Ok(vec![conversation]);
+    }
+    let mut own = ctx
+        .db
+        .prepare_cached("SELECT conversation_id FROM conversation_members WHERE user_id=? LIMIT ?")?
+        .query_map([ctx.user, LIMIT as i64 + 1], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if own.len() > LIMIT {
+        own.clear();
+    }
+    Ok(own)
+}
+
 fn invalid_query(s: &str) -> bool {
     s.is_empty() || s.len() > 1024 || s.contains('\0')
 }
@@ -358,23 +375,11 @@ pub(super) fn search(ctx: &View<'_>, p: &Value) -> RpcResult {
     let condition = category.condition();
     let matches = text_condition(s.query.as_deref());
     let mut upper = page_ceiling(s.before);
-    let scopes = match s.conversation {
-        Some(conversation) => vec![conversation],
-        None => ctx
-            .db
-            .prepare_cached(
-                "SELECT conversation_id FROM conversation_members WHERE user_id=? LIMIT 201",
-            )?
-            .query_map([ctx.user], |r| r.get(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?,
-    };
-    let scopes = if scopes.len() > 200 { &[] } else { &scopes[..] };
-    let index = index_query(s.query.as_deref(), scopes);
-    let query = s.query.unwrap_or_default();
+    let query = s.query.as_deref().unwrap_or_default();
     let mut rows = Vec::new();
-    // 全局搜索先按编号倒序读取最近一小段。命中不足时从各会话索引继续，
+    // 全局搜索先按编号倒序读取最近一小段。命中不足时从全文索引或各会话索引继续，
     // 避免只有少量会话可见的用户扫描整个消息库。
-    let recent = if s.conversation.is_none() && !mentions && index.is_none() {
+    let recent = if s.conversation.is_none() && !mentions {
         ctx.db
             .prepare_cached("SELECT coalesce(max(id),0) FROM messages WHERE id<=?")?
             .query_row([upper], |row| row.get::<_, i64>(0))?
@@ -384,6 +389,11 @@ pub(super) fn search(ctx: &View<'_>, p: &Value) -> RpcResult {
         0
     };
     for lower in [recent, 0] {
+        let index = if lower == 0 {
+            index_query(s.query.as_deref(), &search_scopes(ctx, s.conversation)?)
+        } else {
+            None
+        };
         let (source, id, candidates) = if index.is_some() {
             (
                 "message_index CROSS JOIN readable_messages m ON m.id=message_index.rowid
