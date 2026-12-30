@@ -164,7 +164,7 @@ async def run(root, probe):
                 and len(r.get("rows", [])) == 3,
             )
             same = await b.ok("vote_poll", choices=1, **args)
-            assert same == state
+            assert same.pop("revision") > 0 and same == state
             await a.ok("vote_poll", choices=1, **args)
             await ui.wait(
                 "poll_ui",

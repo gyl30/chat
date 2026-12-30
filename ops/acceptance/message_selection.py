@@ -2,13 +2,13 @@ import argparse
 import base64
 from contextlib import AsyncExitStack
 from pathlib import Path
-import sqlite3
 import sys
 import tempfile
 
 from websockets.asyncio.server import serve
 
 from desktop import Desktop, Gate, until
+from fixture import database
 from isolated import Store, begin, chat, login, put
 from isolated_x11 import run_x11
 
@@ -310,7 +310,7 @@ async def cases(ui, gate, peer, db, group, target, seeded, mixed, image, file, t
     await ui.call("reading", bottom=True)
 
     def read_position():
-        with sqlite3.connect(db) as conn:
+        with database(db) as conn:
             return conn.execute(
                 "SELECT last_read_message_id FROM conversation_members WHERE conversation_id=? AND user_id=1",
                 (group,),
@@ -388,7 +388,7 @@ async def forwarding_cases(
         )["id"]
 
     def forwarded_to(destination):
-        with sqlite3.connect(db) as connection:
+        with database(db) as connection:
             return [
                 source
                 for (source,) in connection.execute(

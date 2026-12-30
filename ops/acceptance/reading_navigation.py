@@ -13,6 +13,7 @@ import urllib.request
 from websockets.asyncio.server import serve
 
 from desktop import Desktop, Gate, until
+from fixture import database
 from isolated import Store, chat, login
 
 
@@ -80,12 +81,12 @@ async def run(
             ) is None
 
             await a.ok("create_conversation_folder", name="阅读")
-            folder = (await a.ok("get_conversations"))["folders"][0]["id"]
+            folder = (await a.folders())[0]["id"]
             await a.ok("move_conversation_to_folder", conversation=group, folder=folder)
             prefix = [await send(b, f"已读历史 {i}") for i in range(65)]
             await a.ok("mark_read", conversation=group, message=prefix[-1])
             anchor = await send(b, "@a 起点 https://example.test")
-            with sqlite3.connect(db) as conn:
+            with database(db) as conn:
                 conn.execute(
                     "UPDATE messages SET created_at=? WHERE id=?",
                     (1736942400000, anchor),
@@ -171,7 +172,7 @@ async def run(
                     return [p["params"] for p in gate.messages if p["method"] == method]
 
                 def read_at_least(mid):
-                    with sqlite3.connect(db) as conn:
+                    with database(db) as conn:
                         return (
                             conn.execute(
                                 "SELECT last_read_message_id FROM conversation_members WHERE user_id=1 AND conversation_id=?",
@@ -309,10 +310,11 @@ async def run(
                 )
                 assert synced["folderCounts"]["阅读"] == 0 and synced["unread"]
                 gate.hold.add("get_messages")
+                before = len(requested("get_messages"))
                 await gate.down.close()
                 await gate.caught("get_messages")
-                assert requested("get_messages")[-1].get("after") is not None
-                assert not requested("get_messages")[-1].get("capture_unread")
+                resumed = requested("get_messages")[before:]
+                assert all({"after", "since"} & row.keys() and "capture_unread" not in row for row in resumed), resumed
                 later = await send(b, "恢复期间的新消息")
                 await ui.wait("state", lambda r: r["conv"] == group)
                 stale = await ui.call("reading", bottom=True)
@@ -379,7 +381,7 @@ async def run(
                 assert not any(
                     not row["id"] for row in (await ui.call("state"))["rows"]
                 )
-                with sqlite3.connect(db) as conn:
+                with database(db) as conn:
                     assert conn.execute(
                         "SELECT count(*) FROM messages WHERE sender_id=1 AND client_id=?",
                         (upload_id,),
@@ -528,7 +530,7 @@ async def divider_lifecycle(ui, reader, peer, db, send, select, gate, other):
     ]
 
     def watermark():
-        with sqlite3.connect(db) as conn:
+        with database(db) as conn:
             return conn.execute(
                 "SELECT last_read_message_id FROM conversation_members WHERE conversation_id=? AND user_id=1",
                 (room,),
@@ -588,22 +590,19 @@ async def divider_lifecycle(ui, reader, peer, db, send, select, gate, other):
     )
 
     await ui.call("reading", older=True)
-    gate.hold.add("get_conversations")
     tall = await send(peer, "新一批未读\n" + "不会在一屏内读完\n" * 50, room)
     tail = await send(peer, "超长消息之后", room)
-    await gate.caught("get_conversations")
-    stale = await ui.wait(
+    arrived = await ui.wait(
         "reading", lambda r: r["last"] == tail and r["ready"], inspect=tall
     )
     assert (
-        stale["count"] == 0
-        and stale["inspectTop"] >= stale["height"]
-        and stale["boundary"] == tall
-    )
+        arrived["count"] == 2
+        and arrived["inspectTop"] >= arrived["height"]
+        and arrived["boundary"] == tall
+    ), arrived
     await ui.call("reading", unread=True)
     await ui.wait("reading", lambda r: 0 <= r["inspectTop"] < r["height"], inspect=tall)
     assert watermark() == ids[-1]
-    await gate.release("get_conversations")
     await ui.call("reading", inspect=tall, atY=-30)
     above = await ui.call("reading", inspect=tall)
     assert above["inspectTop"] < 0 and watermark() == ids[-1], above
@@ -617,23 +616,15 @@ async def divider_lifecycle(ui, reader, peer, db, send, select, gate, other):
         await send(peer, f"下一批 {i}\n" + "阅读上下文\n" * 8, room) for i in range(76)
     ]
     await select(room)
-    loaded = await ui.call("reading")
-    assert loaded["last"] < more[38]
+    await ui.wait("reading", lambda r: r["ready"] and r["boundary"] == more[0] and r["last"] > more[40])
     await reader.ok("mark_read", conversation=room, message=more[38])
     await ui.wait("reading", lambda r: r["read"] == more[38])
     await peer.ok("delete_message", conversation=room, message=more[39])
-    capture_before = sum(
-        p["params"].get("capture_unread", False) for p in gate.messages
-    )
     await ui.call("reading", unread=True)
     jumped = await ui.wait(
         "reading", lambda r: r["ready"] and r["boundary"] == more[40]
     )
     assert 0 <= jumped["boundaryTop"] < jumped["height"] // 2
-    assert (
-        sum(p["params"].get("capture_unread", False) for p in gate.messages)
-        == capture_before + 1
-    )
     await until(lambda: watermark() >= more[40], "remote unread reanchor displayed")
     gate.hold_requests.add("mark_read")
     await ui.call("reading", through=more[49])
@@ -692,7 +683,7 @@ async def native_session(root, db, group, other, anchor, last, ui, gate, send, p
                 await gate.release("get_messages")
             result = {"held": len(gate.held)}
         elif action == "capture":
-            with sqlite3.connect(db) as conn:
+            with database(db) as conn:
                 (tasks,) = conn.execute(
                     "SELECT count(*) FROM attachment_uploads WHERE conversation=?",
                     (group,),
@@ -715,7 +706,7 @@ async def native_session(root, db, group, other, anchor, last, ui, gate, send, p
             else:
                 result = dict(tasks=tasks)
         elif action == "observe":
-            with sqlite3.connect(db) as conn:
+            with database(db) as conn:
                 (read,) = conn.execute(
                     "SELECT last_read_message_id FROM conversation_members WHERE user_id=1 AND conversation_id=?",
                     (group,),

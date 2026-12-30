@@ -4,7 +4,6 @@ import hashlib
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -15,6 +14,7 @@ import time
 from websockets.asyncio.server import serve
 
 from desktop import Desktop, Gate, until
+from fixture import database
 from isolated import Store, begin, chat, login, put
 
 MUTED = -32015
@@ -273,7 +273,7 @@ async def create_file(user, conv, cid, data):
 
 
 def read(db, sql, *params):
-    with sqlite3.connect(db) as conn:
+    with database(db) as conn:
         return conn.execute(sql, params).fetchall()
 
 
@@ -400,7 +400,7 @@ async def dissolve(a, b, c, b2, conv, direct, db, api, bucket, token):
     keeper = (
         await send(c, direct, 815, "same immutable month but another conversation")
     )["id"]
-    with sqlite3.connect(db) as conn:
+    with database(db) as conn:
         conn.execute(
             "UPDATE messages SET created_at=1735689600000 WHERE id IN (?,?)",
             (mid, keeper),
@@ -440,8 +440,8 @@ async def dissolve(a, b, c, b2, conv, direct, db, api, bucket, token):
     await error(b, "dissolve_group", -32009, conversation=conv)
     assert await a.ok("dissolve_group", conversation=conv) == {"changed": True}
     assert await a.ok("dissolve_group", conversation=conv) == {"changed": False}
-    await b.ok("get_conversations")
-    await b2.ok("get_conversations")
+    await b.conversations()
+    await b2.conversations()
     for session in (b, b2):
         events = [
             e
@@ -868,9 +868,9 @@ async def qt_scenarios(root, probe, url, owner, member, db):
                 "transfers", lambda r: any(path.name in v for v in r["resumable"])
             )
             label = next(v for v in available["resumable"] if path.name in v)
-            gate.hold.add("get_conversations")
+            gate.hold.add("sync")
             await muted(owner, conv, 3, -1)
-            await gate.caught("get_conversations")
+            await gate.caught("sync")
             gate.hold.add("resume_attachment")
             assert (await ui.call("transfers", label=label, action="继续上传"))[
                 "triggered"
@@ -883,7 +883,7 @@ async def qt_scenarios(root, probe, url, owner, member, db):
             )
             assert not read(db, "SELECT id FROM messages WHERE client_id=?", task)
             await gate.release("resume_attachment")
-            await gate.release("get_conversations")
+            await gate.release("sync")
             label = await transfer_label(path.name + " · 群聊禁言", f"会话 #{conv}")
 
             await muted(owner, conv, 3, 0)
@@ -1133,7 +1133,7 @@ async def run(root, probe):
         assert read(db, "SELECT state FROM attachment_uploads WHERE client_id=813") == [
             ("discarding",)
         ]
-        with sqlite3.connect(db) as conn:
+        with database(db) as conn:
             conn.execute(
                 "UPDATE attachment_uploads SET touched=? WHERE client_id=813",
                 (int(time.time() * 1000) - 120_000,),

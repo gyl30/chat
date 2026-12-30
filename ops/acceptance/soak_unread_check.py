@@ -17,7 +17,7 @@ async def run(probe):
 
         group = (await a.ok("create_group", title=UNREAD_TITLE, members=[2]))["conversation"]
         await _b.ok("create_conversation_folder", name=FOLDER_NAME)
-        folder = (await _b.ok("get_conversations"))["folders"][0]["id"]
+        folder = (await _b.folders())[0]["id"]
         url = f"ws://127.0.0.1:{a.ws.remote_address[1]}/ws"
         plan = unread_plan([{"actor": UNREAD_ROLES[role], "user": user, "unread_group": group, "unread_folder": folder}
                             for role, user in (("writer", 1), ("reader", 2))], 123)

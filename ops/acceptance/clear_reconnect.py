@@ -73,7 +73,7 @@ async def run(root, probe):
                         newer.append(await post(number))
                     gate.messages.clear()
                     await ui.start(probe, root, entry, password="")
-                    assert any(row["method"] == "resume_session" for row in gate.messages)
+                    await until(lambda: any(row["method"] == "resume_session" for row in gate.messages), "saved login resumed")
                     assert not any(row["method"] == "authenticate" for row in gate.messages)
                     await ui.wait("select", lambda row: row["ok"], conv=conv)
                     state = await ui.wait("state", lambda row: row["floor"] == old[-1] and row["rows"])

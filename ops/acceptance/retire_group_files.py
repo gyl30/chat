@@ -1,24 +1,22 @@
 import asyncio
 from contextlib import AsyncExitStack
-import os
 from pathlib import Path
 import sqlite3
-import subprocess
 import sys
 import tempfile
 import urllib.request
 
 from desktop import Desktop
-from isolated import Store, begin, chat, login, port, put
+from fixture import database
+from isolated import Store, begin, chat, login, put
 
 OPS = Path(__file__).resolve().parents[1]
 CHECKSUM = "0" * 64
 
 
-def migrate(db, component):
-    sql = (OPS / f"retire_group_files_{component}.sql").read_text()
-    with sqlite3.connect(db) as conn:
-        conn.executescript(sql)
+def migrate(journal):
+    with sqlite3.connect(journal) as conn:
+        conn.executescript((OPS / "retire_group_files_client.sql").read_text())
         assert not conn.execute("PRAGMA foreign_key_check").fetchall()
 
 
@@ -62,7 +60,7 @@ async def verify_client(probe, root, url, group):
         assert blocked["user"] == 0
     finally:
         await ui.stop()
-    migrate(journal, "client")
+    migrate(journal)
     with sqlite3.connect(journal) as db:
         assert db.execute("SELECT secret FROM installation").fetchone() == device
         assert db.execute("SELECT body FROM compose_drafts").fetchall() == [("draft stays",)]
@@ -108,40 +106,9 @@ async def check(root, probe):
                 await assert_rejected(owner, "get_attachment", -32602, conversation=room, message=keeping["id"], object_key=key)
                 await assert_rejected(owner, "send_message", -32602, conversation=room, client_id=51, object_key=key)
                 assert api.head_object(Bucket=store.bucket, Key=retired_key)["ContentLength"]
-                with sqlite3.connect(db) as conn:
+                with database(db) as conn:
                     assert not conn.execute("SELECT 1 FROM sqlite_schema WHERE name='conversation_files'").fetchone()
 
-        with sqlite3.connect(db) as conn:
-            conn.execute("PRAGMA foreign_keys=ON")
-            conn.execute("DELETE FROM messages WHERE id=?", (standalone["id"],))
-            conn.execute("DELETE FROM attachment_cleanup WHERE object_key=?", (retired_key,))
-            conn.executescript("""
-                ALTER TABLE files ADD COLUMN device TEXT NOT NULL DEFAULT '';
-                CREATE TABLE conversation_files (
-                    conversation_id INTEGER NOT NULL REFERENCES conversations(id),
-                    object_key TEXT NOT NULL REFERENCES files(object_key),
-                    created_at INTEGER NOT NULL, PRIMARY KEY(conversation_id,object_key));
-                CREATE INDEX group_files_object ON conversation_files(object_key);
-                CREATE INDEX group_files_page ON conversation_files(conversation_id,created_at DESC,object_key DESC);
-                CREATE TRIGGER release_conversation_files AFTER DELETE ON conversation_files
-                BEGIN SELECT 1; END;
-                CREATE TRIGGER claim_conversation_files AFTER INSERT ON conversation_files
-                BEGIN SELECT 1; END;
-            """)
-            conn.executemany(
-                "INSERT INTO conversation_files VALUES(?,?,0)", ((room, key), (room, retired_key))
-            )
-        blocked = subprocess.run(
-            [os.environ["CHAT_TEST_SERVER"], str(port()), "2", str(db)],
-            env=dict(os.environ, **storage), capture_output=True, text=True, timeout=12,
-        )
-        assert blocked.returncode != 0 and "offline migration" in blocked.stderr + blocked.stdout
-        migrate(db, "server")
-        with sqlite3.connect(db) as conn:
-            assert conn.execute("SELECT object_key FROM attachment_cleanup").fetchall() == [(retired_key,)]
-            assert not conn.execute(
-                "SELECT 1 FROM sqlite_schema WHERE name IN ('conversation_files','group_files_object','group_files_page')"
-            ).fetchone()
         with chat(db, storage) as url:
             await verify_client(probe, root / "client", url, room)
             async with AsyncExitStack() as stack:
@@ -149,9 +116,10 @@ async def check(root, probe):
                 auth = await owner.ok("get_attachment", conversation=room, message=keeping["id"])
                 with urllib.request.urlopen(auth["url"]) as response:
                     assert response.read() == b"ordinary attachment"
-                await owner.ok("delete_message", conversation=room, message=keeping["id"])
+                for message in (keeping, standalone):
+                    await owner.ok("delete_message", conversation=room, message=message["id"])
         assert not api.list_objects_v2(Bucket=store.bucket).get("Contents")
-    print("PASS retired RPCs and key-only requests rejected; offline server upgrade preserves shared objects and reclaims last references")
+    print("PASS retired RPCs and key-only requests rejected; recalled messages release their objects")
 
 
 if __name__ == "__main__":

@@ -92,7 +92,7 @@ async def navigate(ui, plan, record, deadline):
     async def before_jump():
         nonlocal away
         away = await ui.call("reading")
-        return away["ready"] and away["unread"] and away["boundary"] == boundary and away["boundaryTop"] >= away["height"]
+        return away["ready"] and away["unread"] and away["read"] >= boundary == away["boundary"] and away["boundaryTop"] >= away["height"]
 
     if not await observe(before_jump, deadline):
         return

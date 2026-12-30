@@ -11,13 +11,13 @@ import tempfile
 from websockets.asyncio.server import serve
 
 from desktop import Desktop, Gate
-from fixture import Client, connect, fixture
+from fixture import Client, connect, database, fixture
 from isolated import Store, begin, chat, login, put
 from isolated_x11 import run_x11
 
 
 def rows(db, query, *args):
-    with sqlite3.connect(db) as conn:
+    with database(db) as conn:
         return conn.execute(query, args).fetchall()
 
 
@@ -275,7 +275,7 @@ async def run(root, probe, previous_server):
                     fresh[0]["message"] == target
                     and "UPDATED" in fresh[0]["source"]["snippet"]
                 )
-                with sqlite3.connect(db) as conn:
+                with database(db) as conn:
                     conn.execute(
                         "UPDATE messages SET created_at=1736942400000 WHERE id=?",
                         (target,),
@@ -323,7 +323,7 @@ async def run(root, probe, previous_server):
                 assert (await status(a, new))["bookmarked"]
                 assert not (await set_bookmark(a, new, False))["bookmarked"]
 
-                with sqlite3.connect(db) as conn:
+                with database(db) as conn:
                     conn.execute("PRAGMA foreign_keys=ON")
                     conn.execute("DELETE FROM messages WHERE id=?", (image,))
                     assert not list(conn.execute("PRAGMA foreign_key_check"))

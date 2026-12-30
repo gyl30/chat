@@ -7,7 +7,7 @@ import tempfile
 from websockets.asyncio.server import serve
 
 from desktop import Desktop, Gate, until
-from fixture import fixture
+from fixture import database, fixture
 
 
 async def run(root, probe, baseline):
@@ -42,7 +42,7 @@ async def run(root, probe, baseline):
                 assert (await ui.call("reply_to", id=anchor))["reply"]
                 await ui.call("draft", text="我的深层草稿")
                 await graceful()
-                with sqlite3.connect(db) as conn:
+                with database(db) as conn:
                     conn.executemany(
                         "INSERT INTO messages(conversation_id,sender_id,body,created_at) VALUES(?,2,?,?)",
                         ((conv, f"更新的文字 {i}", 1767225600000) for i in range(70)),
@@ -63,7 +63,7 @@ async def run(root, probe, baseline):
                 )
                 await until(
                     lambda: any(
-                        p["method"] == "get_conversations" for p in gate.messages
+                        p["method"] == "sync" for p in gate.messages
                     ),
                     "Qt consumed edit notification",
                 )
@@ -121,7 +121,7 @@ async def run(root, probe, baseline):
                 for revision, (action, reset_id) in enumerate(invalidations, 9991):
                     await graceful()
                     if reset_id is None:
-                        with sqlite3.connect(db) as conn:
+                        with database(db) as conn:
                             reset_id = conn.execute(
                                 "SELECT id FROM messages WHERE conversation_id=? AND deleted=0 AND body LIKE '更新的文字%' ORDER BY id LIMIT 1 OFFSET ?",
                                 (conv, 0 if action == "clear" else 1),
@@ -217,7 +217,7 @@ async def run(root, probe, baseline):
                 )
                 assert all(r["id"] for r in delivered["rows"])
                 assert [r["quote"] for r in delivered["rows"] if r["text"] == "目标撤回后仍送达"] == [""]
-                with sqlite3.connect(db) as conn:
+                with database(db) as conn:
                     assert conn.execute(
                         "SELECT reply_to_id FROM messages WHERE body='目标撤回后仍送达'"
                     ).fetchall() == [(None,)]

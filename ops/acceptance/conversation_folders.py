@@ -21,7 +21,7 @@ async def main(probe):
             try:
                 await a.ok("create_conversation_folder", name="工作")
                 await a.ok("create_conversation_folder", name="朋友")
-                folders = (await other.ok("get_conversations"))["folders"]
+                folders = await other.folders()
                 work, friends = [f["id"] for f in folders]
                 assert [f["name"] for f in folders] == ["工作", "朋友"]
                 await a.ok(
@@ -42,7 +42,7 @@ async def main(probe):
                     ),
                 ]:
                     assert "error" in await b.ask(method, **params)
-                assert not (await b.ok("get_conversations"))["folders"]
+                assert not await b.folders()
                 await a.ok("reorder_conversation_folder", folder=friends, up=True)
                 await a.ok("rename_conversation_folder", folder=work, name="项目")
                 await gui.wait(
@@ -55,15 +55,15 @@ async def main(probe):
                 assert "研发讨论" not in (await gui.call("filter", query=""))["names"]
                 await a.ok("hide_conversation", conversation=room)
                 assert room not in [
-                    c["id"] for c in (await a.ok("get_conversations"))["conversations"]
+                    c["id"] for c in await a.conversations()
                 ]
-                directory = (await a.ok("get_conversations", include_hidden=True))["conversations"]
+                directory = await a.conversations(hidden=True)
                 hidden = next(c for c in directory if c["id"] == room)
                 assert hidden["hidden"] and hidden["folder"] == work and hidden["speech_role"] == 2
                 await b.ok(
                     "send_message", conversation=room, text="重现", client_id=811
                 )
-                visible = (await a.ok("get_conversations"))["conversations"]
+                visible = await a.conversations()
                 assert next(c for c in visible if c["id"] == room)["folder"] == work
                 await a.ok("delete_conversation_folder", folder=work)
                 await gui.wait(
@@ -101,7 +101,7 @@ async def main(probe):
                     await b.ok(
                         "invite_group_members", conversation=another, members=[1]
                     )
-                    snapshot = (await a.ok("get_conversations"))["conversations"]
+                    snapshot = await a.conversations()
                     assert (
                         next(c for c in snapshot if c["id"] == another)["folder"] == 0
                     )
@@ -112,13 +112,13 @@ async def main(probe):
                     )
                 await b.ok("dissolve_group", conversation=another)
                 assert another not in [
-                    c["id"] for c in (await a.ok("get_conversations"))["conversations"]
+                    c["id"] for c in await a.conversations()
                 ]
                 assert any(e.get("method") == "conversation_view" for e in other.events)
                 await gui.stop()
                 for i in range(51):
                     await b.ok("create_group", title=f"分页{i}", members=[1])
-                assert (await a.ok("get_conversations"))["next"]
+                assert len(await a.conversations()) > 50
                 await gui.start(
                     probe, Path(home), f"ws://127.0.0.1:{a.ws.remote_address[1]}/ws"
                 )

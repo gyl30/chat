@@ -66,15 +66,15 @@ async def check(probe):
                             assert stalled.is_set(), "first real PUT did not reach Silo"
                             ui.proc.kill()
                             assert await asyncio.wait_for(ui.proc.wait(), timeout=8) == -signal.SIGKILL
-                            gate.hold.update(("get_conversations", "get_messages"))
+                            gate.hold.update(("sync", "get_messages"))
                             resume_from = len(gate.messages)
                             await ui.start(probe, home, qt_url, "a", author, "", platform="offscreen")
-                            await gate.caught("get_conversations")
-                            assert not (await ui.call("select", conv=group))["ok"]
+                            await gate.caught("sync")
+                            assert (await ui.call("select", conv=group))["ok"]
 
                             async def release_roster():
                                 await asyncio.sleep(1)
-                                await gate.release("get_conversations")
+                                await gate.release("sync")
 
                             _, restored = await asyncio.gather(release_roster(), select_upload_conversation(ui, group, deadline))
                             assert restored

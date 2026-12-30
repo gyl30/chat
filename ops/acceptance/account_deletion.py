@@ -128,7 +128,7 @@ async def server_acceptance(db, login, a, b, url):
         assert reborn != victim
         assert (await fresh.ok("authenticate", username="victim", password="pass"))["user"] == reborn
         assert (await fresh.ok("get_contacts"))["users"] == []
-        assert (await fresh.ok("get_conversations"))["conversations"] == []
+        assert await fresh.conversations() == []
         assert (await fresh.ok("get_drafts"))["drafts"] == []
         assert (await fresh.ok("get_friend_requests")) == {"incoming": [], "outgoing": []}
 
@@ -144,7 +144,7 @@ async def server_acceptance(db, login, a, b, url):
         reply = [m for m in page if m.get("reply") and m["reply"]["id"] == history]
         assert reply and reply[0]["reply"]["nickname"] == NICKNAME, page
 
-        listed = {c["id"]: c for c in (await a.ok("get_conversations"))["conversations"]}
+        listed = {c["id"]: c for c in await a.conversations()}
         assert direct in listed and listed[direct]["nickname"] == NICKNAME, listed.get(direct)
         assert [m["id"] for m in (await a.ok("get_messages", conversation=direct))["messages"]] == [private, own]
         for method, params in (

@@ -37,13 +37,13 @@ async def drag(start, end):
 async def run(probe):
     async with fixture() as (_, login, a, b, dm, _pid):
         await a.ok("create_conversation_folder", name="工作")
-        f = (await a.ok("get_conversations"))["folders"][0]["id"]
+        f = (await a.folders())[0]["id"]
         g = (await a.ok("create_group", title="研发", members=[2]))["conversation"]
 
         async def room_state(room):
             return next(
                 c
-                for c in (await a.ok("get_conversations"))["conversations"]
+                for c in await a.conversations()
                 if c["id"] == room
             )
 
@@ -184,7 +184,7 @@ async def run(probe):
                 await gui.call("filter", query="")
 
                 async def folders():
-                    return [x["id"] for x in (await a.ok("get_conversations"))["folders"]]
+                    return [x["id"] for x in await a.folders()]
 
                 await gui.call("sidebar_action", folder=f, action="删除分组")
                 await gui.wait("confirm", lambda r: r["open"], cancel=True)

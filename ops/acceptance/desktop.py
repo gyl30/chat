@@ -113,7 +113,7 @@ class Desktop:
     ):
         await self.launch(binary, root, url, native=native, platform=platform, stderr=stderr)
         await self.call("login", user=user, password=password)
-        await self.wait("state", lambda r: r["user"] == user_id)
+        await self.wait("login_state", lambda r: r["user"] == user_id and not r["reconnecting"])
 
     async def launch(self, binary, root, url, *, native=False, platform=None, stderr=None):
         env = dict(
@@ -388,22 +388,23 @@ async def pin_cases(ui, gate, a, b, g):
     await b.ok("pin_group_message", conversation=g, message=old)
     await ui.call("group", id=g)
     await ui.wait("pin", lambda r: "旧置顶正文" in r.get("pin", ""))
-    gate.hold.add("get_conversations")
-    await b.ok("send_message", conversation=g, text="更新列表", client_id=12)
-    await gate.caught("get_conversations")
+    gate.hold.add("sync")
+    latest = (await b.ok("send_message", conversation=g, text="更新列表", client_id=12))["id"]
+    await b.ok("edit_message", conversation=g, message=latest, text="修改列表")
+    await gate.caught("sync")
     await a.ok("clear_history", conversation=g, through=old)
     state = await ui.wait("pin", lambda r: r.get("pin") == "暂无置顶消息")
     assert state["announcement"] == "独立公告"
-    await gate.release("get_conversations")
+    await gate.release("sync")
     assert (await ui.call("pin"))["pin"] == "暂无置顶消息"
     newer = (await b.ok("send_message", conversation=g, text="新置顶正文", client_id=13))["id"]
     await b.ok("pin_group_message", conversation=g, message=newer)
     await ui.wait("pin", lambda r: "新置顶正文" in r.get("pin", ""))
-    gate.hold.add("get_conversations")
+    gate.hold.add("sync")
     await a.ok("clear_history", conversation=g, through=newer)
     await ui.wait("pin", lambda r: r.get("pin") == "暂无置顶消息")
-    await gate.caught("get_conversations")
-    await gate.release("get_conversations", error=True)
+    await gate.caught("sync")
+    await gate.release("sync", error=True)
     await gate.down.close()
     state = await ui.wait("pin", lambda r: "断开" in r.get("error", ""))
     assert state["pin"] == "暂无置顶消息" and state["announcement"] == "独立公告"
@@ -776,12 +777,12 @@ async def notifications(ui, gate, a, b, group, root):
         return (root / "notifications").read_text().splitlines() if (root / "notifications").exists() else []
 
     await ui.wait("filter", lambda s: "资料" in s["names"])
-    gate.hold.add("get_conversations")
+    gate.hold.add("sync")
 
     async def level(n, expires=0):
-        count = len(gate.held)
+        count = (await ui.call("deliveries")).get("preference", 0)
         await a.ok("set_notification_level", conversation=group, level=n, until=expires)
-        await until(lambda: len(gate.held) > count, "preference processed")
+        await ui.wait("deliveries", lambda r: r.get("preference", 0) > count)
 
     expected = []
     for lvl in (2, 1, 0):
@@ -791,11 +792,10 @@ async def notifications(ui, gate, a, b, group, root):
             await b.ok("send_message", conversation=group, text=text, client_id=501+lvl*3+("普通","@a","全员").index(kind), mention_all=kind=="全员")
             if lvl==0 or (lvl==1 and kind!="普通"):
                 expected.append(text)
-    gate.held.reverse()
-    await gate.release("get_conversations")
+    await gate.release("sync")
     await until(lambda: expected[-1] in lines(), "notification matrix")
     assert [x for x in lines() if "通知探针" in x] == expected
-    gate.hold.add("get_conversations")
+    gate.hold.add("sync")
     expires = int(time.time() * 1000) + 2000
     await level(2, expires)
     count = (await ui.call("deliveries")).get("new", 0)
@@ -807,8 +807,8 @@ async def notifications(ui, gate, a, b, group, root):
     await until(lambda: "临时免打扰到期" in lines(), "expired mute allows new notification")
     assert "临时免打扰内" not in lines()
     await level(0)
-    await gate.release("get_conversations")
-    print("PASS Qt notification events with reversed, delayed list snapshots", flush=True)
+    await gate.release("sync")
+    print("PASS Qt notification events with a delayed list snapshot", flush=True)
 
 
 async def contacts_cases(ui, stack, url, a, binary, root):

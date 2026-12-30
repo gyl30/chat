@@ -4,7 +4,6 @@ import hashlib
 import statistics
 import time
 from pathlib import Path
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -12,6 +11,7 @@ import tempfile
 from websockets.asyncio.server import serve
 
 from desktop import Desktop, Gate, until
+from fixture import database
 from isolated import Store, begin, chat, login, put
 
 
@@ -98,7 +98,7 @@ async def main(root, probe, baseline):
                         etag=put(part["url"], file),
                     )
                     file_id = (await a.ok("finish_attachment", upload=43))["id"]
-                    with sqlite3.connect(db) as conn:
+                    with database(db) as conn:
                         conn.execute(
                             "UPDATE messages SET created_at=? WHERE id=?",
                             (1735689600000, archived),
@@ -114,7 +114,7 @@ async def main(root, probe, baseline):
                         ],
                         check=True,
                     )
-                with sqlite3.connect(db) as conn:
+                with database(db) as conn:
                     conn.executemany(
                         "INSERT INTO messages(conversation_id,sender_id,body,created_at) VALUES(?,2,?,?)",
                         ((conv, f"普通文字 {i}", 1767225600000) for i in range(3100)),
@@ -229,9 +229,9 @@ async def main(root, probe, baseline):
                             for p in gate.messages
                             if p["method"] == "get_messages"
                         ]
-                        assert requests == [
-                            {"conversation": conv, "around": anchor}
-                        ], requests
+                        around, refresh = requests
+                        assert around == {"conversation": conv, "around": anchor}, requests
+                        assert refresh.pop("since") > 0 and refresh == {"conversation": conv}, requests
                         assert not any(
                             p["method"] == "mark_read" for p in gate.messages
                         )

@@ -35,7 +35,7 @@ async def run(root, probe, baseline):
                 await peer.ok("edit_message", conversation=conv, message=mid, text=text)
                 await until(
                     lambda: any(
-                        p["method"] == "get_conversations" for p in gate.messages
+                        p["method"] == "sync" for p in gate.messages
                     ),
                     "Qt handled edit notification",
                 )
@@ -77,7 +77,7 @@ async def run(root, probe, baseline):
                 await peer.ok("delete_message", conversation=conv, message=raw_ids[0])
                 await until(
                     lambda: sum(
-                        p["method"] == "get_conversations" for p in gate.messages
+                        p["method"] == "sync" for p in gate.messages
                     )
                     >= 2,
                     "Qt handled in-flight recall",
@@ -95,7 +95,7 @@ async def run(root, probe, baseline):
                         "send_message", conversation=other, text="别处", client_id=4000
                     )
                 )["id"]
-                await peer.ok("get_conversations")
+                await peer.conversations()
                 await edit_other(peer, gate, other, unrelated)
                 after = await ui.call("history")
                 assert (after["selected"], after["scroll"]) == (
@@ -178,7 +178,7 @@ async def edit_other(peer, gate, conv, mid):
     gate.messages.clear()
     await peer.ok("edit_message", conversation=conv, message=mid, text="别处编辑")
     await until(
-        lambda: any(p["method"] == "get_conversations" for p in gate.messages),
+        lambda: any(p["method"] == "sync" for p in gate.messages),
         "Qt handled unrelated edit",
     )
 

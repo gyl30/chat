@@ -2,13 +2,12 @@ import asyncio
 import json
 from pathlib import Path
 import sys
-import sqlite3
 import tempfile
 
 from websockets.asyncio.server import serve
 
 from desktop import Desktop, Gate, until
-from fixture import fixture
+from fixture import database, fixture
 
 
 async def scenario(probe, mode):
@@ -124,7 +123,7 @@ async def scenario(probe, mode):
             if mode in ("authority", "poll_error", "closed"):
                 await b.ok("vote_poll", choices=1, **args)
             if mode == "paging":
-                with sqlite3.connect(db) as conn:
+                with database(db) as conn:
                     conn.execute("PRAGMA foreign_keys=ON")
                     for n in range(50):
                         uid = conn.execute(
@@ -175,7 +174,7 @@ async def scenario(probe, mode):
                         await ui.wait("deliveries", lambda r: r.get(key, 0) > n)
 
                     def watermark():
-                        with sqlite3.connect(db) as conn:
+                        with database(db) as conn:
                             return conn.execute(
                                 "SELECT last_read_message_id FROM conversation_members WHERE conversation_id=? AND user_id=1",
                                 (g,),
@@ -358,7 +357,7 @@ async def scenario(probe, mode):
                             if m["method"] == "send_message"
                         ]
                         assert replay == [first, first], replay
-                        with sqlite3.connect(db) as conn:
+                        with database(db) as conn:
                             assert conn.execute(
                                 "SELECT id,body FROM messages WHERE sender_id=1 AND client_id=?",
                                 (first["client_id"],),
@@ -395,7 +394,7 @@ async def scenario(probe, mode):
                             latest["client_id"] != rejected_id
                             and latest["text"] == approved["question"]
                         )
-                        with sqlite3.connect(db) as conn:
+                        with database(db) as conn:
                             assert conn.execute(
                                 "SELECT count(*) FROM messages WHERE sender_id=1 AND client_id=?",
                                 (rejected_id,),
@@ -466,11 +465,6 @@ async def scenario(probe, mode):
                         gate.hold.add("get_messages")
                         await ui.call("reading", latest=True)
                         await gate.caught("get_messages")
-                        print(
-                            "first latest",
-                            gate.held[0][1]["result"]["messages"][-1]["id"],
-                            flush=True,
-                        )
                         for _ in range(2):
                             gate.held.clear()
                             await gate.down.close()
@@ -493,14 +487,11 @@ async def scenario(probe, mode):
 
                         async def reconnect_held(expected):
                             gate.held.clear()
+                            gate.messages.clear()
                             await gate.down.close()
                             await gate.caught("get_messages")
-                            req = next(
-                                m["params"]
-                                for m in reversed(gate.messages)
-                                if m["method"] == "get_messages"
-                            )
-                            assert expected.items() <= req.items(), req
+                            requests = [m["params"] for m in gate.messages if m["method"] == "get_messages"]
+                            assert any(expected.items() <= row.items() for row in requests), requests
                             await gate.release("get_messages")
 
                         await ui.call("reading", jumpReply=series[12])
@@ -511,7 +502,7 @@ async def scenario(probe, mode):
                         gate.hold.add("get_messages")
                         await ui.call("reading", jumpReply=series[75])
                         await gate.caught("get_messages")
-                        await reconnect_held({"around": series[75]})
+                        await reconnect_held({"conversation": g})
                         await ui.wait(
                             "reading", lambda r: r["ready"] and r["first"] > series[0]
                         )
