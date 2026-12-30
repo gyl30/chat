@@ -269,6 +269,11 @@ fn rename(db: &Connection, user: i64, person: &Value) -> Result<()> {
          WHERE user=?1 AND quoted IS NOT NULL AND payload->>'$.reply.from'=?2->>'id'",
         params![user, person],
     )?;
+    db.execute(
+        "UPDATE messages SET payload=json_set(payload,'$.forwarded_from',coalesce(nullif(?2->>'nickname',''),?2->>'username'))
+         WHERE user=?1 AND payload->>'forwarded_user'=?2->>'id'",
+        params![user, person],
+    )?;
     Ok(())
 }
 
@@ -662,6 +667,26 @@ mod tests {
         let rows = latest(&store);
         assert_eq!(rows[1]["reply"], Value::Null, "其他设备清除");
         assert_eq!(rows[2]["reply"]["id"], 3);
+    }
+
+    #[test]
+    fn a_renamed_author_is_renamed_in_forwarded_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = store(dir.path());
+        let mut forwarded = message(3, 3, "转发");
+        forwarded["forwarded_user"] = 2.into();
+        forwarded["forwarded_from"] = "旧名".into();
+        let page = json!({"revision":5,"reset":true,"has_more":false,"messages":[message(1,1,"一"),forwarded]});
+        store.save_changes(7, 0, &page).unwrap();
+        for (nickname, shown) in [("新名", "新名"), ("", "u2")] {
+            let person = json!({"id":2,"username":"u2","nickname":nickname,"avatar_revision":0,"has_avatar":false});
+            store
+                .save_sync(0, &Replica::default(), &[], &[], &[person])
+                .unwrap();
+            let rows = latest(&store);
+            assert_eq!(rows[1]["forwarded_from"], shown);
+            assert!(rows[0].get("forwarded_from").is_none());
+        }
     }
 
     #[test]
