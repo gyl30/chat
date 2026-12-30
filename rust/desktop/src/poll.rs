@@ -514,12 +514,12 @@ mod tests {
         assert_eq!(app.timeline.votes[&42], 5);
         assert_eq!(app.timeline.messages[0]["poll"]["selection"], 0);
         for (revision, selection) in [(2, 0), (3, 2), (4, 0)] {
-            let _ = app.update(Action::Event(Event::Notification(
+            let _ = app.update(Action::Events(vec![Event::Notification(
                 "poll_updated".into(),
                 json!({
                     "conversation":3,"message":42,"summary":summary(revision,selection)
                 }),
-            )));
+            )]));
             assert_eq!(
                 app.timeline.votes.get(&42).copied(),
                 (revision == 2).then_some(5)

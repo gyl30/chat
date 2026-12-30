@@ -57,7 +57,7 @@ impl App {
         match Client::connect(login) {
             Ok((client, events)) => {
                 self.client = Some(client);
-                Task::run(events, Action::Event)
+                Task::run(batches::batches(events), Action::Events)
             }
             Err(e) => {
                 self.info = e;

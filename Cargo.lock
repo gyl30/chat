@@ -759,6 +759,7 @@ dependencies = [
  "tempfile",
  "tiny-skia",
  "tokio",
+ "tokio-stream",
  "unicode-segmentation",
  "unicode-width",
 ]

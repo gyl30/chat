@@ -387,7 +387,7 @@ mod tests {
         let _ = app.update(Action::Search(true));
         let _ = app.update(Action::Input(Field::Filter, "项目".into()));
         app.quick.hits = vec![json!({"conversation":7,"id":32})];
-        let notice = |method: &str, v| Action::Event(Event::Notification(method.into(), v));
+        let notice = |method: &str, v| Action::Events(vec![Event::Notification(method.into(), v)]);
         let _ = app.update(notice(
             "message_updated",
             json!({"conversation":8,"id":5,"deleted":true}),

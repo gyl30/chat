@@ -1,4 +1,5 @@
 mod appearance;
+mod batches;
 mod capture;
 mod channels;
 mod chat;
@@ -111,7 +112,7 @@ enum Action {
     WindowResized(iced::window::Id),
     Maximized(bool),
     ServerOptions,
-    Event(Event),
+    Events(Vec<Event>),
     Appearance(appearance::Preference),
     Background(chat_theme::Background),
     Scale(UiScale),
@@ -661,22 +662,27 @@ impl App {
                     self.search.current = None
                 }
             }
-            Action::Event(event) => {
-                if let Event::Restored(user) | Event::Online(user) = &event
-                    && self.user == 0
-                {
-                    self.restore_folders(*user);
-                }
+            Action::Events(events) => {
                 let scope = self.quick_scope;
-                let refresh = self.quick.invalidated(scope, &event);
-                let task = Task::batch([self.media_event(&event), self.event(event)]);
-                self.sync_sidebar_menu();
-                self.sync_message_menu();
-                self.sync_voters();
-                if refresh || scope != self.quick_scope {
-                    return Task::batch([task, self.restart_quick()]);
+                let mut refresh = false;
+                let mut tasks = Vec::new();
+                for event in events {
+                    if let Event::Restored(user) | Event::Online(user) = &event
+                        && self.user == 0
+                    {
+                        self.restore_folders(*user);
+                    }
+                    refresh |= self.quick.invalidated(self.quick_scope, &event);
+                    tasks.push(self.media_event(&event));
+                    tasks.push(self.event(event));
+                    self.sync_sidebar_menu();
+                    self.sync_message_menu();
+                    self.sync_voters();
                 }
-                return task;
+                if refresh || scope != self.quick_scope {
+                    tasks.push(self.restart_quick());
+                }
+                return Task::batch(tasks);
             }
             Action::SystemTheme(mode) => self.system_theme = mode,
             Action::Scale(scale) => match scale.save() {

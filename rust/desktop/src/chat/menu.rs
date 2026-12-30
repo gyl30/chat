@@ -508,10 +508,10 @@ mod tests {
             app.timeline.excerpt.selection().as_deref(),
             Some("选中 文字")
         );
-        let _ = app.update(Action::Event(Event::Notification(
+        let _ = app.update(Action::Events(vec![Event::Notification(
             "message_updated".into(),
             json!({"id":10,"conversation":7,"deleted":true}),
-        )));
+        )]));
         assert_eq!(app.timeline.menu, Menu::Closed);
     }
 
@@ -544,10 +544,10 @@ mod tests {
         app.data.conversations[0]["kind"] = "group".into();
         let _ = app.update(Action::Menu(Menu::Readers));
         assert_eq!(app.timeline.menu, Menu::Readers);
-        let _ = app.update(Action::Event(Event::Notification(
+        let _ = app.update(Action::Events(vec![Event::Notification(
             "message_updated".into(),
             json!({"id":10,"conversation":7,"deleted":true}),
-        )));
+        )]));
         assert_eq!(app.timeline.menu, Menu::Closed);
         assert_eq!(app.timeline.selected, 0);
     }

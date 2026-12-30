@@ -129,10 +129,10 @@ mod tests {
         let _ = app.update(Action::EditLast);
         let _ = app.update(Action::Input(Field::Edit, "本机编辑".into()));
         for t in [2, 3] {
-            let _ = app.update(Action::Event(Event::Notification(
+            let _ = app.update(Action::Events(vec![Event::Notification(
                 "message_updated".into(),
                 message(t, "其他设备修改"),
-            )));
+            )]));
             let _ = app.update(Action::SaveEdit(1, app.timeline.edit.confirm));
             assert_eq!(app.timeline.edit.confirm, Some(MessageRevision::Edited(t)));
             assert_eq!(app.timeline.edit.text, "本机编辑");
@@ -141,10 +141,10 @@ mod tests {
         assert_eq!(app.timeline.menu, Menu::Edit);
         assert!(app.timeline.edit.confirm.is_none());
         let _ = app.update(Action::SaveEdit(1, app.timeline.edit.confirm));
-        let _ = app.update(Action::Event(Event::Notification(
+        let _ = app.update(Action::Events(vec![Event::Notification(
             "message_updated".into(),
             json!({"id":1,"conversation":9,"deleted":true}),
-        )));
+        )]));
         assert_eq!(app.timeline.menu, Menu::Closed);
         assert!(app.timeline.edit.text.is_empty());
     }
