@@ -145,17 +145,17 @@ void local_store::open(sqlite_database const& journal)
     db_ = std::move(*opened);
 }
 
-void local_store::erase()
+void local_store::erase(std::int64_t user)
 {
-    if (user_ <= 0 || !db_.is_open())
+    if (user <= 0 || !db_.is_open())
     {
         return;
     }
     transact(
-        [this]
+        [this, user]
         {
-            return run("DELETE FROM list_cursors WHERE user=?", user_) && run("DELETE FROM stored_conversations WHERE user=?", user_) &&
-                   run("DELETE FROM message_cursors WHERE user=?", user_) && run("DELETE FROM stored_messages WHERE user=?", user_);
+            return run("DELETE FROM list_cursors WHERE user=?", user) && run("DELETE FROM stored_conversations WHERE user=?", user) &&
+                   run("DELETE FROM message_cursors WHERE user=?", user) && run("DELETE FROM stored_messages WHERE user=?", user);
         });
 }
 

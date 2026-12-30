@@ -33,7 +33,7 @@ class Peer:
                 self.log.append(packet)
                 if packet["method"] in self.auto:
                     await self.reply(packet, self.auto[packet["method"]])
-                elif packet["method"] in ("sync", "get_messages", "mark_read", "clear_history", "send_message", "vote_poll"):
+                elif packet["method"] in ("sync", "get_messages", "mark_read", "clear_history", "send_message", "vote_poll", "resume_session"):
                     self.requests.put_nowait(packet)
                 else:
                     await self.fail(packet, -32601)
@@ -550,6 +550,18 @@ async def offline_start(binary, folder):
             await probe.next("login", user=ME)
             await peer.expect("sync", since=9)
         print("PASS a saved login shows the stored list and messages without a connection")
+
+        del peer.auto["resume_session"]
+        peer.requests = asyncio.Queue()
+        async with run() as probe:
+            probe.do("connect", url=peer.url)
+            await probe.next("connected")
+            probe.do("resume", username="a")
+            await peer.fail(await asyncio.wait_for(peer.requests.get(), 5), -32016)
+            assert (await probe.next("login"))["code"] == -32016
+        for table in ("list_cursors", "stored_conversations", "message_cursors", "stored_messages", "login_credentials"):
+            assert rows(folder, f"SELECT count(*) FROM {table}") == [(0,)], table
+        print("PASS a refused saved login removes the copies")
 
 
 async def main(binary):

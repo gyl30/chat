@@ -500,8 +500,7 @@ struct client::impl final : detail::session_host
         if (endpoint != url)
         {
             leave_account();
-            login_username.clear();
-            login_token.clear();
+            clear_login();
         }
         endpoint = std::move(url);
     }
@@ -536,6 +535,13 @@ struct client::impl final : detail::session_host
         co_return;
     }
 
+    void clear_login()
+    {
+        login_username.clear();
+        login_token.clear();
+        login_user = 0;
+    }
+
     void forget_login()
     {
         if (journal.is_open() && !login_token.empty())
@@ -545,9 +551,8 @@ struct client::impl final : detail::session_host
                 report_error(local_storage_error("无法清理本地登录凭证"));
             }
         }
-        login_username.clear();
-        login_token.clear();
-        copy.erase();
+        copy.erase(login_user);
+        clear_login();
     }
 
     std::expected<std::optional<std::string>, error> open_journal()
@@ -580,7 +585,8 @@ struct client::impl final : detail::session_host
         }
         login_username = username;
         login_token = std::move(saved->token);
-        return saved->user;
+        login_user = saved->user;
+        return login_user;
     }
 
     boost::capy::task<> open_saved_login(std::string url, std::string username, result_handler<std::int64_t> handler)
@@ -687,7 +693,7 @@ struct client::impl final : detail::session_host
                              {
                                  report_error(local_storage_error("无法保存登录凭证，仅在本次运行中保留"));
                              }
-                             account = value.user;
+                             account = login_user = value.user;
                              outbox.set_local_user(value.user);
                              drafts.set_local_user(value.user);
                              local_username = std::move(username);
@@ -943,6 +949,7 @@ struct client::impl final : detail::session_host
     std::string transfer_directory, endpoint;
     sqlite_database journal;
     std::string login_username, login_token, local_username;
+    std::int64_t login_user = 0;
     std::int64_t account = 0;
     boost::corosio::io_context io{1};
     detail::websocket_client websocket;

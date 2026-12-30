@@ -67,7 +67,7 @@ class local_store
     void open(sqlite_database const& journal);
     void set_user(std::int64_t user) { user_ = user; }
     std::int64_t user() const { return user_; }
-    void erase();
+    void erase(std::int64_t user);
 
     list_cursor cursor();
     conversation_update conversations();

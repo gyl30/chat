@@ -59,8 +59,6 @@ void local_copy::forget()
     store_.set_user(0);
 }
 
-void local_copy::erase() { store_.erase(); }
-
 void local_copy::request_sync()
 {
     if (!started_)
@@ -132,7 +130,7 @@ void local_copy::receive(std::int64_t since, dom::element reply)
     bool const replaced = since > 0 && page.epoch != epoch_;
     if (replaced || page.reset)
     {
-        store_.erase();
+        store_.erase(store_.user());
         pending_ = {.user = store_.user(), .complete = true, .replaced = true};
     }
     epoch_ = page.epoch;

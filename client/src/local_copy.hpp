@@ -24,7 +24,7 @@ class local_copy
     void start();
     void stop();
     void forget();
-    void erase();
+    void erase(std::int64_t user) { store_.erase(user); }
 
     void request_sync();
     void observe(std::string_view method, simdjson::dom::element fields);
