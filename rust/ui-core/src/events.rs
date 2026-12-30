@@ -1,7 +1,7 @@
 use super::*;
 use chat_client::{
     channel::ChannelLookup,
-    conversations::{self, ListChange},
+    conversations::{self, ListUpdate},
 };
 
 impl Chat {
@@ -11,25 +11,26 @@ impl Chat {
             session.pictures.observe(&event);
         }
         match event {
+            Event::Restored(user) => {
+                self.enter(user);
+                self.state.notice = "正在连接…".into();
+            }
+            Event::Syncing => self.synced = false,
+            Event::Conversations(update) => self.list_changed(update),
+            Event::Conversation(room) => self.room_changed(room),
+            Event::StoredPage {
+                conversation,
+                result,
+            } => self.show_stored(conversation, &result),
             Event::Online(user) => {
-                if self.remember_login && self.state.connecting && self.session.is_some() {
-                    chat_ui_media::preferences::remember_login(
-                        &self.state.username,
-                        &self.state.server,
-                    );
-                    self.state.recent_accounts.clear();
-                }
+                self.enter(user);
                 self.state.online = true;
-                self.state.connecting = false;
                 self.state.notice.clear();
-                self.state.user = user;
-                self.restore_folders();
                 self.invalidate_search();
                 self.call("list_blocked_users", json!({}));
                 self.call("get_drafts", json!({}));
                 self.call("get_presence", json!({}));
                 self.call("get_contacts", json!({}));
-                self.refresh();
                 self.dispatch(Action::Discover {
                     query: self.query.clone(),
                 });
@@ -56,8 +57,7 @@ impl Chat {
                 self.reading.disconnected();
                 self.pictures.disconnected();
                 self.creating = false;
-                self.refreshing = None;
-                self.refresh_again = false;
+                self.synced = false;
                 self.state.online = false;
                 self.invalidate_search();
                 self.typing.clear();
@@ -78,10 +78,6 @@ impl Chat {
                     }
                     "mark_read" => self.seen = 0,
                     "create_channel" => self.creating = false,
-                    "get_conversations" => {
-                        self.refreshing = None;
-                        self.refresh_again = false;
-                    }
                     _ => {}
                 }
                 self.state.notice = reason;
@@ -134,17 +130,14 @@ impl Chat {
                         }
                         self.call("get_presence", json!({}));
                         self.call("get_contacts", json!({}));
-                        self.refresh();
                     }
                     "draft_changed" => {
                         if let Ok(draft) = serde_json::from_value(v) {
                             self.receive_draft(draft);
                         }
                     }
-                    // 本账号在其他窗口或设备上已读。
-                    "read" if v["user"] == self.state.user => {
-                        self.sync_read(&v["conversation"], &v)
-                    }
+                    // 本账号的阅读位置只影响会话列表。
+                    "read" if v["user"] == self.state.user => {}
                     "read" if active => {
                         if let Some(range) = self.receipts.observe(&v, self.state.user) {
                             let rows = &mut self.state.messages;
@@ -192,7 +185,6 @@ impl Chat {
                                 }
                             }
                         }
-                        self.refresh();
                     }
                     "conversation" | "conversation_view" => {
                         if v["removed"] == true {
@@ -216,7 +208,6 @@ impl Chat {
                         } else if active && method == "conversation" {
                             self.refresh_members();
                         }
-                        self.refresh();
                     }
                     _ => {}
                 }
@@ -307,7 +298,6 @@ impl Chat {
             && let Some(mut msg) = self.resolve_message(v)
         {
             if self.defer_new_message(&msg) {
-                self.sync_message(v);
                 return;
             }
             msg.update_receipt(&self.receipts);
@@ -325,37 +315,16 @@ impl Chat {
             Message::group(rows, i, i + 2);
             self.trim_messages();
         }
-        self.sync_message(v);
     }
 
-    fn sync_message(&mut self, message: &Value) {
-        let change =
-            conversations::receive_message(&mut self.conversations, message, self.state.user);
-        self.apply_list_change(change);
-    }
-
-    fn sync_read(&mut self, conversation: &Value, receipt: &Value) {
-        let change = match (conversation.as_i64(), receipt["message"].as_i64()) {
-            (Some(room), Some(message)) => {
-                conversations::mark_read(&mut self.conversations, room, message)
-            }
-            _ => ListChange::Reload,
-        };
-        self.apply_list_change(change);
-    }
-
-    fn apply_list_change(&mut self, change: ListChange) {
-        // 正在返回的列表可能早于这次变化，收完后需要再拉取一次。
-        if change == ListChange::Reload || self.refreshing.is_some() {
-            self.refresh();
+    fn enter(&mut self, user: i64) {
+        if self.remember_login && self.state.connecting && self.session.is_some() {
+            chat_ui_media::preferences::remember_login(&self.state.username, &self.state.server);
+            self.state.recent_accounts.clear();
         }
-        if let ListChange::Moved { from, to } = change {
-            let mut room = self.state.rooms.remove(from);
-            room.sync_activity(&self.conversations[to]);
-            room.filter(&self.room_filter);
-            self.state.rooms.insert(to, room);
-            self.refresh_sidebar();
-        }
+        self.state.connecting = false;
+        self.state.user = user;
+        self.restore_folders();
     }
 
     fn remove(&mut self, id: i64) {
@@ -391,11 +360,9 @@ impl Chat {
             "get_contacts" => self.update_contacts(&r),
             "open_direct_conversation" => {
                 if let Some(room) = r["conversation"].as_i64() {
-                    self.refresh();
                     self.select_room(room);
                 }
             }
-            "get_conversations" => self.rooms(&p, &r),
             "get_members" if active && self.receipts.readers() == Readers::Group => {
                 if let Some(members) = r["members"].as_array() {
                     self.receipts.replace_members(members);
@@ -405,8 +372,6 @@ impl Chat {
                 }
             }
             "get_messages" => self.receive_page(&p, &r),
-            "mark_read" => self.sync_read(&p["conversation"], &r),
-            "set_unread_mark" | "unpin_group_message" => self.refresh(),
             "send_message" => {
                 self.incoming(&r);
                 if active && r["hidden"] != true {
@@ -429,7 +394,6 @@ impl Chat {
                 } else {
                     self.remove(id);
                 }
-                self.refresh();
                 if method == "create_channel" {
                     self.dispatch(Action::Discover {
                         query: self.query.clone(),
@@ -476,67 +440,93 @@ impl Chat {
         self.state.more_channels = self.cursor > 0;
     }
 
-    fn rooms(&mut self, p: &Value, r: &Value) {
-        let rows = self.refreshing.get_or_insert_default();
-        if p["before"].is_null() {
-            rows.clear();
-        }
-        rows.extend(r["conversations"].as_array().into_iter().flatten().cloned());
-        if r["next"].is_object() && p["before"] != r["next"] {
-            if !self.call(
-                "get_conversations",
-                json!({"before":r["next"],"include_hidden":true}),
-            ) {
-                self.refreshing = None;
-            }
-            return;
-        }
-        self.conversations = self.refreshing.take().unwrap_or_default();
-        self.conversations.retain(|v| v["id"].is_i64());
-        let mut rooms = Vec::with_capacity(self.conversations.len());
-        for v in &self.conversations {
-            if let Some(room) = Room::parse(v) {
-                if room.channel
-                    && let Some(members) = v["member_count"].as_i64()
-                    && let Ok(index) = self.state.channels.binary_search_by(|c| room.id.cmp(&c.id))
-                {
-                    let channel = &mut self.state.channels[index];
-                    channel.subscribed = true;
-                    // 会话人数包括所有者，目录只统计订阅者。
-                    let count = members.max(1) - 1;
-                    if count != channel.count {
-                        channel.set_count(count);
-                    }
+    /// 收发消息或已读后的一个会话，只有摘要、未读数和位置会变。
+    fn room_changed(&mut self, entry: Value) {
+        let (from, to) = conversations::upsert(&mut self.conversations, entry);
+        let entry = &self.conversations[to];
+        let mut room = match from {
+            Some(from) => self.state.rooms.remove(from),
+            None => Room::parse(entry).unwrap_or_default(),
+        };
+        room.sync_activity(entry);
+        room.filter(&self.room_filter);
+        self.state.rooms.insert(to, room);
+        self.refresh_sidebar();
+    }
+
+    pub(super) fn list_changed(&mut self, mut update: ListUpdate) {
+        update.conversations.retain(|entry| entry["id"].is_i64());
+        let rooms: Vec<Room> = update
+            .conversations
+            .iter()
+            .filter_map(Room::parse)
+            .collect();
+        for (room, entry) in rooms.iter().zip(&update.conversations) {
+            if room.channel
+                && let Some(members) = entry["member_count"].as_i64()
+                && let Ok(index) = self.state.channels.binary_search_by(|c| room.id.cmp(&c.id))
+            {
+                let channel = &mut self.state.channels[index];
+                channel.subscribed = true;
+                // 会话人数包括所有者，目录只统计订阅者。
+                let count = members.max(1) - 1;
+                if count != channel.count {
+                    channel.set_count(count);
                 }
-                rooms.push(room);
             }
         }
-        self.folders = r["folders"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        if update.replace {
+            self.conversations = update.conversations;
+            self.state.rooms = rooms;
+        } else {
+            for id in update.removed {
+                self.conversations.retain(|c| c["id"] != id);
+                self.state.rooms.retain(|r| r.id != id);
+            }
+            for (entry, room) in update.conversations.into_iter().zip(rooms) {
+                let (from, to) = conversations::upsert(&mut self.conversations, entry);
+                if let Some(from) = from {
+                    self.state.rooms.remove(from);
+                }
+                self.state.rooms.insert(to, room);
+            }
+        }
+        self.folders = update
+            .folders
+            .iter()
             .filter_map(|f| Some((f["id"].as_i64()?, f["name"].as_str()?.to_owned())))
             .collect();
-        self.state.rooms = rooms;
+        self.synced = update.settled;
         self.sync_blocks();
         self.prune_pictures();
         self.flush_notifications();
-        if !self.room_filter.is_empty() {
-            for room in &mut self.state.rooms {
-                room.filter(&self.room_filter);
-            }
+        for room in &mut self.state.rooms {
+            room.filter(&self.room_filter);
         }
         self.sync_presence();
         let active = self.state.active;
-        if std::mem::take(&mut self.refresh_again) {
-            self.refresh();
-        }
-        if self.state.rooms.iter().any(|r| r.id == active) || self.refreshing.is_some() {
+        if self.state.rooms.iter().any(|r| r.id == active) || !self.synced {
             self.sync_room();
         } else {
             self.set_active(0);
         }
-        self.restore_tools();
+        if self.synced {
+            self.restore_tools();
+        }
+    }
+}
+
+#[cfg(test)]
+impl Chat {
+    pub(crate) fn listed(&mut self, page: &Value) {
+        let rows = |key: &str| page[key].as_array().cloned().unwrap_or_default();
+        self.event(Event::Conversations(ListUpdate {
+            replace: true,
+            settled: true,
+            conversations: rows("conversations"),
+            folders: rows("folders"),
+            ..Default::default()
+        }));
     }
 }
 
@@ -559,7 +549,7 @@ mod tests {
             {"kind":"group","id":7,"member_count":4},
             {"kind":"direct","id":20,"user":7,"username":"alice"},
         ]});
-        chat.rooms(&json!({}), &rooms);
+        chat.listed(&rooms);
         chat.set_active(20);
         chat.event(typing(7, 7, true));
         chat.event(typing(20, 8, true));
@@ -577,7 +567,7 @@ mod tests {
         chat.event(typing(7, 7, true));
         chat.event(typing(7, 10, true));
         rooms["conversations"][0]["member_count"] = 5.into();
-        chat.rooms(&json!({}), &rooms);
+        chat.listed(&rooms);
         assert_eq!(chat.state.subtitle, "用户7、用户10正在输入…");
         chat.event(presence(false));
         assert_eq!(chat.state.subtitle, "用户10正在输入…");
@@ -591,7 +581,7 @@ mod tests {
     }
 
     #[test]
-    fn reading_on_another_device_clears_the_unread_badge() {
+    fn list_updates_arrive_from_the_session_without_any_request() {
         let mut chat = Chat::default();
         chat.event(Event::Online(1));
         let (commands, mut sent) = tokio::sync::mpsc::channel(8);
@@ -599,66 +589,108 @@ mod tests {
             Client::from_parts(commands, Default::default()),
             ReceiverStream::new(tokio::sync::mpsc::channel(1).1),
         ));
-        let rooms =
-            |unread: i64| json!({"conversations":[{"kind":"group","id":7,"unread":unread}]});
-        chat.rooms(&json!({}), &rooms(3));
-        let read = |user: i64| {
-            Event::Notification(
-                "read".into(),
-                json!({"conversation":7,"user":user,"message":12}),
-            )
-        };
-        chat.event(read(2));
-        assert!(sent.try_recv().is_err(), "他人已读不影响本人的未读数");
-        chat.event(read(1));
-        while let Ok(Command::Call(method, params)) = sent.try_recv() {
-            chat.event(Event::Reply {
-                method,
-                params,
-                result: rooms(0),
-            });
-        }
-        assert_eq!(chat.state().rooms[0].unread, 0);
-        assert!(chat.state().rooms[0].unread_label.is_empty());
-    }
-
-    #[test]
-    fn messages_and_receipts_update_the_list_without_reloading_it() {
-        let mut chat = Chat::default();
-        chat.event(Event::Online(1));
-        let (commands, mut sent) = tokio::sync::mpsc::channel(8);
-        chat.session = Some(Session::new(
-            Client::from_parts(commands, Default::default()),
-            ReceiverStream::new(tokio::sync::mpsc::channel(1).1),
-        ));
-        chat.rooms(
-            &json!({}),
-            &json!({"conversations":[
-                {"kind":"group","id":7,"activity":9,"last":{"id":3}},
-                {"kind":"group","id":8,"activity":5,"last":{"id":2}},
-            ]}),
-        );
-        let message = json!({"conversation":8,"id":4,"from":2,"timestamp":20,"text":"你好",
-            "mentions":[{"user":1}]});
-        chat.event(Event::Notification("message".into(), message));
+        chat.listed(&json!({"conversations":[
+            {"kind":"group","id":7,"activity":9,"last":{"id":3}},
+            {"kind":"group","id":8,"activity":5,"last":{"id":2}},
+        ]}));
+        let mut entry = json!({"kind":"group","id":8,"activity":20,"unread":1,"unread_mention":true,
+            "last":{"id":4,"from":2,"text":"你好"}});
+        chat.event(Event::Conversation(entry.clone()));
         let first = &chat.state().sidebar[0];
         assert_eq!((first.id, first.preview.as_str()), (8, "你好"));
         assert_eq!(first.unread_label, "@ 1");
-        chat.event(Event::Reply {
-            method: "mark_read",
-            params: json!({"conversation":8,"message":4}),
-            result: json!({"message":4}),
-        });
+        entry["unread"] = 0.into();
+        entry["unread_mention"] = false.into();
+        chat.event(Event::Conversation(entry));
         assert!(chat.state().sidebar[0].unread_label.is_empty());
-        assert!(sent.try_recv().is_err(), "不应重新拉取会话列表");
-        chat.event(Event::Notification(
-            "message".into(),
-            json!({"conversation":9,"id":5,"from":2}),
+        for event in ["message", "read"] {
+            chat.event(Event::Notification(
+                event.into(),
+                json!({"conversation":9,"id":5,"from":2,"user":1,"message":5}),
+            ));
+        }
+        assert!(sent.try_recv().is_err(), "会话列表由会话层更新");
+    }
+
+    #[test]
+    fn a_partial_update_changes_only_its_rooms() {
+        let mut chat = Chat::default();
+        chat.event(Event::Online(1));
+        chat.listed(&json!({"conversations":[
+            {"kind":"group","id":7,"activity":9,"username":"甲"},
+            {"kind":"group","id":8,"activity":5,"username":"乙"},
+            {"kind":"group","id":9,"activity":3,"username":"丙"},
+        ]}));
+        chat.set_active(7);
+        let update = |removed: Vec<i64>, settled| {
+            Event::Conversations(ListUpdate {
+                conversations: vec![
+                    json!({"kind":"group","id":9,"activity":30,"username":"新名"}),
+                    json!({"kind":"group","id":6,"activity":4,"username":"丁"}),
+                ],
+                removed,
+                settled,
+                ..Default::default()
+            })
+        };
+        chat.event(update(vec![8], true));
+        let rooms = |chat: &Chat| -> Vec<_> {
+            assert!(
+                chat.state
+                    .rooms
+                    .iter()
+                    .map(|r| r.id)
+                    .eq(chat.conversations.iter().map(|c| c["id"].as_i64().unwrap()))
+            );
+            chat.state
+                .rooms
+                .iter()
+                .map(|r| (r.id, r.title.clone()))
+                .collect()
+        };
+        let row = |id, title: &str| (id, title.to_owned());
+        assert_eq!(rooms(&chat), [row(9, "新名"), row(7, "甲"), row(6, "丁")]);
+        chat.event(update(vec![7], false));
+        assert_eq!(chat.state.active, 7, "同步完成前保留打开的会话");
+        chat.event(update(Vec::new(), true));
+        assert_eq!(chat.state.active, 0);
+    }
+
+    #[test]
+    fn a_saved_login_shows_its_rooms_and_messages_before_the_connection() {
+        let mut chat = Chat::default();
+        let (commands, _sent) = tokio::sync::mpsc::channel(64);
+        chat.session = Some(Session::new(
+            Client::from_parts(commands, Default::default()),
+            ReceiverStream::new(tokio::sync::mpsc::channel(1).1),
         ));
-        assert!(
-            matches!(sent.try_recv(), Ok(Command::Call("get_conversations", _))),
-            "未知会话需要重新拉取"
-        );
+        chat.event(Event::Restored(1));
+        let room = json!({"kind":"direct","id":7,"user":2,"username":"甲","last":{"id":3}});
+        chat.event(Event::Conversations(ListUpdate {
+            replace: true,
+            conversations: vec![room],
+            ..Default::default()
+        }));
+        assert_eq!(chat.state().user, 1);
+        assert!(!chat.state().online);
+        assert!(chat.dispatch(Action::Open { id: 7 }));
+        let page = json!({"has_more":true,"has_newer":false,"messages":[
+            {"id":2,"conversation":7,"from":2,"text":"早"},
+            {"id":3,"conversation":7,"from":1,"text":"安"},
+        ],"read_positions":[{"user":2,"message":3}]});
+        let stored = |conversation| Event::StoredPage {
+            conversation,
+            result: page.clone(),
+        };
+        chat.event(stored(8));
+        assert!(chat.state().messages.is_empty());
+        chat.event(stored(7));
+        assert!(!chat.state().loading && chat.state().more_history);
+        assert_eq!(chat.state().messages.len(), 2);
+        assert_eq!(chat.state().messages[1].receipt, Some(Receipt::Read));
+        chat.event(Event::Online(1));
+        assert_eq!(chat.state().rooms.len(), 1);
+        assert_eq!(chat.state().messages.len(), 2, "联网不清空已显示的内容");
     }
 
     #[test]
@@ -666,10 +698,7 @@ mod tests {
         use chat_client::{OutboxState, Pending};
         let mut chat = Chat::default();
         chat.event(Event::Online(1));
-        chat.rooms(
-            &json!({}),
-            &json!({"conversations":[{"kind":"group","id":7},{"kind":"group","id":8}]}),
-        );
+        chat.listed(&json!({"conversations":[{"kind":"group","id":7},{"kind":"group","id":8}]}));
         chat.set_active(7);
         chat.incoming(&json!({"id":3,"conversation":7,"from":2,"text":"收到"}));
         let item = |id, room, params: Value, state| {
@@ -746,7 +775,7 @@ mod tests {
             {"kind":"group","id":7},
             {"kind":"channel","id":9,"speech_role":2},
         ]});
-        chat.rooms(&json!({}), &rooms);
+        chat.listed(&rooms);
         chat.set_active(7);
         let edit = |id, text: &str| Action::Edit {
             id,
@@ -774,7 +803,7 @@ mod tests {
         assert!(chat.dispatch(edit(9, "频道公告")));
         assert!(chat.typing.is_active());
         rooms["conversations"][1]["speech_role"] = 0.into();
-        chat.rooms(&json!({}), &rooms);
+        chat.listed(&rooms);
         assert!(!chat.typing.is_active());
         assert!(!chat.dispatch(edit(9, "订阅者")));
         let subtitle = chat.state.subtitle.clone();
@@ -787,11 +816,11 @@ mod tests {
         assert!(!chat.typing.is_active());
         assert!(chat.dispatch(edit(7, "继续编辑")));
         rooms["conversations"][0]["group_muted"] = true.into();
-        chat.rooms(&json!({}), &rooms);
+        chat.listed(&rooms);
         assert!(!chat.dispatch(edit(7, "禁言")));
         assert!(!chat.typing.is_active());
         rooms["conversations"][0]["group_muted"] = false.into();
-        chat.rooms(&json!({}), &rooms);
+        chat.listed(&rooms);
         chat.event(Event::Offline);
         assert!(chat.dispatch(edit(7, "离线")));
         assert!(!chat.typing.is_active());
@@ -814,7 +843,7 @@ mod tests {
             {"kind":"direct","id":21,"user":11,"username":"bob"},
         ]});
         chat.event(snapshot(json!([{"user":7,"online":true}])));
-        chat.rooms(&json!({}), &rooms);
+        chat.listed(&rooms);
         chat.set_active(20);
         assert_eq!(chat.state().subtitle, "在线");
         assert!(chat.state().rooms[1].peer_online);
@@ -824,7 +853,7 @@ mod tests {
         assert!(chat.state().subtitle.is_empty());
         assert!(!chat.state().rooms[1].peer_online);
         chat.event(presence(true));
-        chat.rooms(&json!({}), &rooms);
+        chat.listed(&rooms);
         assert_eq!(chat.state().subtitle, "在线");
         chat.set_active(7);
         chat.event(snapshot(json!([])));
@@ -842,11 +871,8 @@ mod tests {
     fn remarks_do_not_hide_the_original_nickname() {
         let mut chat = Chat::default();
         chat.state.user = 1;
-        chat.rooms(
-            &json!({}),
-            &json!({"conversations":[{"id":7,"kind":"direct","user":2,
-            "username":"alice","nickname":"小云","remark":"同事"}]}),
-        );
+        chat.listed(&json!({"conversations":[{"id":7,"kind":"direct","user":2,
+            "username":"alice","nickname":"小云","remark":"同事"}]}));
         for query in ["同事", "ALICE", "小云"] {
             assert!(chat.dispatch(Action::FilterRooms {
                 query: query.into()
@@ -868,7 +894,7 @@ mod tests {
             {"id":7,"kind":"group","last":{"text":format!("{prefix}终稿")}},
             {"id":8,"kind":"group","last":{"attachment":{"filename":"方案.pdf"}}}
         ]});
-        chat.rooms(&json!({}), &page);
+        chat.listed(&page);
         assert_eq!(chat.state().rooms[0].preview, prefix);
         assert!(!json!(chat.state()).to_string().contains("终稿"));
         let filter = |query: &str| Action::FilterRooms {
@@ -880,7 +906,7 @@ mod tests {
         assert!(chat.dispatch(filter("终稿")));
         assert_eq!(visible(chat.state()), [7]);
         page["conversations"][0]["last"]["deleted"] = true.into();
-        chat.rooms(&json!({}), &page);
+        chat.listed(&page);
         assert!(visible(chat.state()).is_empty());
         assert_eq!(chat.state().rooms[0].preview, "消息已撤回");
     }
@@ -895,7 +921,7 @@ mod tests {
             {"id":3,"kind":"group","nickname":"讨论","last":{"text":"ALICE 的新方案"}},
             {"id":4,"kind":"group","nickname":"设计组","hidden":true}
         ]});
-        chat.rooms(&json!({}), &page);
+        chat.listed(&page);
         chat.set_active(1);
         chat.state.draft = "未发送".into();
         chat.state.notice = "连接中断".into();
@@ -906,7 +932,7 @@ mod tests {
         assert!(chat.dispatch(filter("  aLiCe ")));
         assert_eq!(visible(chat.state()), [2, 3]);
         page["conversations"][2]["last"]["text"] = "已更新".into();
-        chat.rooms(&json!({}), &page);
+        chat.listed(&page);
         assert_eq!(visible(chat.state()), [2]);
         assert!(chat.dispatch(filter("设计")));
         assert_eq!(visible(chat.state()), [1]);
@@ -923,61 +949,37 @@ mod tests {
     #[test]
     fn group_posting_respects_current_role_and_mute_deadline() {
         let mut chat = Chat::default();
+        let later = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64
+            + 70_000;
         let mut group = json!({"id": 7, "kind":"group", "group_muted":true, "speech_role":0});
         for (role, muted, until, writable) in [
             (0, true, 0, false),
             (2, true, 0, true),
             (1, true, -1, true),
             (0, false, -1, false),
-            (0, false, 70000, false),
+            (0, false, later, false),
             (0, false, 100, true),
         ] {
             group["speech_role"] = role.into();
             group["group_muted"] = muted.into();
             group["speech_until"] = until.into();
-            group["server_time"] = 100.into();
-            chat.rooms(&json!({}), &json!({"conversations":[group]}));
+            chat.listed(&json!({"conversations":[group]}));
             chat.set_active(7);
             assert_eq!(chat.state.writable, writable, "{group}");
         }
     }
 
     #[test]
-    fn history_error_does_not_discard_the_first_page_of_rooms() {
-        let mut chat = Chat {
-            refreshing: Some(vec![json!({"id":8,"kind":"direct"})]),
-            ..Default::default()
-        };
-        chat.event(Event::CallFailed {
-            method: "get_messages",
-            reason: "频道已移除".into(),
-        });
-        chat.event(Event::Reply {
-            method: "get_conversations",
-            params: json!({"before":{"id":8}}),
-            result: json!({"conversations":[{"id":6,"kind":"direct"}]}),
-        });
-        assert_eq!(
-            chat.state
-                .rooms
-                .iter()
-                .map(|room| room.id)
-                .collect::<Vec<_>>(),
-            [8, 6]
-        );
-    }
-
-    #[test]
     fn receipts_follow_history_live_reads_edits_and_retractions() {
         let mut chat = Chat::default();
         chat.event(Event::Online(1));
-        chat.rooms(
-            &json!({}),
-            &json!({"conversations":[
-                {"kind":"direct","id":7,"user":2},
-                {"kind":"channel","id":8,"speech_role":2},
-            ]}),
-        );
+        chat.listed(&json!({"conversations":[
+            {"kind":"direct","id":7,"user":2},
+            {"kind":"channel","id":8,"speech_role":2},
+        ]}));
         chat.set_active(7);
         let mut message =
             json!({"conversation":7,"from":1,"id":10,"timestamp":1700000000000_i64,"text":"原文"});
@@ -1037,13 +1039,10 @@ mod tests {
     fn group_receipts_and_typing_follow_current_members() {
         let mut chat = Chat::default();
         chat.event(Event::Online(1));
-        chat.rooms(
-            &json!({}),
-            &json!({"conversations":[
-                {"kind":"group","id":7,"member_count":3},
-                {"kind":"group","id":8,"member_count":3}
-            ]}),
-        );
+        chat.listed(&json!({"conversations":[
+            {"kind":"group","id":7,"member_count":3},
+            {"kind":"group","id":8,"member_count":3}
+        ]}));
         chat.set_active(7);
         chat.incoming(&json!({"conversation":7,"from":1,"id":10}));
         chat.event(Event::Notification(
@@ -1112,10 +1111,7 @@ mod tests {
     fn edits_and_retractions_survive_stale_delivery() {
         let mut chat = Chat::default();
         chat.event(Event::Online(1));
-        chat.rooms(
-            &json!({}),
-            &json!({"conversations":[{"kind":"direct","id":7,"user":2}]}),
-        );
+        chat.listed(&json!({"conversations":[{"kind":"direct","id":7,"user":2}]}));
         chat.set_active(7);
         let original = json!({"conversation":7,"id":10,"from":1,"text":"原文"});
         let page = json!({"messages":[original],"read_positions":[{"user":2,"message":10}]});

@@ -203,10 +203,7 @@ struct Directory {
     users: Vec<Value>,
     presence: chat_client::Presence,
     conversations: Vec<Value>,
-    conversations_at: Option<Instant>,
     permissions_synced: bool,
-    refresh: Option<Vec<Value>>,
-    refresh_again: bool,
     folders: Vec<Value>,
     members: Vec<Value>,
     members_room: i64,
@@ -658,7 +655,7 @@ impl App {
                 }
             }
             Action::Event(event) => {
-                if let Event::Online(user) = &event
+                if let Event::Restored(user) | Event::Online(user) = &event
                     && self.user == 0
                 {
                     self.restore_folders(*user);

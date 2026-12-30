@@ -151,7 +151,10 @@ impl App {
                 session,
             );
         }
-        let avatars = self.media.avatars.events(event, session);
+        let avatars = self
+            .media
+            .avatars
+            .events(event, &self.data.conversations, session);
         Task::batch([avatars, self.notices(event)])
     }
 

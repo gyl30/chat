@@ -52,10 +52,10 @@ pub struct Chat {
     remember_login: bool,
     /// 服务端返回的会话，与 `state.rooms` 逐项对应。
     conversations: Vec<Value>,
-    refreshing: Option<Vec<Value>>,
+    /// 会话列表与服务端一致。
+    synced: bool,
     blocked: std::collections::HashSet<i64>,
     unmute_at: Option<Instant>,
-    refresh_again: bool,
     sidebar: sidebar::Sidebar,
     room_filter: chat_client::RoomFilter,
     presence: chat_client::Presence,
@@ -336,6 +336,22 @@ impl Chat {
                 }
             }
             SelectMessage { message, extend } => self.select_message(message, extend),
+            Open { id } => self.select_room(id),
+            Adjacent { previous } => {
+                let ids = self
+                    .state
+                    .sidebar
+                    .iter()
+                    .filter(|room| room.id > 0)
+                    .map(|room| room.id);
+                let next = chat_client::adjacent_conversation(ids, id, previous);
+                next.is_some_and(|next| self.select_room(next))
+            }
+            History => self.page(false),
+            Newer => self.page(true),
+            Latest => self.latest(),
+            GoBack => self.go_back(),
+            Locate { id, message } => self.locate(id, message),
             _ if !self.state.online => self.error("正在重连，请稍后重试"),
             EditLast => self.edit_last(),
             Capture => self.capture_screen(),
@@ -352,8 +368,7 @@ impl Chat {
             Search | Attach | Emoji | Mention | Insert { .. } => self.quick_tool(action),
             Refresh => {
                 self.call("get_presence", json!({}));
-                self.refresh();
-                true
+                self.submit(Command::Refresh)
             }
             ReviewLink { id, index } => {
                 let Some(url) = self
@@ -390,21 +405,6 @@ impl Chat {
                     json!({"conversation":id,"folder":folder}),
                 )
             }
-            Open { id } => self.select_room(id),
-            Adjacent { previous } => {
-                let ids = self
-                    .state
-                    .sidebar
-                    .iter()
-                    .filter(|room| room.id > 0)
-                    .map(|room| room.id);
-                let next = chat_client::adjacent_conversation(ids, id, previous);
-                next.is_some_and(|next| self.select_room(next))
-            }
-            History => self.page(false),
-            Newer => self.page(true),
-            Latest => self.latest(),
-            GoBack => self.go_back(),
             Unpin { message }
                 if self
                     .state
@@ -414,7 +414,6 @@ impl Chat {
             {
                 self.call("unpin_group_message", json!({"conversation":id}))
             }
-            Locate { id, message } => self.locate(id, message),
             Discover { query } => {
                 self.query = query.trim().into();
                 self.cursor = 0;
@@ -450,14 +449,6 @@ impl Chat {
             params["before"] = self.cursor.into();
         }
         self.call("list_channels", params)
-    }
-
-    fn refresh(&mut self) {
-        if self.refreshing.is_some() {
-            self.refresh_again = true;
-        } else if self.call("get_conversations", json!({"include_hidden":true})) {
-            self.refreshing = Some(Vec::new());
-        }
     }
 
     fn set_active(&mut self, id: i64) {
@@ -537,7 +528,7 @@ impl Chat {
     }
 
     fn refresh_members(&mut self) {
-        if self.receipts.readers() == Readers::Group {
+        if self.state.online && self.receipts.readers() == Readers::Group {
             self.call("get_members", json!({"conversation":self.state.active}));
         }
     }
@@ -581,11 +572,12 @@ impl Chat {
         if !self.open(id) {
             return false;
         }
-        if self
-            .state
-            .rooms
-            .iter()
-            .any(|r| r.id == id && r.marked_unread)
+        if self.state.online
+            && self
+                .state
+                .rooms
+                .iter()
+                .any(|r| r.id == id && r.marked_unread)
         {
             self.call(
                 "set_unread_mark",

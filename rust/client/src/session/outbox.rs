@@ -36,6 +36,10 @@ impl Sending {
         self.by_request.values().any(|p| p["client_id"] == id)
     }
 
+    pub(super) fn take(&mut self, request: u64) -> Option<Value> {
+        self.by_request.remove(&request)
+    }
+
     pub(super) async fn flush(&mut self, store: &Store, wire: &mut Wire) -> Result<()> {
         let free = MAX_IN_FLIGHT - self.by_request.len();
         if free == 0 {
@@ -55,33 +59,33 @@ impl Sending {
 }
 
 impl Session<'_> {
-    pub(super) async fn finish_sends(&mut self, wire: &mut Wire) -> Result<bool> {
-        let mut changed = false;
-        while let Some(reply) = wire.next_reply() {
-            let params = self
-                .sending
-                .by_request
-                .remove(&reply.id)
-                .ok_or(Error::Disconnected)?;
-            let id = params["client_id"].as_i64().ok_or(Error::Disconnected)?;
-            let room = params["conversation"].as_i64();
-            match reply.result {
-                Ok(result)
-                    if result["id"].as_i64().is_some_and(|n| n > 0)
-                        && result["client_id"] == id
-                        && room.is_some()
-                        && result["conversation"].as_i64() == room =>
-                {
-                    self.store.remove(id)?;
-                    self.emit(Event::Reply {
-                        method: "send_message",
-                        params,
-                        result,
-                    })
-                    .await?;
-                }
-                Ok(_) => return Err(Error::Disconnected),
-                Err(Error::Rejected(reason)) => match (reply.code, room) {
+    pub(super) async fn finish_send(
+        &mut self,
+        wire: &mut Wire,
+        params: Value,
+        reply: Reply,
+    ) -> Result<()> {
+        let id = params["client_id"].as_i64().ok_or(Error::Disconnected)?;
+        let room = params["conversation"].as_i64();
+        match reply.result {
+            Ok(result)
+                if result["id"].as_i64().is_some_and(|n| n > 0)
+                    && result["client_id"] == id
+                    && room.is_some()
+                    && result["conversation"].as_i64() == room =>
+            {
+                self.store.remove(id)?;
+                self.received(wire, &result).await?;
+                self.emit(Event::Reply {
+                    method: "send_message",
+                    params,
+                    result,
+                })
+                .await
+            }
+            Ok(_) => Err(Error::Disconnected),
+            Err(Error::Rejected(reason)) => {
+                match (reply.code, room) {
                     (Some(code @ (-32015 | -32020 | -32021)), Some(room)) => {
                         self.store
                             .reject_room(room, &reason, RoomRejection::Restricted(code))?;
@@ -96,11 +100,10 @@ impl Session<'_> {
                             .reject_room(room, &reason, RoomRejection::Unavailable)?;
                     }
                     _ => self.store.failure(id, &reason, reply.code)?,
-                },
-                Err(e) => return Err(e),
+                }
+                Ok(())
             }
-            changed = true;
+            Err(e) => Err(e),
         }
-        Ok(changed)
     }
 }

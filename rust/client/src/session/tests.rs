@@ -4,10 +4,10 @@ use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::{WebSocketStream, accept_async, tungstenite::Message};
 
-struct Peer(WebSocketStream<TcpStream>);
+pub(super) struct Peer(pub(super) WebSocketStream<TcpStream>);
 
 impl Peer {
-    async fn accept(listener: &TcpListener, method: &str) -> Self {
+    pub(super) async fn accept(listener: &TcpListener, method: &str) -> Self {
         let (socket, _) = listener.accept().await.unwrap();
         let mut peer = Self(accept_async(socket).await.unwrap());
         let login = peer.request(method).await;
@@ -18,15 +18,35 @@ impl Peer {
         peer
     }
 
-    async fn request(&mut self, method: &str) -> Value {
+    pub(super) async fn next(&mut self) -> Value {
         let frame = time::timeout(Duration::from_secs(5), self.0.next())
             .await
             .expect("未收到预期的请求")
             .unwrap()
             .unwrap();
-        let value: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
-        assert_eq!(value["method"], method);
-        value
+        serde_json::from_str(frame.to_text().unwrap()).unwrap()
+    }
+
+    // 不关心会话列表的测试收到同步请求时，由这里答复没有变化。
+    pub(super) async fn request(&mut self, method: &str) -> Value {
+        loop {
+            let value = self.next().await;
+            if value["method"] == "sync" && method != "sync" {
+                self.synced(&value, json!({})).await;
+                continue;
+            }
+            assert_eq!(value["method"], method);
+            return value;
+        }
+    }
+
+    pub(super) async fn synced(&mut self, request: &Value, changes: Value) {
+        let mut result = json!({"epoch":"e","revision":1,"more":false,"reset":false,
+            "server_time":0,"folders":[],"removed":[],"people":[],"conversations":[]});
+        for (key, value) in changes.as_object().unwrap() {
+            result[key] = value.clone();
+        }
+        self.send(json!({"id":request["id"],"result":result})).await;
     }
 
     async fn message(&mut self, text: &str) -> Value {
@@ -35,7 +55,7 @@ impl Peer {
         request
     }
 
-    async fn send(&mut self, mut frame: Value) {
+    pub(super) async fn send(&mut self, mut frame: Value) {
         frame["jsonrpc"] = "2.0".into();
         self.0
             .send(Message::Text(frame.to_string().into()))
@@ -43,19 +63,19 @@ impl Peer {
             .unwrap();
     }
 
-    async fn logout(mut self, tx: Sender<Command>, mut rx: Receiver<Event>) {
+    pub(super) async fn logout(mut self, tx: Sender<Command>, mut rx: Receiver<Event>) {
         tx.send(Command::Logout).await.unwrap();
         let logout = self.request("logout_session").await;
         self.send(json!({"id":logout["id"],"result":{}})).await;
-        assert!(matches!(rx.recv().await, Some(Event::LoggedOut(_))));
+        assert!(matches!(event(&mut rx).await, Some(Event::LoggedOut(_))));
     }
 
     // 忽略排在退出之前的事件。
-    async fn logout_after(mut self, tx: Sender<Command>, mut rx: Receiver<Event>) {
+    pub(super) async fn logout_after(mut self, tx: Sender<Command>, mut rx: Receiver<Event>) {
         tx.send(Command::Logout).await.unwrap();
         let logout = self.request("logout_session").await;
         self.send(json!({"id":logout["id"],"result":{}})).await;
-        while !matches!(rx.recv().await, Some(Event::LoggedOut(_))) {}
+        while !matches!(event(&mut rx).await, Some(Event::LoggedOut(_))) {}
     }
 
     async fn grant(&mut self, begin: &Value, storage: &TcpListener) {
@@ -76,11 +96,26 @@ impl Peer {
     }
 }
 
-async fn with_session(test: impl AsyncFnOnce(TcpListener, Sender<Command>, Receiver<Event>)) {
+/// 跳过会话列表的事件。
+pub(super) async fn event(rx: &mut Receiver<Event>) -> Option<Event> {
+    loop {
+        let event = rx.recv().await;
+        if !matches!(
+            event,
+            Some(Event::Syncing | Event::Conversations(_) | Event::Conversation(_))
+        ) {
+            return event;
+        }
+    }
+}
+
+pub(super) async fn with_session(
+    test: impl AsyncFnOnce(TcpListener, Sender<Command>, Receiver<Event>),
+) {
     session_within(Duration::from_secs(12), test).await;
 }
 
-async fn with_session_at(
+pub(super) async fn with_session_at(
     dir: &std::path::Path,
     test: impl AsyncFnOnce(TcpListener, Sender<Command>, Receiver<Event>),
 ) {
@@ -110,12 +145,7 @@ async fn run_session(
         password: "pass".into(),
         register: false,
     };
-    let mut session = Session {
-        store,
-        sending: Default::default(),
-        commands,
-        events: &events,
-    };
+    let mut session = Session::new(store, commands, &events);
     let (result, ()) = time::timeout(limit, async {
         tokio::join!(session.run(login), test(listener, tx, rx))
     })
@@ -161,7 +191,7 @@ async fn independent_outbox_replies_survive_interleaving_and_reconnect() {
         let mut replies = Vec::new();
         let mut notified = false;
         let mut contacts_reply = false;
-        while let Some(event) = rx.recv().await {
+        while let Some(event) = event(&mut rx).await {
             match event {
                 Event::Notification(method, _) if method == "contacts_changed" => notified = true,
                 Event::Reply {
@@ -189,7 +219,7 @@ async fn independent_outbox_replies_survive_interleaving_and_reconnect() {
             .await;
         peer.acknowledge(allowed, 15).await;
         loop {
-            if let Some(Event::Outbox(items)) = rx.recv().await
+            if let Some(Event::Outbox(items)) = event(&mut rx).await
                 && items.len() == 2
                 && items.iter().all(|p| p.failure().is_some())
             {
@@ -214,7 +244,7 @@ async fn independent_outbox_replies_survive_interleaving_and_reconnect() {
         assert_eq!(next["params"]["reply_to"], 42);
         peer.acknowledge(next, 16).await;
         loop {
-            if let Some(Event::Outbox(items)) = rx.recv().await
+            if let Some(Event::Outbox(items)) = event(&mut rx).await
                 && items.len() == 3
                 && items.iter().all(|p| p.failure().is_some())
             {
@@ -228,7 +258,7 @@ async fn independent_outbox_replies_survive_interleaving_and_reconnect() {
 
 async fn pending(rx: &mut Receiver<Event>) -> Vec<crate::Pending> {
     loop {
-        if let Event::Outbox(items) = rx.recv().await.unwrap() {
+        if let Event::Outbox(items) = event(rx).await.unwrap() {
             return items;
         }
     }
@@ -339,7 +369,7 @@ async fn active_message_cannot_be_removed_or_retried_before_receipt() {
         let id = initial[0].id;
         for command in [Command::Remove(id), Command::Retry(id)] {
             tx.try_send(command).unwrap();
-            assert!(matches!(rx.recv().await, Some(Event::Error(_))));
+            assert!(matches!(event(&mut rx).await, Some(Event::Error(_))));
         }
         drop(peer);
         let mut peer = Peer::accept(&listener, "resume_session").await;
@@ -361,7 +391,7 @@ async fn invalid_text_returns_draft_without_sending_or_clearing_it() {
     with_session(async move |listener, tx, mut rx| {
         let peer = Peer::accept(&listener, "authenticate").await;
         assert!(pending(&mut rx).await.is_empty());
-        assert!(matches!(rx.recv().await, Some(Event::Uploads(_))));
+        assert!(matches!(event(&mut rx).await, Some(Event::Uploads(_))));
         for (conversation, text) in [(0, "错误的会话"), (1, ""), (1, "输入\0错误")] {
             let draft = Draft {
                 conversation,
@@ -371,7 +401,7 @@ async fn invalid_text_returns_draft_without_sending_or_clearing_it() {
             };
             tx.try_send(Command::Send(draft.message(), Some(draft.clone())))
                 .unwrap();
-            assert!(matches!(rx.recv().await, Some(Event::QueueFailed(d, _)) if d == draft));
+            assert!(matches!(event(&mut rx).await, Some(Event::QueueFailed(d, _)) if d == draft));
         }
         peer.logout(tx, rx).await;
     })
@@ -446,16 +476,16 @@ async fn offline_retry_is_refused_but_removal_persists_on_reconnect() {
         assert!(pending(&mut rx).await[0].failure().is_some());
         drop(peer);
         assert!(pending(&mut rx).await[0].failure().is_some());
-        assert!(matches!(rx.recv().await, Some(Event::Offline)));
+        assert!(matches!(event(&mut rx).await, Some(Event::Offline)));
         tx.try_send(Command::Retry(id)).unwrap();
-        assert!(matches!(rx.recv().await, Some(Event::Error(_))));
+        assert!(matches!(event(&mut rx).await, Some(Event::Error(_))));
         tx.try_send(Command::Remove(id)).unwrap();
         assert!(pending(&mut rx).await.is_empty());
         tx.try_send(Command::Remove(id)).unwrap();
-        assert!(matches!(rx.recv().await, Some(Event::Error(_))));
+        assert!(matches!(event(&mut rx).await, Some(Event::Error(_))));
         let peer = Peer::accept(&listener, "resume_session").await;
         assert!(pending(&mut rx).await.is_empty());
-        assert!(matches!(rx.recv().await, Some(Event::Uploads(_))));
+        assert!(matches!(event(&mut rx).await, Some(Event::Uploads(_))));
         peer.logout(tx, rx).await;
     })
     .await;
@@ -480,8 +510,8 @@ async fn reconnect_clears_only_muted_replies_in_groups_left_offline() {
         }
         drop(peer);
         let mut peer = Peer::accept(&listener, "resume_session").await;
-        let scopes = peer.request("message_search_scopes").await;
-        peer.send(json!({"id":scopes["id"],"result":[{"id":2,"name":"仍在群里"}]}))
+        let sync = peer.request("sync").await;
+        peer.synced(&sync, json!({"conversations":[{"id":2,"kind":"group"}]}))
             .await;
         let items = loop {
             let items = pending(&mut rx).await;
@@ -500,11 +530,11 @@ async fn reconnect_clears_only_muted_replies_in_groups_left_offline() {
 }
 
 async fn ready(rx: &mut Receiver<Event>) {
-    while !matches!(rx.recv().await, Some(Event::Uploads(_))) {}
+    while !matches!(event(rx).await, Some(Event::Uploads(_))) {}
 }
 
 async fn stays_online(rx: &mut Receiver<Event>, seconds: u64) {
-    let offline = async { while !matches!(rx.recv().await, Some(Event::Offline)) {} };
+    let offline = async { while !matches!(event(rx).await, Some(Event::Offline)) {} };
     assert!(
         time::timeout(Duration::from_secs(seconds), offline)
             .await
@@ -520,6 +550,8 @@ async fn silently_dead_connection_goes_offline_while_a_quiet_healthy_one_stays()
         async move |listener, tx, mut rx| {
             let mut peer = Peer::accept(&listener, "authenticate").await;
             ready(&mut rx).await;
+            let sync = peer.request("sync").await;
+            peer.synced(&sync, json!({})).await;
             time::pause();
             // 对端只应答探测，不发送任何业务消息。
             tokio::select! {
@@ -528,7 +560,7 @@ async fn silently_dead_connection_goes_offline_while_a_quiet_healthy_one_stays()
             }
             // 此后不再读取，套接字仍然打开，等同于服务器进程冻结。
             let frozen = time::Instant::now();
-            let offline = async { while !matches!(rx.recv().await, Some(Event::Offline)) {} };
+            let offline = async { while !matches!(event(&mut rx).await, Some(Event::Offline)) {} };
             time::timeout(Duration::from_secs(41), offline)
                 .await
                 .expect("连接已失去响应，客户端仍显示在线");
@@ -550,12 +582,13 @@ async fn any_frame_or_a_waiting_request_keeps_the_connection() {
         async move |listener, tx, mut rx| {
             let mut peer = Peer::accept(&listener, "authenticate").await;
             ready(&mut rx).await;
+            let sync = peer.request("sync").await;
+            peer.synced(&sync, json!({})).await;
             time::pause();
             // 对端来不及应答探测，但仍有其他消息到达。
             for _ in 0..2 {
                 stays_online(&mut rx, 35).await;
-                peer.send(json!({"method":"contacts_changed","params":{}}))
-                    .await;
+                peer.send(json!({"method":"presence","params":{}})).await;
             }
             // 等待回复时只受请求自身的 30 秒期限约束。
             stays_online(&mut rx, 25).await;
@@ -572,7 +605,7 @@ async fn any_frame_or_a_waiting_request_keeps_the_connection() {
                 }
             }
             assert!(matches!(
-                rx.recv().await,
+                event(&mut rx).await,
                 Some(Event::Reply {
                     method: "get_contacts",
                     ..
@@ -586,7 +619,7 @@ async fn any_frame_or_a_waiting_request_keeps_the_connection() {
 
 async fn uploads(rx: &mut Receiver<Event>) -> Vec<Upload> {
     loop {
-        if let Event::Uploads(items) = rx.recv().await.unwrap() {
+        if let Event::Uploads(items) = event(rx).await.unwrap() {
             return items;
         }
     }
@@ -722,7 +755,7 @@ fn deleting_an_account_removes_its_recordings_and_pictures() {
     assert!(paths[0].exists() && !paths[1].exists() && !pictures.exists());
 }
 
-async fn start(
+pub(super) async fn start(
     dir: &std::path::Path,
     listener: &TcpListener,
     password: &str,
@@ -740,16 +773,10 @@ async fn start(
         password: password.into(),
         register: false,
     };
-    let task = tokio::task::spawn_local(async move {
-        Session {
-            store,
-            sending: Default::default(),
-            commands,
-            events: &events,
-        }
-        .run(login)
-        .await
-    });
+    let task =
+        tokio::task::spawn_local(
+            async move { Session::new(store, commands, &events).run(login).await },
+        );
     (task, tx, rx)
 }
 
@@ -777,15 +804,13 @@ async fn resume(listener: &TcpListener, token: &str) -> Peer {
 
 async fn requires_password(dir: &std::path::Path, listener: &TcpListener) {
     let (task, _tx, _rx) = start(dir, listener, "").await;
-    let (socket, _) = listener.accept().await.unwrap();
-    let _peer = accept_async(socket).await.unwrap();
     let result = time::timeout(Duration::from_secs(5), task).await.unwrap();
     assert!(matches!(result.unwrap(), Err(Error::Rejected(_))));
 }
 
 async fn wait_for(rx: &mut Receiver<Event>, expected: fn(&Event) -> bool) {
     time::timeout(Duration::from_secs(5), async {
-        while !expected(&rx.recv().await.unwrap()) {}
+        while !expected(&event(rx).await.unwrap()) {}
     })
     .await
     .unwrap();
@@ -844,8 +869,6 @@ async fn offline_logout_also_ends_clients_sharing_the_login() {
             assert!(matches!(first.await.unwrap(), Err(Error::Rejected(_))));
 
             drop(shared);
-            let (socket, _) = listener.accept().await.unwrap();
-            let _peer = accept_async(socket).await.unwrap();
             let result = time::timeout(Duration::from_secs(5), second).await.unwrap();
             assert!(matches!(result.unwrap(), Err(Error::Rejected(_))));
             requires_password(dir.path(), &listener).await;

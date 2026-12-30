@@ -488,7 +488,6 @@ impl Chat {
     fn tool_open(&mut self, id: i64) {
         if self.select_room(id) {
             self.close_tools();
-            self.refresh();
         } else {
             self.tool_error("无法进入会话");
         }
@@ -500,7 +499,6 @@ impl Chat {
 
     fn tool_done(&mut self, notice: &str) {
         self.close_tools();
-        self.refresh();
         self.state.notice = notice.into();
     }
 

@@ -1,6 +1,9 @@
+mod local;
+
 use crate::{Draft, OutboxState, Pending, Upload};
 use directories::ProjectDirs;
-use rusqlite::{Connection, Result, params};
+pub use local::{Replica, Window};
+use rusqlite::{Connection, Result, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -69,6 +72,10 @@ impl Store {
     }
 
     fn initialize(mut db: Connection) -> Result<Self, Box<dyn std::error::Error>> {
+        // 预写日志让频繁的小事务只需一次落盘。
+        db.pragma_update(None, "journal_mode", "wal")?;
+        // 先读后写的事务若中途才取写锁，另一个窗口刚写过时会直接失败而不等待。
+        db.set_transaction_behavior(TransactionBehavior::Immediate);
         db.execute_batch(
             "
             PRAGMA secure_delete=ON;
@@ -93,7 +100,11 @@ impl Store {
                 PRIMARY KEY(user,conversation)
             );",
         )?;
-        let migration = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        db.execute_batch(local::SCHEMA)?;
+        let migration = db.transaction()?;
+        if !migration.column_exists(None, "installation", "user")? {
+            migration.execute("ALTER TABLE installation ADD COLUMN user INTEGER", [])?;
+        }
         if !migration.column_exists(None, "outbox", "failure_code")? {
             migration.execute("ALTER TABLE outbox ADD COLUMN failure_code INTEGER", [])?;
         }
@@ -135,8 +146,24 @@ impl Store {
         )
     }
 
+    /// 选中上次登录的用户，没有可用的登录凭证时返回空。
+    pub fn last_user(&mut self) -> Result<Option<i64>> {
+        if self.credentials()?.1.is_none() {
+            return Ok(None);
+        }
+        let user: Option<i64> = self
+            .db
+            .query_row("SELECT user FROM installation", [], |r| r.get(0))?;
+        self.user = user.unwrap_or_default();
+        Ok(user)
+    }
+
     pub fn login(&mut self, user: i64, token: Option<&str>) -> Result<()> {
         self.user = user;
+        self.db.execute(
+            "UPDATE installation SET user=?1 WHERE user IS NOT ?1",
+            [user],
+        )?;
         if let Some(token) = token {
             self.db
                 .execute("UPDATE installation SET token=?1", [token])?;
@@ -163,6 +190,7 @@ impl Store {
             )?;
             tx.execute("UPDATE installation SET token=NULL WHERE token=?1", [token])?;
         }
+        local::wipe(&tx, self.user)?;
         if delete {
             tx.execute("UPDATE installation SET token=NULL", [])?;
             tx.execute("DELETE FROM outbox WHERE user=?1", [self.user])?;
@@ -171,7 +199,9 @@ impl Store {
         }
         tx.commit()?;
         self.token = None;
-        Ok(())
+        // 日志中仍有已删除的正文。其他实例正在读取时留给它们清理。
+        self.db
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
     }
 
     pub fn track(&self, upload: &Upload) -> Result<()> {
@@ -391,6 +421,36 @@ mod tests {
             assert_eq!(items[1].state, OutboxState::Queued);
             assert_eq!(store.ready(&[], 1).unwrap()[0]["text"], "待发送");
         }
+    }
+
+    #[test]
+    fn a_database_without_local_copies_keeps_login_outbox_and_drafts() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Connection::open(dir.path().join("local.sqlite")).unwrap();
+        db.execute_batch(r#"
+            CREATE TABLE installation(id INTEGER PRIMARY KEY CHECK(id=1),secret TEXT NOT NULL,token TEXT);
+            CREATE TABLE ended_logins(digest TEXT PRIMARY KEY);
+            CREATE TABLE outbox(seq INTEGER PRIMARY KEY,user INTEGER NOT NULL,client_id INTEGER UNIQUE NOT NULL,
+                payload TEXT NOT NULL,failure TEXT,failure_code INTEGER,created INTEGER);
+            CREATE TABLE transfers(user INTEGER NOT NULL,client_id INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(user,client_id));
+            CREATE TABLE drafts(user INTEGER NOT NULL,conversation INTEGER NOT NULL,edited INTEGER NOT NULL,
+                payload TEXT NOT NULL,dirty INTEGER NOT NULL,PRIMARY KEY(user,conversation));
+            INSERT INTO installation VALUES(1,'secret','token');
+            INSERT INTO outbox VALUES(1,4,7,'{"conversation":12,"text":"待发送","client_id":7}',NULL,NULL,9);
+            INSERT INTO drafts VALUES(4,12,3,'{"conversation":12,"text":"草稿","edited":3}',1);
+        "#).unwrap();
+        drop(db);
+        let mut store = Store::at(dir.path()).unwrap();
+        assert_eq!(
+            store.credentials().unwrap(),
+            ("secret".into(), Some("token".into()))
+        );
+        assert_eq!(store.last_user().unwrap(), None);
+        store.login(4, None).unwrap();
+        assert_eq!(store.last_user().unwrap(), Some(4));
+        assert_eq!(store.pending().unwrap()[0].params["text"], "待发送");
+        assert_eq!(store.drafts(true).unwrap()[0]["text"], "草稿");
+        assert!(store.replica().unwrap().1.is_empty());
     }
 
     #[test]

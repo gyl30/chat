@@ -1,7 +1,7 @@
 use super::*;
 use chat_client::{
     Readers,
-    conversations::{self, ListChange},
+    conversations::{self, ListUpdate},
 };
 
 impl App {
@@ -16,22 +16,44 @@ impl App {
         }
     }
 
-    fn reload_chats(&mut self) {
-        if self.data.refresh.is_some() {
-            self.data.refresh_again = true;
-        } else if self.submit(Command::Call(
-            "get_conversations",
-            json!({"include_hidden":true}),
-        )) {
-            self.data.refresh = Some(Vec::new());
+    fn signed_in(&mut self, user: i64) {
+        if self.user == 0 && self.client.is_some() {
+            self.account.remember();
         }
+        self.account.registration = None;
+        self.user = user;
     }
 
-    fn apply_list_change(&mut self, change: ListChange) {
-        // 正在返回的列表可能早于这次变化，收完后需要再拉取一次。
-        if change == ListChange::Reload || self.data.refresh.is_some() {
-            self.reload_chats();
+    fn list_changed(&mut self, update: ListUpdate) -> Task<Action> {
+        let previous = self.access(self.timeline.id);
+        let rooms = &mut self.data.conversations;
+        if update.replace {
+            *rooms = update.conversations;
+        } else {
+            rooms.retain(|room| !update.removed.iter().any(|&id| room["id"] == id));
+            for entry in update.conversations {
+                conversations::upsert(rooms, entry);
+            }
         }
+        if previous.channel() && self.conversation().is_null() {
+            self.remove_conversation(self.timeline.id);
+        }
+        self.files.retain_staging(&self.data.conversations);
+        self.data.permissions_synced = update.settled;
+        let readers = Readers::of(self.conversation());
+        self.timeline.receipts.set_readers(readers);
+        self.refresh_posting_access();
+        self.data.folders = update.folders;
+        if previous == Access::Unknown
+            && self.page == Page::Chat
+            && self.access(self.timeline.id).writable()
+        {
+            if self.connected && self.access(self.timeline.id) == Access::Group {
+                self.call("get_members", json!({"conversation":self.timeline.id}));
+            }
+            return operation::focus("compose");
+        }
+        Task::none()
     }
 
     pub fn open(&mut self, id: i64, anchor: Option<i64>) -> Task<Action> {
@@ -90,13 +112,13 @@ impl App {
         self.data.members.clear();
         let readers = Readers::of(self.conversation());
         self.timeline.receipts.set_readers(readers);
-        if readers == Readers::Group {
+        if self.connected && readers == Readers::Group {
             self.call("get_members", json!({"conversation":id}));
         }
         self.data.invite.clear();
         self.data.join_requests.clear();
         self.load_page();
-        if self.conversation()["marked_unread"] == true {
+        if self.connected && self.conversation()["marked_unread"] == true {
             self.call("set_unread_mark", json!({"conversation":id,"marked":false}));
         }
         let focus = operation::focus("compose");
@@ -185,19 +207,18 @@ impl App {
 
     pub fn event(&mut self, event: Event) -> Task<Action> {
         match event {
+            Event::Restored(user) => {
+                self.signed_in(user);
+                self.info = "正在连接…".into();
+            }
             Event::Online(user) => {
-                if self.user == 0 && self.client.is_some() {
-                    self.account.remember();
-                }
-                self.account.registration = None;
+                self.signed_in(user);
                 self.connected = true;
                 if self.timeline.menu == Menu::Message {
                     self.query_bookmark();
                 }
-                self.user = user;
                 self.info.clear();
                 self.reload_contacts();
-                self.reload_chats();
                 self.call("get_drafts", json!({}));
                 if self.timeline.id != 0 {
                     if self.access(self.timeline.id) == Access::Group {
@@ -219,8 +240,6 @@ impl App {
                 self.timeline.loading = false;
                 self.timeline.opening = false;
                 self.page_changes = Default::default();
-                self.data.refresh = None;
-                self.data.refresh_again = false;
                 self.channels.loading = false;
                 self.channels.creating = false;
                 self.connected = false;
@@ -252,10 +271,6 @@ impl App {
                     }
                     "list_channels" => self.channels.loading = false,
                     "create_channel" => self.channels.creating = false,
-                    "get_conversations" => {
-                        self.data.refresh = None;
-                        self.data.refresh_again = false;
-                    }
                     _ => {}
                 }
                 self.info = reason;
@@ -274,6 +289,15 @@ impl App {
                     ..Self::default()
                 };
             }
+            Event::Syncing => {}
+            Event::Conversations(update) => return self.list_changed(update),
+            Event::Conversation(entry) => {
+                conversations::upsert(&mut self.data.conversations, entry);
+            }
+            Event::StoredPage {
+                conversation,
+                result,
+            } => return self.show_stored(conversation, &result),
             Event::Uploads(uploads) => self.files.uploads = uploads,
             Event::Outbox(queue) => {
                 self.pending = queue;
@@ -332,8 +356,6 @@ impl App {
     }
 
     pub fn incoming(&mut self, mut v: Value) -> Task<Action> {
-        let change = conversations::receive_message(&mut self.data.conversations, &v, self.user);
-        self.apply_list_change(change);
         if v["conversation"] != self.timeline.id
             || self.timeline.anchor.is_some()
             || self.timeline.has_newer
@@ -401,7 +423,6 @@ impl App {
         match method {
             "message" => return self.incoming(p),
             "message_updated" => {
-                self.reload_chats();
                 if active {
                     self.timeline.update_message(p, &mut self.page_changes);
                 } else {
@@ -411,7 +432,6 @@ impl App {
             "poll_updated" if active => self.update_poll(number(&p["message"]), &p["summary"]),
             "reaction" if active => return self.update_reactions(&p),
             "conversation_view" | "conversation" | "join_request" => {
-                self.reload_chats();
                 if p["action"] == "clear" {
                     self.recent.take(number(&p["conversation"]));
                 }
@@ -444,10 +464,6 @@ impl App {
                 if active {
                     self.timeline.receipts.observe(&p, self.user);
                 }
-                // 本账号在其他窗口或设备上已读。
-                if p["user"] == self.user {
-                    self.sync_read(&p, number(&p["message"]));
-                }
             }
             "presence" => {
                 self.data.presence.update(&p);
@@ -455,7 +471,6 @@ impl App {
             }
             "contacts_changed" | "friendship" | "profile_changed" | "blocks_changed" | "avatar" => {
                 self.reload_contacts();
-                self.reload_chats()
             }
             "login_sessions_changed" if self.page == Page::Settings => {
                 self.call("list_login_sessions", json!({}))
@@ -476,15 +491,6 @@ impl App {
             _ => {}
         }
         Task::none()
-    }
-
-    fn sync_read(&mut self, params: &Value, message: i64) {
-        let change = conversations::mark_read(
-            &mut self.data.conversations,
-            number(&params["conversation"]),
-            message,
-        );
-        self.apply_list_change(change);
     }
 
     fn update_reactions(&mut self, update: &Value) -> Task<Action> {
@@ -523,13 +529,11 @@ impl App {
                 } else {
                     number(&p["conversation"])
                 };
-                self.reload_chats();
                 if id > 0 {
                     return self.open(id, None);
                 }
             }
             "unsubscribe_channel" | "delete_channel" => {
-                self.reload_chats();
                 let id = number(&p["conversation"]);
                 self.remove_conversation(id);
                 if active || (self.timeline.id == 0 && self.page == Page::Chat) {
@@ -549,55 +553,6 @@ impl App {
             "list_blocked_users" => {
                 self.data.blocks = items(&r["users"]).to_vec();
                 self.refresh_posting_access();
-            }
-            "get_conversations" => {
-                let previous = self.access(self.timeline.id);
-                if !p["before"].is_null() && self.data.refresh.is_none() {
-                    return Task::none();
-                }
-                let rows = self.data.refresh.get_or_insert_default();
-                if p["before"].is_null() {
-                    rows.clear()
-                }
-                rows.extend_from_slice(items(&r["conversations"]));
-                if r["next"].is_object() && p["before"] != r["next"] {
-                    if !self.submit(Command::Call(
-                        "get_conversations",
-                        json!({"before":r["next"],"include_hidden":true}),
-                    )) {
-                        self.data.refresh = None;
-                    }
-                } else {
-                    let conversations = self.data.refresh.take().unwrap_or_default();
-                    let refresh_again = std::mem::take(&mut self.data.refresh_again);
-                    if previous.channel() && find(&conversations, self.timeline.id).is_null() {
-                        if refresh_again {
-                            self.reload_chats();
-                            return Task::none();
-                        }
-                        self.remove_conversation(self.timeline.id);
-                    }
-                    self.files.retain_staging(&conversations);
-                    self.data.conversations = conversations;
-                    self.data.conversations_at = Some(Instant::now());
-                    self.data.permissions_synced = !refresh_again;
-                    let readers = Readers::of(self.conversation());
-                    self.timeline.receipts.set_readers(readers);
-                    self.refresh_posting_access();
-                    self.data.folders = items(&r["folders"]).to_vec();
-                    if refresh_again {
-                        self.reload_chats()
-                    }
-                    if previous == Access::Unknown
-                        && self.page == Page::Chat
-                        && self.access(self.timeline.id).writable()
-                    {
-                        if self.access(self.timeline.id) == Access::Group {
-                            self.call("get_members", json!({"conversation":self.timeline.id}));
-                        }
-                        return operation::focus("compose");
-                    }
-                }
             }
             "get_messages" => {
                 let task = if active {
@@ -623,12 +578,9 @@ impl App {
                     self.voters.members.extend_from_slice(items(&r["members"]));
                 }
             }
-            "set_typing" | "get_drafts" => {}
+            "set_typing" | "get_drafts" | "mark_read" => {}
             "pause_attachment" => {}
             "cancel_attachment" => self.files.cancelled(number(&p["upload"])),
-            "mark_read" => {
-                self.sync_read(&p, number(&r["message"]));
-            }
             "get_members" => {
                 if active {
                     self.timeline.typing.retain_members(items(&r["members"]));
@@ -720,13 +672,11 @@ impl App {
                 }
                 .into();
                 self.reload_contacts();
-                self.reload_chats();
                 if method == "remove_contact" {
                     self.page = Page::Contacts
                 }
             }
             "open_direct_conversation" | "create_group" | "join_group" => {
-                self.reload_chats();
                 if r["state"] == "pending" || number(&r["conversation"]) <= 0 {
                     self.info = "已提交入群申请".into()
                 } else {
@@ -744,7 +694,6 @@ impl App {
             "set_user_profile" => {
                 self.info = "个人资料已保存".into();
                 self.reload_contacts();
-                self.reload_chats();
             }
             "list_login_sessions" => self.data.devices = items(&r["sessions"]).to_vec(),
             "revoke_login_session" | "revoke_other_login_sessions" | "change_password" => {
@@ -758,14 +707,12 @@ impl App {
             }
             "send_message" => {
                 if active && self.timeline.anchor.is_some() {
-                    self.reload_chats();
                     self.go_latest();
                     return Task::none();
                 }
                 return self.incoming(r);
             }
             "delete_message" | "edit_message" => {
-                self.reload_chats();
                 if active {
                     self.timeline.selected = 0;
                     self.timeline.update_message(r, &mut self.page_changes);
@@ -786,21 +733,18 @@ impl App {
                 }
             }
             "clear_history" => {
-                self.reload_chats();
                 if active {
                     self.timeline.selected = 0;
                     self.go_latest();
                 }
             }
             "leave_group" | "dissolve_group" | "hide_conversation" => {
-                self.reload_chats();
                 if active {
                     self.close_timeline();
                 }
             }
             _ => {
                 self.info = "已更新".into();
-                self.reload_chats();
                 if self.page == Page::Details
                     && active
                     && self.access(self.timeline.id) == Access::Group
@@ -817,6 +761,16 @@ impl App {
         }
         Task::none()
     }
+}
+
+#[cfg(test)]
+pub(crate) fn listed(rows: Value) -> Event {
+    Event::Conversations(ListUpdate {
+        replace: true,
+        settled: true,
+        conversations: items(&rows).to_vec(),
+        ..ListUpdate::default()
+    })
 }
 
 #[cfg(test)]
@@ -1155,11 +1109,7 @@ mod tests {
         assert!(!app.timeline.typing.is_active());
         let _ = app.update(Action::Compose("继续编辑".into()));
         assert!(app.timeline.typing.is_active());
-        let _ = app.reply(
-            "get_conversations",
-            json!({}),
-            json!({"conversations":[{"id":7,"kind":"group","group_muted":true}]}),
-        );
+        let _ = app.event(listed(json!([{"id":7,"kind":"group","group_muted":true}])));
         assert!(!app.timeline.typing.is_active());
         let _ = app.update(Action::Compose("禁言".into()));
         assert!(!app.timeline.typing.is_active());
@@ -1181,27 +1131,53 @@ mod tests {
     }
 
     #[test]
-    fn reconnect_closes_a_removed_channel_only_after_a_complete_refresh() {
+    fn a_channel_left_elsewhere_closes_when_the_update_arrives() {
         let mut app = channel_app();
         let _ = app.event(Event::Offline);
         let _ = app.event(Event::Online(3));
-        // 第一页已收到，旧频道的历史请求在下一页到达前失败。
-        app.data.refresh = Some(vec![json!({"id":8,"kind":"channel","username":"公告"})]);
         let _ = app.event(Event::CallFailed {
             method: "get_messages",
             reason: "频道已移除".into(),
         });
         assert_eq!(app.timeline.id, 7);
-        let _ = app.reply(
-            "get_conversations",
-            json!({"before":{"id":8}}),
-            json!({"conversations":[{"id":6,"kind":"direct"}]}),
-        );
-        assert_eq!(app.access(8), Access::Subscriber);
+        let _ = app.event(Event::Conversations(ListUpdate {
+            conversations: vec![json!({"id":6,"kind":"direct","user":2})],
+            removed: vec![7],
+            settled: true,
+            ..ListUpdate::default()
+        }));
+        assert_eq!(app.access(8), Access::Subscriber, "没有变化的会话保留");
         assert_eq!(app.access(6), Access::Direct);
         assert_eq!(app.timeline.id, 0);
         assert!(app.timeline.messages.is_empty());
         assert_eq!(app.hits, [json!({"conversation":8})]);
+    }
+
+    #[test]
+    fn a_saved_login_shows_its_rooms_before_the_connection() {
+        let mut app = App::default();
+        let _ = app.event(Event::Restored(1));
+        assert_eq!((app.user, app.connected), (1, false));
+        let _ = app.event(listed(json!([
+            {"id":7,"kind":"group","activity":9,"last":{"id":3}},
+            {"id":8,"kind":"group","activity":5,"last":{"id":2}},
+        ])));
+        let _ = app.open(8, None);
+        let page = json!({"messages":[{"id":1,"from":2,"text":"早"},{"id":2,"from":1,"text":"安"}],
+            "has_more":true,"has_newer":false,"read_positions":[]});
+        for conversation in [7, 8] {
+            let _ = app.event(Event::StoredPage {
+                conversation,
+                result: page.clone(),
+            });
+            assert_eq!(app.timeline.messages.is_empty(), conversation == 7);
+        }
+        assert!(app.timeline.has_more && !app.timeline.has_newer);
+        let _ = app.event(Event::Conversation(
+            json!({"id":8,"kind":"group","activity":20,"last":{"id":4}}),
+        ));
+        assert_eq!(app.data.conversations[0]["id"], 8);
+        assert_eq!(app.data.conversations.len(), 2);
     }
 
     #[test]
@@ -1236,9 +1212,9 @@ mod poll_reconnect {
             connected: true,
             ..App::default()
         };
-        let group = |muted| json!({"conversations":[{"kind":"group","id":3,"group_muted":muted}]});
+        let group = |muted| listed(json!([{"kind":"group","id":3,"group_muted":muted}]));
         app.timeline.id = 3;
-        let _ = app.reply("get_conversations", json!({}), group(false));
+        let _ = app.event(group(false));
         let _ = app.update(Action::Show(Page::Poll));
         let _ = app.update(Action::Input(Field::Question, "几点见？".into()));
         let _ = app.update(Action::Input(Field::PollOption(0), "九点".into()));
@@ -1249,9 +1225,9 @@ mod poll_reconnect {
         assert!(!app.permits(&publish));
         let _ = app.event(Event::Online(1));
         assert!(!app.permits(&publish));
-        let _ = app.reply("get_conversations", json!({}), group(true));
+        let _ = app.event(group(true));
         assert!(!app.permits(&publish));
-        let _ = app.reply("get_conversations", json!({}), group(false));
+        let _ = app.event(group(false));
         assert!(app.permits(&publish));
         assert_eq!(app.page, Page::Poll);
         assert_eq!(app.form.poll.question, "几点见？");

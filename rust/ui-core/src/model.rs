@@ -2,7 +2,6 @@ use chat_client::{MessageRevision, Posting, Readers, Receipt, channel};
 use chat_ui_media::thumbnails::{Status, picture};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::time::Instant;
 
 /// 只向界面暴露展示数据。凭据和协议对象留在会话层。
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -472,7 +471,7 @@ impl Room {
             subtitle,
             channel,
             owner: access == channel::Access::ChannelOwner,
-            posting: Posting::for_room(v, Instant::now()),
+            posting: Posting::for_room(v),
             pinned: v["pinned"] == true,
             notification_level: v["notification_level"].as_i64().unwrap_or_default(),
             mute_until: v["mute_until"].as_i64().unwrap_or_default(),

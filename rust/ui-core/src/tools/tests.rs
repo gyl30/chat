@@ -350,11 +350,7 @@ fn quick_reply_respects_selection_content_and_write_access() {
 }
 
 fn refreshed(c: &mut Chat, rooms: Value) {
-    c.event(Event::Reply {
-        method: "get_conversations",
-        params: json!({}),
-        result: json!({"conversations":rooms}),
-    });
+    c.listed(&json!({"conversations":rooms}));
 }
 
 fn type_in(c: &mut Chat, label: &str, text: &str) {

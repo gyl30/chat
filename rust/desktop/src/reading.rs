@@ -275,6 +275,34 @@ impl App {
         true
     }
 
+    /// 本地保存的内容先于服务端的回复显示。
+    pub fn show_stored(&mut self, room: i64, page: &Value) -> Task<Action> {
+        let mut rows = items(&page["messages"]).to_vec();
+        let timeline = &mut self.timeline;
+        if room != timeline.id || !timeline.messages.is_empty() || rows.is_empty() {
+            return Task::none();
+        }
+        for row in &mut rows {
+            let _ = timeline.reconcile(row, &self.page_changes);
+            timeline.parse(row);
+        }
+        let last = rows.last().map_or(0, |m| number(&m["id"]));
+        timeline.messages = rows;
+        timeline.receipts.merge_history(page, self.user);
+        timeline.has_more = page["has_more"] == true;
+        timeline.has_newer = page["has_newer"] == true;
+        timeline.loading = true;
+        timeline.opening = true;
+        let target = timeline
+            .restore
+            .or_else(|| timeline.anchor.map(|id| Position { id, offset: 48. }));
+        self.timeline.has_newer |= number(&self.conversation()["last"]["id"]) > last;
+        match target {
+            Some(target) => self.timeline.measure(Some(target), false),
+            None => self.timeline.latest(),
+        }
+    }
+
     pub fn load_page(&mut self) {
         let mut params = json!({"conversation":self.timeline.id});
         if let Some(mid) = self.timeline.around() {

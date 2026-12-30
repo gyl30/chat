@@ -14,13 +14,15 @@ async fn login(username: String, password: &str) -> (Client, ReceiverStream<Even
         register: !password.is_empty(),
     })
     .unwrap();
-    let event = timeout(Duration::from_secs(15), events.next())
-        .await
-        .unwrap()
-        .unwrap();
-    let Event::Online(id) = event else {
-        panic!("{event:?}")
-    };
+    let id = timeout(Duration::from_secs(15), async {
+        loop {
+            if let Event::Online(id) = events.next().await.unwrap() {
+                break id;
+            }
+        }
+    })
+    .await
+    .unwrap();
     (client, events, id)
 }
 

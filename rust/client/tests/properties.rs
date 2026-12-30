@@ -108,20 +108,25 @@ proptest! {
     }
 
     #[test]
-    fn group_mute_uses_server_clock_and_exempts_moderators(
-        role in 0..=2i64, muted in any::<bool>(), clock in 500..1_000_000i64,
-        delta in -50..50i64, permanent in any::<bool>()
+    fn group_mute_ends_on_time_and_exempts_moderators(
+        role in 0..=2i64, muted in any::<bool>(),
+        minutes in -50..50i64, permanent in any::<bool>()
     ) {
         let now = Instant::now();
-        let until = if permanent { -1 } else { clock + delta };
-        let room = json!({"kind":"group","speech_role":role,"group_muted":muted,
-                              "server_time":clock,"speech_until":until});
-        let expected = match (role, muted || permanent, delta) {
-            (0, true, _) => Posting::ReadOnly,
-            (0, false, 1..) => Posting::MutedUntil(now + Duration::from_millis(delta as u64)),
-            _ => Posting::Allowed,
-        };
-        prop_assert_eq!(Posting::for_room(&room, now), expected);
+        let clock = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as i64;
+        let until = if permanent { -1 } else { clock + minutes * 60_000 };
+        let room = json!({"kind":"group","speech_role":role,"group_muted":muted,"speech_until":until});
+        match (role, muted || permanent, minutes) {
+            (0, true, _) => prop_assert_eq!(Posting::for_room(&room), Posting::ReadOnly),
+            (0, false, 1..) => {
+                let Posting::MutedUntil(end) = Posting::for_room(&room) else {
+                    return Err(TestCaseError::fail("应按时解除禁言"));
+                };
+                let expected = now + Duration::from_secs(minutes as u64 * 60);
+                prop_assert!(expected.max(end) - expected.min(end) < Duration::from_secs(1));
+            }
+            _ => prop_assert_eq!(Posting::for_room(&room), Posting::Allowed),
+        }
     }
 
     #[test]
@@ -243,7 +248,7 @@ proptest! {
         let room = json!({"kind":"channel","speech_role":role,"group_muted":muted});
         prop_assert_eq!(Access::of(&room).writable(), role == 2);
         prop_assert_eq!(
-            Posting::for_room(&room, Instant::now()).writable(),
+            Posting::for_room(&room).writable(),
             role == 2
         );
         prop_assert_eq!(Readers::of(&room), Readers::None);

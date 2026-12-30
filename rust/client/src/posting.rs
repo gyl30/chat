@@ -20,7 +20,7 @@ impl Posting {
         }
     }
 
-    pub fn for_room(v: &Value, received: Instant) -> Self {
+    pub fn for_room(v: &Value) -> Self {
         let access = Access::of(v);
         if !access.writable() {
             return Self::ReadOnly;
@@ -32,21 +32,15 @@ impl Posting {
         if v["group_muted"] == true || until == -1 {
             return Self::ReadOnly;
         }
-        let (now, received) = match v["server_time"].as_i64() {
-            Some(server) => (server, received),
-            None => (
-                std::time::UNIX_EPOCH
-                    .elapsed()
-                    .unwrap_or_default()
-                    .as_millis() as i64,
-                Instant::now(),
-            ),
-        };
+        let now = std::time::UNIX_EPOCH
+            .elapsed()
+            .unwrap_or_default()
+            .as_millis() as i64;
         let remaining = until.saturating_sub(now);
         if remaining <= 0 {
             return Self::Allowed;
         }
-        received
+        Instant::now()
             .checked_add(Duration::from_millis(remaining as u64))
             .map_or(Self::ReadOnly, Self::MutedUntil)
     }

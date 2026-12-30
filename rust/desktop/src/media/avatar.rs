@@ -69,9 +69,19 @@ impl Avatars {
         }
     }
 
-    pub fn events(&mut self, event: &Event, session: &Session) -> Task<Action> {
+    pub fn events(
+        &mut self,
+        event: &Event,
+        conversations: &[Value],
+        session: &Session,
+    ) -> Task<Action> {
         match event {
-            Event::Online(user) => self.change(Avatar::User(*user), 0, true, session),
+            // 连接之前显示的会话此时才能读取头像。
+            Event::Online(user) => Task::batch([
+                self.change(Avatar::User(*user), 0, true, session),
+                self.list(conversations, session),
+            ]),
+            Event::Conversations(update) => self.list(&update.conversations, session),
             Event::Notification(method, p) if method == "avatar" => self.change(
                 Avatar::User(number(&p["user"])),
                 number(&p["avatar_revision"]),
@@ -100,27 +110,30 @@ impl Avatars {
                         );
                     }
                     "get_members" => items(&result["members"]),
-                    "get_conversations" => items(&result["conversations"]),
                     _ => return Task::none(),
                 };
-                Task::batch(rows.iter().filter_map(|u| {
-                    let id = number(&u["id"]);
-                    let key = match string(&u["kind"]) {
-                        "channel" => return None,
-                        "group" => Avatar::Group(id),
-                        "direct" => Avatar::User(number(&u["user"])),
-                        _ => Avatar::User(id),
-                    };
-                    Some(self.change(
-                        key,
-                        u["avatar_revision"].as_i64()?,
-                        u["has_avatar"] == true,
-                        session,
-                    ))
-                }))
+                self.list(rows, session)
             }
             _ => Task::none(),
         }
+    }
+
+    fn list(&mut self, rows: &[Value], session: &Session) -> Task<Action> {
+        Task::batch(rows.iter().filter_map(|u| {
+            let id = number(&u["id"]);
+            let key = match string(&u["kind"]) {
+                "channel" => return None,
+                "group" => Avatar::Group(id),
+                "direct" => Avatar::User(number(&u["user"])),
+                _ => Avatar::User(id),
+            };
+            Some(self.change(
+                key,
+                u["avatar_revision"].as_i64()?,
+                u["has_avatar"] == true,
+                session,
+            ))
+        }))
     }
 }
 

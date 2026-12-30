@@ -1,6 +1,6 @@
 //! 保存在本机的消息缩略图，重启后不必重新下载原图。
 use crate::thumbnails::Thumbnail;
-use chat_client::{Event, PICTURES, private_directory};
+use chat_client::{Event, PICTURES, conversations::ListUpdate, private_directory};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
@@ -20,8 +20,6 @@ pub struct PictureFiles(Arc<Shared>);
 struct Shared {
     account: PathBuf,
     removals: Mutex<Removals>,
-    /// 正在分页接收的会话列表。
-    listed: Mutex<Option<HashSet<i64>>>,
 }
 
 /// 发生过的删除次数，防止下载途中撤回的图片在删除之后又被写入。
@@ -42,7 +40,6 @@ impl PictureFiles {
         Self(Arc::new(Shared {
             account: account.to_owned(),
             removals: Mutex::default(),
-            listed: Mutex::default(),
         }))
     }
 
@@ -116,11 +113,9 @@ impl PictureFiles {
                     self.remove_message(conversation, id);
                 }
             }
-            Event::Reply {
-                method: "get_conversations",
-                params,
-                result,
-            } => self.list(params, result),
+            Event::Conversations(update) if update.replace || !update.removed.is_empty() => {
+                self.list(update);
+            }
             // 注销账号后，进行中的下载不能重新建立已删除的目录。
             Event::LoggedOut(_) => self.0.removals.lock().unwrap().everywhere += 1,
             // 离线期间的撤回和清空没有通知，在历史记录中才能看到。
@@ -166,26 +161,20 @@ impl PictureFiles {
         }
     }
 
-    /// 收到完整的会话列表后，删除离线期间已离开的会话。
-    fn list(&self, params: &Value, result: &Value) {
-        let mut pages = self.0.listed.lock().unwrap();
-        if params["before"].is_null() {
-            *pages = Some(HashSet::new());
-        }
-        let Some(listed) = pages.as_mut() else {
-            return;
-        };
-        let rows = result["conversations"].as_array();
-        listed.extend(rows.into_iter().flatten().filter_map(|c| c["id"].as_i64()));
-        if result["next"].is_object() {
-            return;
-        }
+    /// 删除离线期间已离开的会话。
+    fn list(&self, update: &ListUpdate) {
+        let listed: HashSet<_> = update
+            .conversations
+            .iter()
+            .filter_map(|c| c["id"].as_i64())
+            .collect();
         for path in entries(&self.0.account.join(PICTURES)).unwrap_or_default() {
-            if let Some(conversation) = named(&path).filter(|id| !listed.contains(id)) {
+            if let Some(conversation) = named(&path)
+                .filter(|id| update.removed.contains(id) || update.replace && !listed.contains(id))
+            {
                 self.remove(conversation, || fs::remove_dir_all(path));
             }
         }
-        *pages = None;
     }
 
     fn remove(&self, conversation: i64, delete: impl FnOnce() -> io::Result<()>) {
@@ -384,19 +373,22 @@ mod tests {
             json!({}),
         );
         assert!(!saved(&files, 7, 2) && saved(&files, 7, 3));
-        let next = json!({"id":7});
-        reply(
-            "get_conversations",
-            json!({}),
-            json!({"conversations":[{"id":7}],"next":next}),
-        );
-        assert!(saved(&files, 8, 4), "列表尚不完整");
-        reply(
-            "get_conversations",
-            json!({"before":next}),
-            json!({"conversations":[{"id":9}],"next":null}),
-        );
+        files.observe(&Event::Conversations(ListUpdate {
+            conversations: vec![json!({"id":7})],
+            ..ListUpdate::default()
+        }));
+        assert!(saved(&files, 8, 4), "只收到了变化的会话");
+        files.observe(&Event::Conversations(ListUpdate {
+            replace: true,
+            conversations: vec![json!({"id":7}), json!({"id":9})],
+            ..ListUpdate::default()
+        }));
         assert!(saved(&files, 7, 3) && !saved(&files, 8, 4) && saved(&files, 9, 5));
+        files.observe(&Event::Conversations(ListUpdate {
+            removed: vec![9],
+            ..ListUpdate::default()
+        }));
+        assert!(!saved(&files, 9, 5));
         let started = files.removals(7);
         files.observe(&Event::LoggedOut("已注销账号".into()));
         files.save(7, 6, &picture(), started).unwrap();

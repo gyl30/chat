@@ -1,15 +1,23 @@
+mod list;
 mod outbox;
+mod pages;
+#[cfg(test)]
+mod sync_tests;
 #[cfg(test)]
 mod tests;
 
 use crate::{
     Command, Draft, Event, Login, OutboxState, Upload,
     store::{RoomRejection, Store},
-    wire::{self, Error, Wire},
+    wire::{self, Error, Reply, Wire},
 };
 use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet, VecDeque};
 use tokio::{
-    sync::mpsc::{Receiver, Sender},
+    sync::{
+        mpsc::{Receiver, Sender},
+        oneshot,
+    },
     time::{self, Duration},
 };
 
@@ -21,9 +29,44 @@ impl From<rusqlite::Error> for Error {
     }
 }
 
+/// 已发出、尚未收到回复的请求。
+enum Waiting {
+    Call {
+        method: &'static str,
+        ticket: u64,
+        params: Value,
+    },
+    Request {
+        method: &'static str,
+        params: Value,
+        reply: oneshot::Sender<std::result::Result<Value, String>>,
+    },
+    Sync,
+    Page(pages::Load),
+    Draft(Value),
+    Receipt(Upload),
+}
+
+/// 只在一次连接内有效的状态。
+#[derive(Default)]
+struct Link {
+    sending: outbox::Sending,
+    waiting: HashMap<u64, Waiting>,
+    tickets: u64,
+    /// 回复可能乱序到达，同一方法的结果仍按请求顺序交给界面。
+    replies: HashMap<&'static str, VecDeque<(u64, Option<Event>)>>,
+    sync: list::Progress,
+    /// 本次连接内已补齐的会话，此后由实时通知保持最新。
+    fresh: HashSet<i64>,
+    refreshes: VecDeque<i64>,
+}
+
 struct Session<'a> {
     store: Store,
-    sending: outbox::Sending,
+    /// 尚未登录过时为零。
+    user: i64,
+    list: list::List,
+    link: Link,
     commands: Receiver<Command>,
     events: &'a Sender<Event>,
 }
@@ -34,12 +77,7 @@ pub async fn run(
     events: &Sender<Event>,
 ) -> std::result::Result<(), String> {
     let store = Store::open(&login.server, &login.username)?;
-    let mut session = Session {
-        store,
-        sending: Default::default(),
-        commands,
-        events,
-    };
+    let mut session = Session::new(store, commands, events);
     match session.run(login).await {
         Ok(()) => Ok(()),
         Err(Error::Revoked) => {
@@ -50,7 +88,87 @@ pub async fn run(
     }
 }
 
-impl Session<'_> {
+/// 只用于登录和退出，期间到达的通知没有意义。
+async fn call(wire: &mut Wire, method: &str, params: &Value) -> Result<Value> {
+    let id = wire.start(method, params).await?;
+    loop {
+        let frame = wire.read().await?;
+        wire.dispatch(frame).await?;
+        if let Some(reply) = wire.take_reply(id) {
+            return reply.result;
+        }
+    }
+}
+
+async fn sign_in(
+    login: &Login,
+    secret: String,
+    token: Option<String>,
+    retrying: bool,
+) -> Result<(Wire, Value)> {
+    let resuming = login.password.is_empty();
+    if resuming && token.is_none() {
+        return Err(Error::Rejected("未保存登录凭证，请输入密码".into()));
+    }
+    let mut wire = Wire::open(&login.server)
+        .await
+        .map_err(|e| if retrying { Error::Disconnected } else { e })?;
+    let response = if resuming {
+        call(
+            &mut wire,
+            "resume_session",
+            &json!({"token":token,"device_secret":secret}),
+        )
+        .await?
+    } else {
+        if login.register {
+            call(
+                &mut wire,
+                "register",
+                &json!({"username":login.username,"password":login.password}),
+            )
+            .await?;
+        }
+        call(&mut wire, "authenticate", &json!({"username":login.username,"password":login.password,
+            "device_secret":secret,"device_name":std::env::consts::OS,"client_type":"Rust Desktop"})).await?
+    };
+    if response["authenticated"] != true {
+        return Err(Error::Rejected("用户名或密码错误".into()));
+    }
+    Ok((wire, response))
+}
+
+fn changes_list(method: &str) -> bool {
+    !["get_", "list_", "search_", "query_"]
+        .iter()
+        .any(|prefix| method.starts_with(prefix))
+        && !method.ends_with("_attachment")
+        && !matches!(
+            method,
+            "message_search_scopes"
+                | "set_typing"
+                | "set_draft"
+                | "set_message_bookmark"
+                | "upload_avatar_chunk"
+                | "cancel_avatar_upload"
+                | "change_password"
+                | "revoke_login_session"
+                | "revoke_other_login_sessions"
+        )
+}
+
+impl<'a> Session<'a> {
+    fn new(store: Store, commands: Receiver<Command>, events: &'a Sender<Event>) -> Self {
+        Self {
+            store,
+            user: 0,
+            list: Default::default(),
+            link: Default::default(),
+            commands,
+            events,
+        }
+    }
+
     async fn emit(&self, event: Event) -> Result<()> {
         self.events
             .send(event)
@@ -58,126 +176,197 @@ impl Session<'_> {
             .map_err(|_| Error::Disconnected)
     }
 
-    async fn dispatch(
-        &self,
-        wire: &mut Wire,
-        frame: tokio_tungstenite::tungstenite::Message,
-    ) -> Result<()> {
-        if let Some((method, params)) = wire.dispatch(frame).await? {
-            if method == "conversation"
-                && params["removed"] == true
-                && let Some(room) = params["conversation"].as_i64().filter(|id| *id > 0)
-                && self
-                    .store
-                    .reject_room(room, "会话不可用", RoomRejection::Removed)?
-            {
-                self.outbox().await?;
-            }
-            self.emit(Event::Notification(method, params)).await?;
+    fn reserve(&mut self, method: &'static str) -> u64 {
+        self.link.tickets += 1;
+        let ticket = self.link.tickets;
+        self.link
+            .replies
+            .entry(method)
+            .or_default()
+            .push_back((ticket, None));
+        ticket
+    }
+
+    async fn settle(&mut self, method: &'static str, ticket: u64, event: Event) -> Result<()> {
+        let queue = self.link.replies.entry(method).or_default();
+        if let Some(slot) = queue.iter_mut().find(|(id, _)| *id == ticket) {
+            slot.1 = Some(event);
+        }
+        let mut ready = Vec::new();
+        while let Some((_, event)) = queue.pop_front_if(|(_, event)| event.is_some()) {
+            ready.extend(event);
+        }
+        for event in ready {
+            self.emit(event).await?;
         }
         Ok(())
     }
 
-    async fn call(&self, wire: &mut Wire, method: &str, params: &Value) -> Result<Value> {
+    async fn start(
+        &mut self,
+        wire: &mut Wire,
+        method: &str,
+        params: &Value,
+        waiting: Waiting,
+    ) -> Result<()> {
         let id = wire.start(method, params).await?;
-        loop {
-            let frame = wire.read().await?;
-            self.dispatch(wire, frame).await?;
-            if let Some(reply) = wire.take_reply(id) {
-                return reply.result;
-            }
-        }
+        self.link.waiting.insert(id, waiting);
+        Ok(())
     }
 
-    async fn authenticate(&mut self, wire: &mut Wire, login: &mut Login) -> Result<i64> {
-        let (secret, token) = self.store.credentials()?;
-        let response = if login.password.is_empty() {
-            let token =
-                token.ok_or_else(|| Error::Rejected("未保存登录凭证，请输入密码".into()))?;
-            self.call(
-                wire,
-                "resume_session",
-                &json!({"token":token,"device_secret":secret}),
-            )
-            .await?
-        } else {
-            if login.register {
-                self.call(
-                    wire,
-                    "register",
-                    &json!({"username":login.username,"password":login.password}),
-                )
-                .await?;
+    async fn notified(&mut self, wire: &mut Wire, method: String, params: Value) -> Result<()> {
+        let room = params["conversation"].as_i64().filter(|id| *id > 0);
+        match method.as_str() {
+            "message" => self.received(wire, &params).await?,
+            "message_updated" => self.updated(wire, &params).await?,
+            "reaction" | "poll_updated" => {
+                if let Some(room) = room {
+                    self.store.save_activity(room, &params)?;
+                }
             }
-            let password = std::mem::take(&mut login.password);
-            self.call(wire, "authenticate",&json!({"username":login.username,"password":password,
-                "device_secret":secret,"device_name":std::env::consts::OS,"client_type":"Rust Desktop"})).await?
-        };
-        if response["authenticated"] != true {
-            return Err(Error::Rejected("用户名或密码错误".into()));
+            "read" if params["user"] == self.user => {
+                self.read(wire, &params["conversation"], &params["message"])
+                    .await?;
+            }
+            "conversation" if params["removed"] == true => {
+                if let Some(room) = room {
+                    if self
+                        .store
+                        .reject_room(room, "会话不可用", RoomRejection::Removed)?
+                    {
+                        self.outbox().await?;
+                    }
+                    self.leave(room)?;
+                }
+                self.sync(wire).await?;
+            }
+            "conversation" | "conversation_view" | "join_request" | "contacts_changed"
+            | "friendship" | "blocks_changed" | "profile_changed" | "avatar" => {
+                if params["action"] == "clear"
+                    && let (Some(room), Some(through)) = (room, params["through"].as_i64())
+                {
+                    self.store.clear_history(room, through)?;
+                }
+                self.sync(wire).await?;
+            }
+            _ => {}
         }
-        let id = response["user"]
-            .as_i64()
-            .filter(|id| *id > 0)
-            .ok_or(Error::Disconnected)?;
-        self.store
-            .login(id, response["token"].as_str().filter(|s| !s.is_empty()))?;
-        Ok(id)
+        self.emit(Event::Notification(method, params)).await
+    }
+
+    /// 上次登录留下的会话列表和待发送内容，不等待连接即可显示。
+    async fn restore(&mut self) -> Result<()> {
+        let Some(user) = self.store.last_user()? else {
+            return Ok(());
+        };
+        if !self.load_list()? {
+            return Ok(());
+        }
+        self.user = user;
+        self.emit(Event::Restored(user)).await?;
+        self.emit(self.whole_list(false)).await?;
+        self.unsent().await
+    }
+
+    async fn unsent(&self) -> Result<()> {
+        self.outbox().await?;
+        self.emit(Event::Uploads(self.store.uploads()?)).await?;
+        for value in self.store.drafts(false)? {
+            if let Ok(d) = serde_json::from_value(value) {
+                self.emit(Event::Draft(d)).await?;
+            }
+        }
+        Ok(())
     }
 
     async fn run(&mut self, mut login: Login) -> Result<()> {
-        let mut socket = Wire::open(&login.server).await?;
-        let user = self.authenticate(&mut socket, &mut login).await?;
+        if login.password.is_empty() {
+            self.restore().await?;
+        }
+        let mut delay = 1;
+        let mut announced = self.user == 0;
         loop {
-            self.emit(Event::Online(user)).await?;
-            match self.online(&mut socket, user).await {
-                Err(Error::Disconnected) => {}
-                result => return result,
-            }
-            drop(socket);
-            self.sending = Default::default();
-            self.outbox().await?;
-            self.emit(Event::Offline).await?;
-            let mut delay = 1;
-            loop {
-                let wait = time::sleep(Duration::from_secs(delay));
-                tokio::pin!(wait);
+            let (secret, token) = self.store.credentials()?;
+            let outcome = {
+                let attempt = sign_in(&login, secret, token, self.user != 0);
+                tokio::pin!(attempt);
                 loop {
                     tokio::select! {
-                        _=&mut wait=>break,
-                        cmd=self.commands.recv()=>match cmd {
-                            None=>return Ok(()),
-                            Some(Command::Logout)=>{
-                                self.store.forget(false)?;
-                                return Err(Error::Rejected("本机已退出，服务器未确认撤销登录".into()))
-                            }
-                            Some(Command::Retry(_))=>{
-                                self.emit(Event::Error("网络断开，恢复连接后再试".into())).await?;
-                            }
-                            Some(cmd)=>self.local(cmd,None).await?,
+                        outcome = &mut attempt => break outcome,
+                        cmd = self.commands.recv(), if self.user != 0 => {
+                            if !self.offline(cmd).await? { return Ok(()) }
                         }
                     }
                 }
-                delay = (delay * 2).min(30);
-                if let Ok(mut next) = Wire::open(&login.server).await {
-                    match self.authenticate(&mut next, &mut login).await {
-                        Ok(id) if id == user => {
-                            socket = next;
-                            break;
-                        }
-                        Err(Error::Disconnected) => continue,
-                        Err(e) => return Err(e),
-                        Ok(_) => return Err(Error::Revoked),
+            };
+            match outcome {
+                Ok((mut wire, response)) => {
+                    login.password.clear();
+                    let known = self.user;
+                    let user = response["user"]
+                        .as_i64()
+                        .filter(|id| *id > 0)
+                        .ok_or(Error::Disconnected)?;
+                    if known != 0 && known != user {
+                        return Err(Error::Revoked);
                     }
+                    self.store
+                        .login(user, response["token"].as_str().filter(|s| !s.is_empty()))?;
+                    self.user = user;
+                    self.emit(Event::Online(user)).await?;
+                    if known == 0 && self.load_list()? {
+                        self.emit(self.whole_list(false)).await?;
+                    }
+                    match self.online(&mut wire).await {
+                        Err(Error::Disconnected) => {}
+                        result => return result,
+                    }
+                    self.link = Default::default();
+                    self.outbox().await?;
+                    self.emit(Event::Offline).await?;
+                    announced = true;
+                    delay = 1;
+                }
+                Err(Error::Disconnected) if self.user != 0 => {
+                    if !std::mem::replace(&mut announced, true) {
+                        self.emit(Event::Offline).await?;
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+            let wait = time::sleep(Duration::from_secs(delay));
+            tokio::pin!(wait);
+            loop {
+                tokio::select! {
+                    _ = &mut wait => break,
+                    cmd = self.commands.recv() => if !self.offline(cmd).await? { return Ok(()) },
                 }
             }
+            delay = (delay * 2).min(30);
         }
+    }
+
+    /// 没有连接时处理界面的命令，返回是否继续运行。
+    async fn offline(&mut self, cmd: Option<Command>) -> Result<bool> {
+        match cmd {
+            None => return Ok(false),
+            Some(Command::Logout) => {
+                self.store.forget(false)?;
+                return Err(Error::Rejected("本机已退出，服务器未确认撤销登录".into()));
+            }
+            Some(Command::Retry(_)) => {
+                self.emit(Event::Error("网络断开，恢复连接后再试".into()))
+                    .await?;
+            }
+            Some(cmd) => self.local(cmd, None).await?,
+        }
+        Ok(true)
     }
 
     async fn outbox(&self) -> Result<()> {
         let mut pending = self.store.pending()?;
         for item in &mut pending {
-            if self.sending.contains(item.id) {
+            if self.link.sending.contains(item.id) {
                 item.state = OutboxState::Sending;
             }
         }
@@ -229,7 +418,8 @@ impl Session<'_> {
                 let _ = reply.send(Err("网络断开，恢复连接后再试".into()));
                 return Ok(());
             }
-            Command::Call("set_typing", _) => return Ok(()),
+            Command::Call("set_typing", _) | Command::Refresh => return Ok(()),
+            Command::Call("get_messages", params) => return self.stored_page(params).await,
             Command::Call(method, _) => {
                 return self
                     .emit(Event::CallFailed {
@@ -245,36 +435,47 @@ impl Session<'_> {
             }
         }
         if let Some(wire) = wire {
-            self.sending.flush(&self.store, wire).await?;
+            self.link.sending.flush(&self.store, wire).await?;
         }
         self.outbox().await
     }
 
-    async fn sync_drafts(&self, wire: &mut Wire) -> Result<()> {
+    async fn sync_drafts(&mut self, wire: &mut Wire) -> Result<()> {
         for params in self.store.drafts(true)? {
-            match self.call(wire, "set_draft", &params).await {
-                Ok(result) => {
-                    if let Ok(draft) = serde_json::from_value::<Draft>(result)
-                        && params["conversation"] == draft.conversation
-                        && let Some(submitted) = params["edited"].as_i64()
-                    {
-                        if draft.edited < submitted {
-                            if self.store.adjust_draft(submitted, &draft)? {
-                                self.emit(Event::DraftAdjusted { submitted, draft }).await?;
-                            }
-                        } else {
-                            self.store.save(&draft, false)?;
-                            self.emit(Event::Draft(draft)).await?;
-                        }
-                    }
-                }
-                Err(Error::Rejected(_)) => {
-                    if let Ok(d) = serde_json::from_value(params) {
-                        self.store.save(&d, false)?;
-                    }
-                }
-                Err(e) => return Err(e),
+            let submitted = self.link.waiting.values().any(
+                |w| matches!(w, Waiting::Draft(p) if p["conversation"] == params["conversation"]),
+            );
+            if !submitted {
+                self.start(wire, "set_draft", &params, Waiting::Draft(params.clone()))
+                    .await?;
             }
+        }
+        Ok(())
+    }
+
+    async fn draft_saved(&self, params: Value, result: Result<Value>) -> Result<()> {
+        match result {
+            Ok(result) => {
+                if let Ok(draft) = serde_json::from_value::<Draft>(result)
+                    && params["conversation"] == draft.conversation
+                    && let Some(submitted) = params["edited"].as_i64()
+                {
+                    if draft.edited < submitted {
+                        if self.store.adjust_draft(submitted, &draft)? {
+                            self.emit(Event::DraftAdjusted { submitted, draft }).await?;
+                        }
+                    } else {
+                        self.store.save(&draft, false)?;
+                        self.emit(Event::Draft(draft)).await?;
+                    }
+                }
+            }
+            Err(Error::Rejected(_)) => {
+                if let Ok(d) = serde_json::from_value(params) {
+                    self.store.save(&d, false)?;
+                }
+            }
+            Err(e) => return Err(e),
         }
         Ok(())
     }
@@ -284,14 +485,11 @@ impl Session<'_> {
         self.emit(Event::Uploads(self.store.uploads()?)).await
     }
 
-    async fn check_receipt(&self, wire: &mut Wire, user: i64, job: &Upload) -> Result<()> {
-        match self
-            .call(wire, "query_attachment", &json!({"upload":job.id}))
-            .await
-        {
+    async fn check_receipt(&self, job: Upload, result: Result<Value>) -> Result<()> {
+        match result {
             Ok(status) => {
                 let receipt = &status["message"];
-                if receipt["from"] == user && job.matches_receipt(receipt) {
+                if receipt["from"] == self.user && job.matches_receipt(receipt) {
                     self.forget_upload(job.id).await?;
                 }
             }
@@ -303,13 +501,13 @@ impl Session<'_> {
     }
 
     // 注销、取消上传和草稿同步必须在会话内完成，即便发起请求的窗口已经关闭。
-    async fn remote_call(
+    async fn finish_call(
         &mut self,
         wire: &mut Wire,
         method: &'static str,
         params: &Value,
+        result: Result<Value>,
     ) -> Result<Option<Value>> {
-        let result = self.call(wire, method, params).await;
         if method == "cancel_attachment" {
             let id = params["upload"]
                 .as_i64()
@@ -328,61 +526,144 @@ impl Session<'_> {
             Err(e @ Error::MissingUpload) => return Err(Error::Rejected(e.reason())),
             value => value?,
         };
-        if method == "delete_account" && result["deleted"] == true {
-            self.store.forget(true)?;
-            self.emit(Event::LoggedOut("已注销账号".into())).await?;
-            return Ok(None);
-        }
-        if method == "get_drafts"
-            && let Some(drafts) = result["drafts"].as_array()
-        {
-            for draft in drafts {
-                if let Ok(d) = serde_json::from_value::<Draft>(draft.clone()) {
-                    self.store.save(&d, false)?;
-                    self.emit(Event::Draft(d)).await?;
+        match method {
+            "delete_account" if result["deleted"] == true => {
+                self.store.forget(true)?;
+                self.emit(Event::LoggedOut("已注销账号".into())).await?;
+                return Ok(None);
+            }
+            "get_drafts" => {
+                for draft in result["drafts"].as_array().into_iter().flatten() {
+                    if let Ok(d) = serde_json::from_value::<Draft>(draft.clone()) {
+                        self.store.save(&d, false)?;
+                        self.emit(Event::Draft(d)).await?;
+                    }
                 }
             }
+            "mark_read" => {
+                self.read(wire, &params["conversation"], &result["message"])
+                    .await?;
+            }
+            "finish_attachment" => self.received(wire, &result).await?,
+            "edit_message" | "delete_message" => self.updated(wire, &result).await?,
+            "set_message_reaction" | "vote_poll" | "close_poll" | "get_poll" => {
+                if let Some(room) = params["conversation"].as_i64() {
+                    let mut update = result.clone();
+                    update["message"] = params["message"].clone();
+                    self.store.save_activity(room, &update)?;
+                }
+            }
+            _ if changes_list(method) => self.sync(wire).await?,
+            _ => {}
         }
         Ok(Some(result))
+    }
+
+    /// 处理一条回复，返回是否继续运行。
+    async fn complete(&mut self, wire: &mut Wire, reply: Reply) -> Result<bool> {
+        if let Some(params) = self.link.sending.take(reply.id) {
+            self.finish_send(wire, params, reply).await?;
+            self.link.sending.flush(&self.store, wire).await?;
+            self.outbox().await?;
+            return Ok(true);
+        }
+        let waiting = self
+            .link
+            .waiting
+            .remove(&reply.id)
+            .ok_or(Error::Disconnected)?;
+        match waiting {
+            Waiting::Sync => self.synced(wire, reply.result).await?,
+            Waiting::Page(load) => self.page_loaded(wire, load, reply.result).await?,
+            Waiting::Draft(params) => self.draft_saved(params, reply.result).await?,
+            Waiting::Receipt(job) => self.check_receipt(job, reply.result).await?,
+            Waiting::Request {
+                method,
+                params,
+                reply: receiver,
+            } => {
+                let result = match self.finish_call(wire, method, &params, reply.result).await {
+                    Ok(Some(value)) => Ok(value),
+                    Ok(None) => return Ok(false),
+                    Err(Error::Rejected(e)) => Err(e),
+                    Err(e) => return Err(e),
+                };
+                let _ = receiver.send(result);
+            }
+            Waiting::Call {
+                method,
+                ticket,
+                mut params,
+            } => {
+                let event = match self.finish_call(wire, method, &params, reply.result).await {
+                    Ok(None) => return Ok(false),
+                    Ok(Some(result)) => {
+                        if method == "change_password" {
+                            params = Value::Null
+                        }
+                        Event::Reply {
+                            method,
+                            params,
+                            result,
+                        }
+                    }
+                    Err(Error::Rejected(reason)) => Event::CallFailed { method, reason },
+                    Err(e) => return Err(e),
+                };
+                self.settle(method, ticket, event).await?;
+            }
+        }
+        Ok(true)
     }
 
     async fn handle(&mut self, wire: &mut Wire, cmd: Command) -> Result<bool> {
         match cmd {
             Command::Logout => {
                 self.store.forget(false)?;
-                let status = match self.call(wire, "logout_session", &json!({})).await {
+                let status = match call(wire, "logout_session", &json!({})).await {
                     Ok(_) | Err(Error::Revoked) => "已退出登录",
                     _ => "本机已退出，服务器未确认撤销登录",
                 };
                 self.emit(Event::LoggedOut(status.into())).await?;
                 return Ok(false);
             }
+            Command::Refresh => self.sync(wire).await?,
             Command::Request(method, params, reply) if !reply.is_closed() => {
-                let result = match self.remote_call(wire, method, &params).await {
-                    Ok(Some(value)) => Ok(value),
-                    Ok(None) => return Ok(false),
-                    Err(Error::Rejected(e)) => Err(e),
-                    Err(e) => return Err(e),
-                };
-                let _ = reply.send(result);
-            }
-            Command::Request(..) => {}
-            Command::Call(method, mut params) => {
-                match self.remote_call(wire, method, &params).await {
-                    Ok(None) => return Ok(false),
-                    Ok(Some(result)) => {
-                        if method == "change_password" {
-                            params = Value::Null
-                        }
-                        self.emit(Event::Reply {
-                            method,
-                            params,
-                            result,
-                        })
-                        .await?;
+                match wire.start(method, &params).await {
+                    Ok(id) => {
+                        self.link.waiting.insert(
+                            id,
+                            Waiting::Request {
+                                method,
+                                params,
+                                reply,
+                            },
+                        );
                     }
                     Err(Error::Rejected(reason)) => {
-                        self.emit(Event::CallFailed { method, reason }).await?
+                        let _ = reply.send(Err(reason));
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            Command::Request(..) => {}
+            Command::Call("get_messages", params) => self.open_page(wire, params).await?,
+            Command::Call(method, params) => {
+                let ticket = self.reserve(method);
+                match wire.start(method, &params).await {
+                    Ok(id) => {
+                        self.link.waiting.insert(
+                            id,
+                            Waiting::Call {
+                                method,
+                                ticket,
+                                params,
+                            },
+                        );
+                    }
+                    Err(Error::Rejected(reason)) => {
+                        self.settle(method, ticket, Event::CallFailed { method, reason })
+                            .await?
                     }
                     Err(e) => return Err(e),
                 }
@@ -395,64 +676,39 @@ impl Session<'_> {
         Ok(true)
     }
 
-    async fn refresh_muted(&self, wire: &mut Wire) -> Result<()> {
-        if !self.store.has_muted()? {
-            return Ok(());
-        }
-        let scopes = match self.call(wire, "message_search_scopes", &json!({})).await {
-            Ok(scopes) => scopes,
-            Err(Error::Rejected(_)) => return Ok(()),
-            Err(error) => return Err(error),
-        };
-        // 只有完整的成员列表才能证明用户在离线期间已经退群。
-        if let Some(scopes) = scopes.as_array()
-            && let Some(rooms) = scopes
-                .iter()
-                .map(|item| item["id"].as_i64().filter(|id| *id > 0))
-                .collect::<Option<Vec<_>>>()
-            && self.store.reconcile_muted(&rooms)?
-        {
-            self.outbox().await?;
-        }
-        Ok(())
-    }
-
-    async fn online(&mut self, wire: &mut Wire, user: i64) -> Result<()> {
+    async fn online(&mut self, wire: &mut Wire) -> Result<()> {
         let mut interval = time::interval(Duration::from_millis(900));
         interval.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
-        self.sending.flush(&self.store, wire).await?;
-        self.outbox().await?;
-        let uploads = self.store.uploads()?;
-        let mut pending: Vec<_> = uploads
-            .iter()
-            .filter(|job| job.confirmed == job.size)
-            .cloned()
-            .collect();
-        self.emit(Event::Uploads(uploads)).await?;
-        for value in self.store.drafts(false)? {
-            if let Ok(d) = serde_json::from_value(value) {
-                self.emit(Event::Draft(d)).await?;
-            }
-        }
-        self.refresh_muted(wire).await?;
+        self.link.sending.flush(&self.store, wire).await?;
+        self.sync(wire).await?;
+        self.unsent().await?;
+        let mut unconfirmed = self.store.uploads()?;
+        unconfirmed.retain(|job| job.confirmed == job.size);
         loop {
-            if self.finish_sends(wire).await? {
-                self.sending.flush(&self.store, wire).await?;
-                self.outbox().await?;
+            while let Some(reply) = wire.next_reply() {
+                if !self.complete(wire, reply).await? {
+                    return Ok(());
+                }
             }
             tokio::select! {
-                frame = wire.read() => self.dispatch(wire, frame?).await?,
+                frame = wire.read() => {
+                    if let Some((method, params)) = wire.dispatch(frame?).await? {
+                        self.notified(wire, method, params).await?;
+                    }
+                }
                 _ = interval.tick() => {
                     self.sync_drafts(wire).await?;
+                    self.sync_if_due(wire).await?;
                     // 登录和重连不等待整批上传查询；每轮最多核对一条已完成分片的任务。
-                    if let Some(job) = pending.pop() {
-                        self.check_receipt(wire, user, &job).await?;
+                    if let Some(job) = unconfirmed.pop() {
+                        let params = json!({"upload":job.id});
+                        self.start(wire, "query_attachment", &params, Waiting::Receipt(job)).await?;
                     }
                 },
                 cmd = self.commands.recv() => {
                     let Some(cmd)=cmd else { return Ok(()) };
                     if let Command::Remove(id) | Command::Retry(id) = cmd
-                        && self.sending.contains(id)
+                        && self.link.sending.contains(id)
                     {
                         self.emit(Event::Error("消息正在发送，暂时无法操作".into())).await?;
                         continue;

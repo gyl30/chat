@@ -26,10 +26,7 @@ impl App {
         {
             return chat_client::Posting::Blocked;
         }
-        chat_client::Posting::for_room(
-            room,
-            self.data.conversations_at.unwrap_or_else(Instant::now),
-        )
+        chat_client::Posting::for_room(room)
     }
 
     pub(super) fn may_send(&self, id: i64) -> bool {

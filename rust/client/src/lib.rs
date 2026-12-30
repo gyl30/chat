@@ -147,15 +147,29 @@ pub enum Command {
     ForgetUpload(i64),
     Retry(i64),
     Remove(i64),
+    /// 重新核对会话列表。
+    Refresh,
     Logout,
 }
 
 #[derive(Clone, Debug)]
 pub enum Event {
+    /// 尚未连接，先显示上次登录的本地副本。
+    Restored(i64),
     Online(i64),
     Offline,
     LoggedOut(String),
     Notification(String, Value),
+    /// 开始核对会话列表，随后会收到 `settled` 的列表。
+    Syncing,
+    Conversations(conversations::ListUpdate),
+    /// 收发消息或已读改变的一个会话，先于对应的通知或回复送达。
+    Conversation(Value),
+    /// 打开会话时先显示的本地内容，正式结果仍由 `get_messages` 的回复给出。
+    StoredPage {
+        conversation: i64,
+        result: Value,
+    },
     Reply {
         method: &'static str,
         params: Value,

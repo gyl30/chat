@@ -277,17 +277,56 @@ impl Chat {
             }
             _ => return,
         };
+        self.show_first(snapshot, position);
+    }
+
+    /// 首页返回之前先显示的内容。
+    fn show_first(&mut self, shown: Snapshot, position: Position) {
         // 离开期间有新消息时，末尾与最新消息之间存在空缺。
-        let last = snapshot.messages.last().map_or(0, |m| m.id);
+        let room = self.state.active;
+        let last = shown.messages.last().map_or(0, |m| m.id);
         let behind = self
             .state
             .rooms
             .iter()
             .any(|r| r.id == room && r.last_id > last);
-        self.state.messages = snapshot.messages;
-        self.state.more_history = snapshot.more_history;
-        self.state.more_newer = snapshot.more_newer || behind;
+        self.state.messages = shown.messages;
+        self.state.more_history = shown.more_history;
+        self.state.more_newer = shown.more_newer || behind;
         self.scroll_to(position);
+    }
+
+    /// 本地保存的内容先于服务端的回复到达。
+    pub(super) fn show_stored(&mut self, room: i64, page: &Value) {
+        if room != self.state.active || !self.state.messages.is_empty() {
+            return;
+        }
+        let position = match self.reading.pending {
+            Some(Destination::Unread | Destination::Latest) => Position::default(),
+            Some(Destination::Restore(position)) => position,
+            Some(Destination::Locate(message)) => Position { message, offset: 0 },
+            Some(Destination::Page) | None => return,
+        };
+        let mut messages: Vec<_> = page["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| self.resolve_message(v))
+            .collect();
+        if messages.is_empty() {
+            return;
+        }
+        let count = messages.len();
+        Message::group(&mut messages, 0, count);
+        let shown = Snapshot {
+            messages,
+            more_history: page["has_more"] == true,
+            more_newer: page["has_newer"] == true,
+        };
+        self.show_first(shown, position);
+        self.receipts.merge_history(page, self.state.user);
+        self.sync_receipts();
+        self.state.loading = false;
     }
 
     /// 长时间停在末尾时丢弃过早的消息，需要时可以重新加载。
@@ -524,14 +563,10 @@ mod tests {
             Client::from_parts(commands, Default::default()),
             ReceiverStream::new(tokio::sync::mpsc::channel(1).1),
         ));
-        chat.event(Event::Reply {
-            method: "get_conversations",
-            params: json!({}),
-            result: json!({"conversations":[
-                {"kind":"group","id":7,"activity":9,"last":{"id":3}},
-                {"kind":"group","id":8,"activity":5,"last":{"id":0}},
-            ]}),
-        });
+        chat.listed(&json!({"conversations":[
+            {"kind":"group","id":7,"activity":9,"last":{"id":3}},
+            {"kind":"group","id":8,"activity":5,"last":{"id":0}},
+        ]}));
         (chat, sent)
     }
 
@@ -563,6 +598,9 @@ mod tests {
                 json!({"id":id,"conversation":7,"from":2,"text":"新"}),
             ));
         }
+        chat.event(Event::Conversation(
+            json!({"kind":"group","id":7,"activity":11,"last":{"id":5}}),
+        ));
         assert!(chat.dispatch(Action::Open { id: 7 }));
         assert_eq!(chat.state.messages.len(), 3);
         assert!(chat.state.more_newer, "离开期间的消息尚未补齐");

@@ -8,8 +8,8 @@ impl Chat {
     }
 
     pub(crate) fn flush_notifications(&mut self) {
-        // 等待完整的会话快照，避免使用旧的免打扰设置或漏掉后续分页中的会话。
-        if !self.state.online || self.refreshing.is_some() {
+        // 等待核对完成，避免使用旧的免打扰设置或漏掉新的会话。
+        if !self.state.online || !self.synced {
             return;
         }
         let rooms = &self.state.rooms;

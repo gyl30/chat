@@ -77,11 +77,7 @@ impl App {
             Event::Notification(kind, _) if kind == "message" => {
                 (self.data.conversations.as_slice(), false)
             }
-            Event::Reply {
-                method: "get_conversations",
-                result,
-                ..
-            } => (items(&result["conversations"]), !result["next"].is_object()),
+            Event::Conversations(update) => (update.conversations.as_slice(), update.settled),
             _ => return Task::none(),
         };
         notices.flush(

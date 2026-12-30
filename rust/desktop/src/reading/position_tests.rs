@@ -49,7 +49,7 @@ impl Screen {
             requests: Vec::new(),
             read: 120,
         };
-        screen.event(Event::Online(ME));
+        screen.connect();
         let task = screen.app.open(ROOM, None);
         screen.run(task);
         screen
@@ -78,7 +78,13 @@ impl Screen {
 
     fn reconnect(&mut self) {
         self.event(Event::Offline);
+        self.connect();
+    }
+
+    fn connect(&mut self) {
         self.event(Event::Online(ME));
+        self.event(crate::updates::listed(json!([
+            {"id":ROOM,"kind":"group","username":"工作群","speech_role":0}])));
     }
 
     fn scroll(&mut self, y: f32) {
@@ -138,8 +144,6 @@ impl Screen {
 
     fn serve(&mut self, method: &'static str, params: Value) {
         let result = match method {
-            "get_conversations" => json!({"conversations":[
-                {"id":ROOM,"kind":"group","username":"工作群","speech_role":0}]}),
             "mark_read" => {
                 self.read = self.read.max(number(&params["message"]));
                 json!({})
@@ -433,4 +437,26 @@ fn a_failed_page_keeps_the_shown_content_and_its_history() {
         screen.app.recent.take(9).is_none(),
         "不能再次显示已撤回的正文"
     );
+}
+
+#[test]
+fn a_stored_page_shows_the_end_without_marking_it_read() {
+    let mut screen = Screen::open();
+    let task = screen.app.open(9, None);
+    screen.run(task);
+    screen.app.recent.take(ROOM);
+    screen.read = 100;
+    let params = json!({"conversation":ROOM});
+    let mut result = screen.page(&params).unwrap();
+    result["messages"].as_array_mut().unwrap().truncate(48);
+    let _ = screen.app.open(ROOM, None);
+    while screen.commands.try_recv().is_ok() {}
+    screen.event(Event::StoredPage {
+        conversation: ROOM,
+        result,
+    });
+    assert_eq!((screen.last(), screen.read), (118, 100));
+    assert!(screen.app.timeline.opening && !screen.app.timeline.scrolled_up);
+    screen.serve("get_messages", params);
+    assert_eq!((screen.last(), screen.read), (120, 120));
 }
