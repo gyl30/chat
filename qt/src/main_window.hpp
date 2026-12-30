@@ -89,7 +89,8 @@ class main_window final : public QMainWindow
     void set_login_busy(bool busy);
     void show_login_error(QString message);
     void show_registration_error(QString message);
-    void show_authenticated_page(qint64 user);
+    void show_chat_page(qint64 user);
+    void load_account();
     void begin_reconnect();
     void finish_reconnect();
     void return_to_login(QString message);
@@ -109,6 +110,7 @@ class main_window final : public QMainWindow
     bool close_to_tray_ = false;
     bool quit_confirmed_ = false;
     QHash<qint64, qint64> unconfirmed_clears_;
+    QSet<qint64> presence_users_;
     desktop_notifier* notifier_ = nullptr;
     std::unique_ptr<message_notifications> notifications_;
     reconnect_controller* reconnect_ = nullptr;

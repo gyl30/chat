@@ -107,6 +107,9 @@ add_library(sdk STATIC
     client/src/text_outbox.cpp
     client/src/draft_sync.cpp
     client/src/local_account.cpp
+    client/src/local_copy.cpp
+    client/src/local_store.cpp
+    client/src/message_sync.cpp
     client/src/attachment_transfer.cpp
     client/src/client.cpp
     client/src/server_url.cpp

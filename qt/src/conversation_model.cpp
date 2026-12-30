@@ -2,7 +2,17 @@
 #include <chat/text.hpp>
 #include "avatar.hpp"
 
+#include <algorithm>
+#include <tuple>
 #include <utility>
+
+namespace
+{
+bool listed_before(conversation_data const& a, conversation_data const& b)
+{
+    return std::tie(a.pinned, a.activity, a.id) > std::tie(b.pinned, b.activity, b.id);
+}
+}
 
 conversation_model::conversation_model(QObject* parent, avatar_cache* avatars) : QAbstractListModel(parent), avatars_(avatars)
 {
@@ -159,41 +169,34 @@ void conversation_model::set_folders(conversation_folder_list folders)
     }
     beginResetModel();
     folders_ = std::move(folders);
-    build_rows();
+    rows_ = rows_for(conversations_);
     endResetModel();
 }
 
-void conversation_model::build_rows()
+QList<int> conversation_model::rows_for(QList<conversation_data> const& conversations) const
 {
-    rows_.clear();
-    if (folders_.isEmpty())
-    {
-        for (int i = 0; i < conversations_.size(); ++i)
-        {
-            rows_.append(i);
-        }
-        return;
-    }
+    QList<int> rows;
     QHash<qint64, QList<int>> groups;
-    for (int i = 0; i < conversations_.size(); ++i)
+    for (int i = 0; i < conversations.size(); ++i)
     {
-        groups[conversations_[i].folder].append(i);
+        groups[conversations[i].folder].append(i);
     }
     for (int i = 0; i < folders_.size(); ++i)
     {
-        rows_.append(-i - 1);
-        rows_.append(groups.take(folders_[i].first));
+        rows.append(-i - 1);
+        rows.append(groups.take(folders_[i].first));
     }
-    for (int i = 0; i < conversations_.size(); ++i)
+    for (int i = 0; i < conversations.size(); ++i)
     {
-        if (groups.contains(conversations_[i].folder))
+        if (groups.contains(conversations[i].folder))
         {
-            rows_.append(i);
+            rows.append(i);
         }
     }
+    return rows;
 }
 
-void conversation_model::set_conversations(QList<conversation_data> conversations)
+void conversation_model::observe_avatars(QList<conversation_data> const& conversations)
 {
     if (avatars_)
     {
@@ -202,11 +205,82 @@ void conversation_model::set_conversations(QList<conversation_data> conversation
             avatars_->observe(item.avatar_key(), item.avatar);
         }
     }
+}
+
+void conversation_model::set_conversations(QList<conversation_data> conversations)
+{
+    observe_avatars(conversations);
+    std::ranges::sort(conversations, listed_before);
     beginResetModel();
     conversations_ = std::move(conversations);
     apply_blocks();
-    build_rows();
+    rows_ = rows_for(conversations_);
     endResetModel();
+}
+
+void conversation_model::merge(QList<conversation_data> changed, QList<qint64> const& removed)
+{
+    if (changed.isEmpty() && removed.isEmpty())
+    {
+        return;
+    }
+    if (changed.size() == 1 && removed.isEmpty() && move_changed(changed.front()))
+    {
+        return;
+    }
+    QHash<qint64, conversation_data> updates;
+    for (auto& item : changed)
+    {
+        updates.insert(item.id, std::move(item));
+    }
+    auto merged = conversations_;
+    merged.removeIf([&](auto const& item) { return removed.contains(item.id) || updates.contains(item.id); });
+    merged.append(updates.values());
+    set_conversations(std::move(merged));
+}
+
+bool conversation_model::move_changed(conversation_data& changed)
+{
+    auto const old = index_for_conversation(changed.id);
+    if (!old.isValid())
+    {
+        return false;
+    }
+    auto const& shown = conversations_[rows_[old.row()]];
+    if (shown.folder != changed.folder || shown.hidden != changed.hidden || shown.display_name() != changed.display_name())
+    {
+        return false;
+    }
+    observe_avatars({changed});
+    changed.peer_blocked = changed.direct() && blocked_.contains(changed.user);
+    auto const folder = changed.folder;
+    auto conversations = conversations_;
+    conversations.removeAt(rows_[old.row()]);
+    auto const position = std::ranges::lower_bound(conversations, changed, listed_before) - conversations.begin();
+    conversations.insert(position, std::move(changed));
+    auto rows = rows_for(conversations);
+    auto const row = static_cast<int>(rows.indexOf(static_cast<int>(position)));
+    auto const moved = row != old.row();
+    if (moved)
+    {
+        beginMoveRows({}, old.row(), old.row(), {}, row > old.row() ? row + 1 : row);
+    }
+    conversations_ = std::move(conversations);
+    rows_ = std::move(rows);
+    if (moved)
+    {
+        endMoveRows();
+    }
+    emit dataChanged(index(row), index(row));
+    for (int i = 0; i < folders_.size(); ++i)
+    {
+        if (folders_[i].first == folder)
+        {
+            auto const header = index(static_cast<int>(rows_.indexOf(-i - 1)));
+            emit dataChanged(header, header, {kUnreadRole});
+        }
+    }
+    return true;
 }
 
 void conversation_model::set_blocked_users(QSet<qint64> users)
@@ -262,7 +336,7 @@ void conversation_model::remove_conversation(qint64 conversation)
     }
     beginResetModel();
     conversations_.removeAt(rows_[item.row()]);
-    build_rows();
+    rows_ = rows_for(conversations_);
     endResetModel();
 }
 
@@ -306,8 +380,9 @@ void conversation_model::set_pinned(qint64 conversation, bool pinned)
     {
         return;
     }
-    conversations_[rows_[item_index.row()]].pinned = pinned;
-    emit dataChanged(item_index, item_index, {kPinnedRole});
+    auto item = conversations_[rows_[item_index.row()]];
+    item.pinned = pinned;
+    move_changed(item);
 }
 
 conversation_data const* conversation_model::conversation_at(QModelIndex const& index) const

@@ -1,6 +1,8 @@
 #ifndef CHAT_QT_SRC_CONVERSATION_DATA_HPP
 #define CHAT_QT_SRC_CONVERSATION_DATA_HPP
 
+#include <optional>
+
 #include <QList>
 #include <chat/conversation.hpp>
 #include <QDateTime>
@@ -28,6 +30,7 @@ struct conversation_data
     QString display_name() const { return user_display_name(username, nickname, remark); }
     qint64 last_message_id = 0;
     qint64 last_timestamp = 0;
+    qint64 activity = 0;
     QString last_text;
     quint64 unread = 0;
     bool online = false;
@@ -73,7 +76,19 @@ struct conversation_data
     }
 };
 
+struct conversation_changes
+{
+    qint64 user = 0;
+    bool complete = false;
+    bool replaced = false;
+    std::optional<conversation_folder_list> folders;
+    QList<conversation_data> conversations;
+    QList<qint64> removed;
+    QList<user_data> people;
+    QString error;
+};
+
 Q_DECLARE_METATYPE(conversation_data)
-Q_DECLARE_METATYPE(QList<conversation_data>)
+Q_DECLARE_METATYPE(conversation_changes)
 
 #endif

@@ -137,7 +137,7 @@ void text_outbox::send(pending_text item)
                            sending_.erase(item.conversation);
                            if (response)
                            {
-                               auto value = read_receipt(*response);
+                               auto value = host_.accept_message(*response);
                                if (!journal().exec("DELETE FROM text_outbox WHERE user=? AND client=?", user, item.client_id))
                                {
                                    diagnostics::log("layer=sdk event=outbox_removed user={} conversation={} client_id={} message_id={}",

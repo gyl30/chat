@@ -107,8 +107,7 @@ class chat_widget final : public QWidget
     void set_conversations_error(QString message);
     void set_connection_available(bool available);
     void set_connection_status(QString text, bool retry_enabled);
-    void set_folders(conversation_folder_list folders);
-    void set_conversations(QList<conversation_data> conversations);
+    void apply_conversations(conversation_changes changes);
     void set_presences(QList<presence_data> users);
     void set_presence(presence_data user);
     void set_messages(qint64 conversation,
@@ -117,7 +116,9 @@ class chat_widget final : public QWidget
                       history_page page,
                       bool has_more,
                       bool has_newer,
-                      std::optional<qint64> first_unread);
+                      std::optional<qint64> first_unread,
+                      bool reset,
+                      bool local);
     void set_read_message(qint64 conversation, qint64 user, qint64 message);
     void invalidate_members(qint64 conversation);
     void set_typing(qint64 conversation, qint64 user, QString username, bool typing);
@@ -246,6 +247,7 @@ class chat_widget final : public QWidget
     void show_outgoing();
     void settle(message_data const& message);
     void leave_conversation(qint64 conversation);
+    void drop_unlisted();
     void edit_message(qint64 conversation, QPersistentModelIndex const& target);
     bool can_edit(QModelIndex const& index) const;
     void edit_last_message();
@@ -306,6 +308,7 @@ class chat_widget final : public QWidget
     QString self_nickname_;
     qint64 active_conversation_ = 0;
     qint64 active_peer_ = 0;
+    qint64 unlisted_ = 0;
     chat::conversation_kind active_kind_ = chat::conversation_kind::kDirect;
     bool active_group() const { return active_kind_ == chat::conversation_kind::kGroup; }
     bool active_channel() const { return active_kind_ == chat::conversation_kind::kChannel; }

@@ -932,23 +932,8 @@ void chat_widget::connect_chat_controls()
     connect(conversations_,
             &QAbstractItemModel::modelReset,
             this,
-            [this]
-            {
-                conversation_list_->refresh_filter();
-                update_request_banner();
-            });
-    connect(conversations_,
-            &QAbstractItemModel::dataChanged,
-            this,
-            [this](QModelIndex const&, QModelIndex const&, QList<int> const& roles)
-            {
-                if (roles.isEmpty() || roles.contains(Qt::DisplayRole) || roles.contains(conversation_model::kUsernameRole) ||
-                    roles.contains(conversation_model::kLastTextRole))
-                {
-                    conversation_list_->refresh_filter();
-                }
-                update_request_banner();
-            });
+            &chat_widget::update_request_banner);
+    connect(conversations_, &QAbstractItemModel::dataChanged, this, &chat_widget::update_request_banner);
     connect(&avatars_,
             &avatar_cache::changed,
             this,
@@ -1280,35 +1265,87 @@ void chat_widget::set_connection_status(QString text, bool retry_enabled)
     connection_status_->setVisible(active_conversation_ > 0 && !connection_status_->text().isEmpty());
 }
 
-void chat_widget::set_conversations(QList<conversation_data> conversations)
+void chat_widget::apply_conversations(conversation_changes changes)
 {
+    if (changes.user != self_user_)
+    {
+        return;
+    }
+    if (changes.folders)
+    {
+        conversations_->set_folders(std::move(*changes.folders));
+    }
+    for (auto const& person : changes.people)
+    {
+        avatars_.observe(person.id, person.avatar);
+        update_author(person.id, user_display_name(person.username, person.nickname, contacts_->remark(person.id)));
+    }
     auto const previous_user = active_conversation_;
-    if (previous_user > 0 && std::ranges::find(conversations, previous_user, &conversation_data::id) == conversations.end())
+    auto const updated = [&changes](qint64 id) { return std::ranges::contains(changes.conversations, id, &conversation_data::id); };
+    if (changes.complete)
+    {
+        for (auto const& item : conversations_->items())
+        {
+            if (!updated(item.id))
+            {
+                changes.removed.push_back(item.id);
+            }
+        }
+    }
+    if (updated(unlisted_))
+    {
+        unlisted_ = 0;
+    }
+    if (previous_user > 0 && changes.removed.contains(previous_user))
     {
         if (active_channel())
         {
             close_conversation(previous_user);
         }
-        else if (auto current = conversation(previous_user))
+        else
         {
-            conversations.push_back(std::move(*current));
+            changes.removed.removeAll(previous_user);
+            unlisted_ = previous_user;
         }
     }
-    if (connection_available_)
+    if (!changes.folders)
     {
-        bool const paused = outgoing_->apply_rooms(conversations);
-        if (paused)
+        for (auto& item : changes.conversations)
         {
-            show_outgoing();
+            if (auto shown = conversation(item.id))
+            {
+                shown->hidden = item.hidden;
+                shown->activity = item.activity;
+                shown->unread = item.unread;
+                shown->unread_mention = item.unread_mention;
+                shown->marked_unread = item.marked_unread;
+                shown->last_message_id = item.last_message_id;
+                shown->last_timestamp = item.last_timestamp;
+                shown->last_text = std::move(item.last_text);
+                item = std::move(*shown);
+            }
         }
     }
-    conversations_->set_conversations(std::move(conversations));
+    for (auto& item : changes.conversations)
+    {
+        item.online = item.direct() && presence_.value(item.user).online;
+        if (item.id == previous_user && reading_->viewing_latest())
+        {
+            item.unread = 0;
+            item.unread_mention = false;
+        }
+    }
+    conversations_->merge(std::move(changes.conversations), changes.removed);
+    if (connection_available_ && outgoing_->apply_rooms(conversations_->items()))
+    {
+        show_outgoing();
+    }
     reading_->update();
     composer_->update_state();
     update_pinned_message();
-    for (auto const& item : presence_)
+    if (changes.replaced)
     {
-        conversations_->set_online(item.user, item.online);
+        reading_->reload();
     }
     if (conversations_->rowCount() == 0)
     {
@@ -1440,7 +1477,9 @@ void chat_widget::set_messages(qint64 user,
                                history_page page,
                                bool has_more,
                                bool has_newer,
-                               std::optional<qint64> first_unread)
+                               std::optional<qint64> first_unread,
+                               bool reset,
+                               bool local)
 {
     if (user != active_conversation_)
     {
@@ -1451,7 +1490,7 @@ void chat_widget::set_messages(qint64 user,
 
     const bool position_page = page == history_page::kLatest || page == history_page::kUnread || page == history_page::kAround;
     const auto page_end = messages.isEmpty() ? 0 : messages.back().id;
-    reading_->apply_page({page, has_more, has_newer, first_unread, page_end},
+    reading_->apply_page({page, has_more, has_newer, first_unread, page_end, position_page && local && connection_available_},
                          [&](qint64 previous_first, qint64 previous_tail)
                          {
                              for (auto const& message : messages)
@@ -1464,7 +1503,8 @@ void chat_widget::set_messages(qint64 user,
                              }
                              const auto first = messages.isEmpty() ? 0 : messages.front().id;
                              const auto last = messages.isEmpty() ? 0 : messages.back().id;
-                             const bool replaces = position_page && first && previous_first && (first > previous_tail || last < previous_first);
+                             const bool disjoint = first && previous_first && (first > previous_tail || last < previous_first);
+                             const bool replaces = position_page && (reset || disjoint);
                              if (replaces)
                              {
                                  messages_->discard_stored_rows();
@@ -1725,7 +1765,6 @@ void chat_widget::refresh_theme()
     }
 }
 
-void chat_widget::set_folders(conversation_folder_list folders) { conversations_->set_folders(std::move(folders)); }
 void chat_widget::update_request_banner()
 {
     qint64 join_requests = 0;
@@ -1765,9 +1804,7 @@ void chat_widget::open_conversation(conversation_data conversation)
     }
     if (!existing.isValid())
     {
-        auto items = conversations_->items();
-        items.push_back(conversation);
-        conversations_->set_conversations(std::move(items));
+        conversations_->merge({conversation}, {});
     }
     auto username = conversation.username;
     active_peer_ = conversation.user;
@@ -1785,9 +1822,9 @@ void chat_widget::open_conversation(conversation_data conversation)
         {
             reading_->set_loading(true);
             set_message_status({});
+            reading_->request_entry_history();
             if (connection_available_)
             {
-                reading_->request_entry_history();
                 emit conversation_selected(active_conversation_, active_group());
             }
         }
@@ -1802,6 +1839,11 @@ void chat_widget::open_conversation(conversation_data conversation)
     update_chat_status();
     images_.discard_queued();
     voices_.stop();
+    drop_unlisted();
+    if (!existing.isValid())
+    {
+        unlisted_ = user;
+    }
     active_conversation_ = user;
     composer_->open(user, !conversation.direct());
     reading_->enter(user);
@@ -1817,9 +1859,9 @@ void chat_widget::open_conversation(conversation_data conversation)
     set_message_status({});
     composer_->update_state();
     composer_->focus_editor();
+    reading_->request_entry_history();
     if (connection_available_)
     {
-        reading_->request_entry_history();
         emit conversation_selected(active_conversation_, active_group());
     }
 }
@@ -1889,8 +1931,17 @@ void chat_widget::leave_conversation(qint64 conversation)
     images_.remove(conversation);
 }
 
+void chat_widget::drop_unlisted()
+{
+    if (auto const conversation = std::exchange(unlisted_, 0))
+    {
+        conversations_->remove_conversation(conversation);
+    }
+}
+
 void chat_widget::deactivate_conversation()
 {
+    drop_unlisted();
     close_poll_results();
     composer_->flush_draft();
     composer_->stop_typing();

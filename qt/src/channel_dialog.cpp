@@ -316,6 +316,6 @@ void chat_widget::show_channels(qint64 id)
     if (auto selected = dialog.choose())
     {
         open_conversation(std::move(*selected));
-        client_->get_conversations();
+        client_->sync_conversations();
     }
 }

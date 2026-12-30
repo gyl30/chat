@@ -81,6 +81,7 @@ struct client_events
     std::function<void(std::int64_t conversation, std::int64_t user, std::int64_t message)> messages_read{};
     std::function<void(conversation_view_event)> view_changed{};
     std::function<void(std::int64_t conversation, bool removed)> conversation_changed{};
+    std::function<void(std::expected<conversation_update, error>)> conversations_changed{};
     std::function<void(presence)> presence_changed{};
     std::function<void(typing_event)> typing_changed{};
     std::function<void(std::int64_t user, avatar_state)> avatar_changed{};
@@ -102,6 +103,13 @@ struct history_query
     std::optional<std::string> query{};
     std::optional<message_category> category{};
     bool capture_unread = false;
+};
+
+struct history_position
+{
+    std::int64_t conversation = 0;
+    std::int64_t message = 0;
+    bool unread = false;
 };
 
 struct outgoing_text
@@ -144,6 +152,7 @@ class client
     void authenticate(
         std::string username, std::string password, std::string device_name, std::string client_type, result_handler<authentication_result> handler);
     void resume_session(std::string username, result_handler<authentication_result> handler);
+    void open_saved_login(std::string url, std::string username, result_handler<std::int64_t> handler);
     void register_user(std::string username, std::string password, result_handler<std::int64_t> handler);
     void get_login_sessions(result_handler<std::vector<login_session>> handler);
     void revoke_login_session(std::int64_t session, result_handler<bool> handler);
@@ -152,7 +161,7 @@ class client
     void change_password(std::string current, std::string replacement, result_handler<bool> handler);
     void delete_account(std::string password, result_handler<void> handler);
 
-    void get_conversations(std::optional<conversation_cursor> before, bool include_hidden, result_handler<conversations_result> handler);
+    void sync_conversations();
     void open_direct_conversation(std::int64_t user, result_handler<std::int64_t> handler);
     void set_notification_level(std::int64_t conversation, notification_level level, std::int64_t until, result_handler<bool> handler);
     void mark_conversations_read(std::optional<std::int64_t> conversation, std::optional<std::int64_t> folder, result_handler<bool> handler);
@@ -215,6 +224,9 @@ class client
     void list_blocked_users(result_handler<std::vector<user>> handler);
 
     void get_messages(history_query query, result_handler<messages_result> handler);
+    void open_messages(history_position position, result_handler<messages_result> handler);
+    void refresh_messages(std::int64_t conversation, std::int64_t after, result_handler<messages_result> handler);
+    void get_older_messages(std::int64_t conversation, std::int64_t before, result_handler<messages_result> handler);
     void search_all_messages(message_search_filter const& filter, std::optional<std::int64_t> before, result_handler<message_search_page> handler);
     void get_message_search_scopes(result_handler<std::vector<message_search_scope>> handler);
     void set_message_bookmark(std::int64_t message, bool bookmarked, result_handler<bookmark_state> handler);

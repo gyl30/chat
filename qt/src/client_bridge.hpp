@@ -47,6 +47,7 @@ class client_bridge final : public QObject
 
     void connect_to_server(QString const& url);
     void close(bool keep_local_account = false);
+    void open_saved_login(QString const& url, QString const& username);
     void authenticate(QString const& username, QString const& password);
     quint64 get_login_sessions();
     void revoke_login_session(qint64 id);
@@ -55,7 +56,7 @@ class client_bridge final : public QObject
     void change_password(QString const& current, QString const& replacement);
     void delete_account(QString const& password);
     void register_user(QString const& username, QString const& password);
-    void get_conversations();
+    void sync_conversations();
     void clear_history(qint64 conversation, qint64 through);
     void change_history_view(qint64 conversation, bool hide);
     void set_notification_level(qint64 conversation, chat::notification_level level, qint64 until);
@@ -174,8 +175,8 @@ class client_bridge final : public QObject
     void login_management_finished(QString message, bool success);
     void logout_finished(QString error_message);
     void account_deletion_finished(QString error_message);
-    void conversation_folders_received(conversation_folder_list folders);
-    void conversations_received(QList<conversation_data> conversations, QString error_message);
+    void saved_login_opened(qint64 user);
+    void conversations_changed(conversation_changes changes);
     void pin_finished(qint64 conversation, bool pinned, QString error_message);
     void friendship_changed();
     void friend_requests_received(QList<pending_request> incoming, QList<pending_request> outgoing, QString error_message);
@@ -192,6 +193,8 @@ class client_bridge final : public QObject
                            bool has_more,
                            bool has_newer,
                            std::optional<qint64> first_unread,
+                           bool reset,
+                           bool local,
                            QString error_message);
     void message_received(message_data message);
     void message_updated(qint64 conversation, message_data message, QString error_message);
@@ -268,6 +271,7 @@ class client_bridge final : public QObject
     chat::client_events events();
     chat::result_handler<chat::message> message_update_result(qint64 conversation);
     chat::result_handler<chat::poll_state> poll_result(quint64 request, qint64 room, qint64 message, bool write);
+    void publish_conversations(std::expected<chat::conversation_update, chat::error> const& update);
     void publish_pending_text(chat::pending_text const& item);
     chat::result_handler<chat::friendship_result> friend_request_result(qint64 user);
     chat::result_handler<bool> group_action_result(qint64 conversation, bool leaving = false);
@@ -325,9 +329,7 @@ class client_bridge final : public QObject
     {
         return result ? QString{} : display_error(result.error());
     }
-    void get_conversations_page(std::optional<chat::conversation_cursor> before, QList<conversation_data> conversations, std::uint64_t generation);
     quint64 content_request_ = 0;
-    std::uint64_t conversations_generation_ = 0;
     std::uint64_t contacts_generation_ = 0;
     quint64 member_request_ = 0;
     QHash<qint64, quint64> member_requests_;

@@ -19,7 +19,7 @@ quint64 client_bridge::create_channel(QString const& title)
                                 {
                                     if (result)
                                     {
-                                        get_conversations();
+                                        sync_conversations();
                                     }
                                     emit channel_action_finished(request, result.value_or(0), error_text(result));
                                 }));
@@ -33,7 +33,7 @@ chat::result_handler<bool> client_bridge::channel_action_result(qint64 opened)
         {
             if (result)
             {
-                get_conversations();
+                sync_conversations();
             }
             emit channel_action_finished(request, opened, error_text(result));
         });

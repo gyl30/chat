@@ -20,6 +20,7 @@
 #include <boost/capy/ex/run_async.hpp>
 #include <boost/capy/ex/work_guard.hpp>
 #include <boost/capy/task.hpp>
+#include <boost/corosio/delay.hpp>
 #include <boost/corosio/io_context.hpp>
 
 #include <chat/client.hpp>
@@ -33,6 +34,7 @@
 #include "avatar_transfer.hpp"
 #include "draft_sync.hpp"
 #include "local_account.hpp"
+#include "local_copy.hpp"
 #include "text_outbox.hpp"
 #include "attachment_transfer.hpp"
 #include <filesystem>
@@ -224,6 +226,7 @@ struct client::impl final : detail::session_host
             if (revoked)
             {
                 forget_login();
+                copy.forget();
                 closing = true;
                 outgoing.clear();
                 websocket.cancel();
@@ -233,6 +236,7 @@ struct client::impl final : detail::session_host
             return;
         }
 
+        copy.observe(method_name, fields);
         if (method_name == "message" || method_name == "message_updated")
         {
             auto notification = read_params<message>(fields);
@@ -386,19 +390,12 @@ struct client::impl final : detail::session_host
             co_return;
         }
 
-        if (endpoint != url)
-        {
-            outbox.set_local_user(0);
-            drafts.set_local_user(0);
-            login_username.clear();
-            login_token.clear();
-        }
-        endpoint = url;
+        use_endpoint(std::move(url));
         attachments.reopen();
         connection = connection_state::kConnecting;
         closing = false;
 
-        auto [connect_ec] = co_await websocket.connect(url);
+        auto [connect_ec] = co_await websocket.connect(endpoint);
         if (connect_ec)
         {
             websocket.close();
@@ -498,12 +495,29 @@ struct client::impl final : detail::session_host
         notify(events.disconnected);
     }
 
+    void use_endpoint(std::string url)
+    {
+        if (endpoint != url)
+        {
+            leave_account();
+            login_username.clear();
+            login_token.clear();
+        }
+        endpoint = std::move(url);
+    }
+
+    void leave_account()
+    {
+        outbox.set_local_user(0);
+        drafts.set_local_user(0);
+        copy.forget();
+    }
+
     boost::capy::task<> close(bool keep_local_account)
     {
         if (!keep_local_account)
         {
-            outbox.set_local_user(0);
-            drafts.set_local_user(0);
+            leave_account();
         }
         if (connection != connection_state::kDisconnected)
         {
@@ -533,6 +547,67 @@ struct client::impl final : detail::session_host
         }
         login_username.clear();
         login_token.clear();
+        copy.erase();
+    }
+
+    std::expected<std::optional<std::string>, error> open_journal()
+    {
+        journal = {};
+        auto db = detail::open_transfer_journal(transfer_directory, endpoint);
+        if (!db && db.error().kind == error_kind::kLocalStorage)
+        {
+            return std::unexpected(std::move(db.error()));
+        }
+        std::optional<std::string> secret;
+        if (db)
+        {
+            if (auto stored = detail::installation_secret(*db))
+            {
+                secret = std::move(*stored);
+                journal = std::move(*db);
+            }
+        }
+        copy.open(journal);
+        return secret;
+    }
+
+    std::int64_t load_login(std::string const& username)
+    {
+        auto saved = detail::find_login(journal, username);
+        if (!saved)
+        {
+            return 0;
+        }
+        login_username = username;
+        login_token = std::move(saved->token);
+        return saved->user;
+    }
+
+    boost::capy::task<> open_saved_login(std::string url, std::string username, result_handler<std::int64_t> handler)
+    {
+        if (connection != connection_state::kDisconnected)
+        {
+            handler(0);
+            co_return;
+        }
+        use_endpoint(std::move(url));
+        if (auto opened = open_journal(); !opened)
+        {
+            handler(std::unexpected(std::move(opened.error())));
+            co_return;
+        }
+        auto const user = load_login(username);
+        if (user > 0)
+        {
+            local_username = std::move(username);
+            outbox.set_local_user(user);
+            drafts.set_local_user(user);
+        }
+        handler(user);
+        if (user > 0)
+        {
+            copy.show(user);
+        }
     }
 
     boost::capy::task<> authenticate(std::string username,
@@ -546,40 +621,25 @@ struct client::impl final : detail::session_host
         {
             if (username != local_username)
             {
-                outbox.set_local_user(0);
-                drafts.set_local_user(0);
+                leave_account();
             }
-            journal = {};
-            auto db = detail::open_transfer_journal(transfer_directory, endpoint);
-            if (!db && db.error().kind == error_kind::kLocalStorage)
+            auto secret = open_journal();
+            if (!secret)
             {
-                handler(std::unexpected(std::move(db.error())));
+                handler(std::unexpected(std::move(secret.error())));
                 co_return;
             }
-            if (db)
+            if (*secret)
             {
-                if (auto secret = detail::installation_secret(*db))
-                {
-                    params.add("device_secret", std::move(*secret));
-                    journal = std::move(*db);
-                }
+                params.add("device_secret", **secret);
             }
         }
         auto const resuming = !password;
         if (resuming)
         {
-            if ((login_username != username || login_token.empty()) && journal.is_open())
+            if (login_username != username || login_token.empty())
             {
-                auto saved = query_row(
-                    journal,
-                    "SELECT token FROM login_credentials WHERE username=?",
-                    [](sqlite_statement const& row) { return std::string(row.column_text(0)); },
-                    username);
-                if (saved && *saved)
-                {
-                    login_token = std::move(**saved);
-                    login_username = username;
-                }
+                load_login(username);
             }
             if (login_username != username || login_token.empty())
             {
@@ -622,19 +682,10 @@ struct client::impl final : detail::session_host
                              {
                                  read_member(find_field(*response, "token"), login_token);
                                  login_username = username;
-                                 if (journal.is_open())
-                                 {
-                                     if (auto error = journal.exec(R"SQL(
-                                         INSERT INTO login_credentials(username,token) VALUES(?,?)
-                                         ON CONFLICT(username) DO UPDATE SET token=excluded.token
-                                     )SQL",
-                                                                   login_username,
-                                                                   login_token);
-                                         error)
-                                     {
-                                         report_error(local_storage_error("无法保存登录凭证，仅在本次运行中保留"));
-                                     }
-                                 }
+                             }
+                             if (detail::save_login(journal, login_username, {login_token, value.user}))
+                             {
+                                 report_error(local_storage_error("无法保存登录凭证，仅在本次运行中保留"));
                              }
                              account = value.user;
                              outbox.set_local_user(value.user);
@@ -644,6 +695,7 @@ struct client::impl final : detail::session_host
                          handler(value);
                          if (value.authenticated)
                          {
+                             copy.start();
                              outbox.flush();
                              drafts.synchronize();
                          }
@@ -658,6 +710,7 @@ struct client::impl final : detail::session_host
                      [this, handler = std::move(handler)](auto reply) mutable
                      {
                          forget_login();
+                         copy.forget();
                          if (!reply)
                          {
                              handler(std::unexpected(std::move(reply.error())));
@@ -684,8 +737,7 @@ struct client::impl final : detail::session_host
                          auto const user = account;
                          stop_attachments();
                          forget_login();
-                         outbox.set_local_user(0);
-                         drafts.set_local_user(0);
+                         leave_account();
                          local_username.clear();
                          if (auto error = detail::erase_local_account(journal, user); error)
                          {
@@ -804,20 +856,21 @@ struct client::impl final : detail::session_host
     {
         account = 0;
         attachments.stop();
+        copy.stop();
     }
 
     void request_message(std::string method, request_params params, result_handler<message> handler)
     {
         send_request(std::move(method),
                      std::move(params),
-                     [handler = std::move(handler)](auto result) mutable
+                     [this, handler = std::move(handler)](auto result) mutable
                      {
                          if (!result)
                          {
                              handler(std::unexpected(std::move(result.error())));
                              return;
                          }
-                         handler(detail::read_receipt(*result));
+                         handler(accept_message(*result));
                      });
     }
 
@@ -835,6 +888,56 @@ struct client::impl final : detail::session_host
     void publish_outbox(pending_text item) override { notify(events.outbox_changed, std::move(item)); }
     void publish_draft(compose_draft value) override { notify(events.draft_changed, std::move(value)); }
     void deliver_message(message value) override { notify(events.message_received, std::move(value)); }
+    message accept_message(dom::element response) override { return copy.accept(response); }
+    void publish_conversations(std::expected<conversation_update, error> update) override { notify(events.conversations_changed, std::move(update)); }
+    void run_after(std::chrono::milliseconds delay, std::stop_token stop, std::function<void()> action) override
+    {
+        boost::capy::run_async(io.get_executor(), std::move(stop))(delayed(delay, std::move(action)));
+    }
+    static boost::capy::task<> delayed(std::chrono::milliseconds delay, std::function<void()> action)
+    {
+        auto [ec] = co_await boost::corosio::delay(delay);
+        if (!ec)
+        {
+            action();
+        }
+    }
+
+    template <class T, class TObserve>
+    void call_observed(std::string method, request_params params, TObserve observe, result_handler<T> handler)
+    {
+        post(
+            [this, method = std::move(method), params = std::move(params), observe = std::move(observe), handler = std::move(handler)] mutable
+            {
+                send_request(std::move(method),
+                             std::move(params),
+                             [observe = std::move(observe), handler = std::move(handler)](auto response)
+                             {
+                                 if (!response)
+                                 {
+                                     handler(std::unexpected(std::move(response.error())));
+                                     return;
+                                 }
+                                 observe(*response);
+                                 handler(read_payload<T>(*response).value_or(T{}));
+                             });
+            });
+    }
+
+    result_handler<messages_result> retiring(result_handler<messages_result> handler)
+    {
+        return [this, handler = std::move(handler)](std::expected<messages_result, error> page)
+        {
+            if (page)
+            {
+                for (auto const& item : page->messages)
+                {
+                    attachments.retire_published_attachment(item);
+                }
+            }
+            handler(std::move(page));
+        };
+    }
 
     client_events events;
     std::string transfer_directory, endpoint;
@@ -849,6 +952,7 @@ struct client::impl final : detail::session_host
     detail::text_outbox outbox{*this, drafts};
     detail::avatar_transfer avatars{*this};
     detail::attachment_transfer attachments{*this};
+    detail::local_copy copy{*this};
 
     std::int64_t next_request_id = 1;
     dom::parser response_parser;
@@ -900,6 +1004,11 @@ void client::resume_session(std::string username, result_handler<authentication_
     impl_->spawn(impl_->authenticate(std::move(username), {}, {}, {}, std::move(handler)));
 }
 
+void client::open_saved_login(std::string url, std::string username, result_handler<std::int64_t> handler)
+{
+    impl_->spawn(impl_->open_saved_login(std::move(url), std::move(username), std::move(handler)));
+}
+
 void client::register_user(std::string username, std::string password, result_handler<std::int64_t> handler)
 {
     impl_->call("register", make_params("username", std::move(username), "password", std::move(password)), "user", std::move(handler));
@@ -938,18 +1047,9 @@ void client::change_password(std::string current, std::string replacement, resul
                 std::move(handler));
 }
 
-void client::get_conversations(std::optional<conversation_cursor> before, bool include_hidden, result_handler<conversations_result> handler)
+void client::sync_conversations()
 {
-    request_params params;
-    if (before)
-    {
-        params.add("before", *before);
-    }
-    if (include_hidden)
-    {
-        params.add("include_hidden", true);
-    }
-    impl_->call("get_conversations", std::move(params), std::move(handler));
+    impl_->post([this] { impl_->copy.request_sync(); });
 }
 
 void client::open_direct_conversation(std::int64_t user, result_handler<std::int64_t> handler)
@@ -981,7 +1081,17 @@ void client::mark_conversations_read(std::optional<std::int64_t> conversation, s
 
 void client::mark_read(std::int64_t conversation, std::int64_t message, result_handler<std::int64_t> handler)
 {
-    impl_->call("mark_read", make_params("conversation", conversation, "message", message), "message", std::move(handler));
+    impl_->call<std::int64_t>("mark_read",
+                              make_params("conversation", conversation, "message", message),
+                              "message",
+                              [this, conversation, handler = std::move(handler)](auto read)
+                              {
+                                  if (read)
+                                  {
+                                      impl_->copy.set_read(conversation, impl_->account, *read);
+                                  }
+                                  handler(std::move(read));
+                              });
 }
 
 void client::set_unread_mark(std::int64_t conversation, bool marked, result_handler<bool> handler)
@@ -996,7 +1106,17 @@ void client::set_conversation_pinned(std::int64_t conversation, bool pinned, res
 
 void client::clear_history(std::int64_t conversation, std::int64_t through, result_handler<std::int64_t> handler)
 {
-    impl_->call("clear_history", make_params("conversation", conversation, "through", through), "through", std::move(handler));
+    impl_->call<std::int64_t>("clear_history",
+                              make_params("conversation", conversation, "through", through),
+                              "through",
+                              [this, conversation, handler = std::move(handler)](auto cleared)
+                              {
+                                  if (cleared)
+                                  {
+                                      impl_->copy.clear_history(conversation, *cleared);
+                                  }
+                                  handler(std::move(cleared));
+                              });
 }
 
 void client::hide_conversation(std::int64_t conversation, result_handler<bool> handler)
@@ -1260,6 +1380,23 @@ void client::get_messages(history_query query, result_handler<messages_result> h
     impl_->spawn(impl_->get_messages(std::move(query), std::move(handler)));
 }
 
+void client::open_messages(history_position position, result_handler<messages_result> handler)
+{
+    impl_->post([this, position, handler = impl_->retiring(std::move(handler))] { impl_->copy.messages().open(position, handler); });
+}
+
+void client::refresh_messages(std::int64_t conversation, std::int64_t after, result_handler<messages_result> handler)
+{
+    impl_->post([this, conversation, after, handler = impl_->retiring(std::move(handler))]
+                { impl_->copy.messages().refresh(conversation, after, handler); });
+}
+
+void client::get_older_messages(std::int64_t conversation, std::int64_t before, result_handler<messages_result> handler)
+{
+    impl_->post([this, conversation, before, handler = impl_->retiring(std::move(handler))]
+                { impl_->copy.messages().older(conversation, before, handler); });
+}
+
 void client::search_all_messages(message_search_filter const& filter, std::optional<std::int64_t> before, result_handler<message_search_page> handler)
 {
     request_params params;
@@ -1387,7 +1524,11 @@ void client::get_forwarded_messages(std::int64_t conversation, std::int64_t mess
 
 void client::set_message_reaction(std::int64_t conversation, std::int64_t message, std::string emoji, result_handler<reaction_update> handler)
 {
-    impl_->call("set_message_reaction", make_params("conversation", conversation, "message", message, "emoji", std::move(emoji)), std::move(handler));
+    impl_->call_observed<reaction_update>(
+        "set_message_reaction",
+        make_params("conversation", conversation, "message", message, "emoji", std::move(emoji)),
+        [this](auto reply) { impl_->copy.set_reactions(reply); },
+        std::move(handler));
 }
 
 void client::create_poll(std::int64_t conversation,
@@ -1410,12 +1551,20 @@ void client::get_poll(std::int64_t conversation, std::int64_t message, result_ha
 
 void client::vote_poll(std::int64_t conversation, std::int64_t message, std::int64_t choices, result_handler<poll_state> handler)
 {
-    impl_->call("vote_poll", make_params("conversation", conversation, "message", message, "choices", choices), std::move(handler));
+    impl_->call_observed<poll_state>(
+        "vote_poll",
+        make_params("conversation", conversation, "message", message, "choices", choices),
+        [this, conversation, message](auto reply) { impl_->copy.set_poll(conversation, message, reply, true); },
+        std::move(handler));
 }
 
 void client::close_poll(std::int64_t conversation, std::int64_t message, result_handler<poll_state> handler)
 {
-    impl_->call("close_poll", make_params("conversation", conversation, "message", message), std::move(handler));
+    impl_->call_observed<poll_state>(
+        "close_poll",
+        make_params("conversation", conversation, "message", message),
+        [this, conversation, message](auto reply) { impl_->copy.set_poll(conversation, message, reply, true); },
+        std::move(handler));
 }
 
 void client::get_poll_voters(

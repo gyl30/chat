@@ -65,13 +65,6 @@ struct channels_result
     std::int64_t next;
 };
 
-struct conversation_cursor
-{
-    std::int64_t activity = 0;
-    std::int64_t id = 0;
-    bool pinned = false;
-};
-
 struct conversation
 {
     std::int64_t id = 0;
@@ -83,6 +76,7 @@ struct conversation
     std::string nickname;
     std::uint64_t member_count = 0;
     message last;
+    std::int64_t activity = 0;
     std::uint64_t unread = 0;
     avatar_state avatar;
     chat::notification_level notification_level = chat::notification_level::kAll;
@@ -99,7 +93,7 @@ struct conversation
     member_role speech_role = member_role::kMember;
     bool group_muted = false;
     std::int64_t speech_until = 0;
-    std::int64_t server_time = 0;
+    std::int64_t clock_delta = 0;
 };
 
 struct conversation_folder
@@ -108,11 +102,15 @@ struct conversation_folder
     std::string name;
 };
 
-struct conversations_result
+struct conversation_update
 {
-    std::vector<conversation_folder> folders;
-    std::vector<conversation> conversations;
-    std::optional<conversation_cursor> next;
+    std::int64_t user = 0;
+    bool complete = false;
+    bool replaced = false;
+    std::optional<std::vector<conversation_folder>> folders{};
+    std::vector<conversation> conversations{};
+    std::vector<std::int64_t> removed{};
+    std::vector<chat::user> people{};
 };
 
 enum class group_join_state

@@ -135,6 +135,7 @@ groups_panel::groups_panel(QWidget& host, avatar_cache& avatars, conversation_mo
 
     connect(search_, &QLineEdit::textChanged, this, &groups_panel::refresh);
     connect(&rooms_, &QAbstractItemModel::modelReset, this, &groups_panel::refresh);
+    connect(&rooms_, &QAbstractItemModel::dataChanged, this, &groups_panel::refresh);
     connect(&avatars_,
             &avatar_cache::changed,
             this,

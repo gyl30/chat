@@ -245,6 +245,8 @@ struct messages_result
     bool has_more = false;
     bool has_newer = false;
     std::optional<std::int64_t> first_unread;
+    bool reset = false;
+    bool local = false;
 };
 
 }

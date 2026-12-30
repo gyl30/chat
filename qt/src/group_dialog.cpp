@@ -1158,14 +1158,9 @@ void group_dialog::set_contacts(QList<user_data> contacts, QString const& error)
     update_actions();
 }
 
-void group_dialog::set_conversations(QList<conversation_data> conversations, QString const& error)
+void group_dialog::set_conversation(std::optional<conversation_data> const& found)
 {
-    if (!error.isEmpty())
-    {
-        return;
-    }
-    auto const found = std::find_if(conversations.begin(), conversations.end(), [this](auto const& value) { return value.id == conversation_; });
-    if (found == conversations.end())
+    if (!found)
     {
         reject();
         return;

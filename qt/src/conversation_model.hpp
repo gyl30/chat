@@ -43,6 +43,7 @@ class conversation_model final : public QAbstractListModel
     QList<conversation_data> const& items() const { return conversations_; }
     void set_folders(conversation_folder_list folders);
     void set_conversations(QList<conversation_data> conversations);
+    void merge(QList<conversation_data> changed, QList<qint64> const& removed);
     void discard_through(qint64 conversation, qint64 floor);
     void remove_conversation(qint64 conversation);
     void set_online(qint64 user, bool online);
@@ -54,8 +55,10 @@ class conversation_model final : public QAbstractListModel
     QModelIndex index_for_conversation(qint64 conversation) const;
 
    private:
-    void build_rows();
+    QList<int> rows_for(QList<conversation_data> const& conversations) const;
     void apply_blocks();
+    void observe_avatars(QList<conversation_data> const& conversations);
+    bool move_changed(conversation_data& changed);
     conversation_folder_list folders_;
     QSet<qint64> collapsed_;
     QSet<qint64> blocked_;

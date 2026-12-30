@@ -90,7 +90,7 @@ void attachment_transfer::end_upload(job_ptr const& job, std::expected<message, 
     }
     job->handler(std::move(result));
 }
-void attachment_transfer::accept_file_message(job_ptr const& job, dom::element const& response) { end_upload(job, read_receipt(response)); }
+void attachment_transfer::accept_file_message(job_ptr const& job, dom::element const& response) { end_upload(job, host_.accept_message(response)); }
 boost::capy::task<> attachment_transfer::transfer_part(job_ptr job, std::string url, int number, std::int64_t offset, std::int64_t length)
 {
     if (job->stop.stop_requested())

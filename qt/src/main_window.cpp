@@ -291,7 +291,7 @@ void main_window::connect_conversation_preferences_and_avatar()
                     notifications_->discard_through(id, through);
                     chat_page_->discard_history(id, through);
                 }
-                client_->get_conversations();
+                client_->sync_conversations();
             });
     connect(client_.get(), &client_bridge::notifications_changed, chat_page_, &chat_widget::set_notifications);
     connect(chat_page_, &chat_widget::notification_level_requested, client_.get(), &client_bridge::set_notification_level);
@@ -303,7 +303,6 @@ void main_window::connect_conversation_preferences_and_avatar()
     connect(&chat_page_->list(), &conversation_list::mark_read_scope, client_.get(), &client_bridge::mark_read_scope);
     connect(chat_page_, &chat_widget::unread_mark_requested, client_.get(), &client_bridge::set_unread_mark);
     connect(&chat_page_->avatars(), &avatar_cache::requested, client_.get(), &client_bridge::get_avatar);
-    connect(client_.get(), &client_bridge::conversation_folders_received, chat_page_, &chat_widget::set_folders);
     connect(&chat_page_->list(), &conversation_list::pin_requested, client_.get(), &client_bridge::set_conversation_pinned);
     connect(client_.get(),
             &client_bridge::pin_finished,
@@ -316,7 +315,7 @@ void main_window::connect_conversation_preferences_and_avatar()
                     return;
                 }
                 chat_page_->set_conversation_pinned(conversation, pinned);
-                client_->get_conversations();
+                client_->sync_conversations();
             });
     connect(client_.get(), &client_bridge::avatar_changed, &chat_page_->avatars(), &avatar_cache::observe);
     connect(client_.get(), &client_bridge::avatar_received, &chat_page_->avatars(), &avatar_cache::receive);
@@ -568,15 +567,31 @@ void main_window::connect_authentication()
                 return;
             }
 
-            session_server_ = login_page_->server();
-            session_username_ = pending_username_;
-            login_page_->remember(session_username_, session_server_);
-            pending_password_.clear();
-            login_page_->set_status({});
-            show_authenticated_page(user);
+            show_chat_page(user);
+            chat_page_->set_connection_available(true);
+            chat_page_->set_connection_status({}, false);
+            load_account();
             chat_page_->avatars().observe(user, avatar);
         },
         Qt::AutoConnection);
+
+    connect(client_.get(),
+            &client_bridge::saved_login_opened,
+            this,
+            [this](qint64 user)
+            {
+                if (pending_action_ != pending_action::kLogin)
+                {
+                    return;
+                }
+                if (user <= 0)
+                {
+                    client_->connect_to_server(login_page_->server());
+                    return;
+                }
+                show_chat_page(user);
+                begin_reconnect();
+            });
 
     connect(
         client_.get(),
@@ -603,18 +618,22 @@ void main_window::connect_conversations_and_contacts()
 {
     connect(
         client_.get(),
-        &client_bridge::conversations_received,
+        &client_bridge::conversations_changed,
         this,
-        [this](QList<conversation_data> conversations, QString const& error_message)
+        [this](conversation_changes changes)
         {
-            if (!error_message.isEmpty())
+            if (!changes.error.isEmpty())
             {
                 notifications_->clear_pending();
-                chat_page_->set_conversations_error(error_message);
+                chat_page_->set_conversations_error(std::move(changes.error));
                 return;
             }
-            chat_page_->set_conversations(std::move(conversations));
-            notifications_->retry_pending();
+            auto const synced = changes.folders.has_value();
+            chat_page_->apply_conversations(std::move(changes));
+            if (synced)
+            {
+                notifications_->retry_pending();
+            }
         },
         Qt::AutoConnection);
 
@@ -629,8 +648,17 @@ void main_window::connect_conversations_and_contacts()
                 chat_page_->contacts().show_status(error_message);
                 return;
             }
+            QSet<qint64> users;
+            for (auto const& contact : contacts)
+            {
+                users.insert(contact.id);
+            }
             chat_page_->contacts().set_contacts(std::move(contacts));
-            client_->get_presence();
+            if (users != presence_users_)
+            {
+                presence_users_ = std::move(users);
+                client_->get_presence();
+            }
         },
         Qt::AutoConnection);
 
@@ -679,7 +707,7 @@ void main_window::connect_conversations_and_contacts()
             {
                 client_->get_contacts();
                 client_->get_friend_requests();
-                client_->get_conversations();
+                client_->sync_conversations();
             });
     connect(&contacts, &contacts_panel::respond_requested, client_.get(), &client_bridge::respond_friend_request);
     connect(&contacts, &contacts_panel::remark_requested, client_.get(), &client_bridge::set_friend_remark);
@@ -703,7 +731,7 @@ void main_window::connect_conversations_and_contacts()
             }
             client_->get_contacts();
             client_->get_friend_requests();
-            client_->get_conversations();
+            client_->sync_conversations();
         },
         Qt::AutoConnection);
 
@@ -721,7 +749,7 @@ void main_window::connect_conversations_and_contacts()
             }
             client_->get_contacts();
             client_->get_friend_requests();
-            client_->get_conversations();
+            client_->sync_conversations();
         },
         Qt::AutoConnection);
 }
@@ -803,7 +831,7 @@ void main_window::connect_group_actions()
                     return;
                 }
                 chat_page_->open_conversation(std::move(conversation));
-                client_->get_conversations();
+                client_->sync_conversations();
             });
     connect(client_.get(), &client_bridge::group_join_feedback, chat_page_, &chat_widget::show_info);
     connect(client_.get(), &client_bridge::group_join_finished, chat_page_, &chat_widget::finish_group_join);
@@ -816,7 +844,7 @@ void main_window::connect_group_actions()
                 {
                     if (state == chat::group_join_request_state::kAccepted)
                     {
-                        client_->get_conversations();
+                        client_->sync_conversations();
                     }
                     if (state != chat::group_join_request_state::kPending)
                     {
@@ -826,7 +854,7 @@ void main_window::connect_group_actions()
                 }
                 else
                 {
-                    client_->get_conversations();
+                    client_->sync_conversations();
                 }
             });
     auto& groups = chat_page_->groups();
@@ -842,7 +870,7 @@ void main_window::connect_group_actions()
                 if (error.isEmpty())
                 {
                     client_->get_members(conversation);
-                    client_->get_conversations();
+                    client_->sync_conversations();
                 }
             });
     connect(client_.get(),
@@ -860,7 +888,7 @@ void main_window::connect_group_actions()
                     {
                         client_->get_members(conversation);
                     }
-                    client_->get_conversations();
+                    client_->sync_conversations();
                 }
             });
 
@@ -876,7 +904,7 @@ void main_window::connect_group_actions()
                 notifications_->discard_conversation(conversation);
                 chat_page_->close_conversation(conversation);
             }
-            client_->get_conversations();
+            client_->sync_conversations();
             auto room = chat_page_->conversation(conversation);
             if (!removed && room && room->group())
             {
@@ -973,13 +1001,7 @@ void main_window::connect_messages()
         this,
         [this](qint64 conversation, qint64 client_id, message_data message, QString const& error, send_status status)
         {
-            auto const sent = status == send_status::kSent;
             chat_page_->finish_send(conversation, client_id, std::move(message), error, status);
-            if (sent)
-            {
-                client_->get_conversations();
-                client_->get_presence();
-            }
         },
         Qt::AutoConnection);
     connect(chat_page_,
@@ -1004,6 +1026,8 @@ void main_window::connect_messages()
                bool has_more,
                bool has_newer,
                std::optional<qint64> first_unread,
+               bool reset,
+               bool local,
                QString const& error_message)
         {
             if (!error_message.isEmpty())
@@ -1012,7 +1036,7 @@ void main_window::connect_messages()
                 return;
             }
 
-            chat_page_->set_messages(user, std::move(messages), std::move(positions), page, has_more, has_newer, first_unread);
+            chat_page_->set_messages(user, std::move(messages), std::move(positions), page, has_more, has_newer, first_unread, reset, local);
         },
         Qt::AutoConnection);
 
@@ -1023,17 +1047,8 @@ void main_window::connect_messages()
         [this](message_data message)
         {
             auto const user = message.conversation;
-            auto const outgoing = message.from == chat_page_->self_user();
             notifications_->notify(message);
             chat_page_->add_message(user, std::move(message));
-            if (outgoing || !reading_conversation(user))
-            {
-                client_->get_conversations();
-            }
-            if (!outgoing && !reading_conversation(user))
-            {
-                client_->get_presence();
-            }
         },
         Qt::AutoConnection);
 
@@ -1072,7 +1087,7 @@ void main_window::connect_messages()
                 }
                 else
                 {
-                    client_->get_conversations();
+                    client_->sync_conversations();
                 }
             });
     connect(
@@ -1088,7 +1103,7 @@ void main_window::connect_messages()
             }
             notifications_->update(message);
             chat_page_->update_message(std::move(message));
-            client_->get_conversations();
+            client_->sync_conversations();
         },
         Qt::AutoConnection);
 
@@ -1096,14 +1111,7 @@ void main_window::connect_messages()
         client_.get(),
         &client_bridge::messages_read,
         this,
-        [this](qint64 conversation, qint64 user, qint64 message)
-        {
-            chat_page_->set_read_message(conversation, user, message);
-            if (user == chat_page_->self_user())
-            {
-                client_->get_conversations();
-            }
-        },
+        [this](qint64 conversation, qint64 user, qint64 message) { chat_page_->set_read_message(conversation, user, message); },
         Qt::AutoConnection);
 
     connect(
@@ -1119,7 +1127,6 @@ void main_window::connect_messages()
                 return;
             }
             chat_page_->set_read_message(user, chat_page_->self_user(), message);
-            client_->get_conversations();
         },
         Qt::AutoConnection);
 }
@@ -1411,6 +1418,11 @@ void main_window::start_login()
     }
 
     login_page_->set_status(QStringLiteral("正在连接…"));
+    if (pending_password_.isEmpty())
+    {
+        client_->open_saved_login(server, username);
+        return;
+    }
     client_->connect_to_server(server);
 }
 
@@ -1481,19 +1493,26 @@ void main_window::show_registration_error(QString message)
     registration_dialog_->show_error(std::move(message));
 }
 
-void main_window::show_authenticated_page(qint64 user)
+void main_window::show_chat_page(qint64 user)
 {
+    session_server_ = login_page_->server();
+    session_username_ = pending_username_;
+    login_page_->remember(session_username_, session_server_);
+    pending_password_.clear();
+    login_page_->set_status({});
     unconfirmed_clears_.clear();
-    chat_page_->set_user(pending_username_, user, login_page_->server());
+    chat_page_->set_user(session_username_, user, session_server_);
     client_->restore_drafts(user);
     client_->restore_texts();
-    client_->restore_attachments();
-    chat_page_->set_connection_available(true);
-    chat_page_->set_connection_status({}, false);
     chat_page_->set_loading();
     pages_->setCurrentWidget(chat_page_);
     tray_->show();
-    client_->get_conversations();
+}
+
+void main_window::load_account()
+{
+    client_->restore_attachments();
+    presence_users_.clear();
     client_->get_contacts();
     client_->get_friend_requests();
     chat_page_->blocks().refresh();
@@ -1528,11 +1547,7 @@ void main_window::finish_reconnect()
     }
     client_->restore_drafts(chat_page_->self_user());
     client_->restore_texts();
-    client_->restore_attachments();
-    client_->get_conversations();
-    client_->get_contacts();
-    client_->get_friend_requests();
-    chat_page_->blocks().refresh();
+    load_account();
 }
 
 void main_window::return_to_login(QString message)

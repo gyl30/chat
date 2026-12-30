@@ -35,6 +35,7 @@ class reading_navigator final : public QObject
         bool has_newer;
         std::optional<qint64> first_unread;
         qint64 end;
+        bool refreshing;
     };
     using merge_page = std::function<page_extent(qint64 previous_first, qint64 previous_tail)>;
 
@@ -69,6 +70,7 @@ class reading_navigator final : public QObject
     void request_older();
     void request_newer();
     void begin_refresh();
+    void reload();
     void return_to_latest();
     void jump_to(qint64 id);
     void apply_page(page_info const& page, merge_page const& merge);
@@ -132,6 +134,7 @@ class reading_navigator final : public QObject
     qint64 observed_tail_ = 0;
     qint64 requested_read_ = 0;
     int last_scroll_ = 0;
+    std::optional<int> settled_scroll_;
     bool loaded_ = false;
     bool loading_ = false;
     bool tail_loaded_ = false;

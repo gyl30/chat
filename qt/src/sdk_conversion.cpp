@@ -3,8 +3,6 @@
 #include <cstddef>
 #include <utility>
 
-#include <QDateTime>
-
 #include <chat/error_text.hpp>
 #include <chat/text.hpp>
 
@@ -185,6 +183,7 @@ conversation_data to_conversation_data(chat::conversation const& item, remark_lo
     value.last_message_id = item.last.id;
     value.last_timestamp = item.last.timestamp;
     value.last_text = conversation_preview(item.last);
+    value.activity = item.activity;
     value.unread = item.unread;
     value.hidden = item.hidden;
     value.join_requests = item.join_requests;
@@ -200,6 +199,6 @@ conversation_data to_conversation_data(chat::conversation const& item, remark_lo
     value.speech_role = item.speech_role;
     value.group_muted = item.group_muted;
     value.speech_until = item.speech_until;
-    value.server_clock_delta = item.server_time - QDateTime::currentMSecsSinceEpoch();
+    value.server_clock_delta = item.clock_delta;
     return value;
 }

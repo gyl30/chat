@@ -47,7 +47,7 @@ bool reading_navigator::eventFilter(QObject* object, QEvent* event)
 {
     if (object == view_.viewport())
     {
-        if (event->type() == QEvent::Wheel && ready() && connection_available_ && wheel(*static_cast<QWheelEvent*>(event)))
+        if (event->type() == QEvent::Wheel && ready() && wheel(*static_cast<QWheelEvent*>(event)))
         {
             return true;
         }
@@ -119,6 +119,7 @@ void reading_navigator::enter(qint64 conversation)
         }
     }
     target_.reset();
+    settled_scroll_.reset();
     returns_.clear();
     conversation_ = conversation;
     observed_tail_ = requested_read_ = 0;
@@ -132,6 +133,7 @@ void reading_navigator::leave()
 {
     conversation_ = 0;
     target_.reset();
+    settled_scroll_.reset();
     returns_.clear();
     observed_tail_ = requested_read_ = 0;
     tail_loaded_ = false;
@@ -144,6 +146,10 @@ void reading_navigator::leave()
 void reading_navigator::connection_lost()
 {
     auto const* scroll = view_.verticalScrollBar();
+    if (auto const settled = std::exchange(settled_scroll_, std::nullopt); settled && *settled != scroll->value())
+    {
+        target_.reset();
+    }
     if (!target_ && loaded_ && tail_loaded_ && scroll->value() == scroll->maximum())
     {
         target_ = target{history_page::kLatest};
@@ -268,7 +274,8 @@ bool reading_navigator::reading_enabled() const
 void reading_navigator::request(target next)
 {
     target_ = next;
-    if (connection_available_)
+    settled_scroll_.reset();
+    if (connection_available_ || !loaded_)
     {
         set_loading(true);
         update();
@@ -319,6 +326,18 @@ void reading_navigator::begin_refresh()
     set_loading(true);
     update();
     emit history_requested(conversation_, history_page::kRefresh, std::max<qint64>(0, messages_.first_message_id() - 1));
+}
+
+void reading_navigator::reload()
+{
+    if (conversation_ <= 0 || !connection_available_)
+    {
+        return;
+    }
+    returns_.clear();
+    observed_tail_ = 0;
+    messages_.discard_stored_rows();
+    request({history_page::kUnread});
 }
 
 void reading_navigator::update()
@@ -438,7 +457,7 @@ void reading_navigator::navigate_down()
 
 void reading_navigator::request_older()
 {
-    if (!connection_available_ || conversation_ <= 0 || !loaded_ || loading_ || exhausted_)
+    if (conversation_ <= 0 || !loaded_ || loading_ || exhausted_)
     {
         return;
     }
@@ -485,7 +504,8 @@ void reading_navigator::return_to_latest()
 
 void reading_navigator::apply_page(page_info const& page, merge_page const& merge)
 {
-    if (page.kind == history_page::kUnread && loaded_ && page.first_unread && *page.first_unread > effective_read_position() &&
+    auto const settled = std::exchange(settled_scroll_, std::nullopt);
+    if (!settled && page.kind == history_page::kUnread && loaded_ && page.first_unread && *page.first_unread > effective_read_position() &&
         *page.first_unread < messages_.first_message_id())
     {
         set_loading(false);
@@ -496,9 +516,12 @@ void reading_navigator::apply_page(page_info const& page, merge_page const& merg
     const auto previous = capture();
     const auto previous_first = messages_.first_message_id();
     const auto previous_tail = messages_.last_message_id();
+    const auto wanted = target_;
+    bool keep = settled && (page.kind == history_page::kAround || *settled != view_.verticalScrollBar()->value());
     {
         QScopedValueRollback guard(changing_layout_, true);
         const auto extent = merge(previous_first, previous_tail);
+        keep = keep && !extent.replaced;
         chat::diagnostics::log("layer=qt event=history_applied user={} conversation={} page={} first={} last={} older={} newer={}",
                                self_user_,
                                conversation_,
@@ -518,22 +541,27 @@ void reading_navigator::apply_page(page_info const& page, merge_page const& merg
         emit page_merged();
     }
     QModelIndex anchor;
-    if (page.kind == history_page::kUnread && page.first_unread)
+    if (!keep && page.kind == history_page::kUnread && page.first_unread)
     {
         anchor = messages_.next_incoming(std::max(*page.first_unread - 1, effective_read_position()));
-        if (!anchor.isValid() && !tail_loaded_)
+        if (!anchor.isValid() && !tail_loaded_ && !page.refreshing)
         {
             messages_.discard_stored_rows();
             request({history_page::kUnread});
             return;
         }
     }
-    if (position_page && !anchor.isValid())
+    if (!keep && position_page && !anchor.isValid())
     {
         messages_.set_unread_boundary(0);
     }
     view_.doItemsLayout();
-    if (anchor.isValid())
+    if (keep)
+    {
+        restore(previous);
+        target_.reset();
+    }
+    else if (anchor.isValid())
     {
         scroll_to_unread(anchor);
     }
@@ -565,6 +593,14 @@ void reading_navigator::apply_page(page_info const& page, merge_page const& merg
     }
     loaded_ = true;
     emit status({});
+    if (page.refreshing)
+    {
+        target_ = wanted;
+        settled_scroll_ = view_.verticalScrollBar()->value();
+        set_loading(true);
+        update();
+        return;
+    }
     if (page.kind == history_page::kRefresh && page.has_more && page.end > 0 && page.end < previous_tail)
     {
         set_loading(true);
@@ -583,6 +619,7 @@ void reading_navigator::apply_page(page_info const& page, merge_page const& merg
 
 void reading_navigator::history_failed()
 {
+    settled_scroll_.reset();
     set_loading(false);
     update();
     const auto failed = std::exchange(target_, std::nullopt);

@@ -169,7 +169,7 @@ file_result<sqlite_database> open_transfer_journal(std::string const& directory,
             return std::unexpected(error{error_kind::kLocalStorage, 0, "请先迁移旧版上传记录（ops/retire_group_files_client.sql）"});
         }
     }
-    if (db->exec(R"SQL(CREATE TABLE IF NOT EXISTS login_credentials(username TEXT PRIMARY KEY,token TEXT NOT NULL);
+    if (db->exec(R"SQL(CREATE TABLE IF NOT EXISTS login_credentials(username TEXT PRIMARY KEY,token TEXT NOT NULL,user INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS installation(id INTEGER PRIMARY KEY CHECK(id=1),secret TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS tasks(user INTEGER NOT NULL,client INTEGER NOT NULL,conversation INTEGER NOT NULL,path TEXT NOT NULL,
         size INTEGER NOT NULL,stamp INTEGER NOT NULL,reply INTEGER NOT NULL,caption TEXT NOT NULL DEFAULT '',voice_duration INTEGER,voice_waveform TEXT,checksum TEXT NOT NULL,part_size INTEGER NOT NULL DEFAULT 0,
@@ -184,6 +184,11 @@ file_result<sqlite_database> open_transfer_journal(std::string const& directory,
         edited INTEGER NOT NULL DEFAULT 0,synced INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user,conversation));)SQL"))
     {
         return failed("无法初始化上传记录");
+    }
+    auto login_users = row_exists(*db, "SELECT 1 FROM pragma_table_info('login_credentials') WHERE name='user'");
+    if (!login_users || (!*login_users && db->exec("ALTER TABLE login_credentials ADD COLUMN user INTEGER NOT NULL DEFAULT 0")))
+    {
+        return failed("无法升级本地登录凭证");
     }
     auto synced_drafts = row_exists(*db, "SELECT 1 FROM pragma_table_info('compose_drafts') WHERE name='synced'");
     if (!synced_drafts || (!*synced_drafts && db->exec(R"SQL(ALTER TABLE compose_drafts ADD COLUMN edited INTEGER NOT NULL DEFAULT 0;

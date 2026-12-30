@@ -1,7 +1,11 @@
 #ifndef CHAT_CLIENT_SRC_SESSION_HOST_HPP
 #define CHAT_CLIENT_SRC_SESSION_HOST_HPP
 
+#include <chrono>
 #include <cstdint>
+#include <expected>
+#include <functional>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -32,6 +36,9 @@ class session_host
     virtual void publish_outbox(pending_text item) = 0;
     virtual void publish_draft(compose_draft value) = 0;
     virtual void deliver_message(message value) = 0;
+    virtual message accept_message(simdjson::dom::element response) = 0;
+    virtual void publish_conversations(std::expected<conversation_update, error> update) = 0;
+    virtual void run_after(std::chrono::milliseconds delay, std::stop_token stop, std::function<void()> action) = 0;
 };
 }
 

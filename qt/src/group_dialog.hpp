@@ -45,7 +45,7 @@ class group_dialog final : public QDialog
     void set_members(qint64 conversation, QList<member_data> members, QString const& error);
     void finish_action(qint64 conversation, bool left, QString const& error);
     void set_contacts(QList<user_data> contacts, QString const& error);
-    void set_conversations(QList<conversation_data> conversations, QString const& error);
+    void set_conversation(std::optional<conversation_data> const& found);
     void discard_history(qint64 conversation, qint64 through);
     void set_error(QString const& error);
     void set_invite(qint64 conversation, QString const& token, QString const& error);

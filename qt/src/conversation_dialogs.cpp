@@ -47,7 +47,7 @@ void conversation_dialogs::show_group_details(qint64 conversation, qint64 self_u
     group_dialog dialog(client_, conversation, self_user, title, snapshot->announcement, snapshot->join_approval, &host_, chat_);
     dialog.open_requests_on_load(requests);
     dialog.discard_history(conversation, chat_.history_floor(conversation));
-    dialog.set_conversations({*snapshot}, {});
+    dialog.set_conversation(snapshot);
     connect(&dialog,
             &group_dialog::history_requested,
             &dialog,
@@ -117,7 +117,7 @@ void conversation_dialogs::show_group_details(qint64 conversation, qint64 self_u
                 }
             });
     connect(&client_, &client_bridge::contacts_received, &dialog, &group_dialog::set_contacts, Qt::AutoConnection);
-    connect(&client_, &client_bridge::conversations_received, &dialog, &group_dialog::set_conversations, Qt::AutoConnection);
+    connect(&client_, &client_bridge::conversations_changed, &dialog, [this, &dialog, conversation] { dialog.set_conversation(chat_.conversation(conversation)); });
     client_.get_contacts();
     client_.get_friend_requests();
     client_.get_members(conversation);
