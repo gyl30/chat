@@ -266,6 +266,18 @@ fn rename(db: &Connection, user: i64, person: &Value) -> Result<()> {
 }
 
 impl Store {
+    /// 副本丢失最近的写入时可以重新同步，不必每次等待落盘；其余数据仍然等待。
+    fn copying<T>(&mut self, write: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        self.db.pragma_update(None, "synchronous", "normal")?;
+        let result = self.db.transaction().and_then(|tx| {
+            let value = write(&tx)?;
+            tx.commit()?;
+            Ok(value)
+        });
+        self.db.pragma_update(None, "synchronous", "full")?;
+        result
+    }
+
     fn room(&self, id: i64) -> Room<'_> {
         Room {
             db: &self.db,
@@ -310,44 +322,47 @@ impl Store {
         people: &[Value],
     ) -> Result<()> {
         let user = self.user;
-        let tx = self.db.transaction()?;
-        if since == 0 {
-            tx.execute("DELETE FROM conversations WHERE user=?1", [user])?;
-        } else if !tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM replicas WHERE user=?1)",
-            [user],
-            |r| r.get(0),
-        )? {
-            return Ok(());
-        }
-        tx.execute(
-            "INSERT OR REPLACE INTO replicas(user,epoch,revision,clock,folders) VALUES(?1,?2,?3,?4,?5)",
-            params![
-                user,
-                replica.epoch,
-                replica.revision,
-                replica.clock,
-                replica.folders
-            ],
-        )?;
-        for entry in entries {
-            write_entry(&tx, user, entry)?;
-        }
-        for &id in removed {
+        self.copying(|tx| {
+            if since == 0 {
+                tx.execute("DELETE FROM conversations WHERE user=?1", [user])?;
+            } else if !tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM replicas WHERE user=?1)",
+                [user],
+                |r| r.get(0),
+            )? {
+                return Ok(());
+            }
             tx.execute(
-                "DELETE FROM conversations WHERE user=?1 AND id=?2",
-                [user, id],
+                "INSERT OR REPLACE INTO replicas(user,epoch,revision,clock,folders)
+                 VALUES(?1,?2,?3,?4,?5)",
+                params![
+                    user,
+                    replica.epoch,
+                    replica.revision,
+                    replica.clock,
+                    replica.folders
+                ],
             )?;
-            Room { db: &tx, user, id }.forget()?;
-        }
-        for person in people {
-            rename(&tx, user, person)?;
-        }
-        tx.commit()
+            for entry in entries {
+                write_entry(tx, user, entry)?;
+            }
+            for &id in removed {
+                tx.execute(
+                    "DELETE FROM conversations WHERE user=?1 AND id=?2",
+                    [user, id],
+                )?;
+                Room { db: tx, user, id }.forget()?;
+            }
+            for person in people {
+                rename(tx, user, person)?;
+            }
+            Ok(())
+        })
     }
 
-    pub fn save_entry(&self, entry: &Value) -> Result<()> {
-        write_entry(&self.db, self.user, entry)
+    pub fn save_entry(&mut self, entry: &Value) -> Result<()> {
+        let user = self.user;
+        self.copying(|tx| write_entry(tx, user, entry))
     }
 
     pub fn drop_replica(&mut self) -> Result<()> {
@@ -363,123 +378,132 @@ impl Store {
     /// 应用 `get_messages {since}` 的回复。本地副本在请求期间被清除时返回 false，需要重新读取。
     pub fn save_changes(&mut self, conversation: i64, since: i64, page: &Value) -> Result<bool> {
         let user = self.user;
-        let tx = self.db.transaction()?;
-        let room = Room {
-            db: &tx,
-            user,
-            id: conversation,
-        };
-        let mut history = room.history()?;
-        if history.revision < since {
-            return Ok(false);
-        }
-        let revision = int(&page["revision"]);
-        history.visible_after = history.visible_after.max(int(&page["visible_after"]));
-        if page["reset"] == true {
-            if history.revision > revision {
-                return Ok(true);
+        self.copying(|tx| {
+            let room = Room {
+                db: tx,
+                user,
+                id: conversation,
+            };
+            let mut history = room.history()?;
+            if history.revision < since {
+                return Ok(false);
             }
-            tx.prepare_cached(
-                "DELETE FROM messages WHERE user=?1 AND conversation=?2 AND revision<=?3",
-            )?
-            .execute([user, conversation, revision])?;
-            history.oldest = rows(page).first().map_or(0, |m| int(&m["id"]));
-            history.complete = page["has_more"] != true;
-        }
-        let oldest = history.oldest;
-        for message in rows(page) {
-            if int(&message["id"]) >= oldest {
-                room.put(message)?;
+            let revision = int(&page["revision"]);
+            history.visible_after = history.visible_after.max(int(&page["visible_after"]));
+            if page["reset"] == true {
+                if history.revision > revision {
+                    return Ok(true);
+                }
+                tx.prepare_cached(
+                    "DELETE FROM messages WHERE user=?1 AND conversation=?2 AND revision<=?3",
+                )?
+                .execute([user, conversation, revision])?;
+                history.oldest = rows(page).first().map_or(0, |m| int(&m["id"]));
+                history.complete = page["has_more"] != true;
             }
-        }
-        for message in rows(page) {
-            room.patch_quotes(message)?;
-        }
-        room.trim(&mut history)?;
-        history.revision = history.revision.max(revision);
-        history.positions = page["read_positions"].clone();
-        room.save(&history)?;
-        tx.commit()?;
-        Ok(true)
+            let oldest = history.oldest;
+            for message in rows(page) {
+                if int(&message["id"]) >= oldest {
+                    room.put(message)?;
+                }
+            }
+            for message in rows(page) {
+                room.patch_quotes(message)?;
+            }
+            room.trim(&mut history)?;
+            history.revision = history.revision.max(revision);
+            history.positions = page["read_positions"].clone();
+            room.save(&history)?;
+            Ok(true)
+        })
     }
 
     /// 保存与本地范围相接的更早一页，返回是否已保存。
     pub fn save_older(&mut self, conversation: i64, before: i64, page: &Value) -> Result<bool> {
         let user = self.user;
-        let tx = self.db.transaction()?;
-        let room = Room {
-            db: &tx,
-            user,
-            id: conversation,
-        };
-        let mut history = room.history()?;
-        if history.revision == 0 || history.complete || before != history.oldest {
-            return Ok(false);
-        }
-        for message in rows(page) {
-            room.put(message)?;
-        }
-        if let Some(first) = rows(page).first() {
-            history.oldest = int(&first["id"]);
-        }
-        history.complete = page["has_more"] != true;
-        history.visible_after = history.visible_after.max(int(&page["visible_after"]));
-        room.trim(&mut history)?;
-        room.save(&history)?;
-        tx.commit()?;
-        Ok(true)
+        self.copying(|tx| {
+            let room = Room {
+                db: tx,
+                user,
+                id: conversation,
+            };
+            let mut history = room.history()?;
+            if history.revision == 0 || history.complete || before != history.oldest {
+                return Ok(false);
+            }
+            for message in rows(page) {
+                room.put(message)?;
+            }
+            if let Some(first) = rows(page).first() {
+                history.oldest = int(&first["id"]);
+            }
+            history.complete = page["has_more"] != true;
+            history.visible_after = history.visible_after.max(int(&page["visible_after"]));
+            room.trim(&mut history)?;
+            room.save(&history)?;
+            Ok(true)
+        })
     }
 
     /// 保存实时到达的消息和随之变化的会话。没有游标的会话和范围之外的旧消息不保存。
     pub fn save_message(&mut self, message: &Value, entry: Option<&Value>) -> Result<()> {
         let id = int(&message["id"]);
         let user = self.user;
-        let tx = self.db.transaction()?;
-        if let Some(entry) = entry {
-            write_entry(&tx, user, entry)?;
-        }
-        let room = Room {
-            db: &tx,
-            user,
-            id: int(&message["conversation"]),
-        };
-        let history = room.history()?;
-        if history.revision > 0 && message["hidden"] != true && id > history.visible_after {
-            if id >= history.oldest {
-                room.put(message)?;
+        self.copying(|tx| {
+            if let Some(entry) = entry {
+                write_entry(tx, user, entry)?;
             }
-            room.patch_quotes(message)?;
-        }
-        tx.commit()
+            let room = Room {
+                db: tx,
+                user,
+                id: int(&message["conversation"]),
+            };
+            let history = room.history()?;
+            if history.revision > 0 && message["hidden"] != true && id > history.visible_after {
+                if id >= history.oldest {
+                    room.put(message)?;
+                }
+                room.patch_quotes(message)?;
+            }
+            Ok(())
+        })
     }
 
     /// 合并不含正文的回应或投票变化。
-    pub fn save_activity(&self, conversation: i64, update: &Value) -> Result<()> {
-        let room = self.room(conversation);
-        if let Some(mut message) = room.message(int(&update["message"]))? {
-            let reacted = merge::reactions(&mut message, update);
-            if merge::summary(&mut message, &update["summary"]) || reacted {
-                room.write(&message)?;
+    pub fn save_activity(&mut self, conversation: i64, update: &Value) -> Result<()> {
+        let user = self.user;
+        self.copying(|tx| {
+            let room = Room {
+                db: tx,
+                user,
+                id: conversation,
+            };
+            if let Some(mut message) = room.message(int(&update["message"]))? {
+                let reacted = merge::reactions(&mut message, update);
+                if merge::summary(&mut message, &update["summary"]) || reacted {
+                    room.write(&message)?;
+                }
             }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     pub fn clear_history(&mut self, conversation: i64, through: i64) -> Result<()> {
         let user = self.user;
-        let tx = self.db.transaction()?;
-        let room = Room {
-            db: &tx,
-            user,
-            id: conversation,
-        };
-        let mut history = room.history()?;
-        if history.revision > 0 {
-            history.visible_after = history.visible_after.max(through);
-            room.trim(&mut history)?;
-            room.save(&history)?;
-        }
-        tx.commit()
+        self.copying(|tx| {
+            let room = Room {
+                db: tx,
+                user,
+                id: conversation,
+            };
+            let mut history = room.history()?;
+            if history.revision > 0 {
+                history.visible_after = history.visible_after.max(through);
+                room.trim(&mut history)?;
+                room.save(&history)?;
+            }
+            Ok(())
+        })
     }
 
     /// 从本地范围取一页，形状与服务端的回复相同。范围内没有所需消息时为空。
@@ -552,6 +576,21 @@ mod tests {
     fn latest(store: &Store) -> Vec<Value> {
         let page = store.page(7, Window::Latest).unwrap().unwrap();
         page["messages"].as_array().unwrap().clone()
+    }
+
+    #[test]
+    fn only_the_copy_skips_waiting_for_the_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = store(dir.path());
+        let mode = |db: &Connection| -> i64 {
+            db.pragma_query_value(None, "synchronous", |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(store.copying(|db| Ok(mode(db))).unwrap(), 1);
+        assert_eq!(mode(&store.db), 2);
+        let failed = store.copying(|db| db.execute("无效", []));
+        assert!(failed.is_err());
+        assert_eq!(mode(&store.db), 2);
     }
 
     #[test]
