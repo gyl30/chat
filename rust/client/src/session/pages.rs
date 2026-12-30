@@ -18,6 +18,8 @@ pub(super) struct Load {
     kind: Kind,
     /// 界面的请求，后台刷新时为空。
     call: Option<(u64, Value)>,
+    /// 首次读取期间到达的变化可能不在回复里，也还没有游标可保存它们。
+    overtaken: bool,
 }
 
 fn window(params: &Value) -> (i64, Window) {
@@ -61,6 +63,7 @@ impl Session<'_> {
             conversation,
             kind,
             call,
+            overtaken: false,
         };
         self.start(wire, "get_messages", params, Waiting::Page(load))
             .await
@@ -161,6 +164,7 @@ impl Session<'_> {
             conversation: room,
             kind,
             call,
+            overtaken,
         } = load;
         let mut page = match result {
             Ok(page) => page,
@@ -183,7 +187,7 @@ impl Session<'_> {
         };
         match kind {
             Kind::Changes { since } => {
-                if !self.store.save_changes(room, since, &page)? {
+                if !self.store.save_changes(room, since, &page)? || overtaken {
                     return self.fetch_changes(wire, room, call).await;
                 }
                 self.link.fresh.insert(room);
@@ -241,6 +245,17 @@ impl Session<'_> {
         let request = json!({"conversation":room,"around":anchor});
         self.fetch(wire, room, kind, &request, Some((ticket, params)))
             .await
+    }
+
+    pub(super) fn overtake(&mut self, room: i64) {
+        for waiting in self.link.waiting.values_mut() {
+            if let Waiting::Page(load) = waiting
+                && load.conversation == room
+                && matches!(load.kind, Kind::Changes { since: 0 })
+            {
+                load.overtaken = true;
+            }
+        }
     }
 
     /// 依次在后台补齐最近的会话，每次一个。

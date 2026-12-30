@@ -319,6 +319,7 @@ impl Session<'_> {
             _ => None,
         };
         self.store.save_message(message, entry)?;
+        self.overtake(int(&message["conversation"]));
         match change {
             ListChange::Changed(index) => {
                 if self.link.sync.running && message["from"] != self.user {
@@ -342,6 +343,7 @@ impl Session<'_> {
 
     pub(super) async fn updated(&mut self, wire: &mut Wire, message: &Value) -> Result<()> {
         self.store.save_message(message, None)?;
+        self.overtake(int(&message["conversation"]));
         if conversations::shows(&self.list.rooms, message) {
             self.sync(wire).await?;
         }

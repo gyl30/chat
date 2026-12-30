@@ -1,6 +1,7 @@
 use super::tests::{Peer, event, with_session_at};
 use super::*;
 use crate::conversations::ListUpdate;
+use futures_util::StreamExt;
 use tokio::net::TcpListener;
 
 fn room(id: i64, revision: i64, last: i64) -> Value {
@@ -249,6 +250,28 @@ async fn live_changes_win_over_older_replies() {
 }
 
 #[tokio::test]
+async fn a_message_overtaking_the_first_page_is_fetched_again() {
+    let dir = tempfile::tempdir().unwrap();
+    with_session_at(dir.path(), async |listener, tx, mut rx| {
+        let mut peer = Peer::accept(&listener, "authenticate").await;
+        let sync = peer.request("sync").await;
+        peer.synced(&sync, json!({"revision":5,"conversations":[room(7, 5, 1)]}))
+            .await;
+        assert!(list(&mut rx).await.settled);
+        open(&tx);
+        let first = peer.request("get_messages").await;
+        notify(&mut peer, "message", message(2, 6, "二")).await;
+        answer(&mut peer, &first, page(5, true, &[message(1, 5, "一")])).await;
+        let second = peer.request("get_messages").await;
+        assert_eq!(second["params"], json!({"conversation":7,"since":5}));
+        answer(&mut peer, &second, page(6, false, &[message(2, 6, "二")])).await;
+        assert_eq!(ids(&reply(&mut rx, "get_messages").await), [1, 2]);
+        peer.logout_after(tx, rx).await;
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_replaced_database_drops_every_local_copy() {
     for reset in [true, false] {
         let dir = tempfile::tempdir().unwrap();
@@ -467,7 +490,10 @@ async fn an_offline_start_shows_the_stored_list_and_messages() {
     let dir = tempfile::tempdir().unwrap();
     with_session_at(dir.path(), async |listener, tx, mut rx| {
         let first = [message(1, 4, "一"), message(2, 5, "二")];
-        seeded(&listener, &tx, &mut rx, 5, &first).await;
+        let mut peer = seeded(&listener, &tx, &mut rx, 5, &first).await;
+        drop(tx);
+        // 等客户端断开后才能停止接收事件。
+        while let Some(Ok(_)) = peer.0.next().await {}
     })
     .await;
     local(async {
