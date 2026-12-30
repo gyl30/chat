@@ -667,13 +667,8 @@ std::expected<chat::message_search_page, sqlite_error> search_all_messages(sqlit
     {
         return std::unexpected(snapshot.error());
     }
-    auto const indexed = global_index_expression(db, user, filter);
-    if (!indexed)
-    {
-        return std::unexpected(indexed.error());
-    }
     chat::message_search_page result;
-    auto const collect = [&](search_source source, std::optional<std::int64_t> end, std::int64_t floor)
+    auto const collect = [&](search_source source, std::optional<std::int64_t> end, std::int64_t floor, std::string const& candidates = {})
     {
         return for_each_row(
                    db,
@@ -704,12 +699,8 @@ std::expected<chat::message_search_page, sqlite_error> search_all_messages(sqlit
                    filter.start,
                    filter.end,
                    floor,
-                   *indexed);
+                   candidates);
     };
-    if (!indexed->empty())
-    {
-        return collect(search_source::kIndex, before, 0).transform([&result] { return std::move(result); });
-    }
     if (!filter.conversation && !filter.mentions_me)
     {
         auto const floor = recent_messages_floor(db, before);
@@ -727,7 +718,13 @@ std::expected<chat::message_search_page, sqlite_error> search_all_messages(sqlit
         }
         before = *floor + 1;
     }
-    return collect(search_source::kConversations, before, 0).transform([&result] { return std::move(result); });
+    auto const indexed = global_index_expression(db, user, filter);
+    if (!indexed)
+    {
+        return std::unexpected(indexed.error());
+    }
+    auto const source = indexed->empty() ? search_source::kConversations : search_source::kIndex;
+    return collect(source, before, 0, *indexed).transform([&result] { return std::move(result); });
 }
 
 std::expected<std::optional<bool>, sqlite_error> set_message_bookmark(sqlite_database& db, std::int64_t user, std::int64_t message, bool bookmarked)
