@@ -66,6 +66,7 @@ async def prepare(db):
         async with AsyncExitStack() as users:
             a = await login(users, url, "a", "a", True)
             b = await login(users, url, "b", "b", True)
+            c = await login(users, url, "c", "c", True)
             await a.ok("send_friend_request", user=2)
             await b.ok("respond_friend_request", user=1, accept=True)
             direct = (await a.ok("open_direct_conversation", user=2))["conversation"]
@@ -76,6 +77,10 @@ async def prepare(db):
                 for index, text in enumerate(texts, 1)
             ]
             await b.ok("delete_message", conversation=direct, message=ids[3])
+            token = (await a.ok("create_group_invite", conversation=group))["token"]
+            await c.ok("join_group", token=token)
+            await c.ok("send_message", conversation=group, text="离开前的消息", client_id=1)
+            await c.ok("leave_group", conversation=group)
             await a.ok("send_message", conversation=group, text="群里的消息", client_id=1)
             await a.ok("set_message_reaction", conversation=direct, message=ids[1], emoji="👍")
             before = await a.conversations(), (await a.ok("get_messages", conversation=direct))["messages"]
@@ -97,6 +102,7 @@ async def check(db, direct, group, ids, before):
             async with AsyncExitStack() as users:
                 a = await login(users, url, "a", "a")
                 b = await login(users, url, "b", "b")
+                c = await login(users, url, "c", "c")
                 state = await a.ok("sync", since=0)
                 states.append((state["epoch"], state["revision"]))
                 if attempt == 0:
@@ -110,6 +116,8 @@ async def check(db, direct, group, ids, before):
                     assert [hit["id"] for hit in found] == expected, (query, found)
                 cursor = state["revision"]
                 assert not (await a.ok("sync", since=cursor))["conversations"]
+                await c.ok("set_user_profile", nickname=f"改名 {attempt}", signature="")
+                assert [person["id"] for person in (await a.ok("sync", since=cursor))["people"]] == [3]
                 sent = await b.ok("send_message", conversation=group, text=f"升级后 {attempt}", client_id=20 + attempt)
                 assert [entry["id"] for entry in (await a.ok("sync", since=cursor))["conversations"]] == [group]
                 delta = await a.ok("get_messages", conversation=group, since=cursor)

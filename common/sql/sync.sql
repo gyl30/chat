@@ -29,6 +29,8 @@ SELECT concat(
         'has_avatar',json(iif(EXISTS(SELECT 1 FROM user_avatars WHERE user_id=u.id),'true','false'))))
         FROM span CROSS JOIN users u WHERE span.since>0 AND u.revision>span.since AND u.revision<=span.through AND EXISTS(
             SELECT 1 FROM conversation_members theirs JOIN conversation_members own
+            ON own.conversation_id=theirs.conversation_id AND own.user_id=?1 WHERE theirs.user_id=u.id
+            UNION ALL SELECT 1 FROM conversation_exits theirs JOIN conversation_members own
             ON own.conversation_id=theirs.conversation_id AND own.user_id=?1 WHERE theirs.user_id=u.id)),
     ',"conversations":[',(SELECT group_concat(concat(
         '{"id":',c.id,',"revision":',changed.revision,',"hidden":',iif(own.hidden_at>=c.activity,'true','false'),

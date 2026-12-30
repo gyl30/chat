@@ -93,6 +93,7 @@ async def check_changes(login, a, b, direct):
     await expect(a.ok("respond_group_join_request", conversation=group, user=3, accept=True), **everyone)
     _, replies = await expect(a.ok("remove_group_member", conversation=group, user=3), **both, c_removed=[group])
     assert replies["a"]["conversations"][0]["member_count"] == 2
+    await expect(c.ok("set_user_profile", nickname="已离开", signature=""), a_people=[3], b_people=[3])
     await expect(a.ok("transfer_group_owner", conversation=group, user=2), **both)
     print("PASS every change reaches exactly the affected users", flush=True)
 
