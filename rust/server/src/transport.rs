@@ -63,7 +63,7 @@ pub async fn serve(options: Options, db: Database) -> Result<(), Box<dyn std::er
     }
     let slots = Arc::new(Semaphore::new(limit));
     let rejections = Arc::new(Semaphore::new(64));
-    let listener = TcpListener::bind(("0.0.0.0", options.port.get())).await?;
+    let listener = TcpListener::bind((options.bind, options.port.get())).await?;
     let mut next = 0;
     let stop = shutdown();
     tokio::pin!(stop);

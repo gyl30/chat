@@ -62,7 +62,7 @@ login_page::login_page(QString server_url, QWidget* parent) : QWidget(parent)
         }
         if (server_url.isEmpty())
         {
-            server_url = QStringLiteral("ws://127.0.0.1:18080/ws");
+            server_url = QStringLiteral("ws://100.90.77.1:18080/ws");
         }
     }
     server_edit_ = new QLineEdit(std::move(server_url), card);

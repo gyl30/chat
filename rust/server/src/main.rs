@@ -13,6 +13,7 @@ use clap::Parser;
 use error::{Error, RpcResult};
 use session::{Context, State, View};
 use std::{
+    net::{IpAddr, Ipv4Addr},
     num::{NonZeroU16, NonZeroUsize},
     path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
@@ -31,6 +32,8 @@ struct Options {
     port: NonZeroU16,
     max_connections: NonZeroUsize,
     sqlite_file: PathBuf,
+    #[arg(long, default_value_t = IpAddr::V4(Ipv4Addr::UNSPECIFIED))]
+    bind: IpAddr,
     #[arg(long, requires = "tls_key")]
     tls_cert: Option<PathBuf>,
     #[arg(long, requires = "tls_cert")]

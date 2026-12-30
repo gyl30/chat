@@ -74,7 +74,7 @@ pub fn default_server() -> String {
     load::<LoginHistory>(LOGIN_HISTORY)
         .ok()
         .and_then(|recent| remembered_server(&recent.server?))
-        .unwrap_or_else(|| "ws://127.0.0.1:18080/ws".into())
+        .unwrap_or_else(|| "ws://100.90.77.1:18080/ws".into())
 }
 
 #[cfg(test)]
