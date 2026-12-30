@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <utility>
@@ -13,6 +14,8 @@ namespace
 {
 constexpr std::size_t kPageSize = 50;
 constexpr std::int64_t kMaxMessageChanges = 100;
+constexpr std::size_t kMaxSearchTokens = 64;
+constexpr std::int64_t kMaxSearchScopes = 200;
 
 std::string_view category_predicate(chat::message_category kind)
 {
@@ -48,9 +51,9 @@ constexpr std::string_view kMessageJoins = R"SQL(
     LEFT JOIN users author ON author.id=r.sender_id
 )SQL";
 
-std::string message_query()
+std::string message_query(std::string_view source = "readable_messages m")
 {
-    return std::string(kMessageSelect) + "FROM readable_messages m" + std::string(kMessageJoins) +
+    return std::string(kMessageSelect) + "FROM " + std::string(source) + std::string(kMessageJoins) +
            "LEFT JOIN message_attachments ref ON ref.message_id=m.id AND m.deleted=0 LEFT JOIN files a ON a.object_key=ref.object_key ";
 }
 
@@ -94,6 +97,40 @@ std::string page_range(std::string_view column, page_direction direction)
             return c + ">=?3 ORDER BY " + c + " ASC";
     }
     return {};
+}
+
+constexpr std::string_view kIndexedMessages = "message_index CROSS JOIN readable_messages m ON m.id=message_index.rowid";
+
+std::expected<std::string, sqlite_error> index_expression(sqlite_database& db, std::string_view text, std::span<std::int64_t const> conversations)
+{
+    if (text.empty())
+    {
+        return std::string{};
+    }
+    auto tokens = query_row(
+        db, "SELECT chat_search_tokens(?1)", [](sqlite_statement const& row) { return std::string(row.column_text(0)); }, text);
+    if (!tokens)
+    {
+        return std::unexpected(std::move(tokens.error()));
+    }
+    std::string expression;
+    for (auto const token : std::views::split(**tokens, ' ') | std::views::take(kMaxSearchTokens))
+    {
+        expression += expression.empty() ? "\"" : " AND \"";
+        expression.append(std::string_view(token)).push_back('"');
+    }
+    if (expression.empty() || conversations.empty())
+    {
+        return expression;
+    }
+    std::string_view separator = " AND (\"c";
+    for (auto const conversation : conversations)
+    {
+        expression.append(separator).append(std::to_string(conversation)).push_back('"');
+        separator = " OR \"c";
+    }
+    expression.push_back(')');
+    return expression;
 }
 
 std::string contains(std::string_view column, std::string_view parameter)
@@ -342,11 +379,17 @@ std::expected<std::optional<message_page>, sqlite_error> read_message_history(sq
     }
 
     auto const kind = attachment_kind(query.category);
+    auto const indexed = kind ? std::expected<std::string, sqlite_error>{} : index_expression(db, query.search, std::span(&conversation, 1));
+    if (!indexed)
+    {
+        return std::unexpected(indexed.error());
+    }
     auto const add_message = [&](sqlite_statement const& row) { result.messages.push_back(read_message_row(row, user, conversation)); };
     auto read_page = [&](page_direction direction, std::optional<std::int64_t> cursor, std::size_t limit) -> std::expected<bool, sqlite_error>
     {
-        auto sql = kind ? attachment_query() : message_query();
+        auto sql = kind ? attachment_query() : indexed->empty() ? message_query() : message_query(kIndexedMessages);
         sql += "WHERE m.conversation_id=?2 AND (?5='' OR (m.deleted=0 AND " + matches("5") + "))";
+        sql += indexed->empty() ? " AND ?6=''" : " AND message_index MATCH ?6";
         if (kind)
         {
             sql += " AND m.deleted=0 AND ref.conversation_id=?2 AND ref.kind='" + std::string(*kind) + "'";
@@ -357,7 +400,7 @@ std::expected<std::optional<message_page>, sqlite_error> read_message_history(sq
             sql += category_predicate(*query.category);
         }
         sql += " AND ";
-        sql += page_range(kind ? "ref.message_id" : "m.id", direction);
+        sql += page_range(kind ? "ref.message_id" : indexed->empty() ? "m.id" : "message_index.rowid", direction);
         sql += " LIMIT ?4";
         std::size_t count = 0;
         return for_each_row(
@@ -374,7 +417,8 @@ std::expected<std::optional<message_page>, sqlite_error> read_message_history(sq
                    conversation,
                    cursor,
                    static_cast<std::int64_t>(limit + 1),
-                   query.search)
+                   query.search,
+                   *indexed)
             .transform([&] { return count > limit; });
     };
     if (changed)
@@ -505,8 +549,16 @@ std::expected<std::vector<chat::message_search_scope>, sqlite_error> read_messag
 namespace
 {
 
-std::string global_search_query(chat::message_search_filter const& filter, bool recent)
+enum class search_source
 {
+    kIndex,
+    kRecent,
+    kConversations
+};
+
+std::string global_search_query(chat::message_search_filter const& filter, search_source source)
+{
+    auto const column = std::string(source == search_source::kIndex ? "message_index.rowid" : "m.id");
     std::string sql = "WITH hits AS MATERIALIZED (SELECT m.id FROM ";
     if (filter.mentions_me)
     {
@@ -514,7 +566,11 @@ std::string global_search_query(chat::message_search_filter const& filter, bool 
             UNION SELECT id FROM messages WHERE mention_all AND deleted=0 AND sender_id<>?1 AND id<=coalesce(?3-1,9223372036854775807)) mention CROSS JOIN readable_messages m ON m.id=mention.message_id
             CROSS JOIN conversation_members own ON own.conversation_id=m.conversation_id)SQL";
     }
-    else if (recent)
+    else if (source == search_source::kIndex)
+    {
+        sql += std::string(kIndexedMessages) + " CROSS JOIN conversation_members own ON own.conversation_id=m.conversation_id";
+    }
+    else if (source == search_source::kRecent)
     {
         sql += "readable_messages m CROSS JOIN conversation_members own ON own.conversation_id=m.conversation_id";
     }
@@ -527,14 +583,15 @@ std::string global_search_query(chat::message_search_filter const& filter, bool 
     {
         sql += " LEFT JOIN message_attachments ref ON ref.message_id=m.id LEFT JOIN files a ON a.object_key=ref.object_key";
     }
+    sql += " WHERE own.user_id=?1 AND " + column + "<=coalesce(?3-1,9223372036854775807)";
+    sql += source == search_source::kIndex ? " AND message_index MATCH ?10" : " AND ?10=''";
     sql += R"SQL(
-            WHERE own.user_id=?1 AND m.id<=coalesce(?3-1,9223372036854775807)
               AND m.deleted=0
               AND (?6 IS NULL OR m.sender_id=?6)
               AND (?7 IS NULL OR m.created_at>=?7)
               AND (?8 IS NULL OR m.created_at<?8)
     )SQL";
-    sql += recent ? " AND m.id>?9 AND m.id>own.visible_after" : " AND m.id>max(own.visible_after,?9)";
+    sql += source == search_source::kConversations ? " AND m.id>max(own.visible_after,?9)" : " AND " + column + ">?9 AND m.id>own.visible_after";
     if (filter.conversation)
     {
         sql += " AND own.conversation_id=?5";
@@ -546,7 +603,7 @@ std::string global_search_query(chat::message_search_filter const& filter, bool 
     }
     sql += category_predicate(filter.category);
     sql += " ELSE 0 END";
-    sql += filter.mentions_me ? " ORDER BY mention.message_id DESC LIMIT ?4)" : " ORDER BY m.id DESC LIMIT ?4)";
+    sql += filter.mentions_me ? " ORDER BY mention.message_id DESC LIMIT ?4)" : " ORDER BY " + column + " DESC LIMIT ?4)";
     sql += R"SQL(
         SELECT c.id,m.id,m.sender_id,m.created_at,coalesce(c.title,nullif((SELECT remark FROM contacts WHERE owner_id=?1 AND contact_id=peer.id),''),nullif(peer.nickname,''),peer.username),coalesce(nullif((SELECT remark FROM contacts WHERE owner_id=?1 AND contact_id=u.id),''),nullif(u.nickname,''),u.username),
                )SQL";
@@ -557,6 +614,33 @@ std::string global_search_query(chat::message_search_filter const& filter, bool 
         ORDER BY m.id DESC
     )SQL";
     return sql;
+}
+
+std::expected<std::string, sqlite_error> global_index_expression(sqlite_database& db, std::int64_t user, chat::message_search_filter const& filter)
+{
+    if (filter.mentions_me || filter.query.empty())
+    {
+        return std::string{};
+    }
+    if (filter.conversation)
+    {
+        return index_expression(db, filter.query, std::span(&*filter.conversation, 1));
+    }
+    auto conversations = query_rows(
+        db,
+        "SELECT conversation_id FROM conversation_members WHERE user_id=?1 LIMIT ?2",
+        [](sqlite_statement const& row) { return row.column_int64(0); },
+        user,
+        kMaxSearchScopes + 1);
+    if (!conversations)
+    {
+        return std::unexpected(std::move(conversations.error()));
+    }
+    if (std::ssize(*conversations) > kMaxSearchScopes)
+    {
+        conversations->clear();
+    }
+    return index_expression(db, filter.query, *conversations);
 }
 
 std::expected<std::int64_t, sqlite_error> recent_messages_floor(sqlite_database& db, std::optional<std::int64_t> before)
@@ -583,12 +667,17 @@ std::expected<chat::message_search_page, sqlite_error> search_all_messages(sqlit
     {
         return std::unexpected(snapshot.error());
     }
+    auto const indexed = global_index_expression(db, user, filter);
+    if (!indexed)
+    {
+        return std::unexpected(indexed.error());
+    }
     chat::message_search_page result;
-    auto const collect = [&](bool recent, std::optional<std::int64_t> end, std::int64_t floor)
+    auto const collect = [&](search_source source, std::optional<std::int64_t> end, std::int64_t floor)
     {
         return for_each_row(
                    db,
-                   global_search_query(filter, recent),
+                   global_search_query(filter, source),
                    [&result](sqlite_statement const& row)
                    {
                        if (result.messages.size() == kPageSize)
@@ -614,8 +703,13 @@ std::expected<chat::message_search_page, sqlite_error> search_all_messages(sqlit
                    filter.sender,
                    filter.start,
                    filter.end,
-                   floor);
+                   floor,
+                   *indexed);
     };
+    if (!indexed->empty())
+    {
+        return collect(search_source::kIndex, before, 0).transform([&result] { return std::move(result); });
+    }
     if (!filter.conversation && !filter.mentions_me)
     {
         auto const floor = recent_messages_floor(db, before);
@@ -623,7 +717,7 @@ std::expected<chat::message_search_page, sqlite_error> search_all_messages(sqlit
         {
             return std::unexpected(floor.error());
         }
-        if (auto recent = collect(true, before, *floor); !recent)
+        if (auto recent = collect(search_source::kRecent, before, *floor); !recent)
         {
             return std::unexpected(recent.error());
         }
@@ -633,7 +727,7 @@ std::expected<chat::message_search_page, sqlite_error> search_all_messages(sqlit
         }
         before = *floor + 1;
     }
-    return collect(false, before, 0).transform([&result] { return std::move(result); });
+    return collect(search_source::kConversations, before, 0).transform([&result] { return std::move(result); });
 }
 
 std::expected<std::optional<bool>, sqlite_error> set_message_bookmark(sqlite_database& db, std::int64_t user, std::int64_t message, bool bookmarked)
