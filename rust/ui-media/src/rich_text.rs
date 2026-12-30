@@ -1,9 +1,8 @@
 //! 消息只生成文字和有限的样式。资源地址不会交给渲染引擎加载。
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, TextMergeStream};
-use serde::Serialize;
 use url::Url;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Style {
     pub bold: bool,
     pub italic: bool,
@@ -13,19 +12,16 @@ pub struct Style {
     pub link: Option<usize>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Run {
     pub text: String,
-    #[serde(flatten)]
     pub style: Style,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct RichText {
     pub runs: Vec<Run>,
-    #[serde(skip)]
     pub links: Vec<String>,
-    #[serde(skip)]
     pub blocks: Vec<String>,
 }
 

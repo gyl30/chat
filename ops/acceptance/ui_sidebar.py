@@ -3,7 +3,7 @@ import asyncio
 from desktop import until
 
 
-async def check_search(name, writer, direct, group, controls, click, type_text, xdo, capture, gate):
+async def check_search(writer, direct, group, controls, click, type_text, xdo, capture, gate):
     await writer.ok("send_message", conversation=group, client_id=9120, text="oldfind")
     match = await writer.ok("send_message", conversation=direct, client_id=9121, text="quickfind")
     await writer.ok("send_message", conversation=direct, client_id=9122, text="latest message")
@@ -30,9 +30,9 @@ async def check_search(name, writer, direct, group, controls, click, type_text, 
     requests = await until(located, "回车未定位到消息")
     assert requests[0]["conversation"] == direct and requests[0]["around"] == match["id"], requests
     await capture("quick-located")
-    print(f"PASS {name} 侧栏跨会话全文检索、忽略旧结果、回车定位非末条消息")
+    print("PASS 侧栏跨会话全文检索、忽略旧结果、回车定位非末条消息")
     await check_navigation(writer, direct, type_text, xdo, gate, capture)
-    print(f"PASS {name} 新会话限定搜索、跨页 F3 和 Shift+F3、首尾不回绕")
+    print("PASS 新会话限定搜索、跨页 F3 和 Shift+F3、首尾不回绕")
 
 
 async def check_navigation(writer, room, type_text, xdo, gate, capture):
@@ -85,7 +85,7 @@ async def check_navigation(writer, room, type_text, xdo, gate, capture):
     await check_boundary("F3")
 
 
-async def check_posting(ui, writer, reader, direct, controls, click, type_text, xdo, capture, gate, requested):
+async def check_posting(writer, reader, direct, controls, click, type_text, xdo, capture, gate, requested):
     await click((150, controls.directory[1]))
     await type_text("A")
     await click(controls.group)
@@ -116,4 +116,4 @@ async def check_posting(ui, writer, reader, direct, controls, click, type_text, 
 
     sent = await until(received, "解除后未恢复发送")
     assert sent == ["draft"], sent
-    print(f"PASS {ui} 跨设备拉黑、禁止发送、解除后恢复原草稿并发送")
+    print("PASS 跨设备拉黑、禁止发送、解除后恢复原草稿并发送")

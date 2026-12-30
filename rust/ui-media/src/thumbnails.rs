@@ -1,13 +1,11 @@
 //! 聊天气泡中的图片。服务端不提供缩略图，由客户端读取原图后缩小。
 use crate::picture_files::PictureFiles;
-use base64::{Engine, engine::general_purpose::STANDARD};
 use chat_client::Transfer;
 use image::{DynamicImage, ImageFormat, RgbaImage, imageops};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     io::Cursor,
-    sync::OnceLock,
 };
 
 /// 气泡中图片框的逻辑尺寸。加载前后占位相同，历史消息不会跳动。
@@ -62,10 +60,7 @@ pub fn picture(message: &Value) -> Option<Status> {
 }
 
 /// 居中放在透明画布上的图片，画布为 `SIZE` 的两倍，适合高分屏。
-pub struct Thumbnail {
-    pixels: RgbaImage,
-    uri: OnceLock<String>,
-}
+pub struct Thumbnail(RgbaImage);
 
 impl Thumbnail {
     pub fn new(image: DynamicImage) -> Self {
@@ -86,10 +81,7 @@ impl Thumbnail {
         let mut pixels = RgbaImage::new(width, height);
         let (x, y) = ((width - w) / 2, (height - h) / 2);
         imageops::replace(&mut pixels, &image.into_rgba8(), x.into(), y.into());
-        Self {
-            pixels,
-            uri: OnceLock::new(),
-        }
+        Self(pixels)
     }
 
     /// 优先读取本机保存的缩略图，没有时下载原图并保存。
@@ -126,16 +118,12 @@ impl Thumbnail {
     }
 
     pub fn into_pixels(self) -> RgbaImage {
-        self.pixels
-    }
-
-    pub fn pixels(&self) -> &RgbaImage {
-        &self.pixels
+        self.0
     }
 
     pub(crate) fn png(&self) -> Vec<u8> {
         let mut png = Cursor::new(Vec::new());
-        self.pixels
+        self.0
             .write_to(&mut png, ImageFormat::Png)
             .expect("编码内存中的图片");
         png.into_inner()
@@ -144,16 +132,8 @@ impl Thumbnail {
     /// 读取 `png` 的结果，尺寸不符时为空。
     pub(crate) fn from_png(png: &[u8]) -> Option<Self> {
         let pixels = image::load_from_memory_with_format(png, ImageFormat::Png).ok()?;
-        (pixels.width() == PIXELS[0] && pixels.height() == PIXELS[1]).then(|| Self {
-            pixels: pixels.into_rgba8(),
-            uri: OnceLock::new(),
-        })
-    }
-
-    /// 供网页类界面使用的 PNG 数据地址，首次读取时生成。
-    pub fn uri(&self) -> &str {
-        self.uri
-            .get_or_init(|| format!("data:image/png;base64,{}", STANDARD.encode(self.png())))
+        (pixels.width() == PIXELS[0] && pixels.height() == PIXELS[1])
+            .then(|| Self(pixels.into_rgba8()))
     }
 }
 
@@ -272,14 +252,12 @@ mod tests {
             ((20, 10), (40, 20)),
         ] {
             let image = RgbaImage::from_pixel(source.0, source.1, red);
-            let thumbnail = Thumbnail::new(image.into());
-            let pixels = thumbnail.pixels();
+            let pixels = Thumbnail::new(image.into()).into_pixels();
             assert_eq!(pixels.dimensions(), (480, 360));
             let row = pixels.rows().nth(180).unwrap();
             assert_eq!(row.filter(|p| **p == red).count(), shown.0);
             let column = (0..360).filter(|&y| *pixels.get_pixel(240, y) == red);
             assert_eq!(column.count(), shown.1, "{source:?}");
-            assert!(thumbnail.uri().starts_with("data:image/png;base64,"));
         }
     }
 

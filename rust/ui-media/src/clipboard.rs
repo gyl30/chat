@@ -1,7 +1,7 @@
 //! 剪贴板只在用户发起复制或粘贴时访问。图片保存在受临时目录管理的私有文件中。
 use arboard::{Clipboard, ImageData};
-use image::{DynamicImage, ImageFormat, RgbaImage};
-use std::{io::Cursor, path::PathBuf};
+use image::{DynamicImage, RgbaImage};
+use std::path::PathBuf;
 use tempfile::TempDir;
 
 /// 同一会话可同时预览的粘贴图片和截图数量。
@@ -67,14 +67,6 @@ impl Picture {
             .map_err(|_| "剪贴板中没有可用图片")?;
         Self::stage(decode(image)?, bounds)
     }
-
-    pub fn preview_png(&self) -> Result<Vec<u8>, String> {
-        let mut encoded = Cursor::new(Vec::new());
-        self.preview
-            .write_to(&mut encoded, ImageFormat::Png)
-            .map_err(|_| "无法生成图片预览")?;
-        Ok(encoded.into_inner())
-    }
 }
 
 fn check_size((width, height): (u32, u32), len: usize) -> Result<(), String> {
@@ -121,13 +113,7 @@ mod tests {
         let picture = Picture::stage(RgbaImage::new(600, 300), (480, 320)).unwrap();
         let path = picture.path.clone();
         assert_eq!(image::image_dimensions(&path).unwrap(), (600, 300));
-        assert_eq!(
-            image::load_from_memory(&picture.preview_png().unwrap())
-                .unwrap()
-                .into_rgba8()
-                .dimensions(),
-            (480, 240)
-        );
+        assert_eq!(picture.preview.dimensions(), (480, 240));
         drop(picture);
         assert!(!path.exists());
     }

@@ -289,7 +289,6 @@ impl App {
                     ..Self::default()
                 };
             }
-            Event::Syncing => {}
             Event::Conversations(update) => return self.list_changed(update),
             Event::Conversation(entry) => {
                 conversations::upsert(&mut self.data.conversations, entry);

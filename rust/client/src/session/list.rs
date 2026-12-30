@@ -135,8 +135,7 @@ impl Session<'_> {
             self.link.sync.again = true;
             return Ok(());
         }
-        self.request_changes(wire).await?;
-        self.emit(Event::Syncing).await
+        self.request_changes(wire).await
     }
 
     pub(super) async fn sync_if_due(&mut self, wire: &mut Wire) -> Result<()> {

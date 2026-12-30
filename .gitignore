@@ -4,5 +4,3 @@
 
 /target/
 __pycache__/
-
-/rust/ui/*/target/

@@ -102,7 +102,7 @@ pub(super) async fn event(rx: &mut Receiver<Event>) -> Option<Event> {
         let event = rx.recv().await;
         if !matches!(
             event,
-            Some(Event::Syncing | Event::Conversations(_) | Event::Conversation(_))
+            Some(Event::Conversations(_) | Event::Conversation(_))
         ) {
             return event;
         }

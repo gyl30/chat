@@ -33,7 +33,6 @@ jobs:
       - name: Check RPC access, restart, retry and history
         run: |
           python ops/acceptance/rust_interop.py
-          python ops/acceptance/ui_core.py
           python ops/acceptance/channels.py
           python ops/acceptance/clear.py
           python ops/acceptance/properties.py

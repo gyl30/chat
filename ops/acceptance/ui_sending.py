@@ -14,7 +14,7 @@ def difference(before, after):
     return sum(max(abs(a - b) for a, b in zip(*pair)) > 24 for pair in pairs)
 
 
-async def check_sending(name, win, writer, group, direct, controls, click, type_text, xdo, capture, gate, requested):
+async def check_sending(win, writer, group, direct, controls, click, type_text, xdo, capture, gate, requested):
     await click(controls.composer)
     await type_text("instant")
     before = timeline(win)
@@ -48,4 +48,4 @@ async def check_sending(name, win, writer, group, direct, controls, click, type_
     await gate.release("get_messages")
     await capture("refreshed")
     assert difference(delivered, timeline(win)) < 300, "历史返回后画面发生跳动"
-    print(f"PASS {name} 待发送消息立即显示、送达替换、切回会话先显示上次内容且不跳动")
+    print("PASS 待发送消息立即显示、送达替换、切回会话先显示上次内容且不跳动")

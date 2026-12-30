@@ -43,7 +43,7 @@ def changed_area(before, after):
     return min(columns), min(rows), max(columns) + 1, max(rows) + 1
 
 
-async def check_thumbnail(name, win, writer, group, click, xdo, capture, gate, requested):
+async def check_thumbnail(win, writer, group, click, xdo, capture, gate, requested):
     data = subprocess.check_output(["convert", "-size", "600x450", "xc:#fc4477", "png:-"], timeout=4)
     gate.hold.add("get_attachment")
     await upload(writer, group, 2001, data)
@@ -72,10 +72,10 @@ async def check_thumbnail(name, win, writer, group, click, xdo, capture, gate, r
     await until(lambda: requested("get_attachment", start=start), "点按图片后没有打开大图")
     await until(lambda: painted(screen(win)) > 60000, "没有显示大图")
     await capture("picture-opened")
-    print(f"PASS {name} 聊天中直接显示图片、加载前后版面不变、多选时不打开、点按打开大图")
+    print("PASS 聊天中直接显示图片、加载前后版面不变、多选时不打开、点按打开大图")
 
 
-async def check_restored(name, win, writer, group, data, capture, requested):
+async def check_restored(win, writer, group, data, capture, requested):
     def saved():
         return list(data.glob("chat-rust/*/pictures/*/*.png"))
 
@@ -88,7 +88,7 @@ async def check_restored(name, win, writer, group, data, capture, requested):
     await writer.ok("delete_message", conversation=group, message=picture)
     await until(lambda: not painted(screen(win)), "撤回后仍显示图片")
     await until(lambda: not saved(), "撤回后没有删除本机保存的图片")
-    print(f"PASS {name} 重启后不下载即可显示图片、撤回后删除本机文件")
+    print("PASS 重启后不下载即可显示图片、撤回后删除本机文件")
 
 
 async def check_pictures(win, writer, group, composer, click, type_text, xdo, capture, gate, requested):
@@ -165,4 +165,4 @@ async def check_pictures(win, writer, group, composer, click, type_text, xdo, ca
     except AssertionError:
         await capture("picture-failure")
         raise
-    print("PASS iced 连续粘贴文字和回车、断线保留图片、重连、保留说明首尾空白、等待回执时重复回车、发送后清理原草稿、Markdown 分开发送")
+    print("PASS 连续粘贴文字和回车、断线保留图片、重连、保留说明首尾空白、等待回执时重复回车、发送后清理原草稿、Markdown 分开发送")

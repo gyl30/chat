@@ -809,7 +809,6 @@ dependencies = [
 name = "chat-theme"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
  "chrono",
  "directories",
  "resvg",
@@ -820,30 +819,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "chat-ui-core"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "chat-client",
- "chat-theme",
- "chat-ui-media",
- "chrono",
- "image",
- "rfd",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-stream",
-]
-
-[[package]]
 name = "chat-ui-media"
 version = "0.1.0"
 dependencies = [
  "arboard",
  "ashpd",
- "base64 0.22.1",
  "block2 0.6.2",
  "chat-client",
  "cosmic-text",

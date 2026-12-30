@@ -595,7 +595,7 @@ impl App {
         }
         self.timeline.menu.dismiss_on(&action);
         match action {
-            Action::Frame(frame::Control::Close) if self.desktop.close_policy().hide_on_close() => {
+            Action::Frame(frame::Control::Close) if self.desktop.hide_on_close() => {
                 return iced::window::oldest()
                     .and_then(|id| iced::window::set_mode(id, iced::window::Mode::Hidden));
             }

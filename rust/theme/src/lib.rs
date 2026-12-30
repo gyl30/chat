@@ -1,20 +1,19 @@
-//! Qt Widgets 与 Rust 各窗口共用主题资源。只在首次选用某套主题时解析一次。
+//! Qt 与 Rust 桌面端共用主题资源。只在首次选用某套主题时解析一次。
 mod avatar;
 mod background;
 pub use avatar::avatar_index;
 pub use background::{Background, Pattern, Wallpaper};
 pub mod conversation;
-pub mod css;
 mod preference;
 mod title;
 pub use preference::Preference;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 use std::sync::OnceLock;
 use unicode_segmentation::UnicodeSegmentation;
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(try_from = "String", into = "String")]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "String")]
 pub struct Rgb(pub u32);
 
 impl TryFrom<String> for Rgb {
@@ -27,12 +26,6 @@ impl TryFrom<String> for Rgb {
         u32::from_str_radix(hex, 16)
             .map(Self)
             .map_err(|_| "无效的颜色值")
-    }
-}
-
-impl From<Rgb> for String {
-    fn from(value: Rgb) -> Self {
-        format!("#{:06X}", value.0)
     }
 }
 
@@ -61,7 +54,7 @@ impl Rgb {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct Colors {
     pub canvas: Rgb,
     pub background_jade_start: Rgb,
@@ -101,7 +94,6 @@ pub struct Colors {
     pub on_accent: Rgb,
     pub accent_hover: Rgb,
     pub accent_pressed: Rgb,
-    pub accent_disabled: Rgb,
     pub online: Rgb,
     pub danger: Rgb,
     pub danger_hover: Rgb,
@@ -111,7 +103,7 @@ pub struct Colors {
     pub badge_text: Rgb,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct Font {
     pub families: Vec<String>,
     pub small: u8,
@@ -124,19 +116,17 @@ pub struct Font {
     pub emoji_family: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct Radius {
     pub small: u8,
     pub medium: u8,
     pub large: u8,
-    pub dialog: u8,
-    pub row_avatar: u8,
     pub avatar_percent: u8,
     pub avatar_frame: u8,
     pub login_avatar: u8,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct Message {
     pub max_width: u16,
     pub avatar: u16,
@@ -158,7 +148,7 @@ pub struct Message {
     pub name_gap: u8,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct Sidebar {
     pub width: u16,
     pub header_margins: [u16; 4],
@@ -173,21 +163,19 @@ impl Sidebar {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct Conversation {
     pub row_height: u16,
     pub avatar: u16,
     pub left: u16,
     pub right: u16,
     pub text_left: u16,
-    pub name_top: u16,
-    pub preview_top: u16,
     pub unread_height: u16,
     pub unread_padding: u16,
     pub unread_gap: u16,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct Chat {
     pub pattern_tile: u16,
     pub title_icon: u16,
@@ -196,12 +184,12 @@ pub struct Chat {
     pub search_button: u16,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct Control {
     pub input: u16,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct Compose {
     pub button_width: u16,
     pub button_height: u16,
@@ -212,7 +200,7 @@ pub struct Compose {
     pub input_spacing: u16,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct TitleBar {
     pub height: u16,
     pub button_width: u16,
@@ -224,14 +212,14 @@ pub struct TitleBar {
     pub controls_left: bool,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct Window {
     pub login_width: u16,
     pub login_height: u16,
     pub resize_border: u16,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct Auth {
     pub control: u16,
     pub spacing: u16,
@@ -240,12 +228,12 @@ pub struct Auth {
     pub padding: u16,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct Icon {
     pub toolbar: u16,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct Emoji {
     pub margins: [u16; 4],
     pub spacing: u16,
@@ -255,7 +243,7 @@ pub struct Emoji {
     pub grid_spacing: u16,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct Metrics {
     pub emoji: Emoji,
     pub icon: Icon,
@@ -272,7 +260,6 @@ pub struct Metrics {
     pub message: Message,
 }
 
-#[derive(Serialize)]
 pub struct Theme {
     pub pattern_opacity: f32,
     pub title_strip: Vec<Rgb>,

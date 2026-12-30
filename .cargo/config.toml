@@ -1,9 +1,2 @@
 [alias]
 ui-iced = "build --locked --bin chat-desktop"
-ui-cxx-qt = "build --locked --manifest-path rust/ui/cxx-qt/Cargo.toml --bin chat-cxx-qt"
-ui-dioxus = "build --locked --manifest-path rust/ui/dioxus/Cargo.toml --bin chat-dioxus"
-ui-egui = "build --locked --manifest-path rust/ui/egui/Cargo.toml --bin chat-egui"
-ui-gpui = "build --locked --manifest-path rust/ui/gpui/Cargo.toml --bin chat-gpui"
-ui-gtk = "build --locked --manifest-path rust/ui/gtk/Cargo.toml --bin chat-gtk"
-ui-slint = "build --locked --manifest-path rust/ui/slint/Cargo.toml --bin chat-slint"
-ui-tauri = "build --locked --manifest-path rust/ui/tauri/Cargo.toml --bin chat-tauri"

@@ -41,7 +41,7 @@ async def fill(win, writer, group, controls, click, xdo, capture):
     return top, end
 
 
-async def check_offline(name, win, writer, group, controls, click, type_text, xdo, capture, gate, port, shown):
+async def check_offline(win, writer, group, controls, click, type_text, xdo, capture, gate, port, shown):
     def calls(method):
         return [r["params"] for r in gate.messages if r["method"] == method]
 
@@ -49,10 +49,7 @@ async def check_offline(name, win, writer, group, controls, click, type_text, xd
     await asyncio.sleep(1)
     await capture("offline-list")
     empty = timeline(win)
-    if name == "iced":
-        await click(controls.group)
-    else:
-        xdo("key", "alt+Down")
+    await click(controls.group)
     await until(lambda: difference(empty, timeline(win)) > 300, "离线时没有显示本机保存的消息")
     await settled(win)
     await capture("offline-end")
@@ -81,4 +78,4 @@ async def check_offline(name, win, writer, group, controls, click, type_text, xd
 
         await until(received, "重新连接后没有发出消息")
         await capture("sent")
-    print(f"PASS {name} 离线启动后显示会话和消息、翻阅本机历史、重连只取变化、继续收发")
+    print("PASS 离线启动后显示会话和消息、翻阅本机历史、重连只取变化、继续收发")

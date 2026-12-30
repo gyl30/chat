@@ -160,8 +160,6 @@ pub enum Event {
     Offline,
     LoggedOut(String),
     Notification(String, Value),
-    /// 开始核对会话列表，随后会收到 `settled` 的列表。
-    Syncing,
     Conversations(conversations::ListUpdate),
     /// 收发消息或已读改变的一个会话，先于对应的通知或回复送达。
     Conversation(Value),

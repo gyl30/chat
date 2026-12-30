@@ -14,10 +14,6 @@ impl ActivationToken {
         (!token.is_empty() && token.len() <= 4096 && !token.contains('\0')).then_some(Self(token))
     }
 
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
     #[cfg(not(target_os = "linux"))]
     pub fn activate<T: ?Sized>(self, _: &T) {}
 }

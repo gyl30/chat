@@ -47,4 +47,4 @@ async def check_poll(reader, writer, group, win, click, type_text, xdo, capture,
 
     await until(retracted, "未撤回多选投票")
     assert votes() == [3, 0]
-    print("PASS iced 拖动排序、保留选项标点、多选一次提交、跨设备读回和撤回")
+    print("PASS 拖动排序、保留选项标点、多选一次提交、跨设备读回和撤回")

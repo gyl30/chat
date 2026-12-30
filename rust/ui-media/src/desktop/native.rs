@@ -9,7 +9,6 @@ use tray_icon::{
 };
 
 // NSStatusItem 和 Windows 的消息窗口必须由创建它们的界面线程持有。
-// Chat 可由后台任务访问，不能把 !Send 的图标放进 Chat。
 thread_local! {
     static TRAY: RefCell<State> = const { RefCell::new(State::Off) };
 }
@@ -66,7 +65,7 @@ impl Tray {
             .with_menu_on_left_click(false)
             .build()?;
 
-        // Tauri 已经注册了全局菜单处理器。只截获本次登录创建的两个菜单项。
+        // 只截获本次登录创建的两个菜单项，其余交给原有的处理器。
         let previous = MenuEvent::set_event_handler(None);
         let forward = previous.clone();
         let show = show.id().clone();

@@ -1,6 +1,5 @@
-//! 各框架只在自身的事件循环中显示、隐藏或退出窗口。
+//! 这里只决定何时显示、隐藏或退出窗口，由界面在自身的事件循环中执行。
 use crate::{notifications::Notices, preferences};
-use std::sync::{Arc, Mutex};
 
 mod activation;
 pub use activation::ActivationToken;
@@ -19,26 +18,21 @@ enum Close {
     Hidden,
 }
 
-#[derive(Clone, Default)]
-pub struct ClosePolicy(Arc<Mutex<Close>>);
-
-impl ClosePolicy {
-    pub fn hide_on_close(&self) -> bool {
-        let mut mode = self.0.lock().unwrap();
-        if *mode == Close::Exit {
+impl Close {
+    fn hide(&mut self) -> bool {
+        if *self == Self::Exit {
             return false;
         }
-        *mode = Close::Hidden;
+        *self = Self::Hidden;
         true
     }
 
-    fn update(&self, allowed: bool, action: Option<WindowAction>) -> Option<WindowAction> {
-        let mut mode = self.0.lock().unwrap();
-        let restore = *mode == Close::Hidden && !allowed;
+    fn update(&mut self, allowed: bool, action: Option<WindowAction>) -> Option<WindowAction> {
+        let restore = *self == Self::Hidden && !allowed;
         if !allowed || action == Some(WindowAction::Quit) {
-            *mode = Close::Exit;
-        } else if *mode != Close::Hidden || action.is_some() {
-            *mode = Close::ToTray;
+            *self = Self::Exit;
+        } else if *self != Self::Hidden || action.is_some() {
+            *self = Self::ToTray;
         }
         action.or(restore.then_some(WindowAction::Show(None)))
     }
@@ -53,7 +47,7 @@ pub const TRAY_SUPPORTED: bool = cfg!(any(
 const FILE: &str = "close-to-tray.json";
 
 pub struct Desktop {
-    policy: ClosePolicy,
+    close: Close,
     enabled: bool,
     #[cfg(target_os = "linux")]
     tray: Option<linux::Tray>,
@@ -62,7 +56,7 @@ pub struct Desktop {
 impl Default for Desktop {
     fn default() -> Self {
         Self {
-            policy: ClosePolicy::default(),
+            close: Close::default(),
             enabled: preferences::load(FILE).unwrap_or(false),
             #[cfg(target_os = "linux")]
             tray: None,
@@ -72,11 +66,12 @@ impl Default for Desktop {
 
 impl Desktop {
     pub fn hidden(&self) -> bool {
-        *self.policy.0.lock().unwrap() == Close::Hidden
+        self.close == Close::Hidden
     }
 
-    pub fn close_policy(&self) -> ClosePolicy {
-        self.policy.clone()
+    /// 允许收进托盘时记为已隐藏，否则应退出程序。
+    pub fn hide_on_close(&mut self) -> bool {
+        self.close.hide()
     }
 
     pub fn close_to_tray(&self) -> bool {
@@ -106,7 +101,7 @@ impl Desktop {
         } else {
             None
         };
-        self.policy
+        self.close
             .update(available && self.enabled, command.or(activated))
     }
 }
@@ -118,7 +113,10 @@ mod native;
 mod linux {
     use super::*;
     use ksni::{TrayMethods, menu::StandardItem};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
     use tokio::sync::oneshot;
 
     #[derive(Default)]
@@ -246,21 +244,21 @@ mod tests {
 
     #[test]
     fn losing_the_host_restores_only_a_hidden_window() {
-        let close = ClosePolicy::default();
-        assert!(!close.hide_on_close());
+        let mut close = Close::default();
+        assert!(!close.hide());
         assert_eq!(close.update(true, None), None);
         assert_eq!(close.update(false, None), None);
         close.update(true, None);
-        assert!(close.hide_on_close());
+        assert!(close.hide());
         assert_eq!(close.update(false, None), Some(WindowAction::Show(None)));
         assert_eq!(close.update(false, None), None);
-        assert!(!close.hide_on_close());
+        assert!(!close.hide());
         close.update(true, None);
-        assert!(close.hide_on_close());
+        assert!(close.hide());
         assert_eq!(
             close.update(true, Some(WindowAction::Quit)),
             Some(WindowAction::Quit)
         );
-        assert!(!close.hide_on_close());
+        assert!(!close.hide());
     }
 }

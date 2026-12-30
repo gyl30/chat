@@ -13,13 +13,13 @@ from websockets.asyncio.server import serve
 from desktop import Gate, until
 from fixture import fixture
 from isolated_x11 import run_x11
-from ui_targets import LAYOUTS, xdo
+from ui_targets import CONTROLS, xdo
 
 
-async def exercise(name, process, gate, writer, group, screenshots):
+async def exercise(process, gate, writer, group, screenshots):
     def requested(method, **fields):
         if process.returncode is not None:
-            raise RuntimeError(f"{name} 提前退出 {process.returncode}")
+            raise RuntimeError(f"客户端提前退出 {process.returncode}")
         return any(r["method"] == method and all(r["params"].get(k) == v for k, v in fields.items())
                    for r in gate.messages)
 
@@ -33,37 +33,29 @@ async def exercise(name, process, gate, writer, group, screenshots):
     async def capture(stage):
         await asyncio.sleep(.6)
         if screenshots:
-            subprocess.run(["import", "-window", win, str(Path(screenshots) / f"{name}-{stage}.png")],
+            subprocess.run(["import", "-window", win, str(Path(screenshots) / f"{stage}.png")],
                            check=True, timeout=8)
 
     async def click(point):
         xdo("mousemove", "--window", win, *point, "click", 1)
         await asyncio.sleep(.25)
 
-    controls = LAYOUTS[name]
     await asyncio.sleep(1.8)
     await capture("login")
-    if controls.username:
-        await click((190, 320) if name == "iced" else controls.username)
+    await click((190, 320))
     xdo("type", "b")
-    if name == "iced":
-        await click((190, 376))
-    else:
-        xdo("key", "Tab")
+    await click((190, 376))
     await asyncio.sleep(.3)
     xdo("type", "--delay", 65, "pass")
-    if name == "iced":
-        await click((220, 460))
-    else:
-        xdo("key", "Return")
+    await click((220, 460))
     await capture("authenticated")
     await until(lambda: requested("sync"), "登录失败")
     await asyncio.sleep(1)
     await capture("rooms")
-    await click((110, 151) if name in {"gtk", "tauri", "dioxus", "cxx-qt"} else controls.group)
+    await click(CONTROLS.group)
     await until(lambda: requested("get_messages", conversation=group), "打开群聊失败")
     await capture("group")
-    await click((440, 737) if name in {"tauri", "dioxus", "cxx-qt", "iced"} else controls.composer)
+    await click((440, 737))
     xdo("type", "--delay", 55, "wayland")
     await capture("composing")
     xdo("key", "Return")
@@ -75,7 +67,7 @@ async def exercise(name, process, gate, writer, group, screenshots):
 
     await until(delivered, "对方未收到完整消息")
     await capture("sent")
-    print(f"PASS {name} Wayland 原生登录、打开群聊、键盘发送及对方读回")
+    print("PASS Wayland 原生登录、打开群聊、键盘发送及对方读回")
 
 
 def launch(pid_file, binary, url):
@@ -84,7 +76,7 @@ def launch(pid_file, binary, url):
     os.execl(binary, binary, url)
 
 
-async def run(name, binary, screenshots):
+async def run(binary, screenshots):
     async with fixture() as (_, _, writer, reader, _, _):
         group = (await reader.ok("create_group", title="产品设计", members=[1]))["conversation"]
         await writer.ok("send_message", conversation=group, client_id=1, text="下午好")
@@ -92,8 +84,6 @@ async def run(name, binary, screenshots):
         async with serve(gate.handle, "127.0.0.1", 0) as proxy:
             url = f"ws://127.0.0.1:{proxy.sockets[0].getsockname()[1]}/ws"
             env = dict(os.environ, WLR_BACKENDS="x11", WLR_RENDERER="pixman", XDG_SESSION_TYPE="wayland",
-                       GDK_BACKEND="wayland", QT_QPA_PLATFORM="wayland", QT_QUICK_BACKEND="software",
-                       SLINT_BACKEND="winit-software", WEBKIT_DISABLE_DMABUF_RENDERER="1",
                        CHAT_DISABLE_DESKTOP_NOTIFICATIONS="1", CHAT_DISABLE_SYSTEM_TRAY="1",
                        PULSE_SERVER="unix:/nonexistent")
             pid_file = Path(env["XDG_RUNTIME_DIR"]) / "client.pid"
@@ -102,7 +92,7 @@ async def run(name, binary, screenshots):
                 "import sys; sys.path.insert(0, sys.argv[1]); from ui_wayland import launch; launch(*sys.argv[2:])",
                 str(Path(__file__).resolve().parent), str(pid_file), binary, url, env=env, start_new_session=True)
             try:
-                await exercise(name, process, gate, writer, group, screenshots)
+                await exercise(process, gate, writer, group, screenshots)
             finally:
                 if process.returncode is None:
                     if pid_file.exists():
@@ -119,7 +109,6 @@ async def run(name, binary, screenshots):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="在独立 Cage 合成器下验证原生 Wayland 客户端")
-    parser.add_argument("name", choices=LAYOUTS)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--screenshots", type=Path)
     args = parser.parse_args()
@@ -128,4 +117,4 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="chat-wayland-") as tmp:
         raise SystemExit(run_x11(
             Path(tmp), "from ui_wayland import asyncio, run; asyncio.run(run(*sys.argv[1:]))",
-            args.name, args.binary.resolve(), args.screenshots or ""))
+            args.binary.resolve(), args.screenshots or ""))

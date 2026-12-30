@@ -303,7 +303,7 @@ impl Alert {
     }
 }
 
-// 系统通知服务可能无响应。各窗口共用有界通道，界面线程既不等待服务也不等待队列。
+// 系统通知服务可能无响应。通知经有界通道发出，界面线程既不等待服务也不等待队列。
 #[cfg(not(target_os = "linux"))]
 fn deliver(alert: Alert) {
     use std::sync::mpsc;

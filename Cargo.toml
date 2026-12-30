@@ -1,5 +1,5 @@
 [workspace]
-members = ["rust/protocol", "rust/server", "rust/client", "rust/desktop", "rust/ui-core", "rust/ui-media", "rust/theme"]
+members = ["rust/protocol", "rust/server", "rust/client", "rust/desktop", "rust/ui-media", "rust/theme"]
 resolver = "3"
 
 [workspace.package]

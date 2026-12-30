@@ -1,5 +1,4 @@
 use crate::{Rgb, Theme};
-use base64::{Engine, engine::general_purpose::STANDARD};
 use resvg::{tiny_skia as sk, usvg};
 use serde::{Deserialize, Serialize};
 use std::{cell::RefCell, sync::OnceLock};
@@ -17,16 +16,6 @@ pub enum Background {
 
 impl Background {
     pub const ALL: [Self; 5] = [Self::Solid, Self::Jade, Self::Sky, Self::Sand, Self::Night];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Solid => "solid",
-            Self::Jade => "jade",
-            Self::Sky => "sky",
-            Self::Sand => "sand",
-            Self::Night => "night",
-        }
-    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -93,13 +82,6 @@ fn pattern_tile(theme: &Theme) -> sk::Pixmap {
     let mut pixels = sk::Pixmap::new(size, size).unwrap();
     fill(&mut pixels, pattern(theme));
     pixels
-}
-
-pub(super) fn pattern_uri(theme: &Theme) -> String {
-    format!(
-        "data:image/png;base64,{}",
-        STANDARD.encode(pattern_tile(theme).encode_png().unwrap())
-    )
 }
 
 pub struct Wallpaper<T>(RefCell<Option<(&'static Theme, T)>>);
@@ -172,7 +154,6 @@ mod tests {
             let theme = mode.theme(false);
             let tile = u32::from(theme.metrics.chat.pattern_tile);
             for choice in Background::ALL {
-                assert_eq!(serde_json::to_value(choice).unwrap(), choice.name());
                 let result = cache.pattern(choice, theme, |w, h, pixels| {
                     assert_eq!((w, h), (tile, tile));
                     assert_eq!(pixels.len(), (w * h * 4) as usize);

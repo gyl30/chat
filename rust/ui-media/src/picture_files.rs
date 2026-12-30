@@ -296,7 +296,7 @@ mod tests {
         save(&PictureFiles::new(&account), 7, 3);
         let files = PictureFiles::new(&account);
         let shown = Thumbnail::load(&transfer, &files, 7, 3).await.ok().unwrap();
-        assert_eq!(shown.pixels(), picture().pixels());
+        assert_eq!(shown.into_pixels(), picture().into_pixels());
         fs::write(files.path(7, 3), b"broken").unwrap();
         let broken = Thumbnail::load(&transfer, &files, 7, 3).await;
         assert_eq!(broken.err(), Some(Status::Failed), "损坏的文件应重新下载");
