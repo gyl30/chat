@@ -69,6 +69,107 @@ proptest! {
     }
 
     #[test]
+    fn indexed_search_matches_a_full_scan(
+        many in any::<bool>(),
+        rows in prop::collection::vec((
+            0..3usize, 1..3i64, "[你好世aAbBİ😂 1]{1,8}", prop::option::of("[你好aB😂]{1,6}"), 0..8u8
+        ), 60..160),
+        queries in prop::collection::vec(("[你好世aAbBİ😂 1]{1,3}", 0..8u8), 1..6),
+        cleared in 0..20i64
+    ) {
+        let (mut state, _inbox) = room();
+        let archives = tempfile::tempdir().unwrap();
+        crate::storage::register_functions(&state.db, Some(archives.path().to_owned())).unwrap();
+        let tx = state.db.transaction().unwrap();
+        let rooms = if many { 230 } else { 2 };
+        for id in 2..=rooms {
+            tx.execute("INSERT INTO conversations(id,kind,title,owner_id,activity) VALUES(?,'group','x',2,1)", [id]).unwrap();
+            // 第 2 个会话只有用户 2，其中的内容不能被用户 1 搜到。
+            tx.execute("INSERT INTO conversation_members(conversation_id,user_id) SELECT ?1,id FROM users WHERE id=2 OR ?1>2", [id]).unwrap();
+        }
+        tx.execute("INSERT INTO archives(month,state,updated_at) VALUES('2026-01','complete',1)", []).unwrap();
+        let key: String = tx.query_row("SELECT object_key FROM archives", [], |r| r.get(0)).unwrap();
+        let month = rusqlite::Connection::open(archives.path().join(format!("{key}.sqlite3"))).unwrap();
+        month.execute_batch("BEGIN;CREATE TABLE messages(id INTEGER PRIMARY KEY,body TEXT NOT NULL)").unwrap();
+        let mut expected = Vec::new();
+        for (index, (room, sender, text, caption, fate)) in rows.into_iter().enumerate() {
+            let id = index as i64 + 1;
+            let conversation = [1, 2, rooms][room];
+            let mut body = text;
+            tx.execute("INSERT INTO messages(id,conversation_id,sender_id,body,caption,created_at) VALUES(?1,?2,?3,?4,?5,?1)",
+                rusqlite::params![id, conversation, sender, body, caption]).unwrap();
+            if fate == 1 {
+                tx.execute("UPDATE messages SET body='',caption=NULL,deleted=1 WHERE id=?", [id]).unwrap();
+                continue;
+            }
+            if fate == 2 {
+                body = body.chars().rev().collect::<String>() + "好a";
+                tx.execute("UPDATE messages SET body=?,edited_at=1 WHERE id=?", rusqlite::params![body, id]).unwrap();
+            }
+            if fate == 3 {
+                month.execute("INSERT INTO messages VALUES(?,?)", rusqlite::params![id, body]).unwrap();
+                tx.execute("UPDATE messages SET body=NULL,archive_key=? WHERE id=?", rusqlite::params![key, id]).unwrap();
+            }
+            if conversation != 2 && (conversation != 1 || id > cleared) {
+                expected.push((id, conversation, sender, body, caption.unwrap_or_default()));
+            }
+        }
+        tx.execute("UPDATE conversation_members SET cleared_message_id=? WHERE conversation_id=1 AND user_id=1", [cleared]).unwrap();
+        tx.commit().unwrap();
+        month.execute_batch("COMMIT").unwrap();
+        expected.reverse();
+        for (query, filter) in &queries {
+            let folded = crate::storage::lower(query);
+            let matching = |scope: Option<i64>, sender: Option<i64>, start: i64| {
+                expected
+                    .iter()
+                    .filter(|(id, conversation, from, body, caption)| {
+                        scope.is_none_or(|c| c == *conversation)
+                            && sender.is_none_or(|s| s == *from)
+                            && *id >= start
+                            && [body, caption].into_iter().any(|t| crate::storage::lower(t).contains(&folded))
+                    })
+                    .map(|row| row.0)
+                    .collect::<Vec<_>>()
+            };
+            let mut request = json!({"query":query});
+            let scope = (filter & 1 != 0).then_some(1);
+            let sender = (filter & 2 != 0).then_some(2);
+            let start = if filter & 4 != 0 { 30 } else { 1 };
+            if let Some(c) = scope { request["conversation"] = json!(c); }
+            if let Some(s) = sender { request["sender"] = json!(s); }
+            if start > 1 { request["start"] = json!(start); }
+            let mut found = Vec::new();
+            loop {
+                let page = call(&mut state, 1, "search_all_messages", request.clone()).unwrap();
+                found.extend(page["messages"].as_array().unwrap().iter().map(|m| m["id"].as_i64().unwrap()));
+                if page["next_before"].is_null() { break; }
+                request["before"] = page["next_before"].clone();
+            }
+            prop_assert_eq!(found, matching(scope, sender, start), "{} {}", query, filter);
+
+            let mut request = json!({"conversation":1,"query":query});
+            let mut found = Vec::new();
+            loop {
+                let page = call(&mut state, 1, "search_messages", request.clone()).unwrap();
+                let mut ids = page["messages"].as_array().unwrap().iter().map(|m| m["id"].as_i64().unwrap()).collect::<Vec<_>>();
+                ids.reverse();
+                found.extend(ids);
+                if page["has_more"] == false { break; }
+                request["before"] = json!(found.last().unwrap());
+            }
+            prop_assert_eq!(found, matching(Some(1), None, 1), "{}", query);
+        }
+        state.db.execute("DELETE FROM message_index", []).unwrap();
+        for (query, _) in &queries {
+            let page = call(&mut state, 1, "search_all_messages", json!({"query":query})).unwrap();
+            if query.chars().count() > 1 {
+                prop_assert_eq!(&page["messages"], &json!([]), "两个字符以上必须使用索引");
+            }
+        }
+    }
+
+    #[test]
     fn descending_search_matches_visible_rows_across_pages(
         step in 1..21i64, joined in 0..25i64, cleared in 0..25i64,
         scope in any::<bool>(), high in any::<bool>(),

@@ -129,6 +129,14 @@ fn invalid_bundle_rolls_back_and_allows_client_id_reuse() {
         json!({"conversation":1,"bundle":[saved["id"],1],"client_id":3}),
     )
     .unwrap();
+    let hits = call(
+        &mut state,
+        1,
+        "search_all_messages",
+        json!({"query":"条聊天记录"}),
+    )
+    .unwrap();
+    assert_eq!(hits["messages"][0]["id"], bundle["id"]);
     call(
         &mut state,
         1,

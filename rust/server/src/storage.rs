@@ -186,7 +186,7 @@ fn configure(db: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-fn register_functions(
+pub(crate) fn register_functions(
     db: &Connection,
     directory: Option<std::path::PathBuf>,
 ) -> rusqlite::Result<()> {
@@ -298,7 +298,7 @@ fn lowered(s: &str) -> impl Iterator<Item = char> {
     s.chars().map(|c| c.to_lowercase().next().unwrap_or(c))
 }
 
-fn lower(s: &str) -> String {
+pub(crate) fn lower(s: &str) -> String {
     lowered(s).collect()
 }
 

@@ -1,5 +1,8 @@
 use super::{NO_CONVERSATION, UNAVAILABLE, messages, parse};
-use crate::{Context, Error, RpcResult, View, now, storage::page_ceiling};
+use crate::{
+    Context, Error, RpcResult, View, now,
+    storage::{page_ceiling, search_tokens},
+};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -39,6 +42,20 @@ fn text_condition(query: Option<&str>) -> &'static str {
             "(instr(chat_lower(m.body),chat_lower(?2)) OR instr(chat_lower(m.caption),chat_lower(?2)))"
         }
     }
+}
+
+/// 全文索引的查询条件。不足两个字符时没有可用的检索词，只能逐条比较。
+fn index_query(text: Option<&str>, conversations: &[i64]) -> Option<String> {
+    let tokens = search_tokens(text?, 64);
+    if tokens.is_empty() {
+        return None;
+    }
+    let mut query = format!("\"{}\"", tokens.join("\" AND \""));
+    if !conversations.is_empty() {
+        let scope: Vec<_> = conversations.iter().map(|c| format!("\"c{c}\"")).collect();
+        query += &format!(" AND ({})", scope.join(" OR "));
+    }
+    Some(query)
 }
 
 fn invalid_query(s: &str) -> bool {
@@ -171,15 +188,25 @@ pub(super) fn page(ctx: &View<'_>, p: &Value, searching: bool) -> RpcResult {
         .or(first_unread.filter(|_| page.since.is_none()));
     let mut ids = Vec::new();
     let matches = text_condition(page.query.as_deref());
+    let index = index_query(page.query.as_deref(), &[conversation]);
+    let (source, id, candidates) = if index.is_some() {
+        (
+            "message_index CROSS JOIN readable_messages m ON m.id=message_index.rowid",
+            "message_index.rowid",
+            "message_index MATCH ?7",
+        )
+    } else {
+        ("readable_messages m", "m.id", "?7 IS NULL")
+    };
     let mut fetch = |range: Range, cursor: i64, limit: usize| -> Result<bool, Error> {
         let order = match range {
-            Range::Older => "m.id<=?4 ORDER BY m.id DESC",
-            Range::Newer => "m.id>?4 ORDER BY m.id",
-            Range::From => "m.id>=?4 ORDER BY m.id",
+            Range::Older => format!("{id}<=?4 ORDER BY {id} DESC"),
+            Range::Newer => format!("{id}>?4 ORDER BY {id}"),
+            Range::From => format!("{id}>=?4 ORDER BY {id}"),
         };
         let condition = page.category.as_ref().unwrap_or(&Category::All).condition();
         let sql = format!(
-            "SELECT m.id FROM readable_messages m WHERE m.conversation_id=?1 AND m.id>?3
+            "SELECT m.id FROM {source} WHERE {candidates} AND m.conversation_id=?1 AND m.id>?3
             AND {matches} AND {condition} AND (?6 OR NOT m.deleted) AND {order} LIMIT ?5"
         );
         let mut batch = db
@@ -191,7 +218,8 @@ pub(super) fn page(ctx: &View<'_>, p: &Value, searching: bool) -> RpcResult {
                     visible_after,
                     cursor,
                     limit as i64 + 1,
-                    !searching && page.category.is_none()
+                    !searching && page.category.is_none(),
+                    index
                 ],
                 |r| r.get::<_, i64>(0),
             )?
@@ -329,11 +357,23 @@ pub(super) fn search(ctx: &View<'_>, p: &Value) -> RpcResult {
     let condition = category.condition();
     let matches = text_condition(s.query.as_deref());
     let mut upper = page_ceiling(s.before);
+    let scopes = match s.conversation {
+        Some(conversation) => vec![conversation],
+        None => ctx
+            .db
+            .prepare_cached(
+                "SELECT conversation_id FROM conversation_members WHERE user_id=? LIMIT 201",
+            )?
+            .query_map([ctx.user], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?,
+    };
+    let scopes = if scopes.len() > 200 { &[] } else { &scopes[..] };
+    let index = index_query(s.query.as_deref(), scopes);
     let query = s.query.unwrap_or_default();
     let mut rows = Vec::new();
     // 全局搜索先按编号倒序读取最近一小段。命中不足时从各会话索引继续，
     // 避免只有少量会话可见的用户扫描整个消息库。
-    let recent = if s.conversation.is_none() && !mentions {
+    let recent = if s.conversation.is_none() && !mentions && index.is_none() {
         ctx.db
             .prepare_cached("SELECT coalesce(max(id),0) FROM messages WHERE id<=?")?
             .query_row([upper], |row| row.get::<_, i64>(0))?
@@ -343,10 +383,25 @@ pub(super) fn search(ctx: &View<'_>, p: &Value) -> RpcResult {
         0
     };
     for lower in [recent, 0] {
-        let source = if lower > 0 {
-            "readable_messages m CROSS JOIN conversation_members own"
+        let (source, id, candidates) = if index.is_some() {
+            (
+                "message_index CROSS JOIN readable_messages m ON m.id=message_index.rowid
+                CROSS JOIN conversation_members own",
+                "message_index.rowid",
+                "message_index MATCH ?11",
+            )
+        } else if lower > 0 {
+            (
+                "readable_messages m CROSS JOIN conversation_members own",
+                "m.id",
+                "?11 IS NULL",
+            )
         } else {
-            "conversation_members own CROSS JOIN readable_messages m"
+            (
+                "conversation_members own CROSS JOIN readable_messages m",
+                "m.id",
+                "?11 IS NULL",
+            )
         };
         let scope = if s.conversation.is_some() {
             "AND own.conversation_id=?4"
@@ -357,12 +412,12 @@ pub(super) fn search(ctx: &View<'_>, p: &Value) -> RpcResult {
         let sql = format!(
             "WITH hits AS MATERIALIZED (
                 SELECT m.id FROM {source}
-                WHERE own.user_id=?1 AND own.conversation_id=m.conversation_id {scope}
-                AND m.id>own.visible_after AND m.id<=?3 AND m.id>?9 AND NOT m.deleted
+                WHERE {candidates} AND own.user_id=?1 AND own.conversation_id=m.conversation_id {scope}
+                AND m.id>own.visible_after AND {id}<=?3 AND {id}>?9 AND NOT m.deleted
                 AND (?5 IS NULL OR m.sender_id=?5) AND (?6 IS NULL OR m.created_at>=?6) AND (?7 IS NULL OR m.created_at<?7)
                 AND (NOT ?8 OR (m.mention_all AND m.sender_id<>?1) OR EXISTS(SELECT 1 FROM message_mentions WHERE user_id=?1 AND message_id=m.id))
                 AND CASE WHEN m.id>own.visible_after THEN {condition} AND {matches} ELSE 0 END
-                ORDER BY m.id DESC LIMIT ?10
+                ORDER BY {id} DESC LIMIT ?10
             )
             SELECT {HIT},{TITLE} FROM hits JOIN readable_messages m ON m.id=hits.id
             JOIN conversations c ON c.id=m.conversation_id JOIN users u ON u.id=m.sender_id {PEER}
@@ -380,7 +435,8 @@ pub(super) fn search(ctx: &View<'_>, p: &Value) -> RpcResult {
                 s.end,
                 mentions,
                 lower,
-                51 - rows.len() as i64
+                51 - rows.len() as i64,
+                index
             ],
             hit,
         )?;
