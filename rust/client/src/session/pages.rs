@@ -19,6 +19,7 @@ pub(super) struct Load {
     /// 界面的请求，后台刷新时为空。
     call: Option<(u64, Value)>,
     /// 首次读取期间到达的变化可能不在回复里，也还没有游标可保存它们。
+    /// 较早的一页则可能缺少已随游标越过的变化。
     overtaken: bool,
 }
 
@@ -194,13 +195,15 @@ impl Session<'_> {
                     return self.fetch_changes(wire, room, call).await;
                 }
                 self.link.fresh.insert(room);
+                self.overtake(room, |kind| matches!(kind, Kind::Older { .. }));
                 let Some((ticket, params)) = call else {
                     return self.refresh_next(wire).await;
                 };
                 return self.show_changes(wire, room, ticket, params, page).await;
             }
             Kind::Older { before } => {
-                if self.store.save_older(room, before, &page)?
+                if !overtaken
+                    && self.store.save_older(room, before, &page)?
                     && let Some(stored) = self.store.page(room, Window::Before(before))?
                 {
                     page = stored;
@@ -250,11 +253,16 @@ impl Session<'_> {
             .await
     }
 
-    pub(super) fn overtake(&mut self, room: i64) {
+    /// 实时变化赶在首次读取的回复之前到达。
+    pub(super) fn overtake_first(&mut self, room: i64) {
+        self.overtake(room, |kind| matches!(kind, Kind::Changes { since: 0 }));
+    }
+
+    fn overtake(&mut self, room: i64, affected: impl Fn(&Kind) -> bool) {
         for waiting in self.link.waiting.values_mut() {
             if let Waiting::Page(load) = waiting
                 && load.conversation == room
-                && matches!(load.kind, Kind::Changes { since: 0 })
+                && affected(&load.kind)
             {
                 load.overtaken = true;
             }

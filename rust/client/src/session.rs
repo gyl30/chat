@@ -222,7 +222,7 @@ impl<'a> Session<'a> {
             "reaction" | "poll_updated" => {
                 if let Some(room) = room {
                     self.store.save_activity(room, &params)?;
-                    self.overtake(room);
+                    self.overtake_first(room);
                 }
             }
             "read" if params["user"] == self.user => {

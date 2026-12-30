@@ -587,3 +587,37 @@ async fn scrolling_back_does_not_skip_messages_missed_while_offline() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn an_older_page_overtaken_by_newer_changes_is_not_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    with_session_at(dir.path(), async |listener, tx, mut rx| {
+        let mut peer = Peer::accept(&listener, "authenticate").await;
+        open(&tx);
+        let request = peer.request("get_messages").await;
+        let mut latest = page(10, true, &[message(8, 8, "八")]);
+        latest["has_more"] = true.into();
+        answer(&mut peer, &request, latest).await;
+        reply(&mut rx, "get_messages").await;
+        let before = json!({"conversation":7,"before":8});
+        call(&tx, "get_messages", before.clone());
+        open(&tx);
+        let older = peer.request("get_messages").await;
+        let changes = peer.request("get_messages").await;
+        // 旧的一页读取于撤回之前，却在包含撤回的变化之后到达。
+        let mut deleted = message(4, 12, "");
+        deleted["deleted"] = true.into();
+        answer(&mut peer, &changes, page(12, false, &[deleted.clone()])).await;
+        answer(&mut peer, &older, page(0, false, &[message(4, 4, "已撤回的正文")])).await;
+        reply(&mut rx, "get_messages").await;
+        reply(&mut rx, "get_messages").await;
+        call(&tx, "get_messages", before.clone());
+        let again = peer.request("get_messages").await;
+        assert_eq!(again["params"], before);
+        answer(&mut peer, &again, page(0, false, &[deleted])).await;
+        let shown = reply(&mut rx, "get_messages").await;
+        assert_eq!(shown["messages"][0]["deleted"], true);
+        peer.logout_after(tx, rx).await;
+    })
+    .await;
+}
