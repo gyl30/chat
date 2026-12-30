@@ -439,7 +439,19 @@ async def reconnect_rules(binary, folder):
             await peer.reply(packet, page(31, message(id + 20, 30, id)))
         assert sorted(seen) == [10, 12]
         await peer.quiet()
-    print("PASS offline pages, deltas after a reconnect, sequential background refresh of changed known rooms")
+
+        await peer.ws.close()
+        await probe.next("disconnected")
+        await login(peer, probe, "resume")
+        held = await peer.expect("sync", since=30)
+        await peer.event("message", **message(39, 39, conversation=11))
+        await probe.next("message")
+        probe.do("older", conversation=11, before=39, tag="gap")
+        missed = [message(id, id, 11) for id in range(12, 39)]
+        await peer.reply(await peer.expect("get_messages", conversation=11, before=39), {**page(0, *missed), "revision": None})
+        assert ids(await probe.next("page", tag="gap", local=False)) == [*range(12, 39)]
+        await peer.reply(held, peer.list(39))
+    print("PASS offline pages, older pages from the server until the conversation caught up, deltas after a reconnect, sequential background refresh of changed known rooms")
 
 
 async def replaced_database(binary, folder):

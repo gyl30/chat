@@ -43,6 +43,7 @@ void local_copy::show(std::int64_t user)
 void local_copy::start()
 {
     show(host_.remote_user());
+    messages_.start();
     started_ = first_ = true;
     request_sync();
 }

@@ -50,6 +50,10 @@ void message_sync::fetch(std::int64_t conversation, bool capture_unread, fetch_h
                                fetch(conversation, capture_unread, handler);
                                return;
                            }
+                           if (merged == merge_result::kMerged)
+                           {
+                               caught_up_.insert(conversation);
+                           }
                            handler(std::move(page), merged == merge_result::kMerged);
                        });
 }
@@ -144,7 +148,7 @@ void message_sync::older(std::int64_t conversation, std::int64_t before, result_
 {
     auto const known = store_.span(conversation);
     messages_result stored;
-    if (known.reaches(before))
+    if (known.reaches(before) && (!online() || caught_up_.contains(conversation)))
     {
         stored = store_.before(conversation, before);
     }

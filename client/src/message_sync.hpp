@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <set>
 #include <vector>
 
 #include <chat/client.hpp>
@@ -17,6 +18,7 @@ class message_sync
    public:
     message_sync(session_host& host, local_store& store) : host_(host), store_(store) {}
 
+    void start() { caught_up_.clear(); }
     void open(history_position position, result_handler<messages_result> handler);
     void refresh(std::int64_t conversation, std::int64_t after, result_handler<messages_result> handler);
     void older(std::int64_t conversation, std::int64_t before, result_handler<messages_result> handler);
@@ -32,6 +34,7 @@ class message_sync
 
     session_host& host_;
     local_store& store_;
+    std::set<std::int64_t> caught_up_;
 };
 }
 
