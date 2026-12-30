@@ -560,3 +560,30 @@ async fn a_renamed_member_is_renamed_in_the_pinned_message() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn scrolling_back_does_not_skip_messages_missed_while_offline() {
+    let dir = tempfile::tempdir().unwrap();
+    with_session_at(dir.path(), async |listener, tx, mut rx| {
+        let first = [message(1, 4, "一"), message(2, 5, "二")];
+        let peer = seeded(&listener, &tx, &mut rx, 5, &first).await;
+        drop(peer);
+        let mut peer = Peer::accept(&listener, "resume_session").await;
+        notify(&mut peer, "message", message(9, 19, "九")).await;
+        entry(&mut rx).await;
+        call(&tx, "get_messages", json!({"conversation":7,"around":6}));
+        let around = peer.request("get_messages").await;
+        assert_eq!(around["params"]["around"], 6);
+        assert_eq!(peer.request("get_messages").await["params"]["since"], 5);
+        answer(&mut peer, &around, page(0, false, &[message(6, 16, "六")])).await;
+        assert_eq!(ids(&reply(&mut rx, "get_messages").await), [6]);
+        call(&tx, "get_messages", json!({"conversation":7,"before":6}));
+        let before = peer.request("get_messages").await;
+        assert_eq!(before["params"], json!({"conversation":7,"before":6}));
+        let missed: Vec<_> = (1..=5).map(|id| message(id, id, "旧")).collect();
+        answer(&mut peer, &before, page(0, false, &missed)).await;
+        assert_eq!(ids(&reply(&mut rx, "get_messages").await), [1, 2, 3, 4, 5]);
+        peer.logout_after(tx, rx).await;
+    })
+    .await;
+}

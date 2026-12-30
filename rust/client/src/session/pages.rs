@@ -115,7 +115,10 @@ impl Session<'_> {
                 Kind::Apart
             }
             Window::Before(before) => {
-                if let Some(page) = self.store.page(room, window)? {
+                // 尚未补齐时，本地范围中间可能缺少断线期间的消息。
+                if self.link.fresh.contains(&room)
+                    && let Some(page) = self.store.page(room, window)?
+                {
                     return self.settle_page(ticket, params, page).await;
                 }
                 Kind::Older { before }
