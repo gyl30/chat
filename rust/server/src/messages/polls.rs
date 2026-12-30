@@ -306,6 +306,11 @@ pub(super) fn change(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResul
     let query = Query::parse(method, p)?;
     let mut poll = Opened::load(ctx, &query)?;
     let id = query.message;
+    let revision = |db: &Connection| {
+        db.query_row("SELECT revision FROM messages WHERE id=?", [id], |r| {
+            r.get::<_, i64>(0)
+        })
+    };
     let ballot = &mut poll.ballot;
     let changed = if let Some(mask) = query.choices {
         ballot.vote(ctx, id, mask)?
@@ -321,6 +326,7 @@ pub(super) fn change(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResul
             "UPDATE polls SET revision=?,closed=? WHERE message=?",
             params![ballot.revision, ballot.closed, id],
         )?;
+        let revision = revision(ctx.db)?;
         // 投票详情只随接收者自己的选择变化。
         let mut frames = HashMap::new();
         for (user, _) in audience(ctx, query.conversation, id)? {
@@ -330,12 +336,14 @@ pub(super) fn change(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResul
                     let summary = ballot.project(ctx.db, id, user)?;
                     new.insert(event(
                         "poll_updated",
-                        json!({"conversation":query.conversation,"message":id,"summary":summary}),
+                        json!({"conversation":query.conversation,"message":id,"revision":revision,"summary":summary}),
                     ))
                 }
             };
             ctx.send(user, false, text.clone());
         }
     }
-    poll.reply(ctx, id)
+    let mut reply = poll.reply(ctx, id)?;
+    reply["revision"] = revision(ctx.db)?.into();
+    Ok(reply)
 }

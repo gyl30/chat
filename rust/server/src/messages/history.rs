@@ -1,6 +1,6 @@
 use super::{NO_CONVERSATION, UNAVAILABLE, messages, parse};
 use crate::{Context, Error, RpcResult, View, now, storage::page_ceiling};
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -56,6 +56,7 @@ struct Page {
     category: Option<Category>,
     capture_unread: Option<bool>,
     limit: Option<usize>,
+    since: Option<i64>,
 }
 
 impl Page {
@@ -83,11 +84,44 @@ impl Page {
             || self
                 .limit
                 .is_some_and(|n| !filtered || !(1..=50).contains(&n))
+            || self.since.is_some_and(|v| {
+                v < 0
+                    || searching
+                    || filtered
+                    || self.before.is_some()
+                    || self.after.is_some()
+                    || self.around.is_some()
+            })
         {
             return Err(Error::Invalid);
         }
         Ok(())
     }
+}
+
+/// 只读取 since 之后变化的消息，变化过多或无法比较时返回 None，由最新一页代替。
+fn changes(
+    db: &Connection,
+    conversation: i64,
+    visible_after: i64,
+    since: i64,
+    revision: i64,
+) -> Result<Option<Vec<i64>>, Error> {
+    const LIMIT: usize = 100;
+    if since == 0 || since > revision {
+        return Ok(None);
+    }
+    let ids = db
+        .prepare_cached(
+            "SELECT id FROM messages
+            WHERE conversation_id=? AND revision>0 AND revision>? AND id>? LIMIT ?",
+        )?
+        .query_map(
+            [conversation, since, visible_after, LIMIT as i64 + 1],
+            |r| r.get(0),
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok((ids.len() <= LIMIT).then_some(ids))
 }
 
 enum Range {
@@ -132,7 +166,9 @@ pub(super) fn page(ctx: &View<'_>, p: &Value, searching: bool) -> RpcResult {
     } else {
         None
     };
-    let around = page.around.or(first_unread);
+    let around = page
+        .around
+        .or(first_unread.filter(|_| page.since.is_none()));
     let mut ids = Vec::new();
     let matches = text_condition(page.query.as_deref());
     let mut fetch = |range: Range, cursor: i64, limit: usize| -> Result<bool, Error> {
@@ -168,7 +204,23 @@ pub(super) fn page(ctx: &View<'_>, p: &Value, searching: bool) -> RpcResult {
         ids.extend(batch);
         Ok(more)
     };
-    let (has_more, has_newer) = if let Some(anchor) = around {
+    let revision = page
+        .since
+        .map(|_| {
+            db.query_row("SELECT revision FROM sync_state", [], |r| {
+                r.get::<_, i64>(0)
+            })
+        })
+        .transpose()?;
+    let changed = match page.since.zip(revision) {
+        Some((since, revision)) => changes(db, conversation, visible_after, since, revision)?,
+        None => None,
+    };
+    let reset = changed.is_none();
+    let (has_more, has_newer) = if let Some(changed) = changed {
+        ids = changed;
+        (false, false)
+    } else if let Some(anchor) = around {
         (
             fetch(Range::Older, page_ceiling(Some(anchor)), 20)?,
             fetch(Range::From, anchor, 21)?,
@@ -195,6 +247,10 @@ pub(super) fn page(ctx: &View<'_>, p: &Value, searching: bool) -> RpcResult {
     // json! 会把变量整个复制一遍，较大的数组直接移入。
     result["messages"] = messages.into();
     result["read_positions"] = positions.into();
+    if let Some(revision) = revision {
+        result["revision"] = revision.into();
+        result["reset"] = reset.into();
+    }
     Ok(result)
 }
 

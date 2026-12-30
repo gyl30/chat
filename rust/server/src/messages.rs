@@ -79,7 +79,7 @@ fn payload(row: &Row<'_>) -> rusqlite::Result<(i64, Value)> {
             "reaction_revision":int(9)?, "mention_all":flag(10)?, "client_id":maybe(11)?,
             "username":text(12)?, "nickname":text(13)?, "avatar_revision":int(14)?, "has_avatar":flag(15)?,
             "forwarded_user":int(16)?, "forwarded_from":text(17)?, "reply":reply, "attachment":attachment,
-            "caption":row.get::<_,Option<String>>(31)?, "poll":null, "mentions":[], "reactions":[]
+            "caption":row.get::<_,Option<String>>(31)?, "revision":int(32)?, "poll":null, "mentions":[], "reactions":[]
         }),
     ))
 }
@@ -99,7 +99,7 @@ fn messages(db: &Connection, user: i64, ids: &[i64]) -> Result<Vec<Value>, Error
             u.username,u.nickname,u.avatar_revision,EXISTS(SELECT 1 FROM user_avatars WHERE user_id=u.id),
             coalesce(origin.id,0),coalesce(nullif(origin.nickname,''),origin.username,''),
             r.id,r.sender_id,r.edited_at,r.deleted,substr(r.body,1,160),author.username,author.nickname,
-            a.object_key,a.filename,a.media_type,a.size,a.duration_ms,lower(hex(a.waveform)),m.caption
+            a.object_key,a.filename,a.media_type,a.size,a.duration_ms,lower(hex(a.waveform)),m.caption,m.revision
          FROM json_each(?2) page CROSS JOIN readable_messages m ON m.id=page.value JOIN users u ON u.id=m.sender_id
          JOIN conversation_members own ON own.conversation_id=m.conversation_id AND own.user_id=?1 AND m.id>own.visible_after
          LEFT JOIN users origin ON origin.id=m.original_sender AND NOT m.deleted

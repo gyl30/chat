@@ -5,6 +5,7 @@ use crate::{
 use rusqlite::{Connection, OpenFlags, config::DbConfig, ffi, functions::FunctionFlags};
 use std::{
     cmp::Ordering,
+    collections::HashSet,
     fs::OpenOptions,
     path::Path,
     sync::{Arc, Mutex},
@@ -196,6 +197,16 @@ fn register_functions(
         FunctionFlags::SQLITE_DETERMINISTIC,
         |ctx| Ok(ctx.get::<Option<String>>(0)?.as_deref().map(lower)),
     )?;
+    db.create_scalar_function(
+        "chat_search_tokens",
+        1,
+        FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| {
+            Ok(ctx
+                .get::<Option<String>>(0)?
+                .map(|text| search_tokens(&text, usize::MAX).join(" ")))
+        },
+    )?;
     let cache = std::cell::RefCell::new(None::<(String, Connection)>);
     db.create_scalar_function(
         "chat_archive_body",
@@ -263,63 +274,42 @@ fn lock_server_region(file: &std::fs::File) -> std::io::Result<()> {
 }
 
 fn migrate(db: &mut Connection) -> Result<(), Box<dyn std::error::Error>> {
-    const VERSION: i64 = 4;
+    const VERSION: i64 = 5;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if !(0..=VERSION).contains(&version) {
+    let empty = !db.prepare("SELECT 1 FROM sqlite_schema")?.exists([])?;
+    if !matches!((version, empty), (0, true) | (4 | VERSION, _)) {
         return Err(format!("Unsupported database schema version {version}").into());
     }
-    let table = |name: &str| {
-        db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1)",
-            [name],
-            |r| r.get::<_, bool>(0),
-        )
-    };
-    if table("conversation_files")? {
-        return Err(
-            "Legacy group files require offline migration (ops/retire_group_files_server.sql)"
-                .into(),
-        );
-    }
-    let upgrade = table("users")? && version < VERSION;
-    if upgrade {
-        db.execute_batch("PRAGMA foreign_keys=OFF; PRAGMA legacy_alter_table=ON;")?;
-    }
+    let upgrade = version == 4;
     let tx = db.transaction()?;
     if upgrade {
-        if version == 0 {
-            if !tx
-                .prepare("SELECT 1 FROM pragma_table_info('users') WHERE name='deleted_at'")?
-                .exists([])?
-            {
-                tx.execute_batch("ALTER TABLE users ADD COLUMN deleted_at INTEGER")?;
-            }
-            tx.execute_batch("DROP VIEW IF EXISTS listed_conversation_members")?;
-        }
-        if version < 2 {
-            tx.execute_batch(include_str!("../../../common/sql/voice.sql"))?;
-        }
-        if version < 3 {
-            tx.execute_batch(include_str!("../../../common/sql/attachments.sql"))?;
-        }
-        tx.execute_batch(include_str!("../../../common/sql/channel_prepare.sql"))?;
+        tx.execute_batch(include_str!("../../../common/sql/revision_prepare.sql"))?;
     }
     tx.execute_batch(include_str!("../../../common/sql/server.sql"))?;
     if upgrade {
-        tx.execute_batch(include_str!("../../../common/sql/channel_restore.sql"))?;
-    }
-    if upgrade && tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
-        return Err("Migration left dangling foreign keys".into());
+        tx.execute_batch(include_str!("../../../common/sql/revision_restore.sql"))?;
     }
     tx.pragma_update(None, "user_version", VERSION)?;
     tx.commit()?;
-    db.execute_batch("PRAGMA legacy_alter_table=OFF; PRAGMA foreign_keys=ON;")?;
     Ok(())
 }
 
+fn lowered(s: &str) -> impl Iterator<Item = char> {
+    s.chars().map(|c| c.to_lowercase().next().unwrap_or(c))
+}
+
 fn lower(s: &str) -> String {
-    s.chars()
-        .map(|c| c.to_lowercase().next().unwrap_or(c))
+    lowered(s).collect()
+}
+
+/// 每两个相邻字符合成一个检索词，去除重复，最多取 limit 个。
+pub(crate) fn search_tokens(text: &str, limit: usize) -> Vec<String> {
+    let mut known = HashSet::new();
+    lowered(text)
+        .zip(lowered(text).skip(1))
+        .filter(|&pair| known.insert(pair))
+        .take(limit)
+        .map(|(a, b)| format!("{:x}x{:x}", a as u32, b as u32))
         .collect()
 }
 

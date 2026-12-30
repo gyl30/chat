@@ -434,15 +434,16 @@ pub(super) fn react(ctx: &mut Context<'_>, p: &Value) -> RpcResult {
             [id],
         )?;
     }
-    let revision: i64 = db.query_row(
-        "SELECT reaction_revision FROM messages WHERE id=?",
+    let (reaction_revision, revision): (i64, i64) = db.query_row(
+        "SELECT reaction_revision,revision FROM messages WHERE id=?",
         [id],
-        |r| r.get(0),
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     let reactions = reactions(db, &format!("[{id}]"))?
         .remove(&id)
         .unwrap_or_else(|| json!([]));
-    let result = json!({"conversation":conversation,"message":id,"reaction_revision":revision,"reactions":reactions});
+    let result = json!({"conversation":conversation,"message":id,"revision":revision,
+        "reaction_revision":reaction_revision,"reactions":reactions});
     if previous != emoji {
         let users = audience(ctx, conversation, id)?;
         ctx.notify(

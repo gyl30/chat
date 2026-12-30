@@ -47,8 +47,8 @@ proptest! {
         let db = &state.db;
         db.execute_batch(
             "INSERT INTO archives(month,state,updated_at) VALUES('2026-01','complete',1);
-                 INSERT INTO messages(id,conversation_id,sender_id,archive_key,created_at)
-                 SELECT 1,1,2,object_key,1 FROM archives;
+                 INSERT INTO messages(id,conversation_id,sender_id,body,created_at) VALUES(1,1,2,'可见',1);
+                 UPDATE messages SET body=NULL,archive_key=(SELECT object_key FROM archives);
                  UPDATE conversation_members SET cleared_message_id=1 WHERE user_id=1;",
         )
         .unwrap();

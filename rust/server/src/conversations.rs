@@ -4,7 +4,7 @@ mod groups;
 mod personal;
 
 use crate::{Context, Error, RpcResult, View, now};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -31,20 +31,8 @@ impl TryFrom<i64> for Id {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Cursor {
-    id: Id,
-    activity: Id,
-    pinned: bool,
-}
-
-#[derive(Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Query {
-    Conversations {
-        before: Option<Cursor>,
-        include_hidden: Option<bool>,
-    },
     Members {
         conversation: Id,
     },
@@ -201,10 +189,6 @@ pub(crate) fn read(ctx: &View<'_>, method: &str, p: &Value) -> RpcResult {
     }
     let subject = method.strip_prefix("get_").ok_or(Error::NotFound)?;
     match serde_json::from_value(json!({(subject):p}))? {
-        Conversations {
-            before,
-            include_hidden,
-        } if !p["before"].is_array() => list(ctx, before, include_hidden.unwrap_or(false)),
         Members {
             conversation: Id(c),
         } => members(ctx, c),
@@ -216,7 +200,6 @@ pub(crate) fn read(ctx: &View<'_>, method: &str, p: &Value) -> RpcResult {
             before,
         } => access::requests(ctx, c, before.map(|x| x.0)),
         Drafts {} => personal::drafts(ctx),
-        _ => Err(Error::Invalid),
     }
 }
 
@@ -358,18 +341,25 @@ pub(crate) fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResul
     }
 }
 
-fn list(ctx: &View<'_>, before: Option<Cursor>, include_hidden: bool) -> RpcResult {
-    let (pinned, activity, id) = before.map_or((2, i64::MAX, i64::MAX), |c| {
-        (i64::from(c.pinned), c.activity.0, c.id.0)
-    });
-    let page: String = ctx
+/// 返回该用户在 since 之后变化的会话，since 为 0 时返回全部。
+pub(crate) fn sync(ctx: &View<'_>, _: &str, p: &Value) -> RpcResult {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Sync {
+        since: i64,
+    }
+    if !p.is_object() {
+        return Err(Error::Invalid);
+    }
+    let Sync { since } = Sync::deserialize(p)?;
+    if since < 0 {
+        return Err(Error::Invalid);
+    }
+    let changes: String = ctx
         .db
-        .prepare_cached(include_str!("../../../common/sql/conversations.sql"))?
-        .query_row(
-            params![ctx.user, pinned, activity, id, include_hidden],
-            |r| r.get(0),
-        )?;
-    serde_json::from_str(&page).map_err(|_| Error::Server)
+        .prepare_cached(include_str!("../../../common/sql/sync.sql"))?
+        .query_row([ctx.user, since], |r| r.get(0))?;
+    serde_json::from_str(&changes).map_err(|_| Error::Server)
 }
 
 fn open_direct(ctx: &mut Context<'_>, peer: i64) -> RpcResult {

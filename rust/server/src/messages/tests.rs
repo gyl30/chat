@@ -277,4 +277,101 @@ fn history_page_matches_each_message_read_alone() {
     }
 }
 
+#[test]
+fn changes_since_a_revision_match_the_events_and_too_many_reset_the_page() {
+    let (mut state, mut inbox) = room();
+    let since = |state: &mut State, since: i64| {
+        let params = json!({"conversation":1,"since":since});
+        call(state, 2, "get_messages", params).unwrap()
+    };
+    let ids = |page: &Value| {
+        let messages = page["messages"].as_array().unwrap();
+        messages
+            .iter()
+            .map(|m| m["id"].as_i64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let send = |state: &mut State, id: i64| {
+        let params = json!({"conversation":1,"text":"内容","client_id":id});
+        call(state, 1, "send_message", params).unwrap()
+    };
+    for id in 1..=4 {
+        assert_eq!(
+            send(&mut state, id)["revision"],
+            next(&mut inbox)["params"]["revision"]
+        );
+    }
+    let first = since(&mut state, 0);
+    assert_eq!(first["reset"], true);
+    assert_eq!(ids(&first), [1, 2, 3, 4]);
+    let cursor = first["revision"].as_i64().unwrap();
+    assert_eq!(ids(&since(&mut state, cursor)), [0i64; 0]);
+    for (method, params) in [
+        ("delete_message", json!({"conversation":1,"message":3})),
+        (
+            "edit_message",
+            json!({"conversation":1,"message":1,"text":"改"}),
+        ),
+        (
+            "set_message_reaction",
+            json!({"conversation":1,"message":2,"emoji":"👍"}),
+        ),
+    ] {
+        let reply = call(&mut state, 1, method, params.clone()).unwrap();
+        let event = next(&mut inbox);
+        assert_eq!(reply["revision"], event["params"]["revision"]);
+        let page = since(&mut state, reply["revision"].as_i64().unwrap() - 1);
+        assert_eq!(ids(&page), [params["message"].as_i64().unwrap()]);
+        assert_eq!(page["messages"][0]["revision"], reply["revision"]);
+    }
+    let page = since(&mut state, cursor);
+    assert_eq!(page["reset"], false);
+    assert_eq!(ids(&page), [1, 2, 3]);
+    assert_eq!(page["messages"][2]["deleted"], true);
+
+    for id in 5..=101 {
+        send(&mut state, id);
+        next(&mut inbox);
+    }
+    let full = since(&mut state, cursor);
+    assert_eq!((full["reset"] == false, ids(&full).len()), (true, 100));
+    send(&mut state, 102);
+    for old in [0, cursor, i64::MAX] {
+        let page = since(&mut state, old);
+        assert_eq!(page["reset"], true);
+        assert_eq!(page["has_more"], true);
+        assert_eq!(ids(&page), (53..=102).collect::<Vec<_>>());
+    }
+    for extra in [
+        json!({"since":-1}),
+        json!({"since":1,"before":2}),
+        json!({"since":1,"after":2}),
+        json!({"since":1,"around":2}),
+        json!({"since":1,"category":"all"}),
+    ] {
+        let mut params = json!({"conversation":1});
+        params
+            .as_object_mut()
+            .unwrap()
+            .append(&mut extra.as_object().unwrap().clone());
+        assert_eq!(
+            call(&mut state, 2, "get_messages", params),
+            Err(Error::Invalid)
+        );
+    }
+}
+
+#[test]
+fn poll_changes_carry_the_revision_of_the_message() {
+    let (mut state, mut inbox) = room();
+    let poll = json!({"conversation":1,"text":"问","client_id":1,"poll_options":["a","b"]});
+    call(&mut state, 1, "send_message", poll).unwrap();
+    next(&mut inbox);
+    let vote = json!({"conversation":1,"message":1,"choices":1});
+    let reply = call(&mut state, 2, "vote_poll", vote).unwrap();
+    assert_eq!(next(&mut inbox)["params"]["revision"], reply["revision"]);
+    let page = call(&mut state, 1, "get_messages", json!({"conversation":1})).unwrap();
+    assert_eq!(page["messages"][0]["revision"], reply["revision"]);
+}
+
 mod properties;

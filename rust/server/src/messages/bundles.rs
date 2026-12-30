@@ -20,13 +20,14 @@ pub(super) fn save(ctx: &mut Context<'_>, parent: i64, ids: &[i64]) -> Result<()
             return Err(NO_CONVERSATION);
         }
     }
+    // 触发器只在 caption 等列被赋值时按新的正文重建索引。
     ctx.db.execute(
         "UPDATE messages SET body='聊天记录'||char(10)||(SELECT group_concat(line,char(10)) FROM
             (SELECT author||'：'||CASE WHEN f.duration_ms IS NOT NULL THEN printf('[语音] %d:%02d',max(1,f.duration_ms/1000)/60,max(1,f.duration_ms/1000)%60)
                                       WHEN b.object_key IS NULL THEN substr(b.body,1,64)
                                       ELSE '[文件] '||substr(coalesce(b.caption,b.body),1,64) END AS line
              FROM bundle_items b LEFT JOIN files f ON f.object_key=b.object_key
-             WHERE b.parent=?1 ORDER BY b.position LIMIT 3))||char(10)||'共 '||?2||' 条聊天记录' WHERE id=?1",
+             WHERE b.parent=?1 ORDER BY b.position LIMIT 3))||char(10)||'共 '||?2||' 条聊天记录',caption=NULL WHERE id=?1",
         params![parent, ids.len() as i64],
     )?;
     Ok(())

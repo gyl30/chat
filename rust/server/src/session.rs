@@ -499,11 +499,10 @@ pub fn route(method: &str) -> Result<Handler, Error> {
         "create_channel" | "subscribe_channel" | "unsubscribe_channel" | "delete_channel" => {
             Write(conversations::channels::handle)
         }
-        "get_members"
-        | "get_group_invite"
-        | "get_group_join_requests"
-        | "get_conversations"
-        | "get_drafts" => Read(conversations::read),
+        "get_members" | "get_group_invite" | "get_group_join_requests" | "get_drafts" => {
+            Read(conversations::read)
+        }
+        "sync" => Read(conversations::sync),
         "join_group" => Alone(conversations::join),
         "mark_conversations_read"
         | "set_notification_level"

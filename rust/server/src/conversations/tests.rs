@@ -1,5 +1,6 @@
 use super::*;
 use crate::session::{Login, Peer, State, Status};
+use rusqlite::params;
 use tokio::sync::{mpsc, watch};
 
 fn with_group(check: impl FnOnce(&mut State, i64)) {
@@ -84,6 +85,32 @@ fn only_the_successor_can_dissolve_after_a_transfer() {
             json!({"changed":false})
         );
     })
+}
+
+#[test]
+fn sync_returns_only_what_changed_for_the_user() {
+    with_group(|s, g| {
+        let sync = |s: &mut State, user, since| call(s, user, "sync", json!({"since":since}));
+        let first = sync(s, 3, 0).unwrap();
+        assert_eq!(first["conversations"][0]["id"], g);
+        assert_eq!(first["reset"], false);
+        let cursor = first["revision"].as_i64().unwrap();
+        let idle = sync(s, 3, cursor).unwrap();
+        assert_eq!(idle["conversations"], json!([]));
+        call(s, 3, "leave_group", json!({"conversation":g})).unwrap();
+        let left = sync(s, 3, cursor).unwrap();
+        assert_eq!(left["removed"], json!([g]));
+        let others = sync(s, 1, cursor).unwrap();
+        assert_eq!(others["conversations"][0]["member_count"], 2);
+        assert_eq!(sync(s, 1, i64::MAX).unwrap()["reset"], true);
+        for params in [
+            json!({}),
+            json!({"since":-1}),
+            json!({"since":0,"before":1}),
+        ] {
+            assert_eq!(call(s, 1, "sync", params), Err(Error::Invalid));
+        }
+    });
 }
 
 #[test]
