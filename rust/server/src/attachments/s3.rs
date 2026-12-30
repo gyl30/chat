@@ -354,6 +354,38 @@ impl Store {
     }
 }
 
+impl Store {
+    pub(super) async fn put_part(
+        &self,
+        t: &Upload,
+        number: u16,
+        bytes: Vec<u8>,
+    ) -> Result<String, Error> {
+        let url = self
+            .bucket
+            .upload_part(Some(&self.credentials), &t.key, number, &t.multipart)
+            .sign(EXPIRES);
+        let response = self
+            .client
+            .put(url)
+            .body(bytes)
+            .send()
+            .await
+            .map_err(|_| Error::Server)?;
+        if !response.status().is_success() {
+            return Err(Error::Server);
+        }
+        response
+            .headers()
+            .get("etag")
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.trim_matches('"'))
+            .filter(|s| !s.is_empty() && s.len() <= 128)
+            .map(str::to_owned)
+            .ok_or(Error::Server)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

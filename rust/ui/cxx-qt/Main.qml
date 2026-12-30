@@ -438,7 +438,7 @@ ApplicationWindow {
                                     spacing: 8
                                     Label {
                                         Layout.fillWidth: true
-                                        text: (room.modelData.channel ? "# " : "") + room.modelData.title
+                                        text: room.modelData.title
                                         textFormat: Text.PlainText
                                         font.pixelSize: window.skin.metrics.font.title
                                         font.weight: Font.DemiBold

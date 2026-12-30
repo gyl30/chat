@@ -65,7 +65,7 @@ function roomButton(room) {
     const meta = element("div", "room-meta");
     meta.append(element("time", "", room.time));
     if (room.unread_label) meta.append(element("b", "", room.unread_label));
-    button.append(picture, description(room.title, room.preview || (room.channel ? "频道" : "")), meta);
+    button.append(picture, description(room.title, room.preview || ""), meta);
     button.onclick = async () => {
         if (await update({type:"sidebar",key:room.key})) directory(false);
     };

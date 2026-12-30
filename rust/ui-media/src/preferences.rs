@@ -77,6 +77,18 @@ pub fn default_server() -> String {
         .unwrap_or_else(|| "ws://100.90.77.1:18080/ws".into())
 }
 
+pub fn publish_url(server: &str, channel: i64) -> Option<String> {
+    let mut url = url::Url::parse(&remembered_server(server.trim())?).ok()?;
+    let scheme = if url.scheme() == "wss" {
+        "https"
+    } else {
+        "http"
+    };
+    url.set_scheme(scheme).ok()?;
+    url.set_path(&format!("/api/v1/channels/{channel}/messages"));
+    Some(url.into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,5 +108,18 @@ mod tests {
             history.remember("b", url);
             assert!(history.server.is_none());
         }
+    }
+
+    #[test]
+    fn publishing_uses_the_chat_origin_without_credentials() {
+        assert_eq!(
+            publish_url("wss://example.test/ws", 51).as_deref(),
+            Some("https://example.test/api/v1/channels/51/messages")
+        );
+        assert_eq!(
+            publish_url("ws://127.0.0.1:18080/ws", 17).as_deref(),
+            Some("http://127.0.0.1:18080/api/v1/channels/17/messages")
+        );
+        assert!(publish_url("ws://example.test/ws?token=secret", 7).is_none());
     }
 }

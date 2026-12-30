@@ -15,6 +15,9 @@
 #include <chat/text.hpp>
 
 #include "client_bridge.hpp"
+#include "publish_dialog.hpp"
+#include <QClipboard>
+#include <QGuiApplication>
 #include "theme.hpp"
 
 namespace
@@ -38,7 +41,7 @@ class channel_dialog final : public QDialog
             auto* tools = new QHBoxLayout;
             search_ = new QLineEdit;
             search_->setObjectName(QStringLiteral("channelSearch"));
-            search_->setPlaceholderText(QStringLiteral("按频道名称搜索"));
+            search_->setPlaceholderText(QStringLiteral("搜索频道名称或 @channel_编号"));
             style_search_field(*search_);
             auto* search = button(QStringLiteral("搜索"), QStringLiteral("channelSearchButton"));
             auto* create = button(QStringLiteral("创建频道"), QStringLiteral("channelCreateButton"));
@@ -67,6 +70,21 @@ class channel_dialog final : public QDialog
         enter_ = button({}, QStringLiteral("channelOpenButton"));
         enter_->setProperty("primary", true);
         actions->addWidget(more_);
+        share_ = button(QStringLiteral("复制标识"), QStringLiteral("channelShareButton"));
+        keys_ = button(QStringLiteral("发布 API"), QStringLiteral("channelKeysButton"));
+        actions->addWidget(share_);
+        actions->addWidget(keys_);
+        connect(share_, &QPushButton::clicked, this, [this]
+        {
+            auto const id = entries_.at(list_->currentRow()).conversation;
+            auto const handle = QStringLiteral("@channel_%1").arg(id);
+            QGuiApplication::clipboard()->setText(handle);
+            status_->setText(QStringLiteral("已复制 %1").arg(handle));
+        });
+        connect(keys_, &QPushButton::clicked, this, [this]
+        {
+            show_publish_dialog(this, client_, entries_.at(list_->currentRow()).conversation);
+        });
         actions->addStretch();
         actions->addWidget(remove_);
         actions->addWidget(enter_);
@@ -134,8 +152,8 @@ class channel_dialog final : public QDialog
     {
         auto const owner =
             channel.owner_username.empty() ? QStringLiteral("用户 %1").arg(channel.owner) : QStringLiteral("@") + from_utf8(channel.owner_username);
-        return channel.owner ? QStringLiteral("#%1  ·  %2").arg(QString::number(channel.conversation), owner)
-                             : QStringLiteral("#%1").arg(channel.conversation);
+        return channel.owner ? QStringLiteral("@channel_%1  ·  %2").arg(QString::number(channel.conversation), owner)
+                             : QStringLiteral("@channel_%1").arg(channel.conversation);
     }
 
     void append(chat::channel_info const& channel)
@@ -201,6 +219,9 @@ class channel_dialog final : public QDialog
         more_->setEnabled(!request_);
         enter_->setText(subscribed ? QStringLiteral("打开频道") : QStringLiteral("订阅并打开"));
         enter_->setEnabled(valid && !request_);
+        share_->setEnabled(valid && !request_);
+        keys_->setVisible(valid && entries_[index].owner == user_);
+        keys_->setEnabled(!request_);
         remove_->setVisible(subscribed && !search_);
         remove_->setEnabled(!request_);
         remove_->setText(valid && entries_[index].owner == user_ ? QStringLiteral("删除频道") : QStringLiteral("退订"));
@@ -299,6 +320,8 @@ class channel_dialog final : public QDialog
     QLineEdit* search_ = nullptr;
     QListWidget* list_;
     QLabel* status_;
+    QPushButton* share_;
+    QPushButton* keys_;
     QPushButton* more_;
     QPushButton* enter_;
     QPushButton* remove_;

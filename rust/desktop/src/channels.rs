@@ -7,7 +7,16 @@ use iced::{
 };
 
 #[derive(Default)]
+pub(crate) struct PublishKeys {
+    pub channel: i64,
+    pub name: String,
+    pub secret: Option<String>,
+    pub items: Vec<Value>,
+}
+
+#[derive(Default)]
 pub(crate) struct Channels {
+    pub keys: PublishKeys,
     pub title: String,
     pub query: String,
     list: Vec<Channel>,
@@ -47,9 +56,13 @@ impl App {
         let run = Action::Browse(false);
         let mut list = column![
             row![
-                input("搜索公开频道", &channels.query, Field::ChannelQuery)
-                    .on_submit(run.clone())
-                    .id("channels"),
+                input(
+                    "频道名称或 @channel_编号",
+                    &channels.query,
+                    Field::ChannelQuery
+                )
+                .on_submit(run.clone())
+                .id("channels"),
                 btn("搜索", run),
                 link(
                     if channels.show_create {
@@ -64,6 +77,9 @@ impl App {
             .spacing(10),
         ]
         .spacing(12);
+        if channels.keys.channel > 0 {
+            list = list.push(self.publish_keys());
+        }
         if channels.show_create {
             list = list.push(
                 container(
@@ -146,6 +162,69 @@ impl App {
         }
     }
 
+    fn publish_keys(&self) -> Ui<'_> {
+        let keys = &self.channels.keys;
+        let id = keys.channel;
+        let mut card = column![
+            row![
+                heading(format!("频道 #{id} · 发布 API")),
+                space().width(Fill),
+                link("关闭", Action::ManageKeys(0))
+            ]
+            .align_y(Center)
+        ]
+        .spacing(10);
+        if let Some(url) = chat_ui_media::preferences::publish_url(&self.account.server, id) {
+            card = card.push(link("复制发布地址", Action::Copy(url)));
+        }
+        if keys.secret.is_some() {
+            card = card
+                .push(hint("密钥仅可复制一次，关闭后无法再查看。"))
+                .push(btn("复制新密钥", Action::CopyPublishKey));
+        } else {
+            let name = keys.name.trim();
+            card = card.push(
+                row![
+                    input("密钥名称", &keys.name, Field::KeyName),
+                    iced::widget::button("创建密钥").on_press_maybe(
+                        (!name.is_empty() && name.len() <= 128).then(|| Action::Call(
+                            "create_publish_key",
+                            json!({"conversation":id,"name":name})
+                        ))
+                    )
+                ]
+                .spacing(8),
+            );
+        }
+        for item in &keys.items {
+            let when = if number(&item["last_used_at"]) > 0 {
+                date(&item["last_used_at"], "%Y-%m-%d %H:%M")
+            } else {
+                "尚未使用".into()
+            };
+            let label = string(&item["name"]);
+            card = card.push(
+                row![
+                    text(format!("{label} · {when}")).width(Fill),
+                    link(
+                        "撤销",
+                        Action::Confirm(
+                            "撤销此密钥？使用它的程序将无法继续发布。",
+                            "revoke_publish_key",
+                            json!({"conversation":id,"key_id":item["key_id"]})
+                        )
+                    )
+                ]
+                .align_y(Center),
+            );
+        }
+        container(card)
+            .width(Fill)
+            .padding(14)
+            .style(|t| panel(surface(t), 12.))
+            .into()
+    }
+
     fn channel_row(&self, channel: &Channel) -> Ui<'static> {
         let id = channel.conversation;
         let owner = if channel.owner_username.is_empty() {
@@ -178,13 +257,18 @@ impl App {
                 column![
                     text(clip(&channel.title, 20)).size(16).font(BOLD),
                     hint(format!(
-                        "{status}{owner} · #{id} · {} 位订阅者",
+                        "{status}{owner} · @channel_{id} · {} 位订阅者",
                         channel.subscriber_count
                     ))
                 ]
                 .spacing(4)
                 .width(Fill),
-                action,
+                link("分享", Action::Copy(format!("@channel_{id}"))),
+                if channel.owner == self.user {
+                    row![link("发布 API", Action::ManageKeys(id)), action].spacing(6)
+                } else {
+                    row![action]
+                },
             ]
             .spacing(12)
             .align_y(Center),

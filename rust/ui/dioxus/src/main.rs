@@ -399,7 +399,6 @@ fn Sidebar() -> Element {
                                     strong { "{room.title}" }
                                     small {
                                         if !room.preview.is_empty() { "{room.preview}" }
-                                        else if room.channel { "频道" }
                                     }
                                 }
                                 div { class: "room-meta",

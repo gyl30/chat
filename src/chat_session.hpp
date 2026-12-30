@@ -52,6 +52,7 @@ class chat_session
                  std::chrono::steady_clock::time_point authentication_deadline);
 
     boost::capy::task<void> run();
+    bool enqueue_message(std::string message, std::int64_t conversation = 0, std::int64_t message_id = 0);
 
    private:
     boost::capy::task<void> exchange_messages();
@@ -154,6 +155,7 @@ class chat_session
     boost::capy::task<simdjson::error_code> handle_contact_settings(json_rpc_request& request, std::string& response);
     boost::capy::task<simdjson::error_code> handle_get_contacts(json_rpc_request& request, std::string& response);
 
+    boost::capy::task<simdjson::error_code> handle_publish_keys(json_rpc_request& request, std::string& response);
     boost::capy::task<simdjson::error_code> handle_create_channel(json_rpc_request& request, std::string& response);
     boost::capy::task<simdjson::error_code> handle_list_channels(json_rpc_request& request, std::string& response);
     boost::capy::task<simdjson::error_code> handle_change_channel(json_rpc_request& request, std::string& response);
@@ -215,7 +217,6 @@ class chat_session
                                                                 quoted_notification const* quote = nullptr);
     boost::capy::task<void> publish_join_request(std::int64_t conversation, std::int64_t user, std::string state);
 
-    bool enqueue_message(std::string message, std::int64_t conversation = 0, std::int64_t message_id = 0);
     void publish_to_user(std::int64_t user, std::string const& message);
 
     websocket_connection& connection_;

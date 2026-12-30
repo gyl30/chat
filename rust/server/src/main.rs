@@ -5,6 +5,7 @@ mod contacts;
 mod conversations;
 mod error;
 mod messages;
+mod publishing;
 mod session;
 mod storage;
 mod transport;

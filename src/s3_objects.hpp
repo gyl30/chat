@@ -20,6 +20,7 @@ class s3_objects
     explicit s3_objects(s3_settings settings);
     boost::capy::task<object_result<bool>> ensure_bucket(bool allow_create, std::string referenced_object);
     boost::capy::task<object_result<std::string>> initiate(multipart_upload const& task);
+    boost::capy::task<object_result<void>> put_part(multipart_upload const& task, int number, std::string data);
     object_result<std::string> signed_url(std::string const& key, std::string const& multipart = {}, int part = 0) const;
     boost::capy::task<object_result<std::optional<std::pair<std::int64_t, std::string>>>> uploaded_part(multipart_upload const& task, int number);
     boost::capy::task<object_result<void>> complete(multipart_upload const& task);

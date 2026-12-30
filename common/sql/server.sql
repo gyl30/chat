@@ -484,3 +484,27 @@ CREATE TRIGGER IF NOT EXISTS revise_removed_contact AFTER DELETE ON contacts BEG
         (SELECT id FROM conversations WHERE kind='direct' AND direct_user_low=min(OLD.owner_id,OLD.contact_id)
             AND direct_user_high=max(OLD.owner_id,OLD.contact_id));
 END;
+
+CREATE TABLE IF NOT EXISTS channel_publish_keys (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    owner INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    digest TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS channel_publish_keys_channel ON channel_publish_keys(conversation,owner);
+CREATE TABLE IF NOT EXISTS channel_publications (
+    key_id INTEGER NOT NULL REFERENCES channel_publish_keys(id) ON DELETE CASCADE,
+    request_id TEXT,
+    fingerprint TEXT NOT NULL,
+    message_id INTEGER NOT NULL PRIMARY KEY,
+    created_at INTEGER NOT NULL,
+    UNIQUE(key_id,request_id)
+);
+CREATE INDEX IF NOT EXISTS channel_publications_time ON channel_publications(key_id,created_at);
+CREATE TRIGGER IF NOT EXISTS invalidate_channel_publish_keys AFTER UPDATE OF owner_id ON conversations
+WHEN OLD.owner_id IS NOT NEW.owner_id BEGIN
+    DELETE FROM channel_publish_keys WHERE conversation=OLD.id;
+END;

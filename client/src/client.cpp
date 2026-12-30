@@ -1166,6 +1166,21 @@ void client::create_channel(std::string title, result_handler<std::int64_t> hand
     impl_->call("create_channel", make_params("title", std::move(title)), "conversation", std::move(handler));
 }
 
+void client::list_publish_keys(std::int64_t conversation, result_handler<publish_keys> handler)
+{
+    impl_->call("list_publish_keys", make_params("conversation", conversation), std::move(handler));
+}
+
+void client::create_publish_key(std::int64_t conversation, std::string name, result_handler<std::string> handler)
+{
+    impl_->call("create_publish_key", make_params("conversation", conversation, "name", std::move(name)), "token", std::move(handler));
+}
+
+void client::revoke_publish_key(std::int64_t conversation, std::int64_t key, result_handler<bool> handler)
+{
+    impl_->call("revoke_publish_key", make_params("conversation", conversation, "key_id", key), "changed", std::move(handler));
+}
+
 void client::list_channels(std::string query, std::optional<std::int64_t> before, result_handler<channels_result> handler)
 {
     auto params = make_params("query", std::move(query));

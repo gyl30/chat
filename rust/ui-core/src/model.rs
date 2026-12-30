@@ -372,7 +372,7 @@ impl Channel {
     pub(crate) fn set_count(&mut self, count: i64) {
         self.count = count;
         self.detail = format!(
-            "{}{} · #{} · {count} 位订阅者",
+            "{}{} · @channel_{} · {count} 位订阅者",
             self.owner_prefix, self.owner, self.id
         );
     }
@@ -450,11 +450,7 @@ impl Room {
         let id = v["id"].as_i64()?;
         let access = channel::Access::of(v);
         let channel = access.channel();
-        let title = if channel {
-            format!("{}  #{id}", name(v))
-        } else {
-            name(v).into()
-        };
+        let title = name(v).into();
         let subtitle = match (access, v["member_count"].as_i64()) {
             (channel::Access::Group, Some(count)) => format!("{count} 位成员"),
             (_, Some(count)) if channel => format!("{} 位订阅者", count.max(1) - 1),

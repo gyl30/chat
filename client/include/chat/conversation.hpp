@@ -59,6 +59,19 @@ struct channel_info
     std::string owner_username{};
 };
 
+struct publish_key
+{
+    std::int64_t key_id;
+    std::string name;
+    std::int64_t created_at;
+    std::int64_t last_used_at;
+};
+
+struct publish_keys
+{
+    std::vector<publish_key> keys;
+};
+
 struct channels_result
 {
     std::vector<channel_info> channels;

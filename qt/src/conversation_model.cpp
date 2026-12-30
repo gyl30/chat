@@ -102,7 +102,7 @@ QVariant conversation_model::data(QModelIndex const& index, int role) const
     switch (role)
     {
         case Qt::DisplayRole:
-            return item->channel() ? QStringLiteral("频道 #%1 · %2").arg(QString::number(item->id), item->display_name()) : item->display_name();
+            return item->display_name();
         case Qt::AccessibleTextRole:
         {
             QStringList labels{data(index, Qt::DisplayRole).toString()};

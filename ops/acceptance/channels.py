@@ -69,7 +69,12 @@ async def run():
         duplicate = (await other.ok("create_channel", title="项目公告"))["conversation"]
         same_name = (await reader.ok("list_channels", query="项目公告"))["channels"]
         assert [(row["conversation"], row["owner_username"]) for row in same_name] == [(duplicate, "c"), (room, "a")]
+        for query in (f"#{duplicate}", f"@channel_{duplicate}", f" @CHANNEL_{duplicate} "):
+            found = await reader.ok("list_channels", query=query)
+            assert found["channels"] == [same_name[0]] and found["next"] == 0
+        assert not (await reader.ok("list_channels", query=f"#{direct}"))["channels"]
         await other.ok("delete_channel", conversation=duplicate)
+        assert not (await reader.ok("list_channels", query=f"@channel_{duplicate}"))["channels"]
         responses = await asyncio.gather(*(device.ok("subscribe_channel", **scope) for device in (reader, second)))
         assert sorted(result["changed"] for result in responses) == [False, True]
         assert (await other.ok("subscribe_channel", **scope))["changed"]

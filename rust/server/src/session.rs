@@ -495,6 +495,9 @@ pub fn route(method: &str) -> Result<Handler, Error> {
         | "vote_poll"
         | "close_poll"
         | "send_message" => Write(messages::handle),
+        "create_publish_key" | "list_publish_keys" | "revoke_publish_key" => {
+            Write(crate::publishing::keys::handle)
+        }
         "list_channels" => Read(conversations::channels::list),
         "create_channel" | "subscribe_channel" | "unsubscribe_channel" | "delete_channel" => {
             Write(conversations::channels::handle)
@@ -555,6 +558,39 @@ pub fn call(state: &mut State, client: u64, method: &str, params: &Value) -> Rpc
         Handler::Alone(handler) => {
             state.transaction(client, |ctx, memory| handler(ctx, memory, method, params))
         }
+    }
+}
+
+impl State {
+    pub(crate) fn publish_as<T>(
+        &mut self,
+        publisher: &crate::publishing::keys::Publisher,
+        work: impl FnOnce(&mut Context<'_>) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let db = self.db.transaction()?;
+        publisher.verify(&db)?;
+        let mut ctx = Context {
+            view: View {
+                db: &db,
+                user: publisher.user,
+                login: 0,
+            },
+            username: &publisher.username,
+            device: "channel-publish",
+            id: 0,
+            peers: &self.peers,
+            events: vec![],
+            revoked: vec![],
+        };
+        let value = work(&mut ctx)?;
+        let effects = Effects {
+            seen: 0,
+            events: ctx.events,
+            revoked: ctx.revoked,
+        };
+        db.commit()?;
+        effects.publish(&self.peers, 0);
+        Ok(value)
     }
 }
 

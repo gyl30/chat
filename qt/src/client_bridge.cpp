@@ -139,6 +139,7 @@ void client_bridge::connect_to_server(QString const& url)
 {
     ++connection_generation_;
     member_requests_.clear();
+    session_url_ = url;
     client_->connect(to_utf8(url));
 }
 

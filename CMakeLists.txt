@@ -186,6 +186,9 @@ add_executable(server
     src/contact_request.cpp
     src/channel_request.cpp
     src/channel_store.cpp
+    src/publish_store.cpp
+    src/publish_body.cpp
+    src/channel_post.cpp
     src/chat_session.cpp
     src/conversation_request.cpp
     src/group_management_request.cpp

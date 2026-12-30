@@ -53,7 +53,7 @@ fn same_name_channels_keep_the_loaded_page_when_membership_changes() {
     let id = reader.state().channels[20].id;
     assert!(reader.dispatch(Action::Subscribe { id }));
     wait(&mut reader, |s| s.active == id && s.channel);
-    assert!(reader.state().title.ends_with(&format!("#{id}")));
+    assert_eq!(reader.state().title, title);
     assert!(!reader.state().writable);
     assert_eq!(reader.state().channels.len(), 21);
     assert!(reader.state().channels[20].subscribed);
@@ -108,7 +108,9 @@ fn two_windows() {
     });
     wait(&mut a, |s| {
         s.channels.iter().any(|c| {
-            c.id == id && c.count == 1 && c.detail == format!("@writer{n} · #{id} · 1 位订阅者")
+            c.id == id
+                && c.count == 1
+                && c.detail == format!("@writer{n} · @channel_{id} · 1 位订阅者")
         })
     });
     assert!(!b.state().writable);

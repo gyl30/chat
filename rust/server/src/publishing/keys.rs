@@ -1,0 +1,126 @@
+use crate::{Context, Error, RpcResult, now};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+pub(super) const DENIED: Error = Error::Rpc(-32009, "Channel permission denied");
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
+enum Action {
+    CreatePublishKey { conversation: i64, name: String },
+    ListPublishKeys { conversation: i64 },
+    RevokePublishKey { conversation: i64, key_id: i64 },
+}
+
+pub(crate) fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResult {
+    let action: Action = serde_json::from_value(json!({(method):p}))?;
+    let conversation = match &action {
+        Action::CreatePublishKey { conversation, .. }
+        | Action::ListPublishKeys { conversation }
+        | Action::RevokePublishKey { conversation, .. } => *conversation,
+    };
+    if conversation <= 0 {
+        return Err(Error::Invalid);
+    }
+    let db = ctx.db;
+    if !db
+        .prepare_cached("SELECT 1 FROM conversations WHERE id=? AND kind='channel' AND owner_id=?")?
+        .exists([conversation, ctx.user])?
+    {
+        return Err(DENIED);
+    }
+    match action {
+        Action::CreatePublishKey { name, .. } => {
+            let name = name.trim();
+            if name.is_empty()
+                || name.len() > 128
+                || name
+                    .chars()
+                    .any(|c| c.is_control() || chat_protocol::directional(c))
+            {
+                return Err(Error::Invalid);
+            }
+            let token = format!("chat_pub_{}", hex::encode(rand::random::<[u8; 32]>()));
+            let digest = hex::encode(Sha256::digest(token.as_bytes()));
+            let created_at = now();
+            let inserted = db.execute(
+                "INSERT INTO channel_publish_keys(conversation,owner,name,digest,created_at)
+                SELECT ?1,?2,?3,?4,?5 WHERE (SELECT count(*) FROM channel_publish_keys WHERE conversation=?1)<32",
+                params![conversation,ctx.user,name,digest,created_at],
+            )?;
+            if inserted == 0 {
+                return Err(Error::Rpc(-32009, "Publish key limit reached"));
+            }
+            Ok(
+                json!({"key_id":db.last_insert_rowid(),"name":name,"token":token,"created_at":created_at}),
+            )
+        }
+        Action::ListPublishKeys { .. } => {
+            let mut stmt = db.prepare_cached(
+                "SELECT id,name,created_at,coalesce(last_used_at,0) FROM channel_publish_keys
+                 WHERE conversation=? AND owner=? ORDER BY id DESC",
+            )?;
+            let keys = stmt
+                .query_map([conversation, ctx.user], |r| {
+                    Ok(json!({
+                        "key_id": r.get::<_,i64>(0)?, "name": r.get::<_,String>(1)?,
+                        "created_at": r.get::<_,i64>(2)?, "last_used_at": r.get::<_,i64>(3)?
+                    }))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(json!({"keys":keys}))
+        }
+        Action::RevokePublishKey { key_id, .. } => {
+            if key_id <= 0 {
+                return Err(Error::Invalid);
+            }
+            let changed = db.execute(
+                "DELETE FROM channel_publish_keys WHERE id=? AND conversation=? AND owner=?",
+                [key_id, conversation, ctx.user],
+            )? != 0;
+            Ok(json!({"changed":changed}))
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Publisher {
+    pub key: i64,
+    pub channel: i64,
+    pub user: i64,
+    pub username: String,
+}
+
+impl Publisher {
+    pub fn lookup(db: &Connection, channel: i64, digest: &str) -> Result<Self, Error> {
+        db.prepare_cached(
+            "SELECT k.id,k.owner,u.username FROM channel_publish_keys k
+            JOIN conversations c ON c.id=k.conversation AND c.kind='channel' AND c.owner_id=k.owner
+            JOIN users u ON u.id=k.owner AND u.deleted_at IS NULL
+            WHERE k.conversation=? AND k.digest=?",
+        )?
+        .query_row(params![channel, digest], |r| {
+            Ok(Self {
+                key: r.get(0)?,
+                channel,
+                user: r.get(1)?,
+                username: r.get(2)?,
+            })
+        })
+        .optional()?
+        .ok_or(DENIED)
+    }
+    pub fn verify(&self, db: &Connection) -> Result<(), Error> {
+        let active = db
+            .prepare_cached(
+                "SELECT 1 FROM channel_publish_keys k
+             JOIN conversations c ON c.id=k.conversation AND c.kind='channel' AND c.owner_id=k.owner
+             JOIN users u ON u.id=k.owner AND u.deleted_at IS NULL
+             WHERE k.id=? AND k.conversation=? AND k.owner=?",
+            )?
+            .exists([self.key, self.channel, self.user])?;
+        if active { Ok(()) } else { Err(DENIED) }
+    }
+}

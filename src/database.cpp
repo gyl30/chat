@@ -52,7 +52,11 @@ std::expected<database::attachment_storage, sqlite_error> database::inspect_atta
         .transform([](auto storage) { return std::move(storage).value_or(attachment_storage{}); });
 }
 
-sqlite_error database::pause_interrupted_uploads() { return database_.exec("UPDATE attachment_uploads SET state='paused' WHERE state='active'"); }
+sqlite_error database::pause_interrupted_uploads()
+{
+    return database_.exec("UPDATE attachment_uploads SET state=CASE WHEN device='channel-publish' THEN 'discarding' ELSE 'paused' END "
+                          "WHERE state='active'");
+}
 
 database::database(std::string path, sqlite_database connection) : path_(std::move(path)), database_(std::move(connection))
 {

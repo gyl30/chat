@@ -69,6 +69,10 @@ class client_bridge final : public QObject
     void set_unread_mark(qint64 conversation, bool marked);
     void set_conversation_pinned(qint64 conversation, bool pinned);
     void open_direct_conversation(qint64 user, QString username);
+    QString publish_url(qint64 conversation) const;
+    quint64 list_publish_keys(qint64 conversation);
+    quint64 create_publish_key(qint64 conversation, QString const& name);
+    quint64 revoke_publish_key(qint64 conversation, qint64 key);
     quint64 list_channels(QString const& query, qint64 before);
     quint64 create_channel(QString const& title);
     quint64 subscribe_channel(qint64 conversation);
@@ -201,6 +205,8 @@ class client_bridge final : public QObject
     void reaction_changed(qint64 conversation, qint64 message, qint64 revision, QList<reaction_data> reactions, QString error_message);
     void messages_read(qint64 conversation, qint64 user, qint64 message);
     void typing_changed(qint64 conversation, qint64 user, QString username, bool typing);
+    void publish_keys_received(quint64 request, chat::publish_keys keys, QString error);
+    void publish_key_changed(quint64 request, QString token, QString error);
     void channels_received(quint64 request, chat::channels_result page, QString error);
     void channel_action_finished(quint64 request, qint64 opened, QString error);
     void conversation_opened(conversation_data conversation, QString error_message);
@@ -278,6 +284,7 @@ class client_bridge final : public QObject
     chat::result_handler<chat::message> send_result(qint64 conversation, qint64 client_id, QString path);
     chat::result_handler<bool> login_management_result(QString success);
     chat::result_handler<bool> channel_action_result(qint64 opened);
+    QString session_url_;
     quint64 channel_request_ = 0;
     quint64 login_sessions_request_ = 0;
 

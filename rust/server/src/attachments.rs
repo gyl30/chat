@@ -1,3 +1,4 @@
+pub(crate) mod inbound;
 mod recovery;
 mod s3;
 mod store;
@@ -73,7 +74,7 @@ pub async fn initialize(db: &Database) -> Result<(), Box<dyn std::error::Error>>
     OBJECTS.set(store).map_err(|_| "S3 already configured")?;
     db.run(|s| {
         Ok(s.db.execute(
-            "UPDATE attachment_uploads SET state='paused' WHERE state='active'",
+            "UPDATE attachment_uploads SET state=CASE WHEN device='channel-publish' THEN 'discarding' ELSE 'paused' END WHERE state='active'",
             [],
         )?)
     })

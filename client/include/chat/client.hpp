@@ -178,6 +178,9 @@ class client
     void set_typing(std::int64_t conversation, bool typing, result_handler<bool> handler);
 
     void create_channel(std::string title, result_handler<std::int64_t> handler);
+    void list_publish_keys(std::int64_t conversation, result_handler<publish_keys> handler);
+    void create_publish_key(std::int64_t conversation, std::string name, result_handler<std::string> handler);
+    void revoke_publish_key(std::int64_t conversation, std::int64_t key, result_handler<bool> handler);
     void list_channels(std::string query, std::optional<std::int64_t> before, result_handler<channels_result> handler);
     void subscribe_channel(std::int64_t conversation, result_handler<bool> handler);
     void unsubscribe_channel(std::int64_t conversation, result_handler<bool> handler);

@@ -574,19 +574,12 @@ impl App {
         let metrics = &self.skin().metrics.conversation;
         let id = number(&c["id"]);
         let last = &c["last"];
-        let channel = Access::of(c).channel();
-        let mut preview = if let Some(d) = self.drafts.get(&id).filter(|d| !d.text.is_empty()) {
-            let draft = clipped_preview(&d.text, if channel { 4 } else { 10 });
+        let preview = if let Some(d) = self.drafts.get(&id).filter(|d| !d.text.is_empty()) {
+            let draft = clipped_preview(&d.text, 10);
             format!("[草稿] {}", draft.replace(['\n', '\r', '\t'], " "))
         } else {
-            clipped_preview(
-                &chat_client::conversation_preview(last),
-                if channel { 9 } else { 14 },
-            )
+            clipped_preview(&chat_client::conversation_preview(last), 14)
         };
-        if channel {
-            preview = format!("频道 #{id} · {preview}");
-        }
         let font = &self.skin().metrics.font;
         let active = if self.form.filter.trim().is_empty() {
             self.timeline.id == id && self.page == Page::Chat

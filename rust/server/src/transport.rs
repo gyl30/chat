@@ -95,7 +95,14 @@ pub async fn serve(options: Options, db: Database) -> Result<(), Box<dyn std::er
                 AUTH
             };
             let app = if let Some(slot) = slot {
+                let publisher = db.clone();
                 Router::new()
+                    .route(
+                        "/api/v1/channels/{channel}/messages",
+                        axum::routing::post(move |path, req| {
+                            crate::publishing::post(publisher, path, req)
+                        }),
+                    )
                     .route(
                         "/health",
                         get(|| async {
@@ -128,14 +135,14 @@ pub async fn serve(options: Options, db: Database) -> Result<(), Box<dyn std::er
                     )
                 })
             };
-            let _ = timeout(budget, async move {
+            let _ = timeout(Duration::from_secs(1800), async move {
                 let _ticket = overflow;
                 if let Some(acceptor) = tls {
-                    if let Ok(stream) = acceptor.accept(tcp).await {
-                        http(stream, app).await;
+                    if let Ok(Ok(stream)) = timeout(budget, acceptor.accept(tcp)).await {
+                        http(stream, app, budget).await;
                     }
                 } else {
-                    http(tcp, app).await;
+                    http(tcp, app, budget).await;
                 }
             })
             .await;
@@ -161,8 +168,11 @@ async fn shutdown() {
 async fn http(
     stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     app: Router,
+    budget: Duration,
 ) {
     let _ = hyper::server::conn::http1::Builder::new()
+        .timer(hyper_util::rt::TokioTimer::new())
+        .header_read_timeout(budget)
         .keep_alive(false)
         .serve_connection(TokioIo::new(stream), TowerToHyperService::new(app))
         .with_upgrades()

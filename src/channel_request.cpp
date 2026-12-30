@@ -8,6 +8,7 @@
 #include <chat/text.hpp>
 
 #include "channel_store.hpp"
+#include "publish_store.hpp"
 #include "chat_session.hpp"
 
 namespace
@@ -91,4 +92,34 @@ boost::capy::task<simdjson::error_code> chat_session::handle_change_channel(json
         co_await publish_conversation_changed(params.conversation);
     }
     co_return serialize_json_rpc_field("changed", change.changed, std::move(request.id), response);
+}
+
+boost::capy::task<simdjson::error_code> chat_session::handle_publish_keys(json_rpc_request& request, std::string& response)
+{
+    struct key_params
+    {
+        std::int64_t conversation;
+        std::optional<std::string> name;
+        std::optional<std::int64_t> key_id;
+    };
+    key_params p{};
+    if (!request.params.read(p) || p.conversation <= 0 || (request.method == "create_publish_key") != p.name.has_value() ||
+        (request.method == "revoke_publish_key") != p.key_id.has_value() || p.key_id.value_or(1) <= 0 ||
+        (p.name && (p.name->size() > 128 || !chat::valid_short_text(*p.name, 128) || chat::has_directional_control(*p.name) ||
+                    std::ranges::any_of(*p.name, [](unsigned char c) { return c < 32 || c == 127; }))))
+    {
+        co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
+    }
+    auto result = co_await run_db([&, user = *user_id_](sqlite_database& db) {
+        return manage_publish_keys(db, user, p.conversation, p.name.value_or(""), p.key_id.value_or(0));
+    });
+    if (!result)
+        co_return serialize_json_rpc_server_error(std::move(request.id), response);
+    if (auto const* list = std::get_if<publish_key_list>(&*result))
+        co_return serialize_json_rpc_value(*list, std::move(request.id), response);
+    if (auto const* created = std::get_if<publish_key_created>(&*result))
+        co_return serialize_json_rpc_value(*created, std::move(request.id), response);
+    if (auto const* changed = std::get_if<bool>(&*result))
+        co_return serialize_json_rpc_field("changed", *changed, std::move(request.id), response);
+    co_return serialize_json_rpc_error(chat::rpc_error::kPermissionDenied, "Channel permission denied", std::move(request.id), response);
 }

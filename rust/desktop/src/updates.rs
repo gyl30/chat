@@ -520,6 +520,23 @@ impl App {
         let active = p["conversation"] == self.timeline.id;
         match method {
             "list_channels" => self.receive_channels(&p, r),
+            "list_publish_keys" | "create_publish_key" | "revoke_publish_key"
+                if self.page == Page::Channels
+                    && p["conversation"] == self.channels.keys.channel =>
+            {
+                if method == "list_publish_keys" {
+                    self.channels.keys.items = r["keys"].as_array().cloned().unwrap_or_default();
+                } else {
+                    if method == "create_publish_key" {
+                        self.channels.keys.secret = r["token"].as_str().map(str::to_owned);
+                        self.channels.keys.name.clear();
+                    }
+                    self.call(
+                        "list_publish_keys",
+                        json!({"conversation":self.channels.keys.channel}),
+                    );
+                }
+            }
             "create_channel" | "subscribe_channel" => {
                 let id = if method == "create_channel" {
                     self.channels.creating = false;

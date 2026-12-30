@@ -27,6 +27,8 @@
 #include <boost/http/io/any_buffer_source.hpp>
 
 #include "server.hpp"
+#include "channel_post.hpp"
+#include <boost/http/method.hpp>
 #include "websocket.hpp"
 #include "chat_session.hpp"
 
@@ -229,6 +231,13 @@ class connection_worker final : public boost::corosio::tcp_server::worker_base
                     chat_session session(connection, users_, invite_attempts_, passwords_, database_, objects_, authentication_deadline);
                     co_await session.run();
                 }
+                break;
+            }
+
+            if (params_.req.method() == boost::http::method::post && params_.url.encoded_path().starts_with("/api/v1/channels/"))
+            {
+                parser_.set_body_limit(UINT64_C(4294967296) + 65536);
+                co_await publish_channel_post(params_, database_, users_, objects_);
                 break;
             }
 

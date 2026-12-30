@@ -89,6 +89,7 @@ enum Field {
     Caption,
     ChannelQuery,
     ChannelTitle,
+    KeyName,
 }
 
 #[derive(Clone, Debug)]
@@ -121,6 +122,8 @@ enum Action {
     Show(Page),
     Browse(bool),
     CreateChannel,
+    ManageKeys(i64),
+    CopyPublishKey,
     ToggleCreate,
     Open(i64, Option<i64>),
     Unpin { room: i64, message: i64 },
@@ -513,6 +516,9 @@ impl App {
         let settings = self.page == Page::Settings;
         let editing = self.timeline.menu == Menu::Edit;
         let task = self.handle(action);
+        if self.page != Page::Channels {
+            self.channels.keys = Default::default();
+        }
         if editing && self.timeline.menu != Menu::Edit {
             self.timeline.edit = chat::EditDraft::default();
         }
@@ -756,6 +762,19 @@ impl App {
                 } else {
                     "channels"
                 });
+            }
+            Action::ManageKeys(channel) => {
+                self.channels.keys = Default::default();
+                self.channels.keys.channel = channel;
+                if channel > 0 {
+                    self.call("list_publish_keys", json!({"conversation":channel}));
+                }
+            }
+            Action::CopyPublishKey => {
+                if let Some(secret) = self.channels.keys.secret.take() {
+                    self.info = "发布密钥已复制，请妥善保存".into();
+                    return iced::clipboard::write(secret);
+                }
             }
             Action::CreateChannel => {
                 let title = self.channels.title.trim();
@@ -1014,6 +1033,7 @@ impl App {
             Field::Token => &mut self.form.token,
             Field::Folder => &mut self.form.folder,
             Field::ChannelQuery => &mut self.channels.query,
+            Field::KeyName => &mut self.channels.keys.name,
             Field::ChannelTitle => &mut self.channels.title,
             Field::Caption => &mut self.files.caption,
             Field::Edit => &mut self.timeline.edit.text,
