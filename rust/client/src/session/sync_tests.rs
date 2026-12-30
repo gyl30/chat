@@ -608,7 +608,12 @@ async fn an_older_page_overtaken_by_newer_changes_is_not_kept() {
         let mut deleted = message(4, 12, "");
         deleted["deleted"] = true.into();
         answer(&mut peer, &changes, page(12, false, &[deleted.clone()])).await;
-        answer(&mut peer, &older, page(0, false, &[message(4, 4, "已撤回的正文")])).await;
+        answer(
+            &mut peer,
+            &older,
+            page(0, false, &[message(4, 4, "已撤回的正文")]),
+        )
+        .await;
         reply(&mut rx, "get_messages").await;
         reply(&mut rx, "get_messages").await;
         call(&tx, "get_messages", before.clone());
