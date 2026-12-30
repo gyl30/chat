@@ -1,6 +1,7 @@
 pub mod channel;
 pub mod conversations;
 pub mod media;
+pub mod merge;
 mod navigation;
 mod posting;
 mod presence;

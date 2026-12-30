@@ -132,17 +132,6 @@ pub(super) struct Voters {
     pub refresh: bool,
 }
 
-pub(super) fn merge_summary(row: &mut Value, summary: &Value) -> bool {
-    if row["content"] != "poll"
-        || row["deleted"] == true
-        || number(&summary["revision"]) <= number(&row["poll"]["revision"])
-    {
-        return false;
-    }
-    row["poll"] = summary.clone();
-    true
-}
-
 fn public_results(poll: &Value) -> bool {
     poll["anonymous"] == false
         && number(&poll["participants"]) > 0
@@ -177,7 +166,7 @@ impl App {
         let unchanged = watching
             && number(&row["poll"]["revision"]).checked_add(1) == summary["revision"].as_i64()
             && option(&row["poll"], choice)["votes"] == option(summary, choice)["votes"];
-        if merge_summary(row, summary) && watching {
+        if chat_client::merge::summary(row, summary) && watching {
             if !can_show_voters(row) {
                 self.voters = Voters::default();
                 self.page = Page::Chat;

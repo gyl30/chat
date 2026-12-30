@@ -1,46 +1,5 @@
 use super::*;
-use chat_client::{MessageRevision, PageChanges};
-
-fn merge_quote(quote: &mut Value, source: &Value) {
-    if MessageRevision::of(source) > MessageRevision::of(quote) {
-        quote["text"] = string(&source["text"])
-            .chars()
-            .take(160)
-            .collect::<String>()
-            .into();
-        quote["deleted"] = source["deleted"].clone();
-        quote["edited_at"] = source["edited_at"].clone();
-    }
-}
-
-fn merge_reactions(row: &mut Value, other: &Value) {
-    if row["deleted"] != true
-        && number(&other["reaction_revision"]) > number(&row["reaction_revision"])
-    {
-        row["reaction_revision"] = other["reaction_revision"].clone();
-        row["reactions"] = other["reactions"].clone();
-    }
-}
-
-fn merge_message(row: &mut Value, other: &Value) {
-    if row["deleted"] == true {
-        return;
-    }
-    if other["deleted"] == true {
-        row.clone_from(other);
-        return;
-    }
-    if MessageRevision::of(other) > MessageRevision::of(row) {
-        for key in ["text", "edited_at", "markdown", "mentions", "mention_all"] {
-            row[key] = other[key].clone();
-        }
-    }
-    merge_reactions(row, other);
-    poll::merge_summary(row, &other["poll"]);
-    if row["reply"]["id"].is_number() && row["reply"]["id"] == other["reply"]["id"] {
-        merge_quote(&mut row["reply"], &other["reply"]);
-    }
-}
+use chat_client::{PageChanges, merge};
 
 impl Timeline {
     pub fn parse(&mut self, message: &Value) {
@@ -68,23 +27,23 @@ impl Timeline {
         let id = number(&row["id"]);
         let index = search(id);
         if let Ok(i) = index {
-            merge_message(row, &self.messages[i]);
+            merge::message(row, &self.messages[i]);
         }
         if let Some(update) = changes.get(id) {
-            merge_message(row, update);
+            merge::message(row, update);
         }
         if let Some(update) = changes.reactions(id) {
-            merge_reactions(row, update);
+            merge::reactions(row, update);
         }
         if let Some(summary) = changes.poll(id) {
-            poll::merge_summary(row, summary);
+            merge::summary(row, summary);
         }
         if let Some(id) = row["reply"]["id"].as_i64() {
             if let Ok(i) = search(id) {
-                merge_quote(&mut row["reply"], &self.messages[i]);
+                merge::quote(&mut row["reply"], &self.messages[i]);
             }
             if let Some(source) = changes.get(id) {
-                merge_quote(&mut row["reply"], source);
+                merge::quote(&mut row["reply"], source);
             }
         }
         index
@@ -98,7 +57,7 @@ impl Timeline {
         changes.record(&message);
         for row in &mut self.messages {
             if row["reply"]["id"] == id {
-                merge_quote(&mut row["reply"], &message);
+                merge::quote(&mut row["reply"], &message);
             }
         }
         if let Ok(index) = index {
@@ -111,7 +70,7 @@ impl Timeline {
         let id = number(&update["message"]);
         changes.record_reactions(id, update);
         if let Some(row) = self.messages.iter_mut().find(|m| m["id"] == id) {
-            merge_reactions(row, update);
+            merge::reactions(row, update);
         }
     }
 
