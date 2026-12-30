@@ -356,6 +356,30 @@ async def message_rules(binary, folder):
     print("PASS since pages, live rows newer than a parallel reply, quotes, clear, reset, older pages, positions, removed and renamed people")
 
 
+async def older_rules(binary, folder):
+    async with start(binary, folder) as (peer, probe):
+        await login(peer, probe)
+        await peer.sync(0, 10, room(10, 10, message(120, 10)))
+        await probe.next("list")
+        probe.do("open", conversation=10, tag="first")
+        latest = [message(id, id - 110) for id in range(111, 121)]
+        await peer.reply(await peer.expect("get_messages", conversation=10, since=0), page(10, *latest, reset=True, has_more=True))
+        await probe.next("page", tag="first", local=False)
+        probe.do("older", conversation=10, before=111, tag="older")
+        held = await peer.expect("get_messages", conversation=10, before=111)
+        probe.do("open", conversation=10, tag="again")
+        await probe.next("page", tag="again", local=True)
+        await peer.reply(await peer.expect("get_messages", conversation=10, since=10), page(12, message(110, 12, text="", deleted=True)))
+        await probe.next("page", tag="again", local=False)
+        await peer.reply(held, {**page(0, message(110, 1, text="撤回前")), "revision": None})
+        recalled = message(110, 12, text="", deleted=True)
+        await peer.reply(await peer.expect("get_messages", conversation=10, before=111), {**page(0, recalled), "revision": None})
+        value = await probe.next("page", tag="older", local=False)
+        assert [item["deleted"] for item in value["messages"]] == [True], value
+        assert rows(folder, "SELECT body->>'$.text' FROM stored_messages WHERE id=110") == [("",)]
+    print("PASS an older page read before a recall is requested again")
+
+
 async def poll_rules(binary, folder):
     def summary(revision, selection=0):
         return {"revision": revision, "closed": False, "options": [], "participants": revision, "selection": selection}
@@ -529,7 +553,7 @@ async def offline_start(binary, folder):
 
 
 async def main(binary):
-    checks = (list_rules, message_rules, poll_rules, reconnect_rules, replaced_database, offline_start)
+    checks = (list_rules, message_rules, older_rules, poll_rules, reconnect_rules, replaced_database, offline_start)
     chosen = [check for check in checks if len(sys.argv) < 3 or check.__name__ in sys.argv[2:]]
     for check in chosen:
         with tempfile.TemporaryDirectory(prefix="chat-sdk-sync-") as folder:

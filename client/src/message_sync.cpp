@@ -159,11 +159,16 @@ void message_sync::older(std::int64_t conversation, std::int64_t before, result_
     }
     host_.send_request("get_messages",
                        make_params("conversation", conversation, "before", before),
-                       [this, conversation, before, handler = std::move(handler)](auto response)
+                       [this, conversation, before, revision = known.revision, handler = std::move(handler)](auto response)
                        {
                            if (!response)
                            {
                                handler(std::unexpected(std::move(response.error())));
+                               return;
+                           }
+                           if (store_.span(conversation).revision != revision)
+                           {
+                               older(conversation, before, handler);
                                return;
                            }
                            messages_result page;
