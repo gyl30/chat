@@ -49,8 +49,9 @@ impl Database {
         unsafe { ffi::sqlite3_config(ffi::SQLITE_CONFIG_MEMSTATUS, 0) };
         let mut db = Connection::open(path)?;
         configure(&db)?;
+        // 索引让每次提交多写不少页面，默认的 1000 页会过于频繁地触发检查点。
         db.execute_batch(
-            "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;",
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA wal_autocheckpoint=4000; PRAGMA foreign_keys=ON;",
         )?;
         let mut directory = path.canonicalize()?.into_os_string();
         directory.push(".archives");
