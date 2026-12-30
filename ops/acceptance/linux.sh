@@ -19,6 +19,9 @@ python3 ops/acceptance/build_probe.py "$build" "$work/statement-probe" ops/accep
 python3 ops/acceptance/build_probe.py "$build" "$work/grouped-write-probe" ops/acceptance/grouped_write_probe.cpp server
 "$work/grouped-write-probe" "$work"
 python3 ops/acceptance/build_probe.py "$build" "$work/probe"
+python3 ops/acceptance/build_probe.py "$build" "$work/sdk-probe" ops/acceptance/sdk_sync_probe.cpp
+python3 ops/acceptance/sdk_sync.py "$work/sdk-probe"
+python3 ops/acceptance/local_copy.py "$work/probe"
 python3 ops/acceptance/login_sessions.py "$work/probe"
 python3 ops/acceptance/group_moderation.py "$work/probe"
 python3 ops/acceptance/privacy_join.py "$work/probe"

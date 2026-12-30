@@ -2532,6 +2532,12 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             }
         }
         out["names"] = names;
+        QJsonArray rooms;
+        for (auto const& room : chat->conversations_->items())
+        {
+            rooms << QJsonObject{{"id", room.id}, {"last", room.last_message_id}, {"text", room.last_text}, {"unread", qint64(room.unread)}};
+        }
+        out["rooms"] = rooms;
         auto const section = chat->conversation_list_->delegate_->section_row_;
         int position = -1;
         for (int i = 0, shown = 0; section >= 0 && i < conv->model()->rowCount(); ++i)
