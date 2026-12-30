@@ -285,7 +285,7 @@ std::expected<std::optional<std::string>, sqlite_error> read_changed_ids(
                R"SQL(
         SELECT json_group_array(id),count(*) FROM (
             SELECT id FROM messages INDEXED BY messages_revision
-            WHERE conversation_id=?1 AND revision>0 AND revision>?2 AND id>?3 LIMIT ?4)
+            WHERE conversation_id=?1 AND revision>?2 AND revision>0 AND id>?3 LIMIT ?4)
     )SQL",
                [](sqlite_statement const& row)
                { return row.column_int64(1) > kMaxMessageChanges ? std::nullopt : std::optional(std::string(row.column_text(0))); },
