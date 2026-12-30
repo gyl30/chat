@@ -25,6 +25,8 @@ bool websocket_upgrade_accept(boost::http::request_base const& request, std::str
 class websocket_connection
 {
    public:
+    static constexpr std::size_t kMaxBufferedRequests = 64;
+
     websocket_connection(boost::corosio::tcp_socket& socket, boost::capy::any_stream stream, chat::detail::websocket_heartbeat_config heartbeat = {});
 
     websocket_connection(websocket_connection const&) = delete;
@@ -33,7 +35,8 @@ class websocket_connection
     websocket_connection& operator=(websocket_connection&&) = delete;
 
     boost::capy::io_task<websocket_message> receive();
-    boost::capy::io_task<> wait_for_activity();
+    boost::capy::io_task<> wait_for_activity(std::size_t held_requests = 0);
+    std::optional<websocket_message> take_message() { return pump_.take_message(); }
 
     void interrupt_receive() noexcept;
 

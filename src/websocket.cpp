@@ -24,7 +24,6 @@ namespace
 {
 
 using chat::detail::websocket_heartbeat;
-constexpr std::size_t kMaxBufferedRequests = 64;
 constexpr std::chrono::seconds kCloseDrainPeriod{1};
 
 bool valid_websocket_key(std::string_view key)
@@ -98,7 +97,7 @@ boost::capy::io_task<websocket_message> websocket_connection::receive()
     }
 }
 
-boost::capy::io_task<> websocket_connection::wait_for_activity()
+boost::capy::io_task<> websocket_connection::wait_for_activity(std::size_t held_requests)
 {
     if (pump_.deferred_error())
     {
@@ -108,7 +107,7 @@ boost::capy::io_task<> websocket_connection::wait_for_activity()
     {
         co_return {};
     }
-    if (pump_.buffered() >= kMaxBufferedRequests && !pump_.heartbeat_pending())
+    if (held_requests + pump_.buffered() >= kMaxBufferedRequests && !pump_.heartbeat_pending())
     {
         input_interrupt_.clear();
         auto [ec] = co_await input_interrupt_.wait();

@@ -5,12 +5,16 @@
 #include <cstdint>
 #include <deque>
 #include <expected>
+#include <list>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <type_traits>
 #include <utility>
 
+#include <boost/capy/ex/async_event.hpp>
+#include <boost/capy/ex/executor_ref.hpp>
 #include <boost/capy/task.hpp>
 #include <sqlite3.h>
 #include "database.hpp"
@@ -52,21 +56,40 @@ class chat_session
    private:
     boost::capy::task<void> exchange_messages();
     boost::capy::io_task<> send_notification();
-    boost::capy::io_task<bool> service_connection_during_request();
+    boost::capy::io_task<> send_reply();
+    boost::capy::task<bool> sign_in();
+    boost::capy::io_task<> serve_requests();
+    boost::capy::io_task<> wait_for_request();
     boost::capy::task<void> close_revoked();
     simdjson::error_code update_avatar_upload(simdjson::ondemand::document& document, json_rpc_request& request, std::string& response);
     boost::capy::task<simdjson::error_code> get_avatar_chunk(simdjson::ondemand::document& document,
                                                              json_rpc_request& request,
                                                              std::string& response);
     using handler = boost::capy::task<simdjson::error_code> (chat_session::*)(json_rpc_request&, std::string&);
+    enum class request_access
+    {
+        kWrite,
+        kRead,
+        kExclusive,
+        kSignIn
+    };
     struct route
     {
         std::string_view method;
         handler handle;
-        bool public_method = false;
+        request_access access = request_access::kWrite;
+    };
+    struct pending_request
+    {
+        json_rpc_request request;
+        chat_session::route const* route = nullptr;
+        std::int64_t trace_id = 0;
     };
     static route const* find_route(std::string_view method);
-    boost::capy::task<simdjson::error_code> dispatch_request(json_rpc_request& request, std::string& response);
+    boost::capy::task<simdjson::error_code> dispatch_request(pending_request& pending, std::string& response);
+    simdjson::error_code accept_request(std::string payload);
+    boost::capy::task<void> execute_request(pending_request pending, bool reading);
+    void start_requests(boost::capy::executor_ref executor, std::stop_token const& stop);
     void invalidate_login();
     void publish_login_changes(std::span<std::int64_t const> revoked);
     boost::capy::task<simdjson::error_code> handle_login_management(json_rpc_request& request, std::string& response);
@@ -207,8 +230,17 @@ class chat_session
     std::int64_t login_expires_ = 0;
     std::int64_t next_login_touch_ = 0;
     bool revoked_ = false;
-    bool revoked_in_flight_ = false;
-    bool exchanging_request_ = false;
+    bool signing_out_ = false;
+    bool writing_ = false;
+    std::size_t reads_ = 0;
+    boost::capy::async_event request_finished_;
+    std::list<pending_request> requests_;
+    struct outgoing_reply
+    {
+        std::string payload;
+        std::int64_t trace_id;
+    };
+    std::list<outgoing_reply> replies_;
     std::string username_;
     struct outgoing_notification
     {
