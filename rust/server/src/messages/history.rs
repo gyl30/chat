@@ -116,6 +116,10 @@ impl Page {
     }
 }
 
+/// 索引只使用第一个下限，与部分索引对应的条件必须放在后面，否则会读完整个会话的变化。
+pub(super) const CHANGES: &str = "SELECT id FROM messages
+    WHERE conversation_id=? AND revision>? AND revision>0 AND id>? LIMIT ?";
+
 /// 只读取 since 之后变化的消息，变化过多或无法比较时返回 None，由最新一页代替。
 fn changes(
     db: &Connection,
@@ -129,10 +133,7 @@ fn changes(
         return Ok(None);
     }
     let ids = db
-        .prepare_cached(
-            "SELECT id FROM messages
-            WHERE conversation_id=? AND revision>0 AND revision>? AND id>? LIMIT ?",
-        )?
+        .prepare_cached(CHANGES)?
         .query_map(
             [conversation, since, visible_after, LIMIT as i64 + 1],
             |r| r.get(0),

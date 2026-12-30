@@ -350,6 +350,15 @@ fn changes_since_a_revision_match_the_events_and_too_many_reset_the_page() {
         assert_eq!(page["has_more"], true);
         assert_eq!(ids(&page), (53..=102).collect::<Vec<_>>());
     }
+    let mut recent = state.db.prepare(super::history::CHANGES).unwrap();
+    assert!(
+        recent
+            .exists([1, full["revision"].as_i64().unwrap(), 0, 101])
+            .unwrap()
+    );
+    let steps = recent.get_status(rusqlite::StatementStatus::VmStep);
+    assert!(steps < 50, "更早的变化也被读取：{steps}");
+    drop(recent);
     for extra in [
         json!({"since":-1}),
         json!({"since":1,"before":2}),
