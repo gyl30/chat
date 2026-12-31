@@ -103,9 +103,29 @@ pub fn prepare_fonts() {
     };
     let fonts = fonts.raw();
     let mut db = fonts.db().clone();
+    choose_sans_serif(&mut db);
     allow_upright_italics(&mut db);
     let locale = fonts.locale().to_owned();
     *fonts = FontSystem::new_with_locale_and_db_and_fallback(locale, db, EmojiFirst);
+}
+
+/// cosmic-text 默认的无衬线字体常常没有安装，那时数字会显示成表情字体的样子。
+fn choose_sans_serif(db: &mut Database) {
+    use iced::advanced::graphics::text::cosmic_text::fontdb::Family;
+
+    let installed = |name: &str| {
+        db.faces()
+            .any(|face| face.families.iter().any(|(family, _)| family == name))
+    };
+    if installed(db.family_name(&Family::SansSerif)) {
+        return;
+    }
+    let found = ["DejaVu Sans", "Noto Sans", "Noto Sans CJK SC"]
+        .into_iter()
+        .find(|name| installed(name));
+    if let Some(name) = found {
+        db.set_sans_serif_family(name);
+    }
 }
 
 /// cosmic-text 只在带斜体的字体中查找斜体字，而中文字体通常没有斜体。

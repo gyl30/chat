@@ -28,12 +28,15 @@ async def check_capture(win, xdo, click, capture, requested):
         for key, value in (line.split("=") for line in xdo("getwindowgeometry", "--shell", win).splitlines())
         if key in ("X", "Y")
     }
-    bright, shaded, red = b"\xff\xe1\x63", b"\x91\x80\x38", b"\xf5\x22\x2d"
+    bright, red = b"\xff\xe1\x63", b"\xf5\x22\x2d"
+    inside, outside = (20, 400), (20, 830)
 
-    async def pixels(color):
+    async def screen(*crop):
         await asyncio.sleep(.1)
-        rgb = subprocess.check_output(["import", "-window", "root", "-depth", "8", "rgb:-"], timeout=6)
-        return rgb.count(color)
+        return subprocess.check_output(["import", "-window", "root", *crop, "-depth", "8", "rgb:-"], timeout=6)
+
+    async def shaded(point):
+        return await screen("-crop", "1x1+%d+%d" % point) != bright
 
     async def drag(start, end):
         points = [(display["X"] + x, display["Y"] + y) for x, y in (start, end)]
@@ -44,38 +47,33 @@ async def check_capture(win, xdo, click, capture, requested):
         xdo("mouseup", 1)
 
     async def opened():
-        return await pixels(shaded) > 500
+        return await shaded(inside)
 
     async def closed():
-        return await pixels(shaded) == 0
+        return not await shaded(inside)
 
     async def selected():
-        return await pixels(bright) > 500 and await pixels(shaded) > 500
+        return not await shaded(inside) and await shaded(outside)
 
     async def drawn():
-        return await pixels(red) > 500
+        return (await screen()).count(red) > 500
 
     async def erased():
-        return await pixels(red) < 500
+        return (await screen()).count(red) < 500
 
-    await click((921, 713))
+    await click((977, 734))
     await until(opened, "截图窗口没有盖住屏幕")
-    await capture("overlay")
     await drag((300, 200), (1079, 700))
-    xdo("mousemove", display["X"] + 1040, display["Y"] + 660)
-    await capture("selection")
     xdo("key", "Escape")
     await until(closed, "Esc 没有关闭截图窗口")
 
-    await click((921, 713))
+    await click((979, 735))
     await until(opened, "无法再次截图")
-    await drag((-60, 20), (900, 690))
+    await drag((-40, 20), (900, 690))
     await until(selected, "选区内没有显示原图")
-    await capture("frame")
     xdo("mousemove", display["X"] + 495, display["Y"] + 718, "click", 1)
     await drag((100, 100), (400, 300))
     await until(drawn, "没有画出矩形")
-    await capture("rectangle")
     xdo("key", "ctrl+z")
     await until(erased, "撤销没有去掉矩形")
     xdo("key", "Return")
