@@ -106,7 +106,9 @@ impl App {
                 if !state.chosen.remove(&user) {
                     state.chosen.insert(user);
                 }
-                self.people.current = Some(format!("pick:{user}"));
+                let row = format!("pick:{user}");
+                self.people.current = Some(row.clone());
+                return operation::focus(row);
             }
             Event::Submit if self.can_submit() => {
                 let members = self.chosen();

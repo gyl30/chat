@@ -237,13 +237,18 @@ impl App {
         let kit = self.kit();
         let sizes = &kit.metrics().profile;
         let canvas = rgb(kit.colors().canvas);
-        let page = container(kit.scroll(body).width(Fill))
-            .height(Fill)
-            .style(move |_| container::background(canvas));
-        let content = column![kit.dialog_title("", None), page].padding(margins(sizes.margins));
+        let edges = margins(sizes.margins);
+        let bar = margins(kit.metrics().dialog.title_margins);
+        let title = f32::from(kit.metrics().dialog.close_button) + bar.top + bar.bottom;
+        let least = MIN_HEIGHT - title - edges.top - edges.bottom;
+        let page = container(row![
+            space::horizontal().width(0).height(least),
+            kit.scroll(body).width(Fill).height(iced::Shrink)
+        ])
+        .style(move |_| container::background(canvas));
+        let content = column![kit.dialog_title("", None), page].padding(edges);
         let width = f32::from(kit.metrics().dialog.medium_width);
-        let sized = row![space::horizontal().width(0).height(MIN_HEIGHT), content];
-        container(kit.dialog_box(sized, width, iced::Shrink))
+        container(kit.dialog_box(content, width, iced::Shrink))
             .max_height(MAX_HEIGHT)
             .into()
     }
