@@ -31,7 +31,7 @@ pub(crate) async fn upload(
         .run(move |s| {
             s.publish_as(&who, |ctx| {
                 let start = Start {
-                    conversation: who.channel,
+                    conversation: who.conversation,
                     client_id,
                     size,
                     filename,

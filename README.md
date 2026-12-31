@@ -1,4 +1,8 @@
-# Chat 频道发布 API
+# Chat 自动化接入
+
+如果只想在私聊里接收 AI Agent 的阶段总结，或从手机给它追加任务，请看 [chat-bot 接入指南](rust/bot/README.md)。其他语言可以直接使用 [机器人 HTTP API](rust/bot/API.md)。每个机器人只与创建者私聊，使用独立密钥。
+
+## 频道发布 API
 
 脚本、CI 和 AI Agent 可以通过 HTTP POST 向频道发送文字、Markdown、图片或文件。消息以频道所有者的身份发布，订阅者在聊天客户端接收。C++ 和 Rust 服务端使用同一接口。
 

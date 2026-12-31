@@ -159,6 +159,10 @@ void settings_dialog::build_home_page()
     devices_->setObjectName(QStringLiteral("settingsDevicesButton"));
     home->addWidget(devices_);
     connect(devices_, &QPushButton::clicked, this, &settings_dialog::devices_requested);
+    bots_ = profile_entry(home->parentWidget(), QStringLiteral("机器人"), u"chat", false, true);
+    bots_->setObjectName(QStringLiteral("settingsBotsButton"));
+    home->addWidget(bots_);
+    connect(bots_, &QPushButton::clicked, this, &settings_dialog::bots_requested);
     auto* blocked = profile_entry(home->parentWidget(), QStringLiteral("黑名单"), u"ban", false, true);
     blocked->setObjectName(QStringLiteral("settingsBlockedUsersButton"));
     home->addWidget(blocked);
@@ -346,7 +350,10 @@ void settings_dialog::set_options(bool desktop, bool preview, bool control_enter
     tray_unavailable_->setVisible(!tray_available);
 }
 
-void settings_dialog::set_online(bool online) { devices_->setEnabled(online); }
+void settings_dialog::set_online(bool online) {
+    devices_->setEnabled(online);
+    bots_->setEnabled(online);
+}
 
 void settings_dialog::show_page(int page)
 {

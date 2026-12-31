@@ -133,7 +133,12 @@ async fn desktop_session_and_multipart_upload() {
     .await
     .unwrap();
     assert_eq!(job.confirmed, 16 * 1024 * 1024);
-    let result = a.transfer().unwrap().resume(job.clone(), |_| {}).await.unwrap();
+    let result = a
+        .transfer()
+        .unwrap()
+        .resume(job.clone(), |_| {})
+        .await
+        .unwrap();
     assert_eq!(result["caption"], "分片测试");
     assert_eq!(result["reply"]["id"], reply);
     let mid = result["id"].as_i64().unwrap();

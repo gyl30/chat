@@ -149,7 +149,8 @@ async fn verify(db: &Database, credentials: Credentials) -> Result<Option<NewSes
         .read(move |db| {
             let row = db
                 .query_row(
-                    "SELECT id,password_hash FROM users WHERE username=? AND deleted_at IS NULL",
+                    "SELECT id,password_hash FROM users WHERE username=? AND deleted_at IS NULL
+                     AND NOT EXISTS(SELECT 1 FROM bots WHERE user_id=users.id)",
                     [username],
                     |r| {
                         Ok(NewSession {

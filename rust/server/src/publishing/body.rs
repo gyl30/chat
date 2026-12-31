@@ -4,7 +4,7 @@ use axum::{
     http::{StatusCode, header},
 };
 use multer::{Constraints, Multipart, SizeLimit};
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use tokio::{
     fs::File,
@@ -13,6 +13,10 @@ use tokio::{
 
 const MAX_FILE: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_BODY: u64 = MAX_FILE + 65536;
+pub(super) const UNSUPPORTED: Failure = Failure(
+    StatusCode::UNSUPPORTED_MEDIA_TYPE,
+    "unsupported_content_type",
+);
 const INVALID: Failure = Failure(StatusCode::BAD_REQUEST, "invalid_message");
 const LARGE: Failure = Failure(StatusCode::PAYLOAD_TOO_LARGE, "too_large");
 
@@ -163,36 +167,47 @@ async fn form(req: Request, boundary: String) -> Result<Content, Failure> {
     Ok(Content::Attachment(item))
 }
 
-pub(super) async fn parse(req: Request) -> Result<Content, Failure> {
-    let content_type = req
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|s| s.to_str().ok())
-        .unwrap_or("");
-    let mime = content_type
+fn content_type(req: &Request) -> &str {
+    let mut values = req.headers().get_all(header::CONTENT_TYPE).iter();
+    match (values.next(), values.next()) {
+        (Some(value), None) => value.to_str().unwrap_or_default(),
+        _ => "",
+    }
+}
+
+pub(super) fn mime(req: &Request) -> &str {
+    content_type(req)
         .split(';')
         .next()
-        .unwrap_or("")
+        .unwrap_or_default()
         .trim()
-        .to_ascii_lowercase();
+}
+
+pub(super) fn json_object<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Failure> {
+    // Serde 默认也允许用数组按位置填充结构体，发布协议只接受命名字段。
+    if !bytes.trim_ascii_start().starts_with(b"{") {
+        return Err(INVALID);
+    }
+    serde_json::from_slice(bytes).map_err(|_| INVALID)
+}
+
+pub(super) async fn parse(req: Request) -> Result<Content, Failure> {
+    let mime = mime(&req).to_ascii_lowercase();
     if mime == "multipart/form-data" {
-        let boundary = multer::parse_boundary(content_type).map_err(multipart_error)?;
+        let boundary = multer::parse_boundary(content_type(&req)).map_err(multipart_error)?;
         if boundary.is_empty() || boundary.len() > 70 {
             return Err(INVALID);
         }
         return form(req, boundary).await;
     }
     if mime != "text/plain" && mime != "application/json" {
-        return Err(Failure(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "unsupported_content_type",
-        ));
+        return Err(UNSUPPORTED);
     }
     let bytes = axum::body::to_bytes(req.into_body(), chat_protocol::MAX_REQUEST_SIZE)
         .await
         .map_err(|_| LARGE)?;
     let text = if mime == "application/json" {
-        serde_json::from_slice::<Text>(&bytes).map_err(|_| INVALID)?
+        json_object::<Text>(&bytes)?
     } else {
         Text {
             text: std::str::from_utf8(&bytes).map_err(|_| INVALID)?.to_owned(),
@@ -204,4 +219,26 @@ pub(super) async fn parse(req: Request) -> Result<Content, Failure> {
         return Err(INVALID);
     }
     Ok(Content::Text(text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+
+    #[tokio::test]
+    async fn require_named_json_fields_for_published_messages() {
+        let request = |data: &'static str| {
+            Request::post("/")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(data))
+                .unwrap()
+        };
+        assert!(matches!(
+            parse(request(r#"["hello",false,null]"#)).await,
+            Err(INVALID)
+        ));
+        let valid = parse(request(r#" {"text":"hello"}"#)).await.unwrap();
+        assert!(matches!(valid, Content::Text(t) if t.text == "hello"));
+    }
 }

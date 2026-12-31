@@ -1,0 +1,210 @@
+use super::keys;
+use crate::{Context, Error, RpcResult, View, conversations, now};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+const DENIED: Error = Error::Rpc(-32009, "Bot permission denied");
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum Command {
+    CreateBot {
+        name: String,
+        #[serde(default)]
+        description: String,
+        #[serde(default = "enabled")]
+        can_receive: bool,
+        #[serde(default = "enabled")]
+        can_upload: bool,
+    },
+    RotateBotToken {
+        bot_id: i64,
+    },
+    RevokeBotToken {
+        bot_id: i64,
+    },
+}
+
+fn enabled() -> bool {
+    true
+}
+
+#[derive(Serialize)]
+pub(super) struct Bot {
+    id: i64,
+    conversation: i64,
+    name: String,
+    description: String,
+    pub can_receive: bool,
+    pub can_upload: bool,
+    active: bool,
+}
+
+impl Bot {
+    fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            conversation: row.get(1)?,
+            name: row.get(2)?,
+            description: row.get(3)?,
+            can_receive: row.get(4)?,
+            can_upload: row.get(5)?,
+            active: row.get(6)?,
+        })
+    }
+
+    fn find(db: &Connection, owner: i64, id: i64) -> Result<Self, Error> {
+        db.prepare_cached(BOTS)?
+            .query_row([owner, id], Self::row)
+            .optional()?
+            .ok_or(DENIED)
+    }
+}
+
+const BOTS: &str =
+    "SELECT b.user_id,b.conversation_id,u.nickname,u.signature,b.can_receive,b.can_upload,
+            EXISTS(SELECT 1 FROM channel_publish_keys WHERE conversation=b.conversation_id AND owner=b.user_id)
+     FROM bots b JOIN users u ON u.id=b.user_id AND u.deleted_at IS NULL
+     WHERE owner_id=?1 AND (?2 IS NULL OR user_id=?2) ORDER BY b.user_id DESC";
+
+pub(crate) fn list(ctx: &View<'_>, _: &str, params: &Value) -> RpcResult {
+    if !params.as_object().is_some_and(|p| p.is_empty()) {
+        return Err(Error::Invalid);
+    }
+    let bots = ctx
+        .db
+        .prepare_cached(BOTS)?
+        .query_map(params![ctx.user, None::<i64>], Bot::row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({"bots":bots}))
+}
+
+pub(crate) fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResult {
+    let owner = ctx.user;
+    let db = ctx.db;
+    let mut bot = match serde_json::from_value(json!({(method):p}))? {
+        Command::CreateBot {
+            name,
+            description,
+            can_receive,
+            can_upload,
+        } => {
+            let name = name.trim();
+            if name.is_empty()
+                || name.chars().count() > 32
+                || name
+                    .chars()
+                    .any(|ch| ch.is_control() || chat_protocol::directional(ch))
+                || description.chars().count() > 128
+                || description.contains('\0')
+                || description.contains(chat_protocol::directional)
+            {
+                return Err(Error::Invalid);
+            }
+            if db
+                .prepare_cached("SELECT 1 FROM bots WHERE owner_id=? LIMIT 1 OFFSET 31")?
+                .exists([owner])?
+            {
+                return Err(Error::Rpc(-32009, "Bot limit reached"));
+            }
+            let time = now();
+            db.execute(
+                "INSERT INTO users(username,nickname,signature,password_hash)
+                VALUES('bot@'||lower(hex(randomblob(16))),?,?,?)",
+                params![name, description, "!".repeat(60)],
+            )?;
+            let id = db.last_insert_rowid();
+            db.execute(
+                "INSERT INTO contacts(owner_id,contact_id,created_at) VALUES(?1,?2,?3),(?2,?1,?3)",
+                [owner, id, time],
+            )?;
+            let conversation = conversations::open_direct(ctx, id)?;
+            db.execute("INSERT INTO bots(user_id,owner_id,conversation_id,can_receive,can_upload,created_at)
+                VALUES(?,?,?,?,?,?)",params![id,owner,conversation,can_receive,can_upload,time])?;
+            ctx.notify_all([owner], "friendship", Value::Null);
+            ctx.changed(conversation)?;
+            Bot::find(db, owner, id)?
+        }
+        action @ (Command::RotateBotToken { bot_id } | Command::RevokeBotToken { bot_id }) => {
+            if bot_id <= 0 {
+                return Err(Error::Invalid);
+            }
+            let bot = Bot::find(db, owner, bot_id)?;
+            let changed = db.execute(
+                "DELETE FROM channel_publish_keys WHERE conversation=? AND owner=?",
+                [bot.conversation, bot.id],
+            )? != 0;
+            if matches!(action, Command::RevokeBotToken { .. }) {
+                return Ok(json!({"changed":changed}));
+            }
+            bot
+        }
+    };
+    let (token, digest) = keys::token();
+    db.execute(
+        "INSERT INTO channel_publish_keys(conversation,owner,name,digest,created_at)
+        VALUES(?,?,'bot',?,?)",
+        params![bot.conversation, bot.id, digest, now()],
+    )?;
+    bot.active = true;
+    Ok(json!({"bot":bot,"token":token}))
+}
+
+pub(super) struct Grant {
+    pub bot: Bot,
+    owner: i64,
+    pub sender: keys::Publisher,
+}
+
+impl Grant {
+    pub fn authenticate(db: &Connection, digest: &str) -> Result<Self, Error> {
+        db.prepare_cached(
+            "SELECT u.id,b.conversation_id,u.nickname,u.signature,b.can_receive,b.can_upload,
+                    1,b.owner_id,k.id,u.username
+             FROM channel_publish_keys k
+             JOIN bots b ON b.user_id=k.owner AND b.conversation_id=k.conversation
+             JOIN users u ON u.id=b.user_id AND u.deleted_at IS NULL
+             JOIN users o ON o.id=b.owner_id AND o.deleted_at IS NULL
+             WHERE k.digest=?",
+        )?
+        .query_row([digest], |row| {
+            let bot = Bot::row(row)?;
+            Ok(Self {
+                owner: row.get(7)?,
+                sender: keys::Publisher {
+                    key: row.get(8)?,
+                    conversation: bot.conversation,
+                    user: bot.id,
+                    username: row.get(9)?,
+                },
+                bot,
+            })
+        })
+        .optional()?
+        .ok_or(DENIED)
+    }
+
+    pub fn updates(&self, db: &mut Connection, offset: i64) -> Result<Vec<Value>, Error> {
+        let tx = db.transaction()?;
+        self.sender.verify(&tx)?;
+        let updates = tx
+            .prepare_cached(
+                "SELECT m.id,m.body,m.created_at,m.reply_to_id FROM readable_messages m
+             WHERE m.conversation_id=?1 AND m.sender_id=?2 AND m.id>=?3
+             AND m.content='message' AND NOT m.deleted
+             AND NOT EXISTS(SELECT 1 FROM message_attachments WHERE message_id=m.id)
+             ORDER BY m.id LIMIT 50",
+            )?
+            .query_map(params![self.bot.conversation, self.owner, offset], |r| {
+                let id: i64 = r.get(0)?;
+                Ok(json!({"update_id":id,"message":{
+                    "id":id,"text":r.get::<_,String>(1)?,"timestamp":r.get::<_,i64>(2)?,
+                    "reply_to":r.get::<_,Option<i64>>(3)?
+                }}))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        tx.commit()?;
+        Ok(updates)
+    }
+}

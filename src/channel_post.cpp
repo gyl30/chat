@@ -4,10 +4,13 @@
 #include <charconv>
 #include <format>
 #include <semaphore>
+#include <boost/corosio/delay.hpp>
 #include <boost/http/field.hpp>
+#include <boost/http/method.hpp>
 #include <boost/algorithm/string/predicate.hpp>
 #include <openssl/rand.h>
 
+#include "bot_store.hpp"
 #include "publish_body.hpp"
 #include "chat_session.hpp"
 #include "attachment_io.hpp"
@@ -15,13 +18,15 @@
 
 namespace
 {
-std::counting_semaphore<8> requests(8);
-std::counting_semaphore<8> uploads(2);
+using request_gate = std::counting_semaphore<128>;
+request_gate requests(8);
+request_gate uploads(2);
+request_gate polls(128);
 
 struct permit
 {
-    std::counting_semaphore<8>* gate;
-    explicit permit(std::counting_semaphore<8>& limit) : gate(limit.try_acquire() ? &limit : nullptr) {}
+    request_gate* gate;
+    explicit permit(request_gate& limit) : gate(limit.try_acquire() ? &limit : nullptr) {}
     permit(permit const&) = delete;
     permit& operator=(permit const&) = delete;
     ~permit()
@@ -31,18 +36,9 @@ struct permit
     }
 };
 
-int headers(boost::http::route_params& request, channel_post& post)
+int authorize(boost::http::route_params const& request, std::string& digest)
 {
     auto const& req = request.req;
-    std::string_view path(request.url.encoded_path());
-    constexpr std::string_view kPrefix = "/api/v1/channels/", kSuffix = "/messages";
-    if (!path.starts_with(kPrefix) || !path.ends_with(kSuffix) || path.size() <= kPrefix.size() + kSuffix.size())
-        return 404;
-    path = path.substr(kPrefix.size(), path.size() - kPrefix.size() - kSuffix.size());
-    auto end = path.data() + path.size();
-    auto parsed = std::from_chars(path.data(), end, post.conversation);
-    if (parsed.ptr != end || parsed.ec != std::errc{} || post.conversation <= 0)
-        return 400;
     if (req.count("Authorization") != 1)
         return 401;
     auto bearer = std::string_view(req.at("Authorization"));
@@ -51,7 +47,46 @@ int headers(boost::http::route_params& request, channel_post& post)
     auto token = bearer.substr(7);
     if (!token.starts_with("chat_pub_") || !valid_login_token(token.substr(9)))
         return 401;
-    post.digest = login_digest(token);
+    digest = login_digest(token);
+    return 0;
+}
+
+bool parse_number(std::string_view text, std::int64_t& number)
+{
+    if (text.empty() || text.front() == '-')
+        return false;
+    auto const end = text.data() + text.size();
+    auto parsed = std::from_chars(text.data(), end, number);
+    return parsed.ptr == end && parsed.ec == std::errc{} && number >= 0;
+}
+
+int headers(boost::http::route_params& request, channel_post& post)
+{
+    auto const& req = request.req;
+    std::string_view path(request.url.encoded_path());
+    if (req.method() != boost::http::method::post)
+        return 404;
+    if (path == "/api/v1/bot/sendMessage")
+        post.target = publish_target::kMessage;
+    else if (path == "/api/v1/bot/sendPhoto")
+        post.target = publish_target::kPhoto;
+    else if (path == "/api/v1/bot/sendDocument")
+        post.target = publish_target::kDocument;
+    else if (path == "/api/v1/bot/editMessage")
+        post.target = publish_target::kEdit;
+    else if (path == "/api/v1/bot/sendChatAction")
+        post.target = publish_target::kTyping;
+    else
+    {
+        constexpr std::string_view kPrefix = "/api/v1/channels/", kSuffix = "/messages";
+        if (!path.starts_with(kPrefix) || !path.ends_with(kSuffix) || path.size() <= kPrefix.size() + kSuffix.size())
+            return 404;
+        path = path.substr(kPrefix.size(), path.size() - kPrefix.size() - kSuffix.size());
+        if (!parse_number(path, post.conversation) || !post.conversation)
+            return 400;
+    }
+    if (auto status = authorize(request, post.digest))
+        return status;
     if (req.count("Idempotency-Key"))
     {
         if (req.count("Idempotency-Key") != 1)
@@ -119,6 +154,13 @@ boost::capy::task<post_result> process(boost::http::route_params& request, datab
     post_file file(nullptr, std::fclose);
     if (auto status = co_await read_post_body(request, post, file))
         co_return post_result{status};
+    if (post.typing)
+    {
+        auto event = co_await db.read(check);
+        if (!event)
+            co_return post_result{503};
+        co_return std::move(*event);
+    }
     std::optional<multipart_upload> upload;
     if (file)
     {
@@ -150,16 +192,66 @@ boost::capy::task<post_result> process(boost::http::route_params& request, datab
     co_return result;
 }
 
-std::string_view reason(int status)
+boost::capy::task<int> get_bot(boost::http::route_params& request, database& db, std::string& body)
+{
+    auto const profile = request.url.encoded_path() == "/api/v1/bot/getMe";
+    if (!profile && request.url.encoded_path() != "/api/v1/bot/getUpdates")
+        co_return 404;
+    std::string digest;
+    if (auto status = authorize(request, digest))
+        co_return status;
+    permit slot(polls);
+    if (!slot.gate)
+        co_return 429;
+    std::optional<std::int64_t> offset, timeout;
+    for (auto const& param : request.url.encoded_params())
+    {
+        if (profile)
+            break;
+        std::int64_t value;
+        if (!parse_number(param.value, value))
+            co_return 400;
+        if (param.key == "offset" && !offset)
+            offset = value;
+        else if (param.key == "timeout" && !timeout && value <= 30)
+            timeout = value;
+        else
+            co_return 400;
+    }
+    if (!profile && !offset)
+        offset = 0;
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeout.value_or(0));
+    for (;;)
+    {
+        auto result = co_await db.read([&](sqlite_database& sql) { return read_bot(sql, digest, offset); });
+        if (!result)
+            co_return 503;
+        if (auto status = std::get_if<int>(&*result))
+            co_return *status;
+        if (auto me = std::get_if<bot_profile>(&*result))
+            co_return json_codec::to_string(*me).get(body) ? 503 : 200;
+        auto const& page = std::get<bot_updates>(*result);
+        auto now = std::chrono::steady_clock::now();
+        if (!page.updates.empty() || now >= deadline)
+            co_return json_codec::to_string(page).get(body) ? 503 : 200;
+        auto [ec] = co_await boost::corosio::delay(std::min(deadline, now + std::chrono::milliseconds(500)) - now);
+        if (ec)
+            co_return 503;
+    }
+}
+
+std::string_view reason(int status, bool bot, bool query)
 {
     switch (status)
     {
     case 400:
-        return "invalid_message";
+        return query ? "invalid_query" : "invalid_message";
     case 401:
-        return "invalid_publish_key";
+        return bot ? "invalid_bot_token" : "invalid_publish_key";
+    case 403:
+        return "bot_permission_denied";
     case 404:
-        return "not_found";
+        return bot ? "unknown_method" : "not_found";
     case 409:
         return "idempotency_conflict";
     case 413:
@@ -174,10 +266,16 @@ std::string_view reason(int status)
 }
 }
 
-boost::capy::task<void> publish_channel_post(boost::http::route_params& request, database& db, online_users& users, s3_objects& objects)
+boost::capy::task<void> handle_publish_request(boost::http::route_params& request, database& db, online_users& users, s3_objects& objects)
 {
     channel_post post;
-    auto result = co_await process(request, db, objects, post);
+    std::string body;
+    post_result result;
+    auto const query = request.req.method() == boost::http::method::get;
+    if (query)
+        result.status = co_await get_bot(request, db, body);
+    else
+        result = co_await process(request, db, objects, post);
     for (auto const& [user, omit_quote] : result.audience)
     {
         for (auto* session : users.sessions(user))
@@ -189,8 +287,13 @@ boost::capy::task<void> publish_channel_post(boost::http::route_params& request,
     request.res.set_keep_alive(false);
     request.status(static_cast<boost::http::status>(result.status));
     request.res.set(boost::http::field::content_type, "application/json");
-    auto body = result.status == 200 ? std::format(R"({{"ok":true,"channel_id":{},"message_id":{}}})", post.conversation, result.id)
-                                     : std::format(R"({{"ok":false,"error":"{}"}})", reason(result.status));
+    auto const bot = request.url.encoded_path().starts_with("/api/v1/bot/");
+    if (result.status != 200)
+        body = std::format(R"({{"ok":false,"error":"{}"}})", reason(result.status, bot, query));
+    else if (post.typing)
+        body = R"({"ok":true})";
+    else if (body.empty())
+        body = std::format(R"({{"ok":true,"{}":{},"message_id":{}}})", bot ? "conversation" : "channel_id", post.conversation, result.id);
     auto [ec] = co_await request.send(body);
     (void)ec;
 }

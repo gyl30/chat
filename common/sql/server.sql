@@ -508,3 +508,56 @@ CREATE TRIGGER IF NOT EXISTS invalidate_channel_publish_keys AFTER UPDATE OF own
 WHEN OLD.owner_id IS NOT NEW.owner_id BEGIN
     DELETE FROM channel_publish_keys WHERE conversation=OLD.id;
 END;
+
+-- Bots participate in a single direct conversation. Authorization and message
+-- deduplication use the existing publishing key tables, scoped to that conversation.
+CREATE TABLE IF NOT EXISTS bots (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    conversation_id INTEGER NOT NULL UNIQUE REFERENCES conversations(id) ON DELETE CASCADE,
+    can_receive INTEGER NOT NULL CHECK(can_receive IN (0,1)),
+    can_upload INTEGER NOT NULL CHECK(can_upload IN (0,1)),
+    created_at INTEGER NOT NULL,
+    CHECK(user_id <> owner_id)
+);
+CREATE INDEX IF NOT EXISTS bots_owner ON bots(owner_id,user_id);
+
+CREATE TRIGGER IF NOT EXISTS bot_direct_pair BEFORE INSERT ON bots
+WHEN NOT EXISTS (SELECT 1 FROM conversations WHERE id=NEW.conversation_id AND kind='direct'
+    AND direct_user_low=min(NEW.owner_id,NEW.user_id) AND direct_user_high=max(NEW.owner_id,NEW.user_id))
+BEGIN
+    SELECT RAISE(ABORT,'Invalid bot conversation');
+END;
+
+CREATE TRIGGER IF NOT EXISTS bot_private_membership BEFORE INSERT ON conversation_members
+WHEN EXISTS (SELECT 1 FROM bots WHERE user_id=NEW.user_id AND conversation_id<>NEW.conversation_id)
+    OR EXISTS (SELECT 1 FROM bots WHERE conversation_id=NEW.conversation_id AND NEW.user_id NOT IN (user_id,owner_id))
+BEGIN
+    SELECT RAISE(ABORT,'Private bot conversation');
+END;
+
+CREATE TRIGGER IF NOT EXISTS bot_private_contact BEFORE INSERT ON contacts
+WHEN EXISTS (SELECT 1 FROM bots WHERE (user_id=NEW.contact_id AND owner_id<>NEW.owner_id)
+    OR (user_id=NEW.owner_id AND owner_id<>NEW.contact_id))
+BEGIN
+    SELECT RAISE(ABORT,'Private bot contact');
+END;
+
+CREATE TRIGGER IF NOT EXISTS bot_no_friend_requests BEFORE INSERT ON friend_requests
+WHEN EXISTS (SELECT 1 FROM bots WHERE user_id IN (NEW.requester_id,NEW.recipient_id))
+BEGIN
+    SELECT RAISE(ABORT,'Bot cannot receive friend requests');
+END;
+
+CREATE TRIGGER IF NOT EXISTS bot_no_login BEFORE INSERT ON login_sessions
+WHEN EXISTS (SELECT 1 FROM bots WHERE user_id=NEW.user_id)
+BEGIN
+    SELECT RAISE(ABORT,'Bot cannot log in');
+END;
+
+CREATE TRIGGER IF NOT EXISTS revoke_deleted_bot_keys AFTER UPDATE OF deleted_at ON users
+WHEN NEW.deleted_at IS NOT NULL BEGIN
+    DELETE FROM channel_publish_keys WHERE conversation IN (
+        SELECT conversation_id FROM bots WHERE owner_id=NEW.id OR user_id=NEW.id
+    );
+END;

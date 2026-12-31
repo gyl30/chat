@@ -40,9 +40,10 @@ impl App {
                 self.attach.turn += 1;
                 if self.focused && !self.attach.blocked {
                     let turn = self.attach.turn;
-                    return Task::perform(async { tokio::time::sleep(OPEN_DELAY).await }, move |()| {
-                        Action::Attach(AttachAction::Open(turn, spot))
-                    });
+                    return Task::perform(
+                        async { tokio::time::sleep(OPEN_DELAY).await },
+                        move |()| Action::Attach(AttachAction::Open(turn, spot)),
+                    );
                 }
             }
             // 菜单盖住按钮时也会收到离开，此时指针其实还在按钮上。
@@ -85,15 +86,15 @@ mod tests {
         assert_eq!(waiting.units(), 0);
         hover(&mut app, true);
         let turn = app.attach.turn;
-        assert_eq!(
-            app.attach_update(AttachAction::Open(turn, spot)).units(),
-            1
-        );
+        assert_eq!(app.attach_update(AttachAction::Open(turn, spot)).units(), 1);
         let _ = app.update(Popup::hovering(spot, entries()));
         hover(&mut app, false);
         let _ = app.update(Action::Escape);
         assert!(app.attach_update(AttachAction::Hover(Some(spot))).units() == 0);
         hover(&mut app, false);
-        assert_eq!(app.attach_update(AttachAction::Hover(Some(spot))).units(), 1);
+        assert_eq!(
+            app.attach_update(AttachAction::Hover(Some(spot))).units(),
+            1
+        );
     }
 }

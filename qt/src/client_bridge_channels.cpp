@@ -2,6 +2,42 @@
 
 #include <QUrl>
 
+quint64 client_bridge::list_bots()
+{
+    auto const request = ++channel_request_;
+    client_->list_bots(deliver([this, request](auto result) {
+        emit bots_received(request, result ? std::move(*result) : std::vector<chat::bot_info>{}, error_text(result));
+    }));
+    return request;
+}
+
+quint64 client_bridge::create_bot(QString const& name, QString const& description, bool receive, bool upload)
+{
+    auto const request = ++channel_request_;
+    client_->create_bot(to_utf8(name), to_utf8(description), receive, upload, deliver([this, request](auto result) {
+        if (result)
+            sync_conversations();
+        emit bot_changed(request, result ? from_utf8(result->token) : QString{}, error_text(result));
+    }));
+    return request;
+}
+
+quint64 client_bridge::rotate_bot_token(qint64 bot)
+{
+    auto const request = ++channel_request_;
+    client_->rotate_bot_token(bot, deliver([this, request](auto result) {
+        emit bot_changed(request, result ? from_utf8(result->token) : QString{}, error_text(result));
+    }));
+    return request;
+}
+
+quint64 client_bridge::revoke_bot_token(qint64 bot)
+{
+    auto const request = ++channel_request_;
+    client_->revoke_bot_token(bot, deliver([this, request](auto result) { emit bot_changed(request, {}, error_text(result)); }));
+    return request;
+}
+
 QString client_bridge::publish_url(qint64 conversation) const
 {
     QUrl url(session_url_);

@@ -99,6 +99,22 @@ pub struct Colors {
     pub avatar_frame: Rgb,
 }
 
+impl Colors {
+    pub fn channel_background(&self, position: usize) -> Rgb {
+        const ALPHA: u16 = 20;
+        const TINTS: [u32; 7] = [
+            0x577fa3, 0x9f7951, 0x52897b, 0x8874a3, 0x788954, 0xa3737c, 0x478997,
+        ];
+        let base = self.surface.channels();
+        let tint = Rgb(TINTS[position % TINTS.len()]).channels();
+        let [r, g, b] = std::array::from_fn(|i| {
+            let sum = u16::from(base[i]) * (255 - ALPHA) + u16::from(tint[i]) * ALPHA;
+            ((sum + 127) / 255) as u8
+        });
+        Rgb(u32::from_be_bytes([0, r, g, b]))
+    }
+}
+
 #[derive(Deserialize)]
 pub struct Opacity {
     pub scrim: f32,
@@ -590,6 +606,26 @@ impl Preference {
 mod tests {
     use super::*;
 
+    impl Rgb {
+        fn luminance(self) -> f64 {
+            let [r, g, b] = self.channels().map(|v| {
+                let v = f64::from(v) / 255.;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            });
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+
+        fn contrast(self, other: Self) -> f64 {
+            let a = self.luminance();
+            let b = other.luminance();
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        }
+    }
+
     #[test]
     fn avatar_initial_keeps_the_first_grapheme() {
         assert_eq!(initial("  张三"), "张");
@@ -603,6 +639,20 @@ mod tests {
         assert_eq!(Rgb::try_from("#0aBcDe".to_owned()), Ok(Rgb(0x0abcde)));
         for invalid in ["#+00000", "#12345", "#1234567", "#12345G", "123456"] {
             assert!(Rgb::try_from(invalid.to_owned()).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn channel_backgrounds_keep_text_and_links_readable() {
+        for preference in Preference::ALL {
+            let c = &preference.theme(false).colors;
+            for position in 0..7 {
+                let bg = c.channel_background(position);
+                assert!(bg.contrast(c.text) >= 7.0, "{preference}: {bg:?}");
+                assert!(bg.contrast(c.text_secondary) >= 4.5, "{preference}: {bg:?}");
+                assert!(bg.contrast(c.link) >= 4.5, "{preference}: {bg:?}");
+                assert!(bg.contrast(c.surface) < 1.15, "{preference}: {bg:?}");
+            }
         }
     }
 

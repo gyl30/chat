@@ -225,7 +225,7 @@ QString message_model::participant_name(qint64 id) const
 
 bool message_model::can_manage_group() const
 {
-    return group_ &&
+    return group() &&
            std::ranges::any_of(members_, [this](auto const& member) { return member.id == self_user_ && member.role != chat::member_role::kMember; });
 }
 
@@ -279,6 +279,8 @@ QVariant message_model::data(QModelIndex const& index, int role) const
     auto const outgoing = message.from == self_user_;
     switch (role)
     {
+        case kChannelRole:
+            return channel();
         case kUnreadBoundaryRole:
             return !pending && unread_boundary_ > 0 && unread_boundary_ == message.id;
         case kIdRole:
@@ -316,7 +318,7 @@ QVariant message_model::data(QModelIndex const& index, int role) const
             }
             if (!message.deleted)
             {
-                if (message.edited_at > 0)
+                if (!channel() && message.edited_at > 0)
                 {
                     parts.push_back(QStringLiteral("已编辑"));
                 }
@@ -430,14 +432,14 @@ QVariant message_model::data(QModelIndex const& index, int role) const
         case kMentionAllRole:
             return !message.deleted && message.mention_all;
         case kMentionedRole:
-            return !message.deleted && group_ &&
+            return !message.deleted && group() &&
                    (message.mention_all || std::ranges::any_of(message.mentions, [this](auto const& mention) { return mention.user == self_user_; }));
         case kForwardedFromRole:
             return message.deleted ? QString{} : message.forwarded_from;
         case kSenderNameRole:
             return message.username;
         case kShowSenderRole:
-            return group_ && !outgoing && !message.deleted;
+            return group() && !outgoing && !message.deleted;
         case kDeletedRole:
             return message.deleted;
         case kEditedAtRole:
@@ -448,13 +450,13 @@ QVariant message_model::data(QModelIndex const& index, int role) const
             return !message.deleted && message.reply.id > 0 ? QStringLiteral("↪ %1\n%2").arg(message.reply.username, quoted_text(message.reply))
                                                             : QString{};
         case kReadRole:
-            if (!outgoing || message.deleted)
+            if (channel() || !outgoing || message.deleted)
             {
                 return {};
             }
-            return receipt_read(group_, self_user_, message.id, read_positions_, members_);
+            return receipt_read(group(), self_user_, message.id, read_positions_, members_);
         case kReadMembersRole:
-            if (!group_ || members_.isEmpty() || message.deleted || message.from != self_user_)
+            if (!group() || members_.isEmpty() || message.deleted || message.from != self_user_)
             {
                 return {};
             }
@@ -466,7 +468,7 @@ QVariant message_model::data(QModelIndex const& index, int role) const
     }
 }
 
-void message_model::reset(qint64 conversation, bool group)
+void message_model::reset(qint64 conversation, chat::conversation_kind kind)
 {
     beginResetModel();
     end_page();
@@ -474,7 +476,7 @@ void message_model::reset(qint64 conversation, bool group)
     poll_drafts_.clear();
     unread_boundary_ = 0;
     conversation_ = conversation;
-    group_ = group;
+    kind_ = kind;
     read_positions_.clear();
     members_.clear();
     messages_.clear();
@@ -923,10 +925,10 @@ void message_model::set_read_message(qint64 user, qint64 message)
     }
     const auto previous = read_positions_;
     read_positions_.insert(user, message);
-    if (!group_ || std::ranges::find(members_, user, &member_data::id) != members_.end())
+    if (!group() || std::ranges::find(members_, user, &member_data::id) != members_.end())
     {
         notify_read_changes(previous, members_, before, message);
-        if (group_)
+        if (group())
         {
             emit readers_changed();
         }
@@ -950,7 +952,7 @@ void message_model::set_read_positions(read_positions positions)
     if (peer_changed)
     {
         notify_read_changes(previous, members_);
-        if (group_ && !members_.isEmpty())
+        if (group() && !members_.isEmpty())
         {
             emit readers_changed();
         }
@@ -959,8 +961,8 @@ void message_model::set_read_positions(read_positions positions)
 
 void message_model::notify_read_changes(read_positions const& previous, QList<member_data> const& previous_members, qint64 after, qint64 through)
 {
-    const bool menu_changed = group_ && previous_members.isEmpty() != members_.isEmpty();
-    if (group_ && previous_members.isEmpty() && members_.isEmpty())
+    const bool menu_changed = group() && previous_members.isEmpty() != members_.isEmpty();
+    if (group() && previous_members.isEmpty() && members_.isEmpty())
     {
         return;
     }
@@ -979,8 +981,8 @@ void message_model::notify_read_changes(read_positions const& previous, QList<me
     {
         const int row = it - messages_.cbegin();
         const bool changed = it->from == self_user_ && !it->deleted &&
-                             (menu_changed || receipt_read(group_, self_user_, it->id, previous, previous_members) !=
-                                                  receipt_read(group_, self_user_, it->id, read_positions_, members_));
+                             (menu_changed || receipt_read(group(), self_user_, it->id, previous, previous_members) !=
+                                                  receipt_read(group(), self_user_, it->id, read_positions_, members_));
         if (!changed)
         {
             flush(row);
@@ -1048,7 +1050,7 @@ void message_model::set_members(QList<member_data> members)
 QList<member_data> message_model::read_members(qint64 message) const
 {
     QList<member_data> result;
-    if (group_)
+    if (group())
     {
         for (auto const& member : members_)
         {

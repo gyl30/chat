@@ -700,6 +700,8 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
             });
     connect(messages_view_, &QListView::customContextMenuRequested, this, &chat_widget::show_message_menu);
     connect(messages_delegate, &message_delegate::reply_clicked, reading_, &reading_navigator::jump_to);
+    connect(messages_delegate, &message_delegate::copy_code_requested, this,
+            [this](QModelIndex const& index, message_code const& code) { messages_view_->code_copies_.copy(code, *toast_, index); });
     connect(messages_delegate,
             &message_delegate::avatar_clicked,
             this,
@@ -1080,11 +1082,8 @@ bool chat_widget::eventFilter(QObject* object, QEvent* event)
         auto index = messages_view_->indexAt(point);
         if (index.isValid())
         {
-            QStyleOptionViewItem option;
-            option.initFrom(messages_view_);
-            option.rect = messages_view_->visualRect(index);
             if (!(event->type() == QEvent::MouseButtonRelease && messages_view_->selectionMode() == QAbstractItemView::ExtendedSelection) &&
-                message_delegate::on_separator(option, index, point))
+                message_delegate::on_separator(messages_view_->item_option(index), index, point))
             {
                 return true;
             }
@@ -1851,7 +1850,7 @@ void chat_widget::open_conversation(conversation_data conversation)
     update_chat_header(active_username_);
     message_search_action_->setEnabled(connection_available_);
     selection_->set_selecting(false);
-    messages_->reset(active_conversation_, active_group());
+    messages_->reset(active_conversation_, active_kind_);
     composer_->load_draft_reply();
     show_outgoing();
     update_pinned_message();

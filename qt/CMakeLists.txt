@@ -64,6 +64,8 @@ add_executable(client
     src/message_selection_bar.cpp
     src/message_selection_bar.hpp
     src/message_composer.hpp
+    src/bot_dialog.cpp
+    src/bot_dialog.hpp
     src/publish_dialog.cpp
     src/publish_dialog.hpp
     src/channel_dialog.cpp
@@ -152,6 +154,8 @@ add_executable(client
     src/reconnect_controller.hpp
     src/main_window.hpp
     src/message_data.hpp
+    src/message_clipboard.cpp
+    src/message_clipboard.hpp
     src/message_markdown.cpp
     src/message_text.cpp
     src/message_text.hpp

@@ -8,7 +8,8 @@
 #include "timestamp.hpp"
 
 std::expected<std::variant<changed_message, message_change_rejection>, sqlite_error> change_message_body(
-    sqlite_database& db, std::int64_t user, std::int64_t conversation, std::int64_t message, std::optional<std::string_view> new_text)
+    sqlite_database& db, std::int64_t user, std::int64_t conversation, std::int64_t message, std::optional<std::string_view> new_text,
+    std::optional<bool> markdown)
 {
     using enum message_change_rejection;
     auto const editing = new_text.has_value();
@@ -27,7 +28,8 @@ std::expected<std::variant<changed_message, message_change_rejection>, sqlite_er
     auto const now = epoch_milliseconds();
     if (auto error = db.exec(R"SQL(
         UPDATE messages AS m SET
-            body=?4,archive_key=NULL,deleted=?5,caption=CASE WHEN ?5 THEN NULL ELSE caption END,
+            body=?4,archive_key=NULL,deleted=?5,markdown=CASE WHEN ?7<0 THEN markdown ELSE ?7 END,
+            caption=CASE WHEN ?5 THEN NULL ELSE caption END,
             edited_at=CASE WHEN ?5 THEN edited_at ELSE max(?6,coalesce(edited_at,0)+1) END,
             reaction_revision=reaction_revision+CASE WHEN ?5 AND deleted=0 THEN 1 ELSE 0 END
         WHERE m.id=?1 AND m.conversation_id=?2 AND m.sender_id=?3
@@ -39,7 +41,8 @@ std::expected<std::variant<changed_message, message_change_rejection>, sqlite_er
                              user,
                              new_text.value_or(""),
                              static_cast<int>(!editing),
-                             now);
+                             now,
+                             markdown ? static_cast<int>(*markdown) : -1);
         error)
     {
         return std::unexpected(std::move(error));

@@ -1,0 +1,100 @@
+# 机器人 HTTP API
+
+一个机器人对应一位创建者和一个固定私聊。适合把构建进度、阶段总结和结果发给自己。需要给多人订阅时请使用[频道发布 API](../../README.md#频道发布-api)。接入 Hook、MCP 或常驻会话请看 [chat-bot 指南](README.md)。
+
+## 首次调用
+
+先升级 C++ 或 Rust 服务端，在客户端「设置 → 机器人」中创建机器人，复制一次性显示的密钥。机器人允许重名，核对时以 ID 为准。只汇报时关闭接收消息，只有需要上传图片或文件时才开启附件权限。
+
+下面的 Bash 示例使用 curl 7.76 或更高版本，在 Tailscale 内网直连服务。密钥从标准输入传给 curl，不放在 URL 或命令行参数中。机器人密钥和频道密钥不能混用。
+
+```bash
+set +x
+CHAT_BOT_URL=http://100.90.77.1:18080
+read -rsp 'Bot Token: ' CHAT_BOT_TOKEN
+printf '\n'
+
+chat_bot_api() {
+    local method=$1
+    shift
+    printf 'Authorization: Bearer %s\n' "$CHAT_BOT_TOKEN" |
+        curl --disable --noproxy '*' --silent --show-error --fail-with-body \
+            --header @- "$@" "$CHAT_BOT_URL/api/v1/bot/$method"
+}
+
+chat_bot_api getMe
+```
+
+确认返回的 `bot.id`、`bot.name` 和 `bot.conversation`。以下请求会实际发送一条私聊消息。每条新消息请换用新的事件 ID。
+
+```bash
+chat_bot_api sendMessage -H 'Content-Type: application/json' \
+    -H 'Idempotency-Key: build-824-test' \
+    --data-binary '{"text":"**测试完成**，正在打包","markdown":true}'
+```
+
+发送和编辑成功时返回 HTTP 200，例如 `{"ok":true,"conversation":8,"message_id":102}`。用实际返回的消息 ID 替换示例中的 102。结束后执行 `unset CHAT_BOT_TOKEN`。
+
+```bash
+chat_bot_api editMessage -H 'Content-Type: application/json' \
+    --data-binary '{"message_id":102,"text":"**打包成功**","markdown":true}'
+chat_bot_api sendPhoto -H 'Idempotency-Key: build-824-preview' \
+    -F 'image=@./preview.png' -F 'caption=效果预览' -F 'reply_to=102'
+chat_bot_api sendDocument -H 'Idempotency-Key: build-824-report' \
+    -F 'file=@./report.txt' -F 'caption=测试报告'
+chat_bot_api 'getUpdates?offset=0&timeout=25'
+```
+
+## 请求与重试
+
+所有路径都以 `/api/v1/bot/` 开头，携带 `Authorization: Bearer <机器人密钥>`。不传目标用户、会话或频道 ID。
+
+| 方法 | 输入 | 结果 |
+| --- | --- | --- |
+| GET getMe | 无 | `{"ok":true,"bot":{…}}` |
+| POST sendMessage | UTF-8 的 `text/plain` 原文，或 JSON 的 `text`、可选布尔值 `markdown` 和整数 `reply_to` | 新消息 ID 和会话 ID |
+| POST sendPhoto | multipart 中的 `image`，PNG 或 JPEG | 新消息 ID 和会话 ID |
+| POST sendDocument | multipart 中的 `file` | 新消息 ID 和会话 ID |
+| POST editMessage | JSON 的 `message_id`、完整 `text` 和可选 `markdown` | 原消息 ID 和会话 ID，仅可编辑机器人自己发送的普通文字 |
+| POST sendChatAction | JSON 的 `{"typing":true}` 或 `{"typing":false}` | `{"ok":true}` |
+| GET getUpdates | 查询参数 `offset` 和 `timeout` | 所有者发来的文字，按消息 ID 升序 |
+
+文字和 JSON 请求体上限为 64 KiB。图片和文件需要对象存储，使用 `multipart/form-data`，可带 `caption` 和 `reply_to`。大小和文件名限制见[发布格式](../../README.md#接口约定)。回复目标须是本私聊内仍然可见的消息。
+
+对三种发送请求使用 `Idempotency-Key`，值为 1 到 128 个不含空格的可打印 ASCII 字符。超时后用原密钥、原事件 ID 和完全相同的内容重试，服务端会返回原消息 ID。换密钥后先核对已有消息，无法跨密钥去重。
+
+错误响应通常为 `{"ok":false,"error":"invalid_bot_token"}`。401 时检查密钥，403 时检查接收或上传权限及私聊状态，400 时检查字段和回复目标，409 时核对事件 ID 是否被其他内容占用。对 429 或暂时性服务故障采用有限次数的退避重试。
+
+## 接收追加任务
+
+```json
+{"ok":true,"updates":[{"update_id":103,"message":{"id":103,"text":"请继续","timestamp":1798704000000,"reply_to":102}}]}
+```
+
+- `offset` 是包含边界的起始 ID，默认 0。每次最多 50 条，只返回创建者在此私聊中未删除的文字，跳过机器人自身消息和附件。时间戳为 Unix 毫秒，未引用时 `reply_to` 为 null。
+- `timeout` 为 0 到 30 秒，默认 0。长轮询超时返回空数组，保留原位置。逐条处理成功后持久化 `update_id + 1`，下一次用该值作为 `offset`。读取不会清空历史，多个消费者可读到相同消息。
+- 首次启动前先确定是否接收历史任务。将消息作为输入数据交给预先配置的 Agent，不把消息拼接为 shell 命令。撤回不能取消已启动的外部操作。
+
+## 客户端管理
+
+管理操作走已登录用户的 WebSocket RPC，只有创建者可管理。以下列出参数和成功结果，令牌只在创建和重新生成时返回。
+
+| RPC | 参数 | 结果 |
+| --- | --- | --- |
+| `create_bot` | `name` 为 1 到 32 个字符，`description` 可选且最多 128 个字符，`can_receive` 和 `can_upload` 省略时均为 true | `{bot, token}` |
+| `list_bots` | `{}` | `{bots:[…]}` |
+| `rotate_bot_token` | `{bot_id}` | `{bot, token}` |
+| `revoke_bot_token` | `{bot_id}` | `{changed}` |
+
+`bot` 包含 `id`、`conversation`、`name`、`description`、`can_receive`、`can_upload` 和 `active`。每个账号最多创建 32 个机器人。重新生成后旧密钥失效。撤销密钥保留机器人和聊天记录，可重新生成密钥恢复使用。
+
+## 隔离验收
+
+在仓库根目录准备好验收脚本依赖和本地构建产物。下面的命令启动临时服务，创建测试数据后换另一个服务端读取同一数据库。交换两个服务端路径可验证反向切换。省略 `SILO_BIN` 会跳过附件测试。
+
+```bash
+CHAT_TEST_SERVER="$PWD/build/server" \
+CHAT_RESTART_SERVER="$PWD/target/debug/chat-server" \
+CHAT_BOT_BIN="$PWD/target/debug/chat-bot" \
+SILO_BIN=/path/to/silo python3 ops/acceptance/bots.py
+```

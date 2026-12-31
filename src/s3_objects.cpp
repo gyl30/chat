@@ -414,7 +414,7 @@ boost::capy::task<object_result<void>> s3_objects::put_part(multipart_upload con
 {
     bucket_client client(settings_, transfers_);
     s3::parameters params{{"uploadId", task.multipart}, {"partNumber", std::to_string(number)}};
-    auto sent = co_await client.request("PUT", task.key, std::move(params), std::move(data));
+    auto sent = co_await client.request("PUT", task.key, std::move(params), std::move(data), {"Content-Type: application/octet-stream"});
     if (!sent)
         co_return std::unexpected(sent.error());
     co_return object_result<void>{};

@@ -120,10 +120,6 @@ void popup_effect::enter(int duration)
     animation_.start();
 }
 
-qreal popup_effect::progress() const { return progress_; }
-
-QPixmap popup_effect::last_frame() const { return frame_; }
-
 void popup_effect::set_progress(qreal progress)
 {
     if (!qFuzzyCompare(progress_, progress))
@@ -133,48 +129,40 @@ void popup_effect::set_progress(qreal progress)
     }
 }
 
-QRectF popup_effect::boundingRectFor(QRectF const& rect) const { return rect.marginsAdded(popup_shadow_margins().toMarginsF()); }
+QRectF popup_effect::boundingRectFor(QRectF const& rect) const
+{
+    auto const spread = shadow_spread();
+    return rect.adjusted(-spread, -spread, spread, spread + chat_theme::metrics().popup.shadow_offset);
+}
 
 void popup_effect::draw(QPainter* painter)
 {
     QPoint offset;
-    auto content = sourcePixmap(Qt::LogicalCoordinates, &offset, QGraphicsEffect::NoPad);
+    auto const content = sourcePixmap(Qt::LogicalCoordinates, &offset, QGraphicsEffect::NoPad);
     if (content.isNull())
     {
         return;
     }
-    frame_ = content;
-    paint_popup(*painter, content, offset, progress_);
-}
-
-QMargins popup_shadow_margins()
-{
-    auto const spread = shadow_spread();
-    return {spread, spread, spread, spread + chat_theme::metrics().popup.shadow_offset};
-}
-
-void paint_popup(QPainter& painter, QPixmap const& content, QPointF origin, qreal progress)
-{
-    QRectF const box(origin, content.deviceIndependentSize());
-    painter.save();
-    painter.setOpacity(painter.opacity() * progress);
-    if (progress < 1.0)
+    QRectF const box(offset, content.deviceIndependentSize());
+    painter->save();
+    painter->setOpacity(painter->opacity() * progress_);
+    if (progress_ < 1.0)
     {
-        auto const scale = kStartScale + (1.0 - kStartScale) * progress;
+        auto const scale = kStartScale + (1.0 - kStartScale) * progress_;
         auto const center = box.center();
-        painter.setRenderHint(QPainter::SmoothPixmapTransform);
-        painter.translate(center);
-        painter.scale(scale, scale);
-        painter.translate(-center);
+        painter->setRenderHint(QPainter::SmoothPixmapTransform);
+        painter->translate(center);
+        painter->scale(scale, scale);
+        painter->translate(-center);
     }
     auto const spread = shadow_spread();
-    painter.drawImage(box.topLeft() + QPointF(-spread, chat_theme::metrics().popup.shadow_offset - spread),
-                      shadow_for(box.size().toSize(), content.devicePixelRatio()));
+    painter->drawImage(box.topLeft() + QPointF(-spread, chat_theme::metrics().popup.shadow_offset - spread),
+                       shadow_for(box.size().toSize(), content.devicePixelRatio()));
     QBrush surface(content);
     surface.setTransform(QTransform::fromTranslate(box.left(), box.top()));
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(surface);
-    painter.drawRoundedRect(box, chat_theme::metrics().radius.dialog, chat_theme::metrics().radius.dialog);
-    painter.restore();
+    painter->setRenderHint(QPainter::Antialiasing);
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(surface);
+    painter->drawRoundedRect(box, chat_theme::metrics().radius.dialog, chat_theme::metrics().radius.dialog);
+    painter->restore();
 }

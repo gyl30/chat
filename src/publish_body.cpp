@@ -256,8 +256,13 @@ boost::capy::task<int> read_post_body(boost::http::route_params& request, channe
         co_return 415;
     auto type = std::string_view(req.at(boost::http::field::content_type));
     auto mime = part(type, ';');
+    auto const multipart = boost::iequals(mime, "multipart/form-data");
+    if (((post.target == publish_target::kEdit || post.target == publish_target::kTyping) && !boost::iequals(mime, "application/json")) ||
+        (post.target == publish_target::kMessage && multipart) ||
+        ((post.target == publish_target::kDocument || post.target == publish_target::kPhoto) && !multipart))
+        co_return 415;
     std::optional<multipart_reader> form;
-    if (boost::iequals(mime, "multipart/form-data"))
+    if (multipart)
     {
         auto boundary = parameter(type, "boundary");
         if (!boundary || boundary->empty() || boundary->size() > 70)
@@ -300,12 +305,42 @@ boost::capy::task<int> read_post_body(boost::http::route_params& request, channe
     {
         if (!form->done())
             co_return 400;
+        auto const image = post.file.media_type.starts_with("image/");
+        if ((post.target == publish_target::kDocument && image) || (post.target == publish_target::kPhoto && !image))
+            co_return 415;
         canonical = post.file.media_type + '\0' + std::to_string(post.reply_to.value_or(0)) + '\0' + post.file.filename + '\0' +
                     post.file.checksum + '\0' + post.caption.value_or("");
     }
     else
     {
-        if (boost::iequals(mime, "application/json"))
+        if (post.target == publish_target::kTyping)
+        {
+            struct typing_post
+            {
+                bool typing;
+            } action{};
+            json_rpc_params payload{true, std::move(body)};
+            if (!payload.read(action))
+                co_return 400;
+            post.typing = action.typing;
+            co_return 0;
+        }
+        if (post.target == publish_target::kEdit)
+        {
+            struct edit_post
+            {
+                std::int64_t message_id;
+                std::string text;
+                std::optional<bool> markdown;
+            } edit{};
+            json_rpc_params payload{true, std::move(body)};
+            if (!payload.read(edit) || edit.message_id <= 0)
+                co_return 400;
+            post.text = std::move(edit.text);
+            post.edit_id = edit.message_id;
+            post.edit_markdown = edit.markdown;
+        }
+        else if (boost::iequals(mime, "application/json"))
         {
             json_rpc_params payload{true, std::move(body)};
             text_post content{};
@@ -320,6 +355,8 @@ boost::capy::task<int> read_post_body(boost::http::route_params& request, channe
         if (!simdjson::validate_utf8(post.text) || chat::text_is_blank(post.text) || post.text.contains('\0') ||
             post.reply_to.value_or(1) <= 0)
             co_return 400;
+        if (post.target == publish_target::kEdit)
+            co_return 0;
         canonical = std::string(post.markdown ? "markdown" : "text") + '\0' + std::to_string(post.reply_to.value_or(0)) + '\0' + post.text;
     }
     post.fingerprint = login_digest(canonical);

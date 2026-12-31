@@ -5,6 +5,7 @@
 #include "client_bridge.hpp"
 #include "download_tasks.hpp"
 #include "message_delegate.hpp"
+#include "message_list_view.hpp"
 #include "message_card.hpp"
 #include <QPainter>
 #include "message_links.hpp"
@@ -12,9 +13,14 @@
 #include <QAbstractTextDocumentLayout>
 #include <QTextBlock>
 #include "message_model.hpp"
+#include "motion.hpp"
+#include "popup_layer.hpp"
 #include "theme_manager.hpp"
 #include "theme.hpp"
+#include "toast.hpp"
+#include <QAnimationDriver>
 #include <QApplication>
+#include <QDialog>
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QKeyEvent>
@@ -26,17 +32,90 @@
 #include <QMouseEvent>
 #include <QTextBrowser>
 #include <QTimer>
+#include <QScrollBar>
+#include <QSet>
+#include <QStringListModel>
+#include <QEventLoop>
 #include <cassert>
 #include <iostream>
 
+static void check_popup_dismissal()
+{
+    struct animation_clock final : QAnimationDriver
+    {
+        qint64 now = 0;
+        qint64 elapsed() const override { return now; }
+        void start() override
+        {
+            now = 0;
+            QAnimationDriver::start();
+        }
+        void step(int ms)
+        {
+            QApplication::processEvents();
+            now += ms;
+            advance();
+            QApplication::processEvents();
+        }
+    } clock;
+    struct test_dialog final : QDialog
+    {
+        using QDialog::QDialog;
+        QColor color = Qt::green;
+        void paintEvent(QPaintEvent*) override { QPainter(this).fillRect(rect(), color); }
+    };
+    clock.install();
+    QWidget host;
+    host.resize(820, 540);
+    popup_layer layer(host);
+    host.show();
+    test_dialog dialog(&host);
+    dialog.resize(600, 360);
+    layer.present(dialog);
+    dialog.show();
+    clock.step(0);
+    clock.step(motion::kStandardMs);
+    auto const center = dialog.geometry().center() * host.devicePixelRatioF();
+    assert(host.grab().toImage().pixelColor(center) == Qt::green);
+    test_dialog child(&dialog);
+    child.color = Qt::red;
+    child.resize(320, 200);
+    layer.present(child);
+    for (int elapsed : {motion::kStandardMs, motion::kStandardMs / 2})
+    {
+        child.show();
+        clock.step(0);
+        clock.step(elapsed);
+        auto const covering = host.grab().toImage().pixelColor(center);
+        assert(covering.red() > covering.green());
+        child.reject();
+        clock.step(0);
+        assert(layer.top() == &dialog);
+        assert(host.grab().toImage().pixelColor(center) == Qt::green);
+    }
+    dialog.close();
+    for (int step : {0, motion::kFastMs / 2})
+    {
+        clock.step(step);
+        auto const image = host.grab().toImage();
+        assert(!layer.top());
+        assert(image.pixelColor(center) == image.pixelColor(0, 0));
+        assert(!layer.isVisible() || layer.testAttribute(Qt::WA_TransparentForMouseEvents));
+    }
+    clock.step(motion::kFastMs);
+    assert(!layer.isVisible());
+    clock.uninstall();
+}
+
 static void check_sidebar_status(chat_widget& chat, conversation_data item)
 {
+    chat.close_conversation(item.id);
     item.unread = 120;
     item.pinned = true;
     item.unread_mention = true;
     item.notifications = chat::notification_level::kMuted;
     item.mute_until = QDateTime::currentMSecsSinceEpoch() + 3600000;
-    chat.set_conversations({item});
+    chat.apply_conversations({.user = chat.self_user(), .complete = true, .conversations = {item}});
     auto* list = chat.findChild<QListView*>("conversationList");
     auto index = list->model()->index(0, 0);
     auto description = index.data(Qt::AccessibleTextRole).toString();
@@ -65,7 +144,7 @@ static void check_sidebar_status(chat_widget& chat, conversation_data item)
     item.unread = 0;
     item.unread_mention = false;
     item.marked_unread = true;
-    chat.set_conversations({item});
+    chat.apply_conversations({.user = chat.self_user(), .complete = true, .conversations = {item}});
     description = list->model()->index(0, 0).data(Qt::AccessibleTextRole).toString();
     assert(description.contains("已标记未读") && !description.contains("条未读消息"));
 }
@@ -237,7 +316,7 @@ static void check_display_roles()
     }
     for (bool group : {false, true})
     {
-        model.reset(1, group);
+        model.reset(1, group ? chat::conversation_kind::kGroup : chat::conversation_kind::kDirect);
         model.set_members({member_data{.id = 2, .username = "bob", .avatar = {}}, member_data{.id = 3, .username = "carol", .avatar = {}}});
         message_data outgoing_message;
         outgoing_message.id = 1;
@@ -275,7 +354,7 @@ static void check_display_roles()
     m.conversation = 1;
     for (bool group : {false, true})
     {
-        model.reset(1, group);
+        model.reset(1, group ? chat::conversation_kind::kGroup : chat::conversation_kind::kDirect);
         for (auto state : {message_model::kWaiting, message_model::kSending, message_model::kFailed})
         {
             for (bool attachment : {false, true})
@@ -314,6 +393,8 @@ static void check_code_cards(QFont const& font)
     QStringList const expected{
         "indented code", "first\n- ~~~\n    ~~~", "  second 中文\n\nlast", "echo foo", "nested", QStringLiteral("```\n") + QString(180, u'x')};
     QStringList const headers{"", "cpp", "cpp", "sh", "", "text"};
+    QList<message_code> blocks;
+    QList<QRect> labels;
     int number = 0;
     for (auto b = doc.begin(); b.isValid(); b = b.next())
     {
@@ -330,13 +411,239 @@ static void check_code_cards(QFont const& font)
             auto line = b.layout()->lineForTextPosition(f.position() - b.position());
             QPointF point = rect.topLeft() + QPointF(line.cursorToX(f.position() - b.position() + 1), line.y() + line.height() / 2);
             QUrl link(doc.documentLayout()->anchorAt(point));
-            assert(doc.code_for_link(link) == expected[number]);
+            const auto copy = doc.code_for_link(link);
+            assert(copy.frame >= 0 && copy.text == expected[number]);
             auto code = doc.documentLayout()->blockBoundingRect(b.next());
-            assert(doc.code_at(code.topLeft() + QPointF(3, 5)) == expected[number]);
+            assert(doc.code_at(code.topLeft() + QPointF(3, 5)) == copy);
+            blocks.append(copy);
+            labels.append(rect.toAlignedRect());
             ++number;
         }
     }
     assert(number == expected.size() && doc.size().width() <= 240);
+    QStringListModel rows({source, source});
+    message_list_view view(nullptr);
+    toast feedback(view);
+    auto render = [&](int row)
+    {
+        QImage image(doc.size().toSize(), QImage::Format_RGB32);
+        image.fill(themed("surface"));
+        QPainter painter(&image);
+        doc.drawContents(&painter);
+        view.code_copies_.paint(painter, doc, rows.index(row));
+        painter.end();
+        return image;
+    };
+    const auto initial = render(0);
+    view.code_copies_.copy(blocks[0], feedback, rows.index(0));
+    const auto first = render(0);
+    assert(first.copy(labels[0]) != initial.copy(labels[0]));
+    assert(first.copy(labels[1]) == initial.copy(labels[1]));
+    view.code_copies_.copy(blocks[1], feedback, rows.index(0));
+    const auto both = render(0);
+    assert(both.copy(labels[0]) == first.copy(labels[0]));
+    assert(both.copy(labels[1]) != first.copy(labels[1]));
+    assert(render(1) == initial);
+}
+
+static void check_channel_posts()
+{
+    message_model model;
+    model.set_self_user(1);
+    model.reset(7, chat::conversation_kind::kChannel);
+    message_data post;
+    post.conversation = 7;
+    post.timestamp = 1736942400000;
+    post.text = QStringLiteral("频道时间条 · 普通文本与 Markdown");
+    for (int id = 1; id <= 9; ++id)
+    {
+        post.id = id;
+        post.from = id == 9 ? 1 : 2;
+        post.edited_at = id == 9 ? post.timestamp + 5000 : 0;
+        assert(model.add_message(post));
+    }
+    model.set_read_message(2, 9);
+    const auto own = model.index(8);
+    assert(own.data(message_model::kChannelRole).toBool());
+    assert(!own.data(message_model::kReadRole).toBool());
+    const auto summary = own.data(Qt::AccessibleTextRole).toString();
+    assert(!summary.contains("已读") && !summary.contains("已编辑"));
+    message_delegate delegate;
+    for (int width : {360, 960})
+    {
+        QStyleOptionViewItem option;
+        option.rect = QRect(0, 0, width, 1);
+        auto draw = [&](QModelIndex const& index)
+        {
+            option.rect.setHeight(delegate.sizeHint(option, index).height());
+            QImage image(option.rect.size(), QImage::Format_RGB32);
+            image.fill(Qt::magenta);
+            QPainter painter(&image);
+            delegate.paint(&painter, option, index);
+            painter.end();
+            return image;
+        };
+        const auto image = draw(own);
+        assert(image == draw(model.index(1)));
+        QSet<QRgb> backgrounds;
+        for (int row = 1; row <= 7; ++row)
+        {
+            const auto post_image = draw(model.index(row));
+            const auto color = post_image.pixelColor(0, post_image.height() - 1);
+            assert(color != themed("surface"));
+            assert(color == post_image.pixelColor(width - 1, post_image.height() - 1));
+            backgrounds.insert(color.rgb());
+        }
+        assert(backgrounds.size() == 7);
+        assert(message_delegate::on_separator(option, own, {width / 2, 10}));
+        assert(!message_delegate::on_separator(option, own, {width / 2, image.height() - 1}));
+        for (const auto x : {0, width - 1})
+        {
+            assert(image.pixelColor(x, 10) == themed("canvas"));
+        }
+    }
+}
+
+static void check_multiline_selection(bool markdown, bool channel = false)
+{
+    chat_widget chat({});
+    chat.resize(1040, 700);
+    chat.set_user("reader", 1);
+    chat.set_connection_available(true);
+    conversation_data conversation;
+    conversation.id = 7;
+    conversation.kind = channel ? chat::conversation_kind::kChannel : chat::conversation_kind::kDirect;
+    conversation.username = "target";
+    chat.apply_conversations({.user = 1, .complete = true, .conversations = {conversation}});
+    chat.open_conversation(conversation);
+    message_data item;
+    item.id = 1;
+    item.conversation = 7;
+    item.from = 2;
+    item.timestamp = 1700000000000LL;
+    item.markdown = markdown;
+    const QString first = QStringLiteral("https://example.test/first");
+    const QString third = QStringLiteral("https://example.test/third");
+    const QString code = QStringLiteral("  echo one\n\n  # 中文");
+    item.text = QStringLiteral("long wrapped line ").repeated(640) + QStringLiteral("\n\n");
+    if (markdown)
+    {
+        item.text += QStringLiteral("~~~sh\n%1\n~~~\n\n").arg(code);
+    }
+    item.text += markdown ? QStringLiteral("[first](%1)\n\n**second**\n\n[third](%2)").arg(first, third)
+                          : first + QStringLiteral("\nsecond\n") + third;
+    chat.set_messages(7, {item}, {}, history_page::kLatest, false, false, {}, true, false);
+    auto& view = *chat.findChild<message_list_view*>("messageList");
+    auto font = view.font();
+    font.setPixelSize(14);
+    view.setFont(font);
+    chat.show();
+    chat.activateWindow();
+    QApplication::processEvents();
+    view.scrollToBottom();
+    QApplication::processEvents();
+    const int scroll = view.verticalScrollBar()->value();
+    assert(scroll > view.height());
+    const auto index = view.model()->index(0, 0);
+    QStyleOptionViewItem option;
+    view.initViewItemOption(&option);
+    option.rect = view.visualRect(index);
+    auto const& sizes = chat_theme::metrics().message;
+    const int x = option.rect.left() + (channel ? 20 : sizes.side_margin + sizes.avatar_skip + sizes.padding_horizontal) + 1;
+    auto link_start = [&](QUrl const& url)
+    {
+        QRect link;
+        for (int y = 0; y < view.viewport()->height(); ++y)
+        {
+            if (message_delegate::link_at(option, index, {x, y}) == url)
+            {
+                link |= QRect(x, y, 1, 1);
+            }
+        }
+        assert(!link.isEmpty());
+        return link.center();
+    };
+    auto mouse = [&](QEvent::Type type, QPoint point)
+    {
+        const auto button = type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
+        const auto buttons = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton;
+        QMouseEvent event(type, point, view.viewport()->mapToGlobal(point), button, buttons, Qt::NoModifier);
+        QApplication::sendEvent(view.viewport(), &event);
+    };
+    const auto start = link_start(QUrl(first));
+    const auto end = link_start(QUrl(third));
+    auto* delegate = static_cast<message_delegate*>(view.itemDelegate());
+    if (markdown)
+    {
+        auto render = [&]
+        {
+            QImage result(view.viewport()->size(), QImage::Format_RGB32);
+            result.fill(Qt::transparent);
+            QPainter painter(&result);
+            delegate->paint(&painter, option, index);
+            painter.end();
+            return result;
+        };
+        const auto image = render();
+        QRect label;
+        const auto ink = themed("link").rgb();
+        for (int y = 0; y < start.y(); ++y)
+        {
+            for (int x = image.width() / 2; x < image.width(); ++x)
+            {
+                if (image.pixel(x, y) == ink)
+                {
+                    label |= QRect(x, y, 1, 1);
+                }
+            }
+        }
+        assert(!label.isEmpty());
+        auto click = [&]
+        {
+            QApplication::clipboard()->setText("before");
+            mouse(QEvent::MouseButtonPress, label.center());
+            mouse(QEvent::MouseButtonRelease, label.center());
+            assert(QApplication::clipboard()->text() == code);
+        };
+        click();
+        auto* feedback = chat.findChild<QLabel*>("toastText");
+        assert(feedback && !feedback->isVisible());
+        const auto copied = render();
+        assert(image.copy(label) != copied.copy(label));
+        if (channel)
+        {
+            auto wait = [](int ms)
+            {
+                QEventLoop loop;
+                QTimer::singleShot(ms, Qt::PreciseTimer, &loop, &QEventLoop::quit);
+                loop.exec();
+            };
+            wait(900);
+            click();
+            wait(850);
+            assert(render() == copied);
+            wait(800);
+            assert(render() == image);
+        }
+    }
+    for (bool reverse : {false, true})
+    {
+        mouse(QEvent::MouseButtonPress, reverse ? end : start);
+        mouse(QEvent::MouseMove, (start + end) / 2);
+        QEventLoop loop;
+        QTimer::singleShot(QApplication::doubleClickInterval() + 250, &loop, &QEventLoop::quit);
+        loop.exec();
+        assert(view.verticalScrollBar()->value() == scroll);
+        mouse(QEvent::MouseMove, reverse ? start : end);
+        mouse(QEvent::MouseButtonRelease, reverse ? start : end);
+        QKeyEvent copy(QEvent::KeyPress, Qt::Key_C, Qt::ControlModifier);
+        QApplication::sendEvent(&view, &copy);
+        const auto expected = (markdown ? QStringLiteral("first") : first) + QStringLiteral("\nsecond\n");
+        assert(delegate->selected_text(index, view) == expected);
+        assert(QApplication::clipboard()->text() == expected);
+    }
+    mouse(QEvent::MouseButtonDblClick, end);
+    assert(delegate->selected_text(index, view) == (markdown ? QStringLiteral("third") : QStringLiteral("https")));
 }
 
 static void check_message_avatars(QListView& view, message_delegate& delegate)
@@ -348,7 +655,7 @@ static void check_message_avatars(QListView& view, message_delegate& delegate)
     {
         message_model model;
         model.set_self_user(1);
-        model.reset(7, group);
+        model.reset(7, group ? chat::conversation_kind::kGroup : chat::conversation_kind::kDirect);
         for (int i = 0; i < 5; ++i)
         {
             message_data item;
@@ -366,6 +673,7 @@ static void check_message_avatars(QListView& view, message_delegate& delegate)
             const auto index = model.index(i, 0);
             QStyleOptionViewItem option;
             option.initFrom(&view);
+            option.state.setFlag(QStyle::State_MouseOver, false);
             option.widget = &view;
             option.rect = QRect(0, 0, 420, 1);
             option.rect.setHeight(delegate.sizeHint(option, index).height());
@@ -393,7 +701,7 @@ static void check_card_actions(QListView& view, message_delegate& delegate)
 {
     message_model model;
     model.set_self_user(1);
-    model.reset(7, true);
+    model.reset(7, chat::conversation_kind::kGroup);
     message_data item;
     item.conversation = 7;
     item.from = 2;
@@ -511,6 +819,16 @@ int main(int argc, char** argv)
     QCoreApplication::setOrganizationName("acceptance");
     QCoreApplication::setApplicationName("message-content");
     theme_manager::instance().load_settings();
+    check_popup_dismissal();
+    const auto original = app.font();
+    auto large = original;
+    large.setPixelSize(24);
+    app.setFont(large);
+    check_multiline_selection(false);
+    check_multiline_selection(true);
+    check_multiline_selection(true, true);
+    app.setFont(original);
+    std::cout << "PASS scrolled plain text and Markdown, delayed cross-line drags in both directions, clipboard and word selection\n";
     chat_widget chat({});
     chat.resize(1040, 700);
     chat.set_user("reader", 1);
@@ -518,7 +836,7 @@ int main(int argc, char** argv)
     conversation_data conversation;
     conversation.id = 12;
     conversation.username = "target";
-    chat.set_conversations({conversation});
+    chat.apply_conversations({.user = chat.self_user(), .complete = true, .conversations = {conversation}});
     chat.open_conversation(conversation);
     message_data item;
     item.id = 45;
@@ -528,7 +846,7 @@ int main(int argc, char** argv)
     item.username = "target";
     QString const long_url = "https://example.test/" + QString(95, 'a');
     item.text = QStringLiteral("看http://例子.测试/猫。\n") + long_url + QStringLiteral("，还有 file:///tmp/f javascript:void(0) data:text/plain,x");
-    chat.set_messages(12, {item}, {}, history_page::kLatest, false, false, {});
+    chat.set_messages(12, {item}, {}, history_page::kLatest, false, false, {}, true, false);
     chat.show();
     app.processEvents();
     chat.activateWindow();
@@ -558,6 +876,7 @@ int main(int argc, char** argv)
     for (auto theme : {chat_appearance::kLight, chat_appearance::kDark})
     {
         theme_manager::instance().set_appearance(theme);
+        check_channel_posts();
         auto ranges = message_links(item.text);
         assert(ranges.size() == 2 && ranges.front().format.foreground().color() == themed("link"));
         assert(message_links("xhttps://bad http:// https:///missing file:///x").empty());
@@ -624,7 +943,7 @@ int main(int argc, char** argv)
         if (block.text() == "return 7;")
         {
             auto rect = doc.documentLayout()->blockBoundingRect(block);
-            assert(doc.code_at(rect.topLeft() + QPointF(3, 5)) == QStringLiteral("return 7;\n// 中文"));
+            assert(doc.code_at(rect.topLeft() + QPointF(3, 5)).text == QStringLiteral("return 7;\n// 中文"));
             code = true;
         }
         for (auto it = block.begin(); !it.atEnd(); ++it)
@@ -637,7 +956,7 @@ int main(int argc, char** argv)
             }
             if (f.text() == QStringLiteral("复制代码"))
             {
-                assert(f.charFormat().isAnchor() && doc.code_for_link(QUrl(f.charFormat().anchorHref())) == QStringLiteral("return 7;\n// 中文"));
+                assert(f.charFormat().isAnchor() && doc.code_for_link(QUrl(f.charFormat().anchorHref())).text == QStringLiteral("return 7;\n// 中文"));
             }
             else if (f.charFormat().isAnchor())
             {
@@ -654,7 +973,7 @@ int main(int argc, char** argv)
         if (b.text() == "line 2" || b.text() == "next block")
         {
             auto point = adjacent.documentLayout()->blockBoundingRect(b).topLeft() + QPointF(3, 5);
-            assert(adjacent.code_at(point) == (b.text() == "line 2" ? QStringLiteral("line 1\nline 2") : QStringLiteral("next block")));
+            assert(adjacent.code_at(point).text == (b.text() == "line 2" ? QStringLiteral("line 1\nline 2") : QStringLiteral("next block")));
         }
     }
     for (auto theme : {chat_appearance::kLight, chat_appearance::kDark})

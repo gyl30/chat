@@ -64,7 +64,6 @@ impl Picture {
             preview,
         })
     }
-
 }
 
 /// 剪贴板中可以粘贴到输入框的内容。

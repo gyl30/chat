@@ -56,6 +56,14 @@ message_list_view::message_list_view(QWidget* parent) : QListView(parent), overl
     connect(&overlay_, &QScrollBar::sliderReleased, &timer_, qOverload<>(&QTimer::start));
 }
 
+QStyleOptionViewItem message_list_view::item_option(QModelIndex const& index) const
+{
+    QStyleOptionViewItem option;
+    initViewItemOption(&option);
+    option.rect = visualRect(index);
+    return option;
+}
+
 void message_list_view::show_location(QModelIndex const& index)
 {
     auto const old = located_;
@@ -69,7 +77,10 @@ void message_list_view::mousePressEvent(QMouseEvent* event)
 {
     if (selectionMode() != ExtendedSelection)
     {
+        const bool auto_scroll = hasAutoScroll();
+        setAutoScroll(false);
         QListView::mousePressEvent(event);
+        setAutoScroll(auto_scroll);
         return;
     }
     if (event->button() != Qt::LeftButton)
@@ -113,10 +124,7 @@ void message_list_view::mouseMoveEvent(QMouseEvent* event)
     auto hit = indexAt(pos);
     if (hit.isValid())
     {
-        QStyleOptionViewItem option;
-        initViewItemOption(&option);
-        option.rect = visualRect(hit);
-        if (!message_delegate::on_separator(option, hit, pos))
+        if (!message_delegate::on_separator(item_option(hit), hit, pos))
         {
             select_range(hit);
         }

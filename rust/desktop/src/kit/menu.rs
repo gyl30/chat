@@ -654,15 +654,21 @@ impl App {
                     let _ = self.attach_update(AttachAction::Left);
                 }
                 return match waiting {
-                    Some(turn) => Task::perform(async { tokio::time::sleep(CLOSE_DELAY).await }, move |()| {
-                        Action::Popup(PopupEvent::Expire(turn))
-                    }),
+                    Some(turn) => {
+                        Task::perform(async { tokio::time::sleep(CLOSE_DELAY).await }, move |()| {
+                            Action::Popup(PopupEvent::Expire(turn))
+                        })
+                    }
                     None => Task::none(),
                 };
             }
             PopupEvent::Expire(turn) => {
                 let expired = |trail: Trail| trail.leaving && trail.turn == turn;
-                if self.popup.as_ref().is_some_and(|p| p.trail.is_some_and(expired)) {
+                if self
+                    .popup
+                    .as_ref()
+                    .is_some_and(|p| p.trail.is_some_and(expired))
+                {
                     self.popup = None;
                 }
                 None

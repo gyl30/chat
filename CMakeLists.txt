@@ -188,6 +188,8 @@ add_executable(server
     src/channel_store.cpp
     src/publish_store.cpp
     src/publish_body.cpp
+    src/bot_store.cpp
+    src/bot_request.cpp
     src/channel_post.cpp
     src/chat_session.cpp
     src/conversation_request.cpp

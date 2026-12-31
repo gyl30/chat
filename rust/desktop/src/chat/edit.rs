@@ -163,9 +163,9 @@ impl App {
     pub(crate) fn edit_dialog(&self) -> Ui<'_> {
         let kit = self.kit();
         let draft = &self.editing;
-        let save = kit
-            .button("保存", Look::Primary)
-            .on_press_maybe((!draft.gone).then_some(Action::Chat(ChatAction::Edit(EditAction::Save))));
+        let save = kit.button("保存", Look::Primary).on_press_maybe(
+            (!draft.gone).then_some(Action::Chat(ChatAction::Edit(EditAction::Save))),
+        );
         let close = kit.button("关闭", Look::Plain).on_press(Action::Close);
         let notice = (!draft.notice.is_empty()).then(|| kit.text(draft.notice, Size::Body));
         let height = f32::from(kit.metrics().compose.edit_min_height);
@@ -204,8 +204,9 @@ mod tests {
         };
         app.data.conversations = vec![json!({"id":9,"kind":"group"})];
         app.timeline.id = 9;
-        app.timeline.messages =
-            vec![json!({"conversation":9,"id":1,"from":2,"content":"message","edited_at":1,"text":"原文"})];
+        app.timeline.messages = vec![
+            json!({"conversation":9,"id":1,"from":2,"content":"message","edited_at":1,"text":"原文"}),
+        ];
         let _ = app.update(Action::Compose("新消息草稿".into()));
         let _ = app.update(Action::Chat(ChatAction::Edit(EditAction::Last)));
         (app, commands)

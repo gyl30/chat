@@ -63,11 +63,7 @@ fn target(path: &Path) -> Result<PathBuf, String> {
     Ok(parent.join(path.file_name().ok_or("无效的文件名")?))
 }
 
-fn publish(
-    file: tempfile::TempPath,
-    path: &Path,
-    original: Option<&Stamp>,
-) -> Result<(), String> {
+fn publish(file: tempfile::TempPath, path: &Path, original: Option<&Stamp>) -> Result<(), String> {
     if target(path)? != path || stamp(path)?.as_ref() != original {
         return Err("保存位置发生变化，请重试".into());
     }
@@ -124,7 +120,11 @@ impl Task {
             State::Running {
                 progress: Some((done, total)),
                 ..
-            } => format!("下载中 · {} / {}", size_text(*done, 2), size_text(*total, 2)),
+            } => format!(
+                "下载中 · {} / {}",
+                size_text(*done, 2),
+                size_text(*total, 2)
+            ),
             State::Running { .. } => "正在申请下载…".into(),
             State::Complete => "已完成".into(),
             State::Failed(reason) => format!("失败：{reason}"),
@@ -226,8 +226,9 @@ impl Downloads {
 
     pub fn open(&self, id: u64) -> Result<(), String> {
         match self.task(id) {
-            Some(task) => open::that_detached(&task.path)
-                .map_err(|_| "文件已保存，系统未能打开它".to_owned()),
+            Some(task) => {
+                open::that_detached(&task.path).map_err(|_| "文件已保存，系统未能打开它".to_owned())
+            }
             None => Ok(()),
         }
     }

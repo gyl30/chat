@@ -21,9 +21,7 @@ fn microphone() -> Result<Microphone, String> {
     let device = cpal::default_host()
         .default_input_device()
         .ok_or(NO_MICROPHONE)?;
-    let config = device
-        .default_input_config()
-        .map_err(|_| NO_MICROPHONE)?;
+    let config = device.default_input_config().map_err(|_| NO_MICROPHONE)?;
     let (tx, input) = mpsc::channel(32);
     let failed = Arc::new(tokio::sync::Notify::new());
     let error = failed.clone();

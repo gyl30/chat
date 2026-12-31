@@ -234,10 +234,11 @@ class connection_worker final : public boost::corosio::tcp_server::worker_base
                 break;
             }
 
-            if (params_.req.method() == boost::http::method::post && params_.url.encoded_path().starts_with("/api/v1/channels/"))
+            if (params_.url.encoded_path().starts_with("/api/v1/bot/") ||
+                (params_.req.method() == boost::http::method::post && params_.url.encoded_path().starts_with("/api/v1/channels/")))
             {
                 parser_.set_body_limit(UINT64_C(4294967296) + 65536);
-                co_await publish_channel_post(params_, database_, users_, objects_);
+                co_await handle_publish_request(params_, database_, users_, objects_);
                 break;
             }
 

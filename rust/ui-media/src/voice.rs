@@ -39,7 +39,9 @@ fn waveform(raw: &[u8]) -> String {
 }
 
 pub async fn encode(raw: &Path, target: &Path) -> Result<(i64, String), String> {
-    let pcm = tokio::fs::read(raw).await.map_err(|_| "录音文件无法解析：无法读取")?;
+    let pcm = tokio::fs::read(raw)
+        .await
+        .map_err(|_| "录音文件无法解析：无法读取")?;
     let duration = pcm.len() as i64 / 2 * 1000 / SAMPLE_RATE as i64;
     if duration < 1000 {
         return Err("录音时间太短".into());

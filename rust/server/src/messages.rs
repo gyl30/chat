@@ -3,7 +3,7 @@ mod history;
 mod polls;
 mod write;
 
-pub(crate) use write::attachment;
+pub(crate) use write::{attachment, change};
 
 use crate::{Context, Error, RpcResult, View, session::event};
 use rusqlite::{Connection, Row, params};

@@ -168,6 +168,7 @@ pub fn read(ctx: &View<'_>, _: &str, p: &Value) -> RpcResult {
         "WITH target AS (
             SELECT u.avatar_revision,a.size,a.media_type,a.data
               FROM users u LEFT JOIN user_avatars a ON a.user_id=u.id WHERE u.id=?1
+              AND NOT EXISTS(SELECT 1 FROM bots WHERE user_id=?1 AND owner_id<>?3)
             UNION ALL
             SELECT c.avatar_revision,a.size,a.media_type,a.data
               FROM conversations c JOIN conversation_members m ON m.conversation_id=c.id AND m.user_id=?3

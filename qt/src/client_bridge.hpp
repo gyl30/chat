@@ -69,6 +69,10 @@ class client_bridge final : public QObject
     void set_unread_mark(qint64 conversation, bool marked);
     void set_conversation_pinned(qint64 conversation, bool pinned);
     void open_direct_conversation(qint64 user, QString username);
+    quint64 list_bots();
+    quint64 create_bot(QString const& name, QString const& description, bool receive, bool upload);
+    quint64 rotate_bot_token(qint64 bot);
+    quint64 revoke_bot_token(qint64 bot);
     QString publish_url(qint64 conversation) const;
     quint64 list_publish_keys(qint64 conversation);
     quint64 create_publish_key(qint64 conversation, QString const& name);
@@ -205,6 +209,8 @@ class client_bridge final : public QObject
     void reaction_changed(qint64 conversation, qint64 message, qint64 revision, QList<reaction_data> reactions, QString error_message);
     void messages_read(qint64 conversation, qint64 user, qint64 message);
     void typing_changed(qint64 conversation, qint64 user, QString username, bool typing);
+    void bots_received(quint64 request, std::vector<chat::bot_info> bots, QString error);
+    void bot_changed(quint64 request, QString token, QString error);
     void publish_keys_received(quint64 request, chat::publish_keys keys, QString error);
     void publish_key_changed(quint64 request, QString token, QString error);
     void channels_received(quint64 request, chat::channels_result page, QString error);

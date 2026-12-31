@@ -1,10 +1,12 @@
 #ifndef CHAT_QT_SRC_MESSAGE_DELEGATE_HPP
 #define CHAT_QT_SRC_MESSAGE_DELEGATE_HPP
 
+#include "message_markdown.hpp"
 #include <QStyledItemDelegate>
 #include <QUrl>
 
 class avatar_cache;
+class message_list_view;
 
 class message_delegate final : public QStyledItemDelegate
 {
@@ -17,17 +19,18 @@ class message_delegate final : public QStyledItemDelegate
     QSize sizeHint(QStyleOptionViewItem const& option, QModelIndex const& index) const override;
     bool editorEvent(QEvent* event, QAbstractItemModel* model, QStyleOptionViewItem const& option, QModelIndex const& index) override;
 
-    bool select_text(QAbstractItemView& view, QMouseEvent& event);
-    QString selected_text(QModelIndex const& index, QAbstractItemView const& view) const;
+    bool select_text(message_list_view& view, QMouseEvent& event);
+    QString selected_text(QModelIndex const& index, message_list_view const& view) const;
     void clear_text_selection();
     QModelIndex text_index() const { return text_index_; }
 
     static bool on_separator(QStyleOptionViewItem const& option, QModelIndex const& index, QPoint position);
-    static QString code_at(QStyleOptionViewItem const& option, QModelIndex const& index, QPoint point);
+    static message_code code_at(QStyleOptionViewItem const& option, QModelIndex const& index, QPoint point);
     static QUrl link_at(QStyleOptionViewItem const& option, QModelIndex const& index, QPoint position);
     bool helpEvent(QHelpEvent* event, QAbstractItemView* view, QStyleOptionViewItem const& option, QModelIndex const& index) override;
 
    signals:
+    void copy_code_requested(QModelIndex const& index, message_code const& code);
     void reply_clicked(qint64 id);
     void avatar_clicked(QModelIndex const& index);
     void reaction_clicked(QModelIndex const& index, QString emoji);

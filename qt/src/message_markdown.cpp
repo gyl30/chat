@@ -260,7 +260,7 @@ void message_markdown::format_code_blocks(QString const& source)
 
 namespace
 {
-QString frame_code(QTextFrame const* frame)
+message_code frame_code(QTextFrame const* frame)
 {
     if (!frame || !frame->frameFormat().boolProperty(kCodeBlock))
     {
@@ -271,19 +271,54 @@ QString frame_code(QTextFrame const* frame)
     {
         lines.append(block.text());
     }
-    return lines.join(u'\n');
+    return {frame->objectIndex(), lines.join(u'\n')};
 }
 }
 
-QString message_markdown::code_at(QPointF point) const
+message_code message_markdown::code_at(QPointF point) const
 {
     int const pos = documentLayout()->hitTest(point, Qt::ExactHit);
-    return pos < 0 ? QString{} : frame_code(frameAt(pos));
+    return pos < 0 ? message_code{} : frame_code(frameAt(pos));
 }
 
-QString message_markdown::code_for_link(QUrl const& url) const
+message_code message_markdown::code_for_link(QUrl const& url) const
 {
-    return url.scheme() == QStringLiteral("chat-copy") ? frame_code(qobject_cast<QTextFrame*>(object(url.path().toInt()))) : QString{};
+    return url.scheme() == QStringLiteral("chat-copy") ? frame_code(qobject_cast<QTextFrame*>(object(url.path().toInt()))) : message_code{};
+}
+
+void message_markdown::draw_copied(QPainter& painter, int id) const
+{
+    auto* frame = qobject_cast<QTextFrame*>(object(id));
+    if (!frame || !frame->frameFormat().boolProperty(kCodeBlock))
+    {
+        return;
+    }
+    const auto header = frame->firstCursorPosition().block();
+    const auto origin = documentLayout()->blockBoundingRect(header).topLeft();
+    for (auto it = header.begin(); !it.atEnd(); ++it)
+    {
+        const auto label = it.fragment();
+        if (!label.charFormat().isAnchor())
+        {
+            continue;
+        }
+        const int start = label.position() - header.position();
+        const auto line = header.layout()->lineForTextPosition(start);
+        if (!line.isValid())
+        {
+            return;
+        }
+        const auto x = line.cursorToX(start);
+        const auto right = line.cursorToX(start + label.length());
+        const QRectF rect(origin + QPointF(x, line.y()), QSizeF(right - x, line.height()));
+        painter.save();
+        painter.fillRect(rect, frame->frameFormat().background());
+        painter.setFont(defaultFont());
+        painter.setPen(themed("online"));
+        painter.drawText(rect, Qt::AlignCenter | Qt::TextSingleLine, QStringLiteral("已复制"));
+        painter.restore();
+        return;
+    }
 }
 
 void message_markdown::draw_quote_guides(QPainter& painter) const

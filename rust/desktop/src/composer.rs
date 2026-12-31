@@ -202,7 +202,9 @@ impl App {
                     if let keyboard::Key::Named(named) = key.key {
                         match named {
                             Named::ArrowUp if plain && key.modifiers.is_empty() => {
-                                return Some(Binding::Custom(Action::Chat(chat::ChatAction::Edit(chat::EditAction::Last))));
+                                return Some(Binding::Custom(Action::Chat(
+                                    chat::ChatAction::Edit(chat::EditAction::Last),
+                                )));
                             }
                             Named::Enter if sends(control_enter, key.modifiers) => {
                                 return Some(Binding::Custom(Action::Send));

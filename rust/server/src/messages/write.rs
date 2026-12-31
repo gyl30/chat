@@ -343,20 +343,31 @@ pub(super) fn update(ctx: &mut Context<'_>, p: &Value, deleting: bool) -> RpcRes
     {
         return Err(Error::Invalid);
     }
+    change(ctx, conversation, id, text.as_deref(), None)
+}
+
+pub(crate) fn change(
+    ctx: &mut Context<'_>,
+    conversation: i64,
+    id: i64,
+    text: Option<&str>,
+    markdown: Option<bool>,
+) -> RpcResult {
+    let deleting = text.is_none();
     if !deleting {
         may_change(ctx, conversation, false)?;
     }
     let db = ctx.db;
-    let body = text.as_deref().unwrap_or_default();
+    let body = text.unwrap_or_default();
     let changed = db.execute(
-        "UPDATE messages AS m SET body=?4,archive_key=NULL,deleted=?5,
+        "UPDATE messages AS m SET body=?4,archive_key=NULL,deleted=?5,markdown=coalesce(?7,markdown),
         caption=CASE WHEN ?5 THEN NULL ELSE caption END,
         edited_at=CASE WHEN ?5 THEN edited_at ELSE max(?6,coalesce(edited_at,0)+1) END,
         reaction_revision=reaction_revision+?5
         WHERE m.id=?1 AND m.conversation_id=?2 AND m.sender_id=?3 AND NOT m.deleted
         AND EXISTS(SELECT 1 FROM conversation_members WHERE conversation_id=?2 AND user_id=?3 AND m.id>visible_after)
         AND (?5 OR (m.content='message' AND m.forward_source IS NULL AND NOT EXISTS(SELECT 1 FROM message_attachments WHERE message_id=?1)))",
-        params![id, conversation, ctx.user, body, deleting, now()],
+        params![id, conversation, ctx.user, body, deleting, now(), markdown],
     )? != 0;
     let mut cleared_pin = false;
     if changed {

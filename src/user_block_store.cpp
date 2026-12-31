@@ -66,7 +66,9 @@ std::expected<std::variant<block_change, block_rejection>, sqlite_error> set_use
     {
         return std::unexpected(std::move(tx.error()));
     }
-    auto user = query_row(db, std::string(kSelectUser) + " WHERE u.id=?1", read_user, target);
+    auto user = query_row(db,
+                          std::string(kSelectUser) + " WHERE u.id=?1 AND NOT EXISTS(SELECT 1 FROM bots WHERE user_id=?1 AND owner_id<>?2)",
+                          read_user, target, owner);
     if (!user)
     {
         return std::unexpected(std::move(user.error()));

@@ -25,6 +25,7 @@ class settings_dialog final : public QDialog
 
    signals:
     void account_requested();
+    void bots_requested();
     void devices_requested();
     void blocked_users_requested();
     void logout_requested();
@@ -56,6 +57,7 @@ class settings_dialog final : public QDialog
     QToolButton* account_ = nullptr;
     QLabel* account_avatar_ = nullptr;
     QLabel* account_name_ = nullptr;
+    QPushButton* bots_ = nullptr;
     QPushButton* devices_ = nullptr;
     QCheckBox* desktop_ = nullptr;
     QCheckBox* preview_ = nullptr;
