@@ -711,7 +711,8 @@ impl App {
             let icon = kit.glyph(icon!("close"), sizes.remove_icon, rgb(c.text_secondary));
             let remove = press(container(icon).center(f32::from(sizes.remove_icon + 6)))
                 .on_press_maybe(set(FormAction::Remove(index)))
-                .look(kit, Look::Compose);
+                .look(kit, Look::Compose)
+                .skip_focus();
             content = content.push(kit.tooltip(remove, "删除选项"));
         }
         let [left, top, right, bottom] = sizes.solution_line_margins.map(f32::from);

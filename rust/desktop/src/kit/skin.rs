@@ -3,7 +3,7 @@
 use super::look::Face;
 use chat_theme::Preference;
 use iced::{
-    Background, Border, Color, Degrees,
+    Background, Border, Color, Degrees, Padding,
     border::{self, Radius},
     gradient::Linear,
 };
@@ -243,6 +243,18 @@ pub(super) struct Drawer {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub(super) struct Tabs {
+    pub idle: Plate,
+    pub hovered: Plate,
+    pub chosen: Plate,
+    pub padding: Padding,
+    pub gap: f32,
+    pub radius: f32,
+    /// 连成一排、只在两端有圆角；否则每个标签上方两角是圆的，下边没有线。
+    pub joined: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
 pub(super) struct Skin {
     pub button: Button,
     pub primary: Button,
@@ -282,7 +294,7 @@ pub(super) struct Skin {
     pub heading: u32,
     /// 弹窗内分隔线的上下两行颜色。
     pub groove: u32,
-    pub tabs: Option<Button>,
+    pub tabs: Tabs,
 }
 
 pub(super) fn skin(mode: Preference) -> Option<&'static Skin> {
@@ -333,8 +345,48 @@ const XP_MARK: Plate = plate(
     even(0x1c5180),
 );
 
+const XP_TAB: u32 = 0x919b9c;
+const XP_TAB_HOT: u32 = 0xffc83c;
+
+/// 顶部有两像素的橙色线。
+const fn xp_tab(stops: Stops, bottom: u32) -> Plate {
+    plate(Fill::Down(stops), [XP_TAB_HOT, XP_TAB, bottom, XP_TAB])
+}
+
 static XP: Skin = Skin {
-    tabs: None,
+    tabs: Tabs {
+        idle: plate(
+            Fill::Down(&[(0., 0xffffff), (1., 0xecebe5)]),
+            [XP_TAB, XP_TAB, 0xecebe5, XP_TAB],
+        ),
+        hovered: xp_tab(
+            &[
+                (0., XP_TAB_HOT),
+                (0.08, XP_TAB_HOT),
+                (0.081, 0xffffff),
+                (1., 0xffffff),
+            ],
+            0xffffff,
+        ),
+        chosen: xp_tab(
+            &[
+                (0., XP_TAB_HOT),
+                (0.08, XP_TAB_HOT),
+                (0.081, 0xfcfcfe),
+                (1., 0xfcfcfe),
+            ],
+            0xfcfcfe,
+        ),
+        padding: Padding {
+            top: 6.,
+            right: 11.,
+            bottom: 4.,
+            left: 11.,
+        },
+        gap: 1.,
+        radius: 3.,
+        joined: false,
+    },
     button: Button {
         idle: plate(XP_UP, even(0x003c74)).ink(0),
         hovered: plate(XP_LIT, even(XP_HOT)).ink(0),
@@ -517,7 +569,26 @@ const MAC_DROP: Plate = Plate {
 const MAC_MARK: Plate = plate(Fill::Diagonal(&[(0., 0xcccccc), (1., 0xffffff)]), even(0));
 
 static PLATINUM: Skin = Skin {
-    tabs: None,
+    tabs: Tabs {
+        idle: plate(
+            Fill::Down(&[(0., 0xeeeeee), (1., 0xbbbbbb)]),
+            [0, 0, 0xbbbbbb, 0],
+        ),
+        hovered: plate(
+            Fill::Down(&[(0., 0xf6f6f6), (1., 0xc8c8c8)]),
+            [0, 0, 0xc8c8c8, 0],
+        ),
+        chosen: plate(Fill::Flat(0xeeeeee), [0, 0, 0xeeeeee, 0]).ink(0x6666cc),
+        padding: Padding {
+            top: 4.,
+            right: 13.,
+            bottom: 3.,
+            left: 13.,
+        },
+        gap: 2.,
+        radius: 4.,
+        joined: false,
+    },
     button: Button {
         idle: plate(MAC_UP, even(0)).ink(0),
         hovered: plate(MAC_LIT, even(0)).ink(0),
@@ -735,12 +806,20 @@ const TAB_ON: Fill = Fill::Down(&[
 ]);
 
 static AQUA: Skin = Skin {
-    tabs: Some(Button {
+    tabs: Tabs {
         idle: plate(TAB_UP, even(0x8c8c8c)),
         hovered: plate(TAB_LIT, even(0x8c8c8c)),
-        pressed: plate(TAB_ON, even(0x8c8c8c)),
-        disabled: plate(TAB_UP, even(0x8c8c8c)),
-    }),
+        chosen: plate(TAB_ON, even(0x8c8c8c)).ink(0xffffff),
+        padding: Padding {
+            top: 4.,
+            right: 15.,
+            bottom: 4.,
+            left: 15.,
+        },
+        gap: 0.,
+        radius: 11.,
+        joined: true,
+    },
     button: Button {
         idle: plate(AQUA_UP, AQUA_EDGE).ink(0),
         hovered: plate(

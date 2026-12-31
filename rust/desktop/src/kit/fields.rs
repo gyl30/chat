@@ -275,10 +275,11 @@ impl Kit {
         .width(Fill);
         press(
             row![
-                container(badge).align_top(Length::Shrink),
+                container(badge).height(Fill),
                 labels,
                 self.toggle(on, action.clone())
             ]
+            .height(Length::Shrink)
             .spacing(f32::from(sizes.row_spacing))
             .align_y(Center),
         )
