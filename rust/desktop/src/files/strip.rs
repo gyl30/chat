@@ -96,7 +96,11 @@ impl App {
             )
             .on_press(Action::Files(FileAction::Unstage(index)))
             .paint(move |status, focused| {
-                let alpha = if status == kit::Status::Idle { 0.85 } else { 1. };
+                let alpha = if status == kit::Status::Idle {
+                    0.85
+                } else {
+                    1.
+                };
                 Face {
                     background: Some(rgb(colors.surface).scale_alpha(alpha).into()),
                     border: border::rounded(button / 2.)

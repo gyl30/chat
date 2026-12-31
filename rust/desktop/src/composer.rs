@@ -1,6 +1,6 @@
 use super::*;
-use crate::kit::{Entry, Face, Popup, Spot, Ui};
 use crate::appearance::rgb;
+use crate::kit::{Entry, Face, Popup, Spot, Ui};
 use chat_client::Posting;
 use iced::{
     Padding, border,

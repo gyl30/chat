@@ -1,14 +1,13 @@
+//! 消息的右键菜单。
 use super::*;
-use iced::widget::{column, mouse_area, opaque, scrollable, stack};
+use crate::kit::{Entry, Popup, Spot, icon};
+
+const REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "😮", "😢", "🎉"];
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Menu {
     #[default]
     Closed,
-    Message,
-    Readers,
-    Excerpt,
-    Reactions,
     Edit,
 }
 
@@ -18,6 +17,16 @@ pub(crate) enum Bookmark {
     Unavailable,
     Loading,
     Known(bool),
+}
+
+/// 菜单所针对的消息，以及点按处的内容。
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Subject {
+    pub message: i64,
+    pub link: Option<String>,
+    pub code: Option<String>,
+    /// 用指针选中的文字。
+    pub selection: String,
 }
 
 impl Menu {
@@ -30,6 +39,7 @@ impl Menu {
             action,
             Action::Search(_)
                 | Action::ToggleSelection(_)
+                | Action::Context(_)
                 | Action::Show(_)
                 | Action::StartCapture
                 | Action::Media(media::MediaAction::Record)
@@ -55,35 +65,21 @@ impl Menu {
     }
 }
 
-impl Timeline {
-    pub(crate) fn select_message(&mut self, mid: i64, context: bool) {
-        if !self.selection.is_empty() {
-            return;
+/// 去掉开头、结尾和连续的分隔线。
+fn tidy(entries: Vec<Vec<Entry>>) -> Vec<Entry> {
+    let mut result = Vec::new();
+    for section in entries.into_iter().filter(|section| !section.is_empty()) {
+        if !result.is_empty() {
+            result.push(Entry::separator());
         }
-        let message = find(&self.messages, mid);
-        if message.is_null() || message["deleted"] == true {
-            return;
-        }
-        self.menu = if context { Menu::Message } else { Menu::Closed };
-        self.selected = if !context && self.selected == mid {
-            0
-        } else {
-            mid
-        };
-        self.edit = EditDraft::default();
+        result.extend(section);
     }
+    result
 }
 
 impl App {
     pub(crate) fn toggle_menu(&mut self, menu: Menu) -> Task<Action> {
-        if !self.in_chat()
-            || (matches!(
-                menu,
-                Menu::Message | Menu::Readers | Menu::Reactions | Menu::Edit | Menu::Excerpt
-            ) && self.timeline.selected == 0)
-            || (menu == Menu::Readers
-                && !self.can_show_readers(find(&self.timeline.messages, self.timeline.selected)))
-        {
+        if !self.in_chat() || (menu == Menu::Edit && self.timeline.selected == 0) {
             return Task::none();
         }
         self.timeline.menu = if menu == self.timeline.menu {
@@ -91,63 +87,74 @@ impl App {
         } else {
             menu
         };
-        if self.timeline.menu == Menu::Message {
-            self.query_bookmark();
-        }
-        if self.timeline.menu == Menu::Excerpt {
-            let m = find(&self.timeline.messages, self.timeline.selected);
-            let text = if m["markdown"] == true {
-                let blocks = chat_ui_media::rich_text::markdown(string(&m["text"]));
-                let lines: Vec<String> = blocks.iter().map(|block| block.text()).collect();
-                lines.join("\n")
-            } else {
-                string(&m["text"]).to_owned()
-            };
-            self.timeline.excerpt = iced::widget::text_editor::Content::with_text(&text);
-            return operation::focus("excerpt");
-        }
         if self.timeline.menu == Menu::Edit {
             let message = find(&self.timeline.messages, self.timeline.selected);
             self.timeline.edit = EditDraft::new(message);
-            operation::focus("edit-message")
-        } else {
-            Task::none()
+            return operation::focus("edit-message");
+        }
+        Task::none()
+    }
+
+    /// 键盘打开菜单时没有指针位置，菜单出现在聊天区中间。
+    pub(crate) fn chat_centre(&self) -> Spot {
+        let cursor = iced::Point::new(
+            self.window.width - self.chat_width() / 2.,
+            self.window.height / 2.,
+        );
+        Spot {
+            bounds: iced::Rectangle::new(cursor, iced::Size::ZERO),
+            cursor,
         }
     }
 
+    pub(crate) fn message_menu(&mut self, subject: Subject, spot: Spot) -> Task<Action> {
+        if !self.in_chat() {
+            return Task::none();
+        }
+        if self.timeline.choosing() {
+            return self.handle(Popup::at_cursor(spot, self.selection_entries()));
+        }
+        let message = find(&self.timeline.messages, subject.message);
+        if message.is_null() || message["deleted"] == true {
+            return Task::none();
+        }
+        self.timeline.selected = subject.message;
+        self.timeline.subject = Some(subject);
+        self.query_bookmark();
+        let entries = self.message_entries();
+        if entries.is_empty() {
+            return Task::none();
+        }
+        self.handle(Popup::at_cursor(spot, entries))
+    }
+
     pub(crate) fn query_bookmark(&mut self) {
-        let mid = self.timeline.selected;
-        self.timeline.bookmark = if self.connected
-            && self.submit(Command::Call(
-                "get_message_bookmark",
-                json!({"message":mid}),
-            )) {
-            self.pending_bookmark_queries += 1;
-            Bookmark::Loading
-        } else {
-            Bookmark::Unavailable
+        let Some(subject) = &self.timeline.subject else {
+            return;
         };
+        let params = json!({"message":subject.message});
+        self.timeline.bookmark =
+            if self.connected && self.submit(Command::Call("get_message_bookmark", params)) {
+                self.pending_bookmark_queries += 1;
+                Bookmark::Loading
+            } else {
+                Bookmark::Unavailable
+            };
     }
 
     pub(crate) fn finish_bookmark_query(&mut self, message: i64, saved: Option<bool>) {
         // 同一连接串行处理请求。菜单重开或其他设备修改收藏后，只启用最近一次查询的操作。
         self.pending_bookmark_queries = self.pending_bookmark_queries.saturating_sub(1);
         if self.pending_bookmark_queries == 0
-            && self.timeline.menu == Menu::Message
-            && (message == 0 || message == self.timeline.selected)
+            && let Some(subject) = &self.timeline.subject
+            && (message == 0 || message == subject.message)
         {
             self.timeline.bookmark = saved.map_or(Bookmark::Unavailable, Bookmark::Known);
+            self.sync_message_menu();
         }
     }
 
-    fn can_show_readers(&self, message: &Value) -> bool {
-        self.access(self.timeline.id) == Access::Group
-            && self.data.members_room == self.timeline.id
-            && !self.data.members.is_empty()
-            && message["from"] == self.user
-            && message["deleted"] != true
-    }
-
+    /// 消息、权限或连接变化后更新打开的菜单和已读成员，消息已不在时关闭。
     pub(crate) fn sync_message_menu(&mut self) {
         if self.viewed_message().is_some_and(|viewed| {
             self.timeline.messages.is_empty()
@@ -155,249 +162,240 @@ impl App {
         }) {
             self.dialogs.retain(|dialog| *dialog != Dialog::Preview);
         }
-        let mid = self.timeline.selected;
-        if mid == 0 {
-            return;
-        }
-        let message = find(&self.timeline.messages, mid);
-        if message.is_null() || message["deleted"] == true {
+        let messages = &self.timeline.messages;
+        self.timeline.selection.retain(|&id| {
+            let message = find(messages, id);
+            !message.is_null() && message["deleted"] != true
+        });
+        let gone = |id| {
+            let message = find(messages, id);
+            message.is_null() || message["deleted"] == true
+        };
+        if gone(self.timeline.selected) {
             self.timeline.selected = 0;
             self.timeline.menu = Menu::Closed;
-            self.timeline.edit = EditDraft::default();
-        } else if self.timeline.menu == Menu::Readers && !self.can_show_readers(message) {
-            self.timeline.menu = Menu::Closed;
         }
-    }
-
-    fn read_members(&self) -> Ui<'_> {
-        let mid = self.timeline.selected;
-        let mut members = column![].spacing(8);
-        let mut count = 0;
-        for member in &self.data.members {
-            let id = number(&member["id"]);
-            if self.timeline.receipts.member_read(id, mid) {
-                members = members.push(
-                    row![
-                        self.avatar(name(member), id, false),
-                        text(name(member)),
-                        space::horizontal(),
-                        hint("已读")
-                    ]
-                    .align_y(Center)
-                    .spacing(10),
-                );
-                count += 1;
-            }
+        if let Some(&Dialog::Readers(id)) = self.dialog()
+            && !self.can_show_readers(find(&self.timeline.messages, id))
+        {
+            self.pop_dialog();
         }
-        if count == 0 {
-            members = members.push(hint("暂无已读成员"));
-        }
-        column![
-            row![
-                heading(format!("已读成员 · {count}")),
-                space::horizontal(),
-                link("关闭", Action::Menu(Menu::Closed))
-            ]
-            .align_y(Center),
-            scrollable(members).height(240)
-        ]
-        .width(340)
-        .spacing(12)
-        .into()
-    }
-
-    pub(super) fn actions(&self, m: &Value, access: Access) -> Ui<'_> {
-        let mid = self.timeline.selected;
-        let mut bar = row![].spacing(6).align_y(Center);
-        if self.timeline.menu == Menu::Edit {
-            bar = bar.push(self.timeline.edit.controls(mid));
+        let Some(subject) = &self.timeline.subject else {
+            return;
+        };
+        let entries = if find(&self.timeline.messages, subject.message)["deleted"] == true
+            || find(&self.timeline.messages, subject.message).is_null()
+        {
+            Vec::new()
         } else {
-            bar = bar.push(link("复制", Action::Copy(string(&m["text"]).into())));
-            if access.writable() {
-                bar = bar.push(link("回复", Action::Reply(mid)));
-            }
-            if m["content"] == "message" {
-                bar = bar.push(link("转发", Action::Show(Dialog::Forward(vec![mid]))));
-            }
-            if access.writable() {
-                bar = bar.push(link("回应", Action::Menu(Menu::Reactions)));
-            }
-            bar = bar
-                .push(link("更多", Action::Menu(Menu::Message)))
-                .push(space::horizontal())
-                .push(link("关闭", Action::Select(mid)));
-        }
-        container(bar)
-            .padding(8)
-            .style(|theme| panel(surface(theme), 12.))
-            .into()
-    }
-
-    pub(super) fn with_menu<'a>(
-        &'a self,
-        body: Ui<'a>,
-        selected: &Value,
-        access: Access,
-    ) -> Ui<'a> {
-        // 菜单开合时保留消息列表的滚动位置。
-        let base = stack![body].width(Fill).height(Fill);
-        let valid = !selected.is_null() && selected["deleted"] != true;
-        let popup: Ui<'_> = match self.timeline.menu {
-            Menu::Excerpt if valid => self.excerpt_menu(),
-            Menu::Message if valid => self.message_menu(selected, access),
-            Menu::Readers if self.can_show_readers(selected) => self.read_members(),
-            Menu::Reactions if valid && access.writable() => self.reactions_menu(),
-            _ => return base.into(),
+            self.message_entries()
         };
-        let dismiss = Action::Menu(Menu::Closed);
-        let backdrop = mouse_area(iced::widget::Space::new().width(Fill).height(Fill))
-            .on_press(dismiss.clone())
-            .on_right_press(dismiss);
-        let popup = container(popup)
-            .padding(10)
-            .style(|theme| container::Style {
-                border: iced::border::rounded(12)
-                    .width(1)
-                    .color(theme.extended_palette().background.strong.color),
-                shadow: iced::Shadow {
-                    color: iced::Color::BLACK.scale_alpha(0.12),
-                    offset: iced::Vector::new(0., 3.),
-                    blur_radius: 12.,
-                },
-                ..panel(surface(theme), 12.)
-            });
-        let overlay = container(opaque(popup)).align_bottom(Fill);
-        base.push(backdrop).push(overlay).into()
+        if entries.is_empty() {
+            self.popup = None;
+            self.timeline.subject = None;
+        } else if let Some(popup) = &mut self.popup {
+            popup.replace(entries);
+        }
     }
 
-    fn excerpt_menu(&self) -> Ui<'_> {
-        let content = &self.timeline.excerpt;
-        let copy = if let Some(value) = content.selection().filter(|s| !s.is_empty()) {
-            link("复制选中内容", Action::Copy(value))
-        } else {
-            link("复制全部", Action::Copy(content.text()))
+    fn message_entries(&self) -> Vec<Entry> {
+        let Some(subject) = &self.timeline.subject else {
+            return Vec::new();
         };
-        column![
-            hint("拖动鼠标选择需要复制的文字"),
-            iced::widget::text_editor(content)
-                .id("excerpt")
-                .height(180)
-                .on_action(Action::Excerpt),
-            row![copy, link("关闭", Action::Menu(Menu::Closed))].spacing(8)
-        ]
-        .spacing(6)
-        .into()
-    }
-
-    fn reactions_menu(&self) -> Ui<'static> {
-        let mut options = row![].spacing(6);
-        for emoji in ["👍", "❤️", "😂", "😮", "😢", "🎉", ""] {
-            options = options.push(rpc(
-                if emoji.is_empty() { "取消回应" } else { emoji },
-                "set_message_reaction",
-                json!({"conversation":self.timeline.id,"message":self.timeline.selected,"emoji":emoji}),
-            ));
-        }
-        options.wrap().into()
-    }
-
-    fn message_menu(&self, m: &Value, access: Access) -> Ui<'static> {
-        let mid = self.timeline.selected;
-        let id = self.timeline.id;
-        let manager = self.can_manage_group();
-        let bookmark = match self.timeline.bookmark {
-            Bookmark::Loading => hint("正在查询收藏状态…"),
-            Bookmark::Unavailable => hint("收藏状态不可用"),
-            Bookmark::Known(saved) => rpc(
-                if saved { "取消收藏" } else { "收藏" },
-                "set_message_bookmark",
-                json!({"message":mid,"bookmarked":!saved}),
-            ),
-        };
-        let mut options = row![bookmark].spacing(6);
-        if !string(&m["text"]).is_empty() {
-            options = options.push(link("选择文本", Action::Menu(Menu::Excerpt)));
-        }
-        if self.can_show_readers(m) {
-            options = options.push(link("已读成员", Action::Menu(Menu::Readers)));
-        }
-        if m["content"] == "message" {
-            options = options.push(link("多选", Action::ToggleSelection(mid)));
-        }
-        if !m["attachment"].is_null() {
-            options = options.push(link(
-                "另存为",
-                Action::Files(files::FileAction::Download(mid, None)),
-            ));
-        }
-        if manager {
-            options = options.push(if self.conversation()["pinned_message"]["id"] == mid {
-                link(
-                    "取消置顶消息",
-                    Action::Unpin {
-                        room: id,
-                        message: mid,
-                    },
-                )
-            } else {
-                rpc(
-                    "置顶消息",
-                    "pin_group_message",
-                    json!({"conversation":id,"message":mid}),
-                )
-            });
+        let mid = subject.message;
+        let m = find(&self.timeline.messages, mid);
+        let writable = self.can_post_to(self.timeline.id);
+        let ordinary = m["content"] == "message";
+        let mut first = Vec::new();
+        if writable {
+            first.push(Entry::new(icon!("reply"), "回复", Action::Reply(mid)));
         }
         if self.editable(m) {
-            options = options.push(link("编辑", Action::Menu(Menu::Edit)));
-        }
-        let poll = self.poll_menu(m);
-        for (shown, label, action) in [
-            (poll.results, "查看结果", records::RecordAction::Open(mid)),
-            (
-                poll.retract,
-                "撤回投票",
-                records::RecordAction::Retract(mid),
-            ),
-            (poll.finish, "结束投票", records::RecordAction::Finish(mid)),
-        ] {
-            if shown {
-                options = options.push(link(label, Action::Record(action)));
-            }
-        }
-        if access.writable() && m["from"] == self.user {
-            options = options.push(danger(
-                "撤回",
-                "delete_message",
-                json!({"conversation":id,"message":mid}),
+            first.push(Entry::new(
+                icon!("edit"),
+                "编辑",
+                Action::Chat(ChatAction::Edit(mid)),
             ));
         }
-        let mut list = column![options.wrap()].spacing(6);
-        if m["markdown"] == true {
-            use chat_ui_media::rich_text::{Kind, markdown};
-            let blocks: Vec<String> = markdown(string(&m["text"]))
-                .iter()
-                .filter(|block| matches!(block.kind, Kind::Code { .. }))
-                .map(|block| block.text())
-                .collect();
-            if !blocks.is_empty() {
-                let mut actions = row![].spacing(6);
-                for (i, code) in blocks.into_iter().enumerate() {
-                    actions =
-                        actions.push(link(format!("复制代码块 {}", i + 1), Action::Copy(code)));
-                }
-                list = list.push(
-                    scrollable(actions)
-                        .direction(scrollable::Direction::Horizontal(Default::default())),
-                )
-            }
+        let text = selection::copied_text(m);
+        if !text.is_empty() {
+            first.push(copy("复制", text));
         }
-        list.into()
+        if !subject.selection.is_empty() {
+            first.push(copy("复制选中文字", subject.selection.clone()));
+        }
+        if !self.connected {
+            return first;
+        }
+        if ordinary {
+            first.push(Entry::new(
+                icon!("forward"),
+                "转发",
+                Action::Show(Dialog::Forward(vec![mid])),
+            ));
+        }
+        first.extend(self.reaction_entry(m, writable));
+        let mut content = self.content_entries(m, subject);
+        content.extend(self.record_entries(m));
+        let mut last = Vec::new();
+        if m["from"] == self.user {
+            let params = json!({"conversation":self.timeline.id,"message":mid});
+            let confirm = Confirm::new(
+                "撤回消息",
+                "撤回后，所有成员的聊天记录都将显示撤回提示。",
+                "撤回消息",
+                Action::Call("delete_message", params),
+            );
+            last.push(Entry::new(icon!("trash"), "撤回消息", Action::Ask(confirm)).danger());
+        }
+        tidy(vec![first, content, self.management_entries(m), last])
     }
+
+    fn reaction_entry(&self, m: &Value, writable: bool) -> Option<Entry> {
+        let own = items(&m["reactions"])
+            .iter()
+            .find(|reaction| items(&reaction["users"]).contains(&self.user.into()))
+            .map(|reaction| string(&reaction["emoji"]))
+            .unwrap_or_default();
+        let react = |emoji: &str| {
+            let params = json!({
+                "conversation":self.timeline.id, "message":m["id"], "emoji":emoji
+            });
+            Action::Call("set_message_reaction", params)
+        };
+        if !writable {
+            return (!own.is_empty()).then(|| Entry::plain("取消表情回应", react("")));
+        }
+        let choices = REACTIONS.map(|emoji| {
+            let chosen = emoji == own;
+            Entry::plain(emoji, react(if chosen { "" } else { emoji })).checked(chosen)
+        });
+        Some(Entry::submenu("表情回应", choices.into()).icon(icon!("emoji")))
+    }
+
+    fn content_entries(&self, m: &Value, subject: &Subject) -> Vec<Entry> {
+        let mid = subject.message;
+        let mut entries = Vec::new();
+        if m["reply"]["deleted"] != true
+            && let Some(quoted) = m["reply"]["id"].as_i64().filter(|&id| id > 0)
+        {
+            entries.push(Entry::new(
+                icon!("reply"),
+                "查看被回复的消息",
+                Action::Open(self.timeline.id, Some(quoted)),
+            ));
+        }
+        if let Some(code) = &subject.code {
+            entries.push(copy("复制代码", code.clone()));
+        }
+        if let Some(link) = &subject.link {
+            entries.push(Entry::new(
+                icon!("link"),
+                "打开链接",
+                Action::Link(link.clone()),
+            ));
+            entries.push(copy("复制链接", link.clone()));
+        }
+        if m["attachment"].is_object() {
+            entries.push(Entry::new(
+                icon!("download"),
+                "下载文件",
+                Action::Files(files::FileAction::Download(mid, None)),
+            ));
+            entries.extend(self.download_menu(chat_client::DownloadSource {
+                conversation: self.timeline.id,
+                message: mid,
+                item: None,
+            }));
+        }
+        if string(&m["attachment"]["media_type"]).starts_with("image/") {
+            entries.push(Entry::new(
+                icon!("image"),
+                "查看图片",
+                Action::Files(files::FileAction::Preview(mid, None)),
+            ));
+        }
+        entries
+    }
+
+    fn record_entries(&self, m: &Value) -> Vec<Entry> {
+        use records::RecordAction;
+        let mid = number(&m["id"]);
+        let open = Action::Record(RecordAction::Open(mid));
+        if m["content"] != "poll" {
+            let bundle = m["content"] != "message";
+            return Vec::from_iter(bundle.then(|| Entry::plain("查看聊天记录", open)));
+        }
+        let allowed = self.poll_menu(m);
+        let mut entries = Vec::new();
+        if allowed.retract {
+            let retract = Action::Record(RecordAction::Retract(mid));
+            entries.push(Entry::new(icon!("back"), "撤回投票", retract));
+        }
+        if allowed.finish {
+            let finish = Action::Record(RecordAction::Finish(mid));
+            entries.push(Entry::new(icon!("poll"), "结束投票", finish));
+        }
+        if allowed.results {
+            entries.push(Entry::plain("查看结果", open));
+        }
+        entries
+    }
+
+    fn management_entries(&self, m: &Value) -> Vec<Entry> {
+        let mid = number(&m["id"]);
+        let room = self.timeline.id;
+        let (label, saved) = match self.timeline.bookmark {
+            Bookmark::Loading => ("正在查询收藏状态…", None),
+            Bookmark::Unavailable => ("无法查询收藏状态", None),
+            Bookmark::Known(true) => ("取消收藏", Some(true)),
+            Bookmark::Known(false) => ("收藏", Some(false)),
+        };
+        let params = json!({"message":mid,"bookmarked":saved == Some(false)});
+        let bookmark = Action::Call("set_message_bookmark", params);
+        let mut entries =
+            vec![Entry::new(icon!("bookmark"), label, bookmark).enabled(saved.is_some())];
+        if self.can_manage_group() {
+            let pinned = self.conversation()["pinned_message"]["id"] == mid;
+            entries.push(if pinned {
+                let unpin = Action::Unpin { room, message: mid };
+                Entry::new(icon!("pin"), "取消置顶消息", unpin)
+            } else {
+                let params = json!({"conversation":room,"message":mid});
+                let pin = Action::Call("pin_group_message", params);
+                Entry::new(icon!("pin"), "置顶消息", pin)
+            });
+        }
+        entries.push(Entry::new(
+            icon!("select"),
+            "选择消息",
+            Action::ToggleSelection(mid),
+        ));
+        if self.can_show_readers(m) {
+            entries.push(Entry::new(
+                icon!("contacts"),
+                "已读成员",
+                Action::Show(Dialog::Readers(mid)),
+            ));
+        }
+        entries
+    }
+}
+
+fn copy(label: &str, text: String) -> Entry {
+    Entry::new(icon!("copy"), label, Action::Chat(ChatAction::Copy(text)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn labels(app: &App) -> Vec<&str> {
+        app.popup
+            .as_ref()
+            .map(|popup| popup.labels().collect())
+            .unwrap_or_default()
+    }
 
     #[test]
     fn edit_last_ignores_withdrawn_rows_but_never_skips_an_ineligible_sent_message() {
@@ -435,6 +433,7 @@ mod tests {
         };
         app.timeline.id = 9;
         app.data.conversations = vec![json!({"id":9,"kind":"group"})];
+        app.timeline.messages = vec![json!({"id":3})];
         app.timeline.scrolled_up = true;
         app.timeline.top = Some(reading::Position { id: 3, offset: 8.0 });
         let _ = app.update(Action::Compose("明天见".into()));
@@ -461,34 +460,10 @@ mod tests {
     }
 
     #[test]
-    fn excerpt_is_read_only_and_closes_when_the_source_is_retracted() {
-        use iced::widget::text_editor::{Action as Change, Edit};
-        let mut app = App::default();
-        app.timeline.id = 7;
-        app.timeline.messages = vec![json!({
-            "id":10, "conversation":7, "markdown":true, "text":"**选中** 文字"
-        })];
-        let _ = app.update(Action::Context(10));
-        let _ = app.update(Action::Menu(Menu::Excerpt));
-        assert_eq!(app.timeline.excerpt.text(), "选中 文字");
-        let _ = app.update(Action::Excerpt(Change::Edit(Edit::Insert('x'))));
-        assert_eq!(app.timeline.excerpt.text(), "选中 文字");
-        let _ = app.update(Action::Excerpt(Change::SelectAll));
-        assert_eq!(
-            app.timeline.excerpt.selection().as_deref(),
-            Some("选中 文字")
-        );
-        let _ = app.update(Action::Events(vec![Event::Notification(
-            "message_updated".into(),
-            json!({"id":10,"conversation":7,"deleted":true}),
-        )]));
-        assert_eq!(app.timeline.menu, Menu::Closed);
-    }
-
-    #[test]
     fn readers_are_only_available_for_my_current_group_message() {
         let mut app = App {
             user: 1,
+            connected: true,
             ..Default::default()
         };
         app.data.conversations = vec![json!({"id":7,"kind":"group"})];
@@ -498,51 +473,57 @@ mod tests {
             json!({"id":11,"from":2,"conversation":7}),
         ];
         app.data.members = vec![json!({"id":2,"joined_message_id":0})];
-        let _ = app.update(Action::Context(10));
-        let _ = app.update(Action::Menu(Menu::Readers));
-        assert_eq!(app.timeline.menu, Menu::Message);
+        let offered = |app: &mut App, id| {
+            app.popup = None;
+            let _ = app.update(Action::Context(id));
+            labels(app).contains(&"已读成员")
+        };
+        assert!(!offered(&mut app, 10));
         app.data.members_room = 7;
-        let _ = app.update(Action::Context(11));
-        let _ = app.update(Action::Menu(Menu::Readers));
-        assert_eq!(app.timeline.menu, Menu::Message);
-        let _ = app.update(Action::Context(10));
+        assert!(!offered(&mut app, 11));
+        assert!(offered(&mut app, 10));
         for kind in ["direct", "channel"] {
             app.data.conversations[0]["kind"] = kind.into();
-            let _ = app.update(Action::Menu(Menu::Readers));
-            assert_eq!(app.timeline.menu, Menu::Message);
+            assert!(!offered(&mut app, 10));
         }
         app.data.conversations[0]["kind"] = "group".into();
-        let _ = app.update(Action::Menu(Menu::Readers));
-        assert_eq!(app.timeline.menu, Menu::Readers);
+        app.popup = None;
+        let _ = app.update(Action::Show(Dialog::Readers(10)));
+        assert_eq!(app.dialog(), Some(&Dialog::Readers(10)));
         let _ = app.update(Action::Events(vec![Event::Notification(
             "message_updated".into(),
             json!({"id":10,"conversation":7,"deleted":true}),
         )]));
-        assert_eq!(app.timeline.menu, Menu::Closed);
-        assert_eq!(app.timeline.selected, 0);
+        assert_eq!(app.dialog(), None);
     }
 
     #[test]
-    fn context_actions_keep_their_target_and_escape_dismisses_one_layer() {
-        let mut app = App::default();
+    fn the_menu_follows_the_connection_and_closes_with_its_message() {
+        let mut app = App {
+            user: 1,
+            connected: true,
+            ..Default::default()
+        };
+        app.data.conversations = vec![json!({"id":7,"kind":"group"})];
+        app.timeline.id = 7;
         app.timeline.messages = vec![
-            json!({"id": 17, "text": "原文", "content": "message"}),
-            json!({"id": 18, "deleted": true}),
+            json!({"id":10,"from":1,"conversation":7,"text":"原文","content":"message"}),
+            json!({"id":11,"deleted":true}),
         ];
-        let _ = app.update(Action::Select(17));
-        let _ = app.update(Action::Context(17));
-        assert_eq!(app.timeline.selected, 17);
-        assert_eq!(app.timeline.menu, Menu::Message);
-        let _ = app.update(Action::Menu(Menu::Edit));
-        assert_eq!(app.timeline.edit.text, "原文");
-        let _ = app.update(Action::Escape);
-        assert_eq!(app.timeline.menu, Menu::Closed);
-        assert_eq!(app.timeline.selected, 17);
-        let _ = app.update(Action::Escape);
-        assert_eq!(app.timeline.selected, 0);
-        for id in [18, 19] {
+        for id in [11, 12] {
             let _ = app.update(Action::Context(id));
-            assert_eq!(app.timeline.selected, 0);
+            assert!(app.popup.is_none());
         }
+        let _ = app.update(Action::Context(10));
+        let shown = labels(&app);
+        assert_eq!(shown[..4], ["回复", "编辑", "复制", "转发"]);
+        assert_eq!(shown.last(), Some(&"撤回消息"));
+        let _ = app.update(Action::Events(vec![Event::Offline]));
+        assert_eq!(labels(&app), ["复制"]);
+        let _ = app.update(Action::Events(vec![Event::Notification(
+            "message_updated".into(),
+            json!({"id":10,"conversation":7,"deleted":true}),
+        )]));
+        assert!(app.popup.is_none() && app.timeline.subject.is_none());
     }
 }

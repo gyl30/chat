@@ -33,7 +33,8 @@ fn symbol(phase: &Phase, upload: bool) -> Symbol {
 
 fn details(phase: &Phase, size: u64, upload: bool) -> String {
     let whole = size_text(size, 1);
-    let progress = |done: u64, total: u64| format!("{} / {}", size_text(done, 1), size_text(total, 1));
+    let progress =
+        |done: u64, total: u64| format!("{} / {}", size_text(done, 1), size_text(total, 1));
     match phase {
         Phase::Idle => whole,
         Phase::Checking if upload => format!("正在校验文件… · {whole}"),

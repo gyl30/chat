@@ -1,19 +1,23 @@
+mod actions;
 mod edit;
 mod header;
 mod menu;
 mod navigator;
+mod picker;
+mod readers;
 mod rows;
 mod toolbar;
 mod wallpaper;
 
 use super::*;
 use crate::view::*;
+pub(super) use actions::{ChatAction, Pick};
 pub(super) use edit::EditDraft;
 use iced::{
     Center, Fill,
-    widget::{column, container, row, space, text},
+    widget::{column, container, row, space},
 };
-pub(super) use menu::{Bookmark, Menu};
+pub(super) use menu::{Bookmark, Menu, Subject};
 pub(super) use rows::Event as RowEvent;
 
 impl App {
@@ -31,56 +35,46 @@ impl App {
         }
         let c = self.conversation();
         let access = Access::of(c);
-        let body = column![self.chat_header()]
+        let top = if self.timeline.choosing() {
+            self.selection_bar()
+        } else {
+            self.chat_header()
+        };
+        let body = column![top]
             .push(self.connection_pill())
             .push(self.pinned_bar(c))
             .push(self.status_line())
             .push(self.feed(access));
         let mut body = column![body];
-        if !self.timeline.selection.is_empty() {
-            let selected = &self.timeline.selection;
-            let mut tools = row![
-                hint(format!("已选 {} 条消息", selected.len())),
-                space::horizontal(),
-                link("复制", Action::CopySelection)
-            ]
-            .align_y(Center)
-            .spacing(8);
-            if selected.len() > 1 {
-                tools = tools.push(link(
-                    "合并转发",
-                    Action::Show(Dialog::Forward(
-                        self.timeline.selection.iter().copied().collect(),
-                    )),
-                ));
-            }
-            body = body.push(tools.push(link("取消", Action::ToggleSelection(0))));
-        }
-        let selected = if self.timeline.selected > 0 {
-            find(&self.timeline.messages, self.timeline.selected)
-        } else {
-            &Value::Null
-        };
-        let mut body = column![self.with_menu(body.into(), selected, access)];
-        if !selected.is_null() && selected["deleted"] != true {
-            body = body.push(self.actions(selected, access));
+        if self.timeline.menu == Menu::Edit {
+            body = body.push(self.timeline.edit.controls(self.timeline.selected));
         }
         container(body.push(self.compose()))
-        .width(Fill)
-        .height(Fill)
-        .into()
+            .width(Fill)
+            .height(Fill)
+            .into()
     }
 
     /// 消息列表，以及叠在上面的提示和返回按钮。
     fn feed(&self, access: Access) -> Ui<'_> {
         let id = self.timeline.id;
         let kit = self.kit();
-        let history = column![self.history(access == Access::Group)].width(Fill);
+        let history = self.history(access == Access::Group);
         let empty = self.timeline.messages.is_empty()
             && !self.pending.iter().any(|p| p.params["conversation"] == id)
             && self.outgoing(id).is_empty();
+        let choosing = self.timeline.choosing();
+        let rows = self.timeline.messages.iter().filter(|_| choosing);
+        let picker = picker::Picker {
+            content: history.into(),
+            rows: rows
+                .map(|m| number(&m["id"]))
+                .map(|id| (reading::bubble(id), id))
+                .collect(),
+            active: choosing,
+        };
         let list = kit
-            .scroll(history)
+            .scroll(picker)
             .overlay()
             .id("messages")
             .width(Fill)

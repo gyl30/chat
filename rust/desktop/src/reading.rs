@@ -197,8 +197,8 @@ impl App {
             && self.in_chat()
             && !self.capture.active()
             && self.timeline.menu == Menu::Closed
-            && self.timeline.selected == 0
-            && self.timeline.selection.is_empty()
+            && self.popup.is_none()
+            && !self.timeline.choosing()
     }
 
     pub fn measured(&mut self, metric: Metrics) -> Task<Action> {

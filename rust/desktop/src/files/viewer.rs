@@ -64,7 +64,8 @@ fn decode(path: &std::path::Path) -> Result<Handle, String> {
     if large {
         return Err("图片无法预览，或尺寸过大；可以保存原文件。".into());
     }
-    let image = chat_ui_media::decode_picture(path).map_err(|_| "图片无法预览；可以保存原文件。")?;
+    let image =
+        chat_ui_media::decode_picture(path).map_err(|_| "图片无法预览；可以保存原文件。")?;
     Ok(handle(image.into_rgba8()))
 }
 
@@ -246,9 +247,11 @@ impl App {
                         })
                         .into(),
                     ),
-                    border: border::rounded(radius)
-                        .width(1)
-                        .color(rgb(if focused { colors.focus } else { colors.border })),
+                    border: border::rounded(radius).width(1).color(rgb(if focused {
+                        colors.focus
+                    } else {
+                        colors.border
+                    })),
                     ..kit::Face::default()
                 })
         });
@@ -483,7 +486,10 @@ impl canvas::Program<Action> for Picture {
         if size.width > view.width {
             let length = (view.width * view.width / size.width).max(24.);
             let at = offset.x / (size.width - view.width) * (view.width - length);
-            bar(Point::new(at, view.height - 8.), iced::Size::new(length, 6.));
+            bar(
+                Point::new(at, view.height - 8.),
+                iced::Size::new(length, 6.),
+            );
         }
         if size.height > view.height {
             let length = (view.height * view.height / size.height).max(24.);

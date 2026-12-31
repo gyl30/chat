@@ -1,8 +1,8 @@
 use super::*;
-use iced::widget::row;
 pub(super) use chat_ui_media::notifications::Notices;
 use chat_ui_media::notifications::{Conversation, Preferences};
 use iced::widget::checkbox;
+use iced::widget::row;
 
 impl App {
     pub(crate) fn window_action(&mut self) -> Task<Action> {

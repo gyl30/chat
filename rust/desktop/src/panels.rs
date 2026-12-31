@@ -30,6 +30,7 @@ impl App {
             return view;
         }
         let (title, body) = match dialog {
+            &Dialog::Readers(message) => return self.readers_dialog(message),
             Dialog::Confirm(confirm) => return self.confirm_view(confirm),
             Dialog::Prompt(prompt) => return self.prompt_view(prompt),
             Dialog::Preview => return self.viewer_dialog(),

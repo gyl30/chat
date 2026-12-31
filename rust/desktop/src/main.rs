@@ -182,9 +182,9 @@ enum Action {
     Format,
     MentionAll,
     Reply(i64),
-    Select(i64),
     DoubleClick(i64),
     Context(i64),
+    Chat(chat::ChatAction),
     Menu(Menu),
     Sidebar(SidebarAction),
     Adjacent(bool),
@@ -218,7 +218,6 @@ enum Action {
     Remove(i64),
     ToggleMember(i64),
     Copy(String),
-    Excerpt(iced::widget::text_editor::Action),
     /// 消息列表中的点按、双击和右键。
     Row(chat::RowEvent),
     Link(String),
@@ -262,9 +261,8 @@ struct Directory {
 struct Timeline {
     id: i64,
     messages: Vec<Value>,
-    excerpt: iced::widget::text_editor::Content,
     selection: BTreeSet<i64>,
-    selection_base: i64,
+    picking: selection::Picking,
     votes: HashMap<i64, i64>,
     first_unread: Option<i64>,
     scrolled_up: bool,
@@ -288,6 +286,8 @@ struct Timeline {
     anchor: Option<i64>,
     selected: i64,
     menu: Menu,
+    /// 打开的消息菜单所针对的消息。
+    subject: Option<chat::Subject>,
     bookmark: chat::Bookmark,
     receipts: chat_client::Receipts,
     typing: chat_client::Typing,
@@ -462,7 +462,7 @@ impl App {
                     match key.as_ref() {
                         _ if adjacent.is_some() => adjacent,
                         keyboard::Key::Named(Named::F10) if modifiers.shift() => {
-                            Some(Action::Menu(Menu::Message))
+                            Some(Action::Context(0))
                         }
                         keyboard::Key::Named(direction @ (Named::ArrowUp | Named::ArrowDown))
                             if modifiers.is_empty() =>
@@ -612,6 +612,9 @@ impl App {
         if !self.dialogs.contains(&Dialog::Channels) {
             self.channels.keys = Default::default();
         }
+        if self.popup.is_none() {
+            self.timeline.subject = None;
+        }
         if editing && self.timeline.menu != Menu::Edit {
             self.timeline.edit = chat::EditDraft::default();
         }
@@ -728,11 +731,17 @@ impl App {
             }
             Action::Menu(menu) => return self.toggle_menu(menu),
             Action::Context(mid) => {
-                self.timeline.select_message(mid, true);
-                if self.timeline.menu == Menu::Message && self.timeline.selected == mid {
-                    self.query_bookmark();
-                }
+                let subject = chat::Subject {
+                    message: if mid == 0 {
+                        self.timeline.selected
+                    } else {
+                        mid
+                    },
+                    ..Default::default()
+                };
+                return self.message_menu(subject, self.chat_centre());
             }
+            Action::Chat(action) => return self.chat_update(action),
             Action::Escape if self.user == 0 && self.account.registration.is_some() => {
                 return self.toggle_registration();
             }
@@ -932,10 +941,8 @@ impl App {
                 if !self.in_chat() {
                     return self.close_top();
                 }
-                if !self.timeline.selection.is_empty() {
-                    let _ = self.timeline.toggle(0, false);
-                } else if self.timeline.selected != 0 {
-                    self.timeline.selected = 0;
+                if self.timeline.choosing() {
+                    self.timeline.choose(0);
                 } else if self.access(id).writable()
                     && self.drafts.get(&id).is_some_and(|d| d.reply_to > 0)
                 {
@@ -1001,11 +1008,8 @@ impl App {
             Action::Detail if self.dialog() == Some(&Dialog::Search) => return self.locate_hit(),
             Action::Detail => {}
             Action::ToggleSelection(mid) => {
-                if let Err(reason) = self.timeline.toggle(mid, self.modifiers.shift()) {
-                    self.fail(reason)
-                }
+                self.timeline.choose(mid);
             }
-            Action::Select(mid) => self.timeline.select_message(mid, false),
             Action::DoubleClick(mid) => {
                 let row = find(&self.timeline.messages, mid);
                 if self.timeline.selection.is_empty()
@@ -1058,11 +1062,6 @@ impl App {
             Action::LinkOpened(ok) => {
                 if !ok {
                     self.fail("无法打开浏览器，可复制链接手动访问")
-                }
-            }
-            Action::Excerpt(change) => {
-                if self.timeline.menu == Menu::Excerpt && !change.is_edit() {
-                    self.timeline.excerpt.perform(change);
                 }
             }
             Action::Copy(value) => {

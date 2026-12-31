@@ -124,7 +124,9 @@ impl App {
                 .enabled(self.outgoing_action(row).is_some()),
             _ => Entry::plain("暂停上传", action(UploadAction::Pause(row.id))),
         };
+        let name = Action::Chat(crate::chat::ChatAction::Copy(row.name.clone()));
         vec![
+            Entry::plain("复制", name),
             transfer,
             Entry::plain("取消上传", action(UploadAction::Cancel(row.id))).enabled(self.connected),
         ]

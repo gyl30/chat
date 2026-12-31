@@ -9,7 +9,7 @@ mod scene;
 use super::*;
 use crate::{
     files::state::{Phase, Playback},
-    kit::{Entry, Popup, Spot},
+    kit::{Entry, Popup, Spot, icon},
     records::{RecordAction, card::PollCard},
 };
 use chat_client::OutboxState;
@@ -285,7 +285,7 @@ impl App {
             reacted: Vec::new(),
             recent: Vec::new(),
             poll: None,
-            choice: (!self.timeline.selection.is_empty()).then_some(false),
+            choice: self.timeline.choosing().then_some(false),
             selectable: false,
             outlined: false,
             message,
@@ -307,7 +307,7 @@ impl App {
                 chat_client::Receipt::Sent => Receipt::Sent,
                 chat_client::Receipt::Read => Receipt::Read,
             });
-        row.outlined = self.timeline.anchor == Some(id) || self.timeline.selected == id;
+        row.outlined = self.timeline.flash == id;
         row.selectable = !deleted;
         if row.choice.is_some() {
             row.choice = Some(self.timeline.selection.contains(&id));
@@ -428,21 +428,25 @@ impl App {
             }
         };
         match event.gesture {
-            Gesture::Context => return self.handle(Action::Context(id)),
-            Gesture::Double => return self.handle(Action::DoubleClick(id)),
-            Gesture::Press => {}
-        }
-        let picking = !self.timeline.selection.is_empty()
-            || self.modifiers.command()
-            || self.modifiers.shift();
-        if picking {
-            let message = find(&self.timeline.messages, id);
-            if message["content"] == "message" && message["deleted"] != true {
-                return self.handle(Action::ToggleSelection(id));
+            Gesture::Context => {
+                let mut subject = Subject {
+                    message: id,
+                    selection: event.selection,
+                    ..Subject::default()
+                };
+                match event.part {
+                    Part::Link(link) => subject.link = Some(link),
+                    Part::Code(code) | Part::CopyCode(code) => subject.code = Some(code),
+                    _ => {}
+                }
+                self.message_menu(subject, event.spot)
             }
-            return Task::none();
+            Gesture::Double => self.handle(Action::DoubleClick(id)),
+            Gesture::Press => {
+                self.timeline.selected = id;
+                self.part_pressed(id, event.part)
+            }
         }
-        self.part_pressed(id, event.part)
     }
 
     fn part_pressed(&mut self, id: i64, part: Part) -> Task<Action> {
@@ -477,22 +481,22 @@ impl App {
         self.handle(action)
     }
 
-
     fn pending_menu(&mut self, id: i64, spot: Spot) -> Task<Action> {
         let Some(pending) = self.pending.iter().find(|pending| pending.id == id) else {
             return Task::none();
         };
-        let mut entries = Vec::new();
+        let text = pending
+            .text()
+            .map_or_else(|| pending.preview(), str::to_owned);
+        let mut entries = vec![Entry::plain("复制", Action::Chat(ChatAction::Copy(text)))];
         if self.can_retry_pending(pending) {
-            entries.push(Entry::plain("重试", Action::Retry(id)));
+            entries.push(Entry::new(icon!("send"), "重新发送", Action::Retry(id)));
         }
         if pending.removable() {
-            entries.push(Entry::plain("移除", Action::Remove(id)));
+            let remove = Entry::new(icon!("trash"), "删除待发消息", Action::Remove(id));
+            entries.push(remove.danger());
         }
-        if !entries.is_empty() {
-            return self.handle(Popup::at_cursor(spot, entries));
-        }
-        Task::none()
+        self.handle(Popup::at_cursor(spot, entries))
     }
 }
 

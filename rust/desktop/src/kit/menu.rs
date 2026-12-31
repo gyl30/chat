@@ -221,6 +221,11 @@ impl Popup {
         }))
     }
 
+    #[cfg(test)]
+    pub(crate) fn labels(&self) -> impl Iterator<Item = &str> {
+        self.entries.iter().map(|entry| entry.label.as_str())
+    }
+
     /// 菜单打开期间替换内容，例如收藏状态查询返回之后。
     pub(crate) fn replace(&mut self, entries: Vec<Entry>) {
         if entries.len() != self.entries.len() {
@@ -627,9 +632,15 @@ impl App {
                 }
             }
             let at = place(anchor, size, window);
+            // 软件渲染不把阴影计入重画范围。菜单大小变化时让整个窗口重画，以免留下旧阴影。
+            let repaint = border::rounded(size.width + size.height);
+            let backdrop = container(space::horizontal())
+                .width(Fill)
+                .height(Fill)
+                .style(move |_| container::background(iced::Color::TRANSPARENT).border(repaint));
             let mut layers = stack![
                 opaque(
-                    mouse_area(space::horizontal().width(Fill).height(Fill))
+                    mouse_area(backdrop)
                         .on_press(close.clone())
                         .on_right_press(close.clone())
                 ),

@@ -235,9 +235,7 @@ impl App {
             Event::Online(user) => {
                 self.signed_in(user);
                 self.connected = true;
-                if self.timeline.menu == Menu::Message {
-                    self.query_bookmark();
-                }
+                self.query_bookmark();
                 self.reload_contacts();
                 self.call("get_drafts", json!({}));
                 if self.timeline.id != 0 {
@@ -391,7 +389,6 @@ impl App {
         }
         let index = self.timeline.reconcile(&mut v, &self.page_changes);
         let mine = v["from"] == self.user;
-        self.timeline.close_excerpt(number(&v["id"]));
         match index {
             Ok(i) => {
                 self.timeline.messages[i] = v;
@@ -491,7 +488,7 @@ impl App {
                 self.call("list_login_sessions", json!({}))
             }
             "message_bookmark_changed" => {
-                if self.timeline.menu == Menu::Message && p["message"] == self.timeline.selected {
+                if (self.timeline.subject.as_ref()).is_some_and(|s| p["message"] == s.message) {
                     self.query_bookmark();
                 }
                 if self.dialog() == Some(&Dialog::Bookmarks) {
@@ -688,9 +685,6 @@ impl App {
                 } else {
                     "已取消收藏"
                 });
-                if p["message"] == self.timeline.selected && self.timeline.menu == Menu::Closed {
-                    self.timeline.selected = 0;
-                }
                 if self.dialog() == Some(&Dialog::Bookmarks) {
                     self.reload_bookmarks();
                 }
@@ -753,6 +747,7 @@ impl App {
                     self.go_latest();
                 }
             }
+            "pin_group_message" | "unpin_group_message" => {}
             "leave_group" | "dissolve_group" | "hide_conversation" => {
                 if active {
                     self.close_timeline();
@@ -796,7 +791,7 @@ mod tests {
     fn bookmark_replies_only_change_the_matching_open_menu() {
         let mut app = App::default();
         app.timeline.id = 7;
-        app.timeline.messages = vec![json!({"id":10}), json!({"id":11})];
+        app.timeline.messages = vec![json!({"id":10,"text":"甲"}), json!({"id":11,"text":"乙"})];
         let _ = app.update(Action::Context(10));
         let reply = |app: &mut App, id, saved: bool| {
             let _ = app.reply(
@@ -825,7 +820,7 @@ mod tests {
             json!({"message":10,"bookmarked":false}),
             Value::Null,
         );
-        assert_eq!(app.timeline.selected, 11);
+        assert_eq!(app.timeline.subject.as_ref().unwrap().message, 11);
         let _ = app.update(Action::Escape);
         reply(&mut app, 11, true);
         assert_eq!(app.timeline.bookmark, chat::Bookmark::Unavailable);

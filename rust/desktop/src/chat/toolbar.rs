@@ -244,13 +244,12 @@ impl App {
         let field = row![self.attach_button(access, allowed), self.editor()]
             .align_y(Center)
             .spacing(f32::from(sizes.field_spacing));
-        let mut tools = vec![self.compose_tool(
-            icon!("screenshot"),
-            "截图",
-            allowed,
-            false,
-            |_| Action::StartCapture,
-        )];
+        let mut tools =
+            vec![
+                self.compose_tool(icon!("screenshot"), "截图", allowed, false, |_| {
+                    Action::StartCapture
+                }),
+            ];
         let mut tools_width = 4. * side + 3. * gap;
         if access == Access::Group {
             tools.push(self.compose_tool(
@@ -283,34 +282,31 @@ impl App {
             "使用 Markdown 格式发送",
         ));
         tools.push(self.emoji_button(posting != Posting::Blocked));
-        tools.push(
-            if draft.text.is_empty() && self.files.strips.is_empty(id) {
-                self.compose_tool(icon!("mic"), "录制语音", allowed, false, |_| {
-                    Action::Media(media::MediaAction::Record)
-                })
+        tools.push(if draft.text.is_empty() && self.files.strips.is_empty(id) {
+            self.compose_tool(icon!("mic"), "录制语音", allowed, false, |_| {
+                Action::Media(media::MediaAction::Record)
+            })
+        } else {
+            let shortcut = if self.control_enter {
+                "Ctrl+Enter"
             } else {
-                let shortcut = if self.control_enter {
-                    "Ctrl+Enter"
-                } else {
-                    "Enter"
-                };
-                self.tinted_tool(
-                    icon!("send"),
-                    kit.colors().accent,
-                    format!("发送消息 ({shortcut})"),
-                    posting.writable(),
-                    false,
-                    |_| Action::Send,
-                )
-            },
-        );
+                "Enter"
+            };
+            self.tinted_tool(
+                icon!("send"),
+                kit.colors().accent,
+                format!("发送消息 ({shortcut})"),
+                posting.writable(),
+                false,
+                |_| Action::Send,
+            )
+        });
         let tools = row(tools).align_y(Center).spacing(gap);
         let [left, _, right, _] = sizes.rows_margins.map(f32::from);
         let spacing = f32::from(sizes.rows_spacing);
         let available =
             self.window.width - f32::from(kit.metrics().sidebar.width) - 1. - left - right;
-        let needed =
-            side + f32::from(sizes.field_spacing) + NARROW_FIELD + spacing + tools_width;
+        let needed = side + f32::from(sizes.field_spacing) + NARROW_FIELD + spacing + tools_width;
         let bar: Ui<'_> = if needed > available {
             column![field, row![space::horizontal(), tools]]
                 .spacing(spacing)
@@ -335,9 +331,7 @@ impl App {
         }
         if let Some(reason) = self.posting_reason(id) {
             let notice = if posting == Posting::Blocked {
-                format!(
-                    "{reason}，无法发送消息。可在对方资料页或“设置 › 黑名单”中取消拉黑"
-                )
+                format!("{reason}，无法发送消息。可在对方资料页或“设置 › 黑名单”中取消拉黑")
             } else {
                 reason
             };

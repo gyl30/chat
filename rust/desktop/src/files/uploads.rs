@@ -470,7 +470,10 @@ mod tests {
             let row = rows.iter().find(|row| row.id == id).unwrap();
             (row.phase.clone(), row.note.clone())
         };
-        assert_eq!(phase(&app, 3, ids[0]), (Phase::Running { done: 3, total: 6 }, None));
+        assert_eq!(
+            phase(&app, 3, ids[0]),
+            (Phase::Running { done: 3, total: 6 }, None)
+        );
         assert_eq!(phase(&app, 4, ids[2]).0, Phase::Checking);
 
         app.data.conversations[0]["group_muted"] = true.into();

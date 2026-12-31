@@ -3,13 +3,6 @@ use chat_client::{PageChanges, merge};
 use reading::Aim;
 
 impl Timeline {
-    pub fn close_excerpt(&mut self, id: i64) {
-        if self.menu == Menu::Excerpt && self.selected == id {
-            self.menu = Menu::Closed;
-            self.excerpt = Default::default();
-        }
-    }
-
     pub fn reconcile(&self, row: &mut Value, changes: &PageChanges) -> Result<usize, usize> {
         let search = |id| {
             self.messages
@@ -52,7 +45,6 @@ impl Timeline {
             }
         }
         if let Ok(index) = index {
-            self.close_excerpt(id);
             self.messages[index] = message;
         }
     }
@@ -102,9 +94,6 @@ impl Timeline {
             self.first_unread = result["first_unread"].as_i64();
             self.scrolled_up = self.anchor.is_some() || self.has_newer;
             self.selection.clear();
-        }
-        if page.iter().any(|m| m["id"] == self.selected) {
-            self.close_excerpt(self.selected);
         }
         self.messages = page;
         if older || newer {

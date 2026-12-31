@@ -134,7 +134,7 @@ impl App {
         }
     }
 
-    fn download_menu(&self, source: DownloadSource) -> Vec<Entry> {
+    pub(crate) fn download_menu(&self, source: DownloadSource) -> Vec<Entry> {
         let downloads = &self.files.downloads;
         downloads
             .of(source)

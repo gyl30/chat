@@ -183,6 +183,7 @@ impl App {
         let unpin = manager.then(|| {
             let unpin = Action::Unpin { room, message };
             kit.button(UNPIN, Look::Plain)
+                .height(UNPIN_HEIGHT)
                 .on_press_maybe(self.can_manage_group().then_some(unpin))
         });
         let mut width = self.chat_width() - margins.left - margins.right - ACCENT - 20.;
@@ -200,20 +201,21 @@ impl App {
         let jump = kit::press(row![
             container(space::vertical())
                 .width(ACCENT)
-                .height(height)
+                .height(Fill)
                 .style(move |_| container::background(accent)),
             container(kit.tinted(label, Size::Body, ink))
                 .padding([0, 10])
-                .center_y(height)
+                .center_y(Fill)
         ])
         .width(Fill)
+        .height(Fill)
         .on_press_maybe(self.connected.then_some(Action::Open(room, Some(message))))
         .paint(move |status, _| Face {
             background: matches!(status, Status::Hovered | Status::Pressed)
                 .then(|| rgb(kit.colors().canvas_hover).into()),
             ..Face::default()
         });
-        let height = height + if manager { 3. } else { 1. };
+        let height = if manager { UNPIN_HEIGHT } else { height };
         let bar = row![jump].push(unpin).spacing(PIN_GAP).align_y(Center);
         Some(self.strip(container(bar).padding(margins), height))
     }
@@ -233,4 +235,5 @@ const SIDE: f32 = 16.;
 const PILL: f32 = 26.;
 const ACCENT: f32 = 3.;
 const PIN_GAP: f32 = 6.;
+const UNPIN_HEIGHT: f32 = 37.;
 const UNPIN: &str = "取消置顶消息";
