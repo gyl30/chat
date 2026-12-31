@@ -5,7 +5,7 @@ pub(crate) struct PollCard<'a> {
     pub kind: &'static str,
     /// 最近的投票人，最多三位。
     pub recent: &'a [Value],
-    /// 可以点开的答案解析，鼠标停留时显示的文字。
+    /// 可以点开的答案解析。
     pub solution: Option<&'a str>,
     pub options: Vec<Choice<'a>>,
     /// 已投票或已结束，选项显示百分比而不是单选框。
@@ -183,15 +183,7 @@ impl App {
                 _ => "投票",
             },
             recent: items(&poll["recent"]),
-            solution: Some(string(&poll["explanation"]))
-                .filter(|text| !text.is_empty())
-                .map(|text| {
-                    if self.records.explained == message {
-                        text
-                    } else {
-                        "查看答案解析"
-                    }
-                }),
+            solution: Some(string(&poll["explanation"])).filter(|text| !text.is_empty()),
             options,
             results,
             multiple,
@@ -355,7 +347,7 @@ mod tests {
             [card.options[0].mark, card.options[1].mark],
             [Mark::Right, Mark::Wrong]
         );
-        assert_eq!(card.solution, Some("查看答案解析"));
+        assert_eq!(card.solution, Some("因为"));
         poll["closed"] = true.into();
         poll["anonymous"] = false.into();
         let card = app.poll_card(5, &poll);

@@ -9,7 +9,6 @@ mod files;
 mod frame;
 #[allow(dead_code, unused_imports)]
 mod kit;
-mod links;
 mod login;
 mod media;
 mod panels;
@@ -35,7 +34,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::time::Instant;
 
 fn main() -> iced::Result {
-    appearance::allow_upright_italics();
+    appearance::prepare_fonts();
     iced::daemon(App::boot, App::update, App::window_view)
         .title("Chat")
         .default_font(appearance::default_font())
@@ -73,7 +72,6 @@ enum Dialog {
     Bundle,
     Poll,
     Voters,
-    Link(String),
     Confirm(Confirm),
     Prompt(Prompt),
 }
@@ -221,9 +219,10 @@ enum Action {
     ToggleMember(i64),
     Copy(String),
     Excerpt(iced::widget::text_editor::Action),
+    /// 消息列表中的点按、双击和右键。
+    Row(chat::RowEvent),
     Link(String),
-    Visit,
-    Visited(bool),
+    LinkOpened(bool),
     Search(bool),
     Refine(panels::search::Filter),
     Focus(bool),
@@ -264,7 +263,6 @@ struct Timeline {
     id: i64,
     messages: Vec<Value>,
     excerpt: iced::widget::text_editor::Content,
-    markdown: HashMap<i64, Vec<iced::widget::markdown::Item>>,
     selection: BTreeSet<i64>,
     selection_base: i64,
     votes: HashMap<i64, i64>,
@@ -1021,7 +1019,6 @@ impl App {
                     self.change_draft(Action::Reply(mid));
                     return operation::focus("compose");
                 }
-                self.timeline.select_message(mid, false);
             }
             Action::PollMode(mode) => self.form.poll.mode = mode,
             Action::PollNamed => self.form.poll.named = !self.form.poll.named,
@@ -1050,9 +1047,15 @@ impl App {
                     self.form.members.insert(uid);
                 }
             }
-            Action::Link(url) => self.review_link(url),
-            Action::Visit => return self.visit_link(),
-            Action::Visited(ok) => {
+            Action::Row(event) => return self.row_event(event),
+            Action::Link(url) => {
+                let open = move || chat_ui_media::rich_text::open_link(&url);
+                return Task::perform(
+                    async move { tokio::task::spawn_blocking(open).await.unwrap_or(false) },
+                    Action::LinkOpened,
+                );
+            }
+            Action::LinkOpened(ok) => {
                 if !ok {
                     self.fail("无法打开浏览器，可复制链接手动访问")
                 }

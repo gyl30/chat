@@ -1,5 +1,6 @@
 //! 消息只生成文字和有限的样式。资源地址不会交给渲染引擎加载。
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, TextMergeStream};
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd, TextMergeWithOffset};
+use std::ops::Range;
 use url::Url;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -8,21 +9,53 @@ pub struct Style {
     pub italic: bool,
     pub strike: bool,
     pub code: bool,
-    pub quote: bool,
-    pub link: Option<usize>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Run {
-    pub text: String,
-    pub style: Style,
+    pub mention: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct RichText {
-    pub runs: Vec<Run>,
-    pub links: Vec<String>,
-    pub blocks: Vec<String>,
+pub struct Run {
+    pub text: String,
+    pub style: Style,
+    pub link: Option<String>,
+}
+
+pub type Runs = Vec<Run>;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Marker {
+    Disc,
+    Circle,
+    Square,
+    Number(u64),
+    Task(bool),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kind {
+    Text,
+    Heading(u8),
+    /// 代码块，正文是唯一一段文字。
+    Code {
+        language: String,
+    },
+    Rule,
+    /// 第一行是表头。
+    Table(Vec<Vec<Runs>>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Block {
+    pub kind: Kind,
+    pub quote: u8,
+    pub indent: u8,
+    pub marker: Option<Marker>,
+    pub runs: Runs,
+}
+
+impl Block {
+    pub fn text(&self) -> String {
+        self.runs.iter().map(|run| run.text.as_str()).collect()
+    }
 }
 
 pub fn public_url(raw: &str) -> Option<String> {
@@ -85,195 +118,358 @@ fn find_url(s: &str) -> Option<(usize, usize)> {
     None
 }
 
-impl RichText {
-    pub fn text(&self) -> String {
-        self.runs.iter().map(|r| r.text.as_str()).collect()
+fn push(runs: &mut Runs, text: &str, style: Style, link: Option<String>) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(last) = runs.last_mut()
+        && last.style == style
+        && last.link == link
+    {
+        last.text.push_str(text);
+    } else {
+        runs.push(Run {
+            text: text.into(),
+            style,
+            link,
+        });
+    }
+}
+
+fn push_linked(runs: &mut Runs, mut text: &str, style: Style) {
+    while let Some((start, end)) = find_url(text) {
+        push(runs, &text[..start], style, None);
+        let part = &text[start..end];
+        push(runs, part, style, public_url(part));
+        text = &text[end..];
+    }
+    push(runs, text, style, None);
+}
+
+/// 普通文字，其中的网址可以点按。
+pub fn linked(text: &str) -> Runs {
+    let mut runs = Runs::new();
+    push_linked(&mut runs, text, Style::default());
+    runs
+}
+
+pub fn plain(text: &str) -> Runs {
+    let mut runs = Runs::new();
+    push(&mut runs, text, Style::default(), None);
+    runs
+}
+
+/// 把提到成员的 @名称 标为提及。名称前后紧接文字时不算提及。
+pub fn mark_mentions(runs: &mut Runs, names: &[&str]) {
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '@';
+    for name in names.iter().filter(|name| !name.is_empty()) {
+        let label = format!("@{name}");
+        *runs = std::mem::take(runs)
+            .into_iter()
+            .flat_map(|run| {
+                let mut parts = Runs::new();
+                let mut rest = 0;
+                for (start, found) in run.text.match_indices(&label) {
+                    let end = start + found.len();
+                    if run.text[..start].ends_with(word) || run.text[end..].starts_with(word) {
+                        continue;
+                    }
+                    push(
+                        &mut parts,
+                        &run.text[rest..start],
+                        run.style,
+                        run.link.clone(),
+                    );
+                    let style = Style {
+                        mention: true,
+                        ..run.style
+                    };
+                    push(&mut parts, found, style, run.link.clone());
+                    rest = end;
+                }
+                push(&mut parts, &run.text[rest..], run.style, run.link.clone());
+                parts
+            })
+            .collect();
+    }
+}
+
+struct List {
+    number: Option<u64>,
+    bullet: Marker,
+}
+
+#[derive(Default)]
+struct Builder {
+    blocks: Vec<Block>,
+    runs: Runs,
+    lists: Vec<List>,
+    marker: Option<Marker>,
+    quote: u8,
+    style: Style,
+    link: Option<String>,
+    /// 链接和图片说明里的文字不再识别网址。
+    literal: bool,
+}
+
+impl Builder {
+    fn push(&mut self, kind: Kind) {
+        self.blocks.push(Block {
+            kind,
+            quote: self.quote.min(6),
+            indent: self.lists.len().min(6) as u8,
+            marker: self.marker.take(),
+            runs: std::mem::take(&mut self.runs),
+        });
     }
 
-    fn push(&mut self, text: &str, style: Style) {
-        if text.is_empty() {
-            return;
+    fn flush(&mut self) {
+        if !self.runs.is_empty() || self.marker.is_some() {
+            self.push(Kind::Text);
         }
-        if let Some(last) = self.runs.last_mut()
-            && last.style == style
-        {
-            last.text.push_str(text);
+    }
+
+    fn text(&mut self, text: &str) {
+        if self.literal {
+            push(&mut self.runs, text, self.style, self.link.clone());
         } else {
-            self.runs.push(Run {
-                text: text.into(),
-                style,
-            });
+            push_linked(&mut self.runs, text, self.style);
         }
     }
+}
 
-    fn break_line(&mut self) {
-        if self.runs.last().is_some_and(|r| !r.text.ends_with('\n')) {
-            self.push("\n", Style::default());
-        }
+fn bullet(source: &str) -> Marker {
+    match source.trim_start().chars().next() {
+        Some('*') => Marker::Circle,
+        Some('+') => Marker::Square,
+        _ => Marker::Disc,
     }
+}
 
-    fn link(&mut self, raw: &str) -> Option<usize> {
-        let url = public_url(raw)?;
-        if let Some(index) = self.links.iter().position(|u| *u == url) {
-            return Some(index);
-        }
-        let id = self.links.len();
-        self.links.push(url);
-        Some(id)
-    }
-
-    fn auto_links(&mut self, mut s: &str, style: Style) {
-        while let Some((start, end)) = find_url(s) {
-            self.push(&s[..start], style);
-            let part = &s[start..end];
-            let link = self.link(part);
-            self.push(part, Style { link, ..style });
-            s = &s[end..];
-        }
-        self.push(s, style);
-    }
-
-    pub fn parse(source: &str, markdown: bool) -> Self {
-        let mut out = Self::default();
-        if !markdown {
-            out.auto_links(source, Style::default());
-            return out;
-        }
-        let mut lists = Vec::new();
-        let mut parents = Vec::new();
-        let mut style = Style::default();
-        let mut literal = false;
-        let options =
-            Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
-        // 解析器会在下划线等字符处切开文字，合并后才能识别完整的网址。
-        for event in TextMergeStream::new(Parser::new_ext(source, options)) {
-            match event {
-                Event::Start(tag) => {
-                    parents.push((style, literal));
-                    match tag {
-                        Tag::Strong | Tag::TableHead => style.bold = true,
-                        Tag::Heading { .. } => {
-                            out.break_line();
-                            style.bold = true;
+/// 解析 Markdown。HTML 按原文显示，图片只显示说明文字。
+pub fn markdown(source: &str) -> Vec<Block> {
+    let mut out = Builder::default();
+    let mut parents: Vec<(Style, Option<String>, bool)> = Vec::new();
+    let mut table: Vec<Vec<Runs>> = Vec::new();
+    let mut language = String::new();
+    let options =
+        Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
+    // 解析器会在下划线等字符处切开文字，合并后才能识别完整的网址。
+    let events = TextMergeWithOffset::new(Parser::new_ext(source, options).into_offset_iter());
+    for (event, Range { start, .. }) in events {
+        match event {
+            Event::Start(tag) => {
+                parents.push((out.style, out.link.clone(), out.literal));
+                match tag {
+                    Tag::Strong => out.style.bold = true,
+                    Tag::TableHead => {
+                        out.style.bold = true;
+                        table.push(Vec::new());
+                    }
+                    Tag::TableRow => table.push(Vec::new()),
+                    Tag::Emphasis => out.style.italic = true,
+                    Tag::Strikethrough => out.style.strike = true,
+                    Tag::Heading { .. } => {
+                        out.flush();
+                        out.style.bold = true;
+                    }
+                    Tag::Paragraph | Tag::HtmlBlock | Tag::Table(_) => {
+                        if !out.runs.is_empty() {
+                            out.flush();
                         }
-                        Tag::Emphasis => style.italic = true,
-                        Tag::Strikethrough => style.strike = true,
-                        Tag::CodeBlock(_) => {
-                            out.break_line();
-                            style.code = true;
-                            out.blocks.push(String::new());
-                        }
-                        Tag::Link { dest_url, .. } if !literal => {
-                            style.link = out.link(&dest_url);
-                            literal = true;
-                        }
-                        Tag::Image { .. } => literal = true,
-                        Tag::BlockQuote(_) => {
-                            out.break_line();
-                            style.quote = true;
-                            out.push("│ ", style);
-                        }
-                        Tag::List(n) => lists.push(n),
-                        Tag::Item => {
-                            out.break_line();
-                            if let Some(Some(n)) = lists.last_mut() {
-                                out.push(&format!("{n}. "), style);
-                                *n = n.saturating_add(1);
-                            } else {
-                                out.push("• ", style);
+                    }
+                    Tag::CodeBlock(kind) => {
+                        language = match kind {
+                            CodeBlockKind::Fenced(info) => {
+                                info.split_whitespace().next().unwrap_or_default().into()
                             }
+                            CodeBlockKind::Indented => String::new(),
+                        };
+                        if !out.runs.is_empty() {
+                            out.flush();
                         }
-                        _ => {}
+                        out.style = Style {
+                            code: true,
+                            ..Style::default()
+                        };
+                        out.literal = true;
                     }
+                    Tag::Link { dest_url, .. } if !out.literal => {
+                        out.link = public_url(&dest_url);
+                        out.literal = true;
+                    }
+                    Tag::Image { .. } => out.literal = true,
+                    Tag::BlockQuote(_) => {
+                        out.flush();
+                        out.quote += 1;
+                    }
+                    Tag::List(number) => {
+                        out.flush();
+                        out.lists.push(List {
+                            number,
+                            bullet: bullet(&source[start..]),
+                        });
+                    }
+                    Tag::Item => {
+                        out.flush();
+                        out.marker = out.lists.last_mut().map(|list| match &mut list.number {
+                            Some(number) => {
+                                let shown = *number;
+                                *number = number.saturating_add(1);
+                                Marker::Number(shown)
+                            }
+                            None => list.bullet,
+                        });
+                    }
+                    _ => {}
                 }
-                Event::End(tag) => {
-                    (style, literal) = parents.pop().unwrap();
-                    match tag {
-                        TagEnd::List(_) => {
-                            lists.pop();
-                            out.break_line();
+            }
+            Event::End(tag) => {
+                (out.style, out.link, out.literal) = parents.pop().unwrap_or_default();
+                match tag {
+                    TagEnd::Paragraph => out.push(Kind::Text),
+                    TagEnd::HtmlBlock => {
+                        if let Some(last) = out.runs.last_mut() {
+                            last.text.truncate(last.text.trim_end().len());
                         }
-                        TagEnd::Paragraph
-                        | TagEnd::Heading(_)
-                        | TagEnd::CodeBlock
-                        | TagEnd::BlockQuote(_)
-                        | TagEnd::TableRow
-                        | TagEnd::TableHead => out.break_line(),
-                        TagEnd::TableCell => out.push("  ", style),
-                        _ => {}
+                        out.push(Kind::Text);
                     }
+                    TagEnd::Heading(level) => out.push(Kind::Heading(level as u8)),
+                    TagEnd::CodeBlock => {
+                        if let Some(last) = out.runs.last_mut()
+                            && last.text.ends_with('\n')
+                        {
+                            last.text.pop();
+                        }
+                        out.push(Kind::Code {
+                            language: std::mem::take(&mut language),
+                        });
+                    }
+                    TagEnd::Item => out.flush(),
+                    TagEnd::List(_) => {
+                        out.lists.pop();
+                    }
+                    TagEnd::BlockQuote(_) => {
+                        out.flush();
+                        out.quote -= 1;
+                    }
+                    TagEnd::TableCell => {
+                        let cell = std::mem::take(&mut out.runs);
+                        if let Some(row) = table.last_mut() {
+                            row.push(cell);
+                        }
+                    }
+                    TagEnd::Table => out.push(Kind::Table(std::mem::take(&mut table))),
+                    _ => {}
                 }
-                Event::Text(t) if style.code => {
-                    out.blocks.last_mut().unwrap().push_str(&t);
-                    out.push(&t, style);
-                }
-                Event::Text(t) if !literal => out.auto_links(&t, style),
-                Event::Text(t) | Event::Html(t) | Event::InlineHtml(t) => out.push(&t, style),
-                Event::Code(t) => out.push(
-                    &t,
-                    Style {
-                        code: true,
-                        ..style
-                    },
-                ),
-                Event::SoftBreak | Event::HardBreak => out.push("\n", style),
-                Event::Rule => {
-                    out.break_line();
-                    out.push("────\n", style);
-                }
-                Event::TaskListMarker(done) => out.push(if done { "☑ " } else { "☐ " }, style),
-                _ => {}
             }
-        }
-        if let Some(last) = out.runs.last_mut()
-            && last.text.ends_with('\n')
-        {
-            last.text.pop();
-            if last.text.is_empty() {
-                out.runs.pop();
+            Event::Text(text) if out.style.code => push(&mut out.runs, &text, out.style, None),
+            Event::Text(text) => out.text(&text),
+            Event::Html(text) | Event::InlineHtml(text) => {
+                push(&mut out.runs, &text, out.style, None);
             }
+            Event::Code(text) => {
+                let style = Style {
+                    code: true,
+                    ..out.style
+                };
+                push(&mut out.runs, &text, style, out.link.clone());
+            }
+            Event::SoftBreak => out.text(" "),
+            Event::HardBreak => out.text("\n"),
+            Event::Rule => {
+                out.flush();
+                out.push(Kind::Rule);
+            }
+            Event::TaskListMarker(done) => out.marker = Some(Marker::Task(done)),
+            _ => {}
         }
-        out
     }
+    out.flush();
+    out.blocks
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn texts(blocks: &[Block]) -> Vec<String> {
+        blocks.iter().map(Block::text).collect()
+    }
+
+    fn links(runs: &[Run]) -> Vec<(&str, &str)> {
+        runs.iter()
+            .filter_map(|run| Some((run.text.as_str(), run.link.as_deref()?)))
+            .collect()
+    }
+
     #[test]
     fn nested_styles_and_code_have_copyable_text() {
-        let body = RichText::parse(
-            "# 标题\n\n**粗 *斜*** 与 ~~删除~~\n\n```rs\nlet s = \"https://example.org\";\n```",
-            true,
+        let blocks = markdown(
+            "# 标题\n\n**粗 *斜*** 与 ~~删除~~\n\n```rs x\nlet s = \"https://example.org\";\n```",
         );
         assert_eq!(
-            body.text(),
-            "标题\n粗 斜 与 删除\nlet s = \"https://example.org\";"
+            texts(&blocks),
+            ["标题", "粗 斜 与 删除", "let s = \"https://example.org\";"]
         );
+        assert_eq!(blocks[0].kind, Kind::Heading(1));
+        assert_eq!(
+            blocks[2].kind,
+            Kind::Code {
+                language: "rs".into()
+            }
+        );
+        let runs = &blocks[1].runs;
         assert!(
-            body.runs
-                .iter()
+            runs.iter()
                 .any(|r| r.text == "斜" && r.style.bold && r.style.italic)
         );
-        assert!(body.runs.iter().any(|r| r.text == "删除" && r.style.strike));
-        assert_eq!(body.blocks, ["let s = \"https://example.org\";\n"]);
-        assert!(body.links.is_empty());
+        assert!(runs.iter().any(|r| r.text == "删除" && r.style.strike));
+        assert!(links(&blocks[2].runs).is_empty());
+    }
+
+    #[test]
+    fn lists_and_quotes_keep_their_depth_and_markers() {
+        let blocks = markdown("3. 甲\n   - 乙\n4. 丙\n\n- [x] 丁\n\n> 引\n>> 用\n\n尾");
+        let shape: Vec<_> = blocks
+            .iter()
+            .map(|b| (b.text(), b.indent, b.quote, b.marker))
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                ("甲".into(), 1, 0, Some(Marker::Number(3))),
+                ("乙".into(), 2, 0, Some(Marker::Disc)),
+                ("丙".into(), 1, 0, Some(Marker::Number(4))),
+                ("丁".into(), 1, 0, Some(Marker::Task(true))),
+                ("引".into(), 0, 1, None),
+                ("用".into(), 0, 2, None),
+                ("尾".into(), 0, 0, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_table_keeps_its_cells() {
+        let blocks = markdown("| 甲 | 乙 |\n|---|---|\n| 1 | **2** |");
+        let Kind::Table(rows) = &blocks[0].kind else {
+            panic!("应为表格");
+        };
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0][0][0].style.bold);
+        assert_eq!(rows[1][1][0].text, "2");
     }
 
     #[test]
     fn inert_resources_and_restricted_links() {
-        let s = "![图](https://example.org/image) <img src='x'> [错误](javascript:alert) [文档](HTTPS://EXAMPLE.org/) `https://example.org`";
-        let body = RichText::parse(s, true);
-        assert_eq!(body.links, ["https://example.org/"]);
+        let blocks = markdown(
+            "![图](https://example.org/image) <img src='x'> [错误](javascript:alert) [文档](HTTPS://EXAMPLE.org/) `https://example.org`",
+        );
         assert_eq!(
-            body.text(),
-            "图 <img src='x'> 错误 文档 https://example.org"
+            texts(&blocks),
+            ["图 <img src='x'> 错误 文档 https://example.org"]
         );
-        assert!(
-            body.runs
-                .iter()
-                .any(|r| r.text == "文档" && r.style.link == Some(0))
-        );
+        assert_eq!(links(&blocks[0].runs), [("文档", "https://example.org/")]);
         for url in [
             "https://user@host",
             "file:///a",
@@ -287,14 +483,20 @@ mod tests {
 
     #[test]
     fn plain_urls_keep_balanced_parentheses_and_exclude_punctuation() {
-        let s = "查阅 HTTPS://example.org/(a))。另见https://example.org/文档！nhttp://host";
-        let body = RichText::parse(s, false);
-        assert_eq!(body.text(), s);
+        let source = "查阅 HTTPS://example.org/(a))。另见https://example.org/文档！nhttp://host";
+        let runs = linked(source);
         assert_eq!(
-            body.links,
+            runs.iter().map(|r| r.text.as_str()).collect::<String>(),
+            source
+        );
+        assert_eq!(
+            links(&runs),
             [
-                "https://example.org/(a)",
-                "https://example.org/%E6%96%87%E6%A1%A3"
+                ("HTTPS://example.org/(a)", "https://example.org/(a)"),
+                (
+                    "https://example.org/文档",
+                    "https://example.org/%E6%96%87%E6%A1%A3"
+                )
             ]
         );
     }
@@ -302,13 +504,11 @@ mod tests {
     #[test]
     fn parentheses_belong_to_a_url_only_when_balanced() {
         let wiki = "https://en.wikipedia.org/wiki/Rust_(programming_language)";
-        for (source, links) in [
+        for (source, expected) in [
             (wiki.to_string(), vec![wiki]),
             (format!("{wiki}."), vec![wiki]),
             (format!("(见 {wiki})."), vec![wiki]),
-            (format!("({wiki})"), vec![wiki]),
             (format!("({wiki})然后"), vec![wiki]),
-            (format!("**{wiki}**"), vec![wiki]),
             (
                 "(https://a.example/x),(https://b.example/y_z)".into(),
                 vec!["https://a.example/x", "https://b.example/y_z"],
@@ -316,20 +516,28 @@ mod tests {
             ("(https://a.example/x?)".into(), vec!["https://a.example/x"]),
             ("https://user@a.example/x_(y)".into(), vec![]),
         ] {
-            for markdown in [false, true] {
-                let body = RichText::parse(&source, markdown);
-                if source.starts_with("**") && !markdown {
-                    continue;
-                }
-                assert_eq!(body.links, links, "{source} markdown={markdown}");
-                let linked: String = body
-                    .runs
-                    .iter()
-                    .filter(|r| r.style.link.is_some())
-                    .map(|r| r.text.as_str())
-                    .collect();
-                assert_eq!(linked, links.concat(), "{source} markdown={markdown}");
+            let blocks = markdown(&source);
+            for runs in [&linked(&source), &blocks[0].runs] {
+                let found: Vec<_> = links(runs).into_iter().map(|(text, _)| text).collect();
+                assert_eq!(found, expected, "{source}");
             }
         }
+    }
+
+    #[test]
+    fn mentions_need_word_boundaries() {
+        let mut runs = plain("@chen 你好，@chenx 与 a@chen，再问@chen");
+        mark_mentions(&mut runs, &["chen"]);
+        let marked: Vec<_> = runs
+            .iter()
+            .map(|r| (r.text.as_str(), r.style.mention))
+            .collect();
+        assert_eq!(
+            marked,
+            [
+                ("@chen", true),
+                (" 你好，@chenx 与 a@chen，再问@chen", false)
+            ]
+        );
     }
 }

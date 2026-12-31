@@ -288,7 +288,6 @@ impl App {
         let kept = Timeline {
             id: current.id,
             messages: std::mem::take(&mut current.messages),
-            markdown: std::mem::take(&mut current.markdown),
             receipts: std::mem::take(&mut current.receipts),
             has_newer: current.has_newer,
             ..Timeline::default()
@@ -316,7 +315,6 @@ impl App {
         self.timeline = Timeline {
             id,
             messages: kept.messages,
-            markdown: kept.markdown,
             receipts: kept.receipts,
             has_newer: kept.has_newer || behind,
             restore: self.timeline.restore,
@@ -336,7 +334,6 @@ impl App {
         }
         for row in &mut rows {
             let _ = timeline.reconcile(row, &self.page_changes);
-            timeline.parse(row);
         }
         let last = rows.last().map_or(0, |m| number(&m["id"]));
         timeline.messages = rows;

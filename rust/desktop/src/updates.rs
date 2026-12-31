@@ -391,7 +391,7 @@ impl App {
         }
         let index = self.timeline.reconcile(&mut v, &self.page_changes);
         let mine = v["from"] == self.user;
-        self.timeline.parse(&v);
+        self.timeline.close_excerpt(number(&v["id"]));
         match index {
             Ok(i) => {
                 self.timeline.messages[i] = v;
@@ -404,8 +404,7 @@ impl App {
         }
         self.timeline.scrolled_up = false;
         if self.timeline.messages.len() > 200 {
-            let oldest = self.timeline.messages.remove(0);
-            self.timeline.markdown.remove(&number(&oldest["id"]));
+            self.timeline.messages.remove(0);
             self.timeline.has_more = true
         }
         self.timeline.latest()
@@ -466,7 +465,6 @@ impl App {
                         self.call("get_members", json!({"conversation":self.timeline.id}));
                     } else if p["action"] == "clear" {
                         self.timeline.messages.clear();
-                        self.timeline.markdown.clear();
                         self.page_changes.clear();
                         self.go_latest();
                     }
@@ -991,7 +989,6 @@ mod tests {
         assert_eq!(app.timeline.messages[0]["deleted"], true);
         assert_eq!(app.timeline.messages[1]["reply"]["deleted"], true);
         assert_eq!(app.timeline.messages[1]["reply"]["text"], "");
-        assert!(!app.timeline.markdown.contains_key(&10));
     }
 
     #[test]

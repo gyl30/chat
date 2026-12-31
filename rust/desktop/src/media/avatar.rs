@@ -200,6 +200,12 @@ impl App {
         matches!(self.media.avatars.icons.get(&key), Some((_, Some(_))))
     }
 
+    /// 用户的头像图片，还没有取得时为空。
+    pub(crate) fn face(&self, user: i64) -> Option<image::Handle> {
+        let (_, icon) = self.media.avatars.icons.get(&Avatar::User(user))?;
+        Some(icon.as_ref()?.shown.clone())
+    }
+
     pub(crate) fn avatar(&self, name: &str, id: i64, group: bool) -> Ui<'_> {
         self.avatar_sized(name, id, group, self.skin().metrics.chat.title_icon)
     }

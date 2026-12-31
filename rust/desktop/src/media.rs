@@ -154,7 +154,6 @@ pub(super) enum MediaAction {
     Uploaded(u64, Avatar, Result<Option<i64>, String>),
     Fetched(u64, Avatar, i64, Option<(i64, Option<::image::RgbaImage>)>),
     Loaded(u64, i64, Result<Handle, Status>),
-    Reload(i64),
     ClearPictures,
     Record,
     Stop,
@@ -276,10 +275,6 @@ impl App {
             }
             Loaded(s, message, image) if s == id => {
                 self.media.pictures.finish(message, image);
-                return self.load_pictures();
-            }
-            Reload(message) => {
-                self.media.pictures.forget(message);
                 return self.load_pictures();
             }
             Play(message) if message == self.media.voice_of() => {
@@ -413,31 +408,6 @@ impl App {
                     .await
             },
             move |result| Action::Media(MediaAction::Staged(session, result)),
-        )
-    }
-
-    pub(super) fn voice(&self, m: &Value) -> Ui<'_> {
-        let id = number(&m["id"]);
-        let voice = &m["attachment"]["voice"];
-        let seconds = (number(&voice["duration_ms"]) / 1000).max(1);
-        let label = match self.playback(id) {
-            playback if playback.playing => "暂停",
-            playback if playback.loading => "加载中",
-            _ => "播放",
-        };
-        let shape = string(&voice["waveform"])
-            .as_bytes()
-            .chunks_exact(2)
-            .step_by(3)
-            .take(22)
-            .filter_map(|pair| {
-                let value = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
-                Some(['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'][usize::from(value / 32)])
-            })
-            .collect::<String>();
-        view::link(
-            format!("{label}  {shape}  {seconds}″"),
-            Action::Media(MediaAction::Play(id)),
         )
     }
 }

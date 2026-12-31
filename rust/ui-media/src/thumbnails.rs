@@ -9,7 +9,7 @@ use std::{
 };
 
 /// 气泡中图片框的逻辑尺寸。加载前后占位相同，历史消息不会跳动。
-pub const SIZE: [u16; 2] = [240, 180];
+pub const SIZE: [u16; 2] = [320, 240];
 /// 不自动下载超过此大小的原图。
 const AUTO_LIMIT: u64 = 8 * 1024 * 1024;
 
@@ -35,9 +35,8 @@ impl Status {
         match self {
             Self::Loading => "正在加载图片…",
             Self::Ready => "",
-            Self::Large => "图片较大，点按查看",
-            Self::Unreadable => "无法显示缩略图，点按查看",
-            Self::Failed => "图片未能加载，点按重试",
+            Self::Large | Self::Unreadable => "图片无法预览；可下载原文件。",
+            Self::Failed => "图片加载失败；可下载原文件。",
         }
     }
 }
@@ -68,9 +67,7 @@ impl Thumbnail {
         let fit = f64::min(
             width as f64 / image.width() as f64,
             height as f64 / image.height() as f64,
-        )
-        // 小图最多放大到逻辑像素大小。
-        .min(2.);
+        );
         let scaled = |n: u32, max| ((n as f64 * fit).round() as u32).clamp(1, max);
         let (w, h) = (scaled(image.width(), width), scaled(image.height(), height));
         let image = if fit < 1. {
@@ -247,16 +244,16 @@ mod tests {
     fn pictures_keep_their_shape_inside_a_fixed_canvas() {
         let red = Rgba([255, 0, 0, 255]);
         for (source, shown) in [
-            ((960, 360), (480, 180)),
-            ((100, 800), (45, 360)),
-            ((20, 10), (40, 20)),
+            ((960, 360), (640, 240)),
+            ((100, 800), (60, 480)),
+            ((20, 10), (640, 320)),
         ] {
             let image = RgbaImage::from_pixel(source.0, source.1, red);
             let pixels = Thumbnail::new(image.into()).into_pixels();
-            assert_eq!(pixels.dimensions(), (480, 360));
-            let row = pixels.rows().nth(180).unwrap();
+            assert_eq!(pixels.dimensions(), (640, 480));
+            let row = pixels.rows().nth(240).unwrap();
             assert_eq!(row.filter(|p| **p == red).count(), shown.0);
-            let column = (0..360).filter(|&y| *pixels.get_pixel(240, y) == red);
+            let column = (0..480).filter(|&y| *pixels.get_pixel(320, y) == red);
             assert_eq!(column.count(), shown.1, "{source:?}");
         }
     }

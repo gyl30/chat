@@ -1,16 +1,20 @@
 use super::*;
 use crate::view::{Ui, heading};
 pub use chat_theme::Preference;
+use iced::advanced::graphics::text::{
+    cosmic_text::{Fallback, FontSystem, PlatformFallback, fontdb::Database},
+    font_system,
+};
 use iced::{
     Center, Color,
     theme::{Base, Mode, Palette, palette},
     widget::{pick_list, row, space},
 };
+use unicode_script::Script;
 
 /// 第一个已安装的字体。字重取已安装的最接近的一档，同样接近时取较细的，
 /// 因为缺少对应字重时 cosmic-text 会换成另一种字体。
 fn pick(font: &'static chat_theme::Font, weight: u16) -> iced::Font {
-    use iced::advanced::graphics::text::font_system;
     use iced::font::Weight;
     use std::{collections::HashMap, sync::LazyLock};
 
@@ -65,16 +69,51 @@ pub fn default_font() -> iced::Font {
     text_font(&Preference::System.theme(false).metrics.font)
 }
 
-/// cosmic-text 只在带斜体的字体中查找斜体字，而中文字体通常没有斜体。
-/// 让这些字体以正体充当斜体，避免显示为方框。
-pub fn allow_upright_italics() {
-    use iced::advanced::graphics::text::{cosmic_text::fontdb::Style, font_system};
-    use std::collections::HashSet;
+/// 正文字体缺字时先找彩色表情。默认顺序会先用到其他字体里的黑白表情。
+struct EmojiFirst;
 
+impl Fallback for EmojiFirst {
+    fn common_fallback(&self) -> &[&'static str] {
+        &[
+            "Noto Color Emoji",
+            "Noto Sans",
+            "DejaVu Sans",
+            "FreeSans",
+            "Noto Sans Mono",
+            "DejaVu Sans Mono",
+            "FreeMono",
+            "Noto Sans Symbols",
+            "Noto Sans Symbols2",
+        ]
+    }
+
+    fn forbidden_fallback(&self) -> &[&'static str] {
+        &["Emoji One"]
+    }
+
+    fn script_fallback(&self, script: Script, locale: &str) -> &[&'static str] {
+        PlatformFallback.script_fallback(script, locale)
+    }
+}
+
+/// 在创建任何文字之前调整字体库。
+pub fn prepare_fonts() {
     let Ok(mut fonts) = font_system().write() else {
         return;
     };
-    let db = fonts.raw().db_mut();
+    let fonts = fonts.raw();
+    let mut db = fonts.db().clone();
+    allow_upright_italics(&mut db);
+    let locale = fonts.locale().to_owned();
+    *fonts = FontSystem::new_with_locale_and_db_and_fallback(locale, db, EmojiFirst);
+}
+
+/// cosmic-text 只在带斜体的字体中查找斜体字，而中文字体通常没有斜体。
+/// 让这些字体以正体充当斜体，避免显示为方框。
+fn allow_upright_italics(db: &mut Database) {
+    use iced::advanced::graphics::text::cosmic_text::fontdb::Style;
+    use std::collections::HashSet;
+
     let slanted: HashSet<String> = db
         .faces()
         .filter(|face| face.style != Style::Normal)

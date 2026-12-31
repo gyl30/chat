@@ -7,8 +7,6 @@ use super::*;
 pub(super) struct Records {
     /// 正在等待服务器答复的投票消息。
     pub voting: BTreeSet<i64>,
-    /// 点开了答案解析的测验。
-    pub explained: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -22,8 +20,6 @@ pub(super) enum RecordAction {
     Finish(i64),
     Close(i64),
     Voted(i64, i64, Result<Value, String>),
-    /// 在提示框中显示答案解析，鼠标离开后还原。
-    Explain(i64, bool),
     /// 打开投票结果或合并的聊天记录。
     Open(i64),
 }
@@ -47,9 +43,6 @@ impl App {
             }
             RecordAction::Close(message) => return self.close_poll(message),
             RecordAction::Voted(room, message, result) => self.voted(room, message, result),
-            RecordAction::Explain(message, shown) => {
-                self.records.explained = if shown { message } else { 0 };
-            }
             RecordAction::Open(message) => self.open_record(message),
         }
         Task::none()

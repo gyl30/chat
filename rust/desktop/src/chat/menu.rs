@@ -96,11 +96,13 @@ impl App {
         }
         if self.timeline.menu == Menu::Excerpt {
             let m = find(&self.timeline.messages, self.timeline.selected);
-            let text = chat_ui_media::rich_text::RichText::parse(
-                string(&m["text"]),
-                m["markdown"] == true,
-            )
-            .text();
+            let text = if m["markdown"] == true {
+                let blocks = chat_ui_media::rich_text::markdown(string(&m["text"]));
+                let lines: Vec<String> = blocks.iter().map(|block| block.text()).collect();
+                lines.join("\n")
+            } else {
+                string(&m["text"]).to_owned()
+            };
             self.timeline.excerpt = iced::widget::text_editor::Content::with_text(&text);
             return operation::focus("excerpt");
         }
@@ -371,7 +373,12 @@ impl App {
         }
         let mut list = column![options.wrap()].spacing(6);
         if m["markdown"] == true {
-            let blocks = chat_ui_media::rich_text::RichText::parse(string(&m["text"]), true).blocks;
+            use chat_ui_media::rich_text::{Kind, markdown};
+            let blocks: Vec<String> = markdown(string(&m["text"]))
+                .iter()
+                .filter(|block| matches!(block.kind, Kind::Code { .. }))
+                .map(|block| block.text())
+                .collect();
             if !blocks.is_empty() {
                 let mut actions = row![].spacing(6);
                 for (i, code) in blocks.into_iter().enumerate() {

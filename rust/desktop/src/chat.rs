@@ -1,8 +1,8 @@
-mod bubble;
 mod edit;
 mod header;
 mod menu;
 mod navigator;
+mod rows;
 mod toolbar;
 mod wallpaper;
 
@@ -14,6 +14,7 @@ use iced::{
     widget::{column, container, row, space, text},
 };
 pub(super) use menu::{Bookmark, Menu};
+pub(super) use rows::Event as RowEvent;
 
 impl App {
     pub(super) fn can_manage_group(&self) -> bool {
@@ -74,22 +75,10 @@ impl App {
     fn feed(&self, access: Access) -> Ui<'_> {
         let id = self.timeline.id;
         let kit = self.kit();
-        let mut history = column![]
-            .width(Fill)
-            .padding([0, kit.metrics().message.side_margin]);
-        history = self.history(history, access == Access::Group);
-        let mut empty = self.timeline.messages.is_empty();
-        for pending in self
-            .pending
-            .iter()
-            .filter(|p| p.params["conversation"] == id)
-        {
-            empty = false;
-            history = history.push(self.pending_bubble(pending));
-        }
-        for file in self.outgoing(id) {
-            history = history.push(self.outgoing_bubble(file));
-        }
+        let history = column![self.history(access == Access::Group)].width(Fill);
+        let empty = self.timeline.messages.is_empty()
+            && !self.pending.iter().any(|p| p.params["conversation"] == id)
+            && self.outgoing(id).is_empty();
         let list = kit
             .scroll(history)
             .overlay()

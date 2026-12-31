@@ -3,7 +3,7 @@ mod area;
 mod dialog;
 mod feedback;
 mod fields;
-mod input;
+pub(crate) mod input;
 mod look;
 mod menu;
 mod motion;

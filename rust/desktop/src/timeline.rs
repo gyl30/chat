@@ -3,21 +3,11 @@ use chat_client::{PageChanges, merge};
 use reading::Aim;
 
 impl Timeline {
-    pub fn parse(&mut self, message: &Value) {
-        let id = number(&message["id"]);
+    pub fn close_excerpt(&mut self, id: i64) {
         if self.menu == Menu::Excerpt && self.selected == id {
             self.menu = Menu::Closed;
             self.excerpt = Default::default();
         }
-        if message["markdown"] == true && message["deleted"] != true {
-            let body = string(&message["text"]);
-            let parsed = iced::widget::markdown::parse(body).collect::<Vec<_>>();
-            if !parsed.is_empty() {
-                self.markdown.insert(id, parsed);
-                return;
-            }
-        }
-        self.markdown.remove(&id);
     }
 
     pub fn reconcile(&self, row: &mut Value, changes: &PageChanges) -> Result<usize, usize> {
@@ -62,7 +52,7 @@ impl Timeline {
             }
         }
         if let Ok(index) = index {
-            self.parse(&message);
+            self.close_excerpt(id);
             self.messages[index] = message;
         }
     }
@@ -113,9 +103,8 @@ impl Timeline {
             self.scrolled_up = self.anchor.is_some() || self.has_newer;
             self.selection.clear();
         }
-        self.markdown.clear();
-        for m in &page {
-            self.parse(m)
+        if page.iter().any(|m| m["id"] == self.selected) {
+            self.close_excerpt(self.selected);
         }
         self.messages = page;
         if older || newer {
