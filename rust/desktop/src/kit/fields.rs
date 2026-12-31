@@ -370,7 +370,7 @@ impl canvas::Program<Action> for Toggle {
         let c = self.kit.colors();
         let mut frame = canvas::Frame::new(renderer, bounds.size());
         if self.kit.metrics().dialog.toggle_checkbox {
-            self.draw_checkbox(&mut frame, cursor.is_over(bounds));
+            self.draw_checkbox(&mut frame, bounds.position(), cursor.is_over(bounds));
             return vec![frame.into_geometry()];
         }
         let mut track = if self.on {
@@ -401,13 +401,14 @@ impl canvas::Program<Action> for Toggle {
 }
 
 impl Toggle {
-    fn draw_checkbox(&self, frame: &mut canvas::Frame, hovered: bool) {
+    fn draw_checkbox(&self, frame: &mut canvas::Frame, at: Point, hovered: bool) {
         let c = self.kit.colors();
         let side = f32::from(self.kit.metrics().dialog.checkbox);
         let size = frame.size();
+        // 控件居中后可能落在半个像素上，边线要对齐到屏幕像素。
         let origin = Point::new(
-            size.width - side - 0.5,
-            ((size.height - side) / 2.).floor() + 0.5,
+            (at.x + size.width - side).round() - at.x - 0.5,
+            (at.y + (size.height - side) / 2.).round() - at.y + 0.5,
         );
         let (edge, face) = match (self.enabled, hovered) {
             (false, _) => (c.border, c.subtle),
@@ -422,14 +423,16 @@ impl Toggle {
             a: 1.,
         };
         let end = Point::new(origin.x + side, origin.y + side);
-        let square = canvas::Path::rectangle(origin, iced::Size::new(side, side));
-        frame.fill(
-            &square,
+        let outer = Point::new(origin.x - 0.5, origin.y - 0.5);
+        let inner = Point::new(origin.x + 0.5, origin.y + 0.5);
+        frame.fill_rectangle(outer, iced::Size::new(side + 1., side + 1.), rgb(edge));
+        frame.fill_rectangle(
+            inner,
+            iced::Size::new(side - 1., side - 1.),
             canvas::gradient::Linear::new(origin, end)
                 .add_stop(0., shade)
                 .add_stop(1., face),
         );
-        frame.stroke(&square, canvas::Stroke::default().with_color(rgb(edge)));
         if self.on {
             let at = |x: f32, y: f32| Point::new(origin.x + side * x, origin.y + side * y);
             let tick = canvas::Path::new(|path| {

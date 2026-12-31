@@ -116,7 +116,7 @@ impl Kit {
     /// 资料和设置中各部分的小标题。
     pub(crate) fn section_heading<'a>(self, value: &'a str) -> super::Ui<'a> {
         self.semibold(value, Size::Meta)
-            .color(self.heading_ink())
+            .color(self.heading_ink(self.colors().text_secondary))
             .into()
     }
 

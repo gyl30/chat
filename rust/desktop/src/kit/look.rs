@@ -303,11 +303,15 @@ impl Kit {
         face
     }
 
-    pub(crate) fn heading_ink(self) -> Color {
+    /// 分区标题的颜色，`plain` 用于没有外观表的主题。
+    pub(crate) fn heading_ink(self, plain: Rgb) -> Color {
         self.classic()
-            .map_or(rgb(self.colors().text_secondary), |skin| {
-                skin::color(skin.heading)
-            })
+            .map_or(rgb(plain), |skin| skin::color(skin.heading))
+    }
+
+    /// 经典主题用凹槽分隔内容，返回上边线的颜色，下边线是白色。
+    pub(crate) fn groove(self) -> Option<Color> {
+        self.classic().map(|skin| skin::color(skin.groove))
     }
 
     /// 当前主题的外观表，只有经典主题才有。

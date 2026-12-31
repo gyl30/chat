@@ -20,6 +20,8 @@ use iced::{
 const MAX_OPTIONS: usize = 10;
 const AREA: &str = "poll-form";
 const FIELD: f32 = 24.;
+/// 经典主题中问题和解析输入框只有一行时的高度。
+const BOX: f32 = 30.;
 const QUESTION: Limit = Limit {
     most: 256,
     warn: 80,
@@ -499,10 +501,13 @@ impl App {
         ]
         .spacing(f32::from(sizes.actions_spacing))
         .padding(margins(sizes.actions_margins));
+        let edge = kit
+            .groove()
+            .unwrap_or_else(|| rgb(c.border_strong).scale_alpha(0.2));
         let line = container(space::horizontal())
             .width(Fill)
             .height(1)
-            .style(move |_| container::background(rgb(c.border_strong).scale_alpha(0.2)));
+            .style(move |_| container::background(edge));
         let content = column![
             kit.dialog_title("发起投票", None),
             kit.scroll(body).id(AREA).height(Fill)
@@ -529,7 +534,7 @@ impl App {
         };
         container(row![
             kit.semibold(title, Size::Body)
-                .color(rgb(c.accent))
+                .color(kit.heading_ink(c.accent))
                 .width(Fill),
             kit.tinted(limit.remaining(&text), Size::Meta, ink)
         ])
@@ -541,7 +546,19 @@ impl App {
     fn poll_band<'a>(&self, text: String) -> Ui<'a> {
         let kit = self.kit();
         let c = kit.colors();
+        let groove = kit.groove();
+        let line = move |color| {
+            container(space::horizontal())
+                .width(Fill)
+                .height(1)
+                .style(move |_| container::background(color))
+        };
         let band = if text.is_empty() {
+            if let Some(groove) = groove {
+                return container(column![line(groove), line(iced::Color::WHITE)])
+                    .padding([6, 12])
+                    .into();
+            }
             container(space::horizontal()).height(10)
         } else {
             container(kit.secondary(text, Size::Meta)).padding(Padding {
@@ -551,9 +568,13 @@ impl App {
                 left: 25.,
             })
         };
-        band.width(Fill)
-            .style(move |_| container::background(rgb(c.subtle)))
-            .into()
+        match groove {
+            Some(groove) => column![line(groove), band, line(iced::Color::WHITE)].into(),
+            None => band
+                .width(Fill)
+                .style(move |_| container::background(rgb(c.subtle)))
+                .into(),
+        }
     }
 
     fn poll_editor<'a>(
@@ -564,29 +585,48 @@ impl App {
         editable: bool,
     ) -> Ui<'a> {
         let kit = self.kit();
-        let line = kit.line(Size::Title);
+        let boxed = kit.groove().is_some();
+        let size = if boxed { Size::Body } else { Size::Title };
+        let line = kit.line(size);
         let extra = f32::from(kit.metrics().poll.edit_padding);
         let quiz = id == "poll-explanation";
-        let editor = kit.area_line(
-            placeholder,
-            content,
-            [line + extra, line * 4. + extra],
-            Padding::from([4, 2]),
-            quiz,
-            move |editor| {
-                let editor = editor
-                    .id(id)
-                    .size(kit.px(Size::Title))
-                    .line_height(LineHeight::Absolute(Pixels(line)));
-                if !editable {
-                    editor
-                } else if quiz {
-                    editor.on_action(|change| act(FormAction::Explanation(change)))
-                } else {
-                    editor.on_action(|change| act(FormAction::Question(change)))
-                }
-            },
-        );
+        let heights = if boxed {
+            [BOX, BOX + line * 3.]
+        } else {
+            [line + extra, line * 4. + extra]
+        };
+        let make = move |editor: iced::widget::TextEditor<'a, _, _>| {
+            let editor = editor
+                .id(id)
+                .size(kit.px(size))
+                .line_height(LineHeight::Absolute(Pixels(line)));
+            if !editable {
+                editor
+            } else if quiz {
+                editor.on_action(|change| act(FormAction::Explanation(change)))
+            } else {
+                editor.on_action(|change| act(FormAction::Question(change)))
+            }
+        };
+        let editor = if boxed {
+            kit.area_frame(
+                placeholder,
+                content,
+                heights,
+                Padding::from([(BOX - line) / 2., 7.]),
+                make,
+                move |hovered, focused| kit.area_face(hovered, focused),
+            )
+        } else {
+            kit.area_line(
+                placeholder,
+                content,
+                heights,
+                Padding::from([4, 2]),
+                quiz,
+                make,
+            )
+        };
         container(editor)
             .id(format!("{id}-row"))
             .padding(margins(kit.metrics().poll.option_margins))
@@ -629,6 +669,7 @@ impl App {
                 });
             container(plus).center(side).into()
         };
+        let boxed = kit.groove().is_some();
         let line = kit.line(Size::Title);
         let mut field = text_input("添加一个选项…", text)
             .id(option_id(index))
@@ -648,6 +689,17 @@ impl App {
                 .on_input(move |text| act(FormAction::Option(index, text)))
                 .on_submit(act(FormAction::Next(index)));
         }
+        let field: Ui<'_> = if boxed {
+            let mut field = kit.input("添加一个选项…", text).id(option_id(index));
+            if editable {
+                field = field
+                    .on_input(move |text| act(FormAction::Option(index, text)))
+                    .on_submit(act(FormAction::Next(index)));
+            }
+            field.into()
+        } else {
+            field.into()
+        };
         let mut content = row![handle, field]
             .spacing(f32::from(sizes.solution_line_spacing))
             .align_y(Center);
@@ -668,10 +720,20 @@ impl App {
         let underline = container(space::horizontal())
             .width(Fill)
             .height(1)
-            .style(move |_| container::background(rgb(c.border_strong).scale_alpha(0.25)));
+            .style(move |_| {
+                container::background(if boxed {
+                    iced::Color::TRANSPARENT
+                } else {
+                    rgb(c.border_strong).scale_alpha(0.25)
+                })
+            });
         let body = column![
             container(content)
-                .padding(Padding::ZERO.left(left).right(right + 2.))
+                .padding(
+                    Padding::ZERO
+                        .left(left)
+                        .right(right + if boxed { 21. } else { 2. })
+                )
                 .center_y(height),
             underline
         ];
