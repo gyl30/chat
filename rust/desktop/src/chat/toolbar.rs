@@ -3,6 +3,20 @@ use crate::kit::{Face, Popup, Size, Status, icon};
 use chat_client::Posting;
 use iced::widget::{column, container, row, space};
 
+/// 回复栏中引用的内容：语音带时长，其他附件用文件名。
+fn quoted_text(message: &Value) -> String {
+    let file = &message["attachment"];
+    if file["voice"].is_object() {
+        return chat_client::conversation_preview(message);
+    }
+    let value = if file.is_object() {
+        &file["filename"]
+    } else {
+        &message["text"]
+    };
+    string(value).replace(['\r', '\n', '\t'], " ")
+}
+
 /// 输入框还能正常使用的最小宽度，再窄时工具换到第二行。
 const NARROW_FIELD: f32 = 76.;
 
@@ -143,7 +157,7 @@ impl App {
         let label = if quoted.is_null() {
             "回复一条消息".to_owned()
         } else {
-            let text = chat_client::conversation_preview(quoted);
+            let text = quoted_text(quoted);
             format!("回复 {}：{text}", name(quoted))
         };
         let [left, _, right, _] = sizes.reply_margins.map(f32::from);
@@ -152,7 +166,7 @@ impl App {
             - left
             - right
             - f32::from(sizes.reply_button)
-            - 19.;
+            - 25.;
         let label = kit.elide(&label, Size::Body, kit.regular_font(), room);
         let preview = kit
             .secondary(label, Size::Body)
@@ -169,9 +183,9 @@ impl App {
             Some(Action::Reply(0)),
         );
         let quote = row![bar, container(preview).padding([2, 0])]
-            .spacing(7)
+            .spacing(13)
             .align_y(Center)
-            .height(kit.line(Size::Body) + 4.);
+            .height(f32::from(sizes.reply_button));
         self.compose_strip(
             row![quote, close].align_y(Center).spacing(8).into(),
             margins(sizes.reply_margins),
@@ -344,5 +358,22 @@ impl App {
             strips = strips.push("input", self.input_strip(draft, posting));
         }
         strips.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replies_quote_the_file_name_text_or_voice_length() {
+        let file = json!({"text":"", "attachment":{"filename":"说明.pdf"}, "caption":"请看"});
+        assert_eq!(quoted_text(&file), "说明.pdf");
+        assert_eq!(
+            quoted_text(&json!({"text":"第一行\n第二行"})),
+            "第一行 第二行"
+        );
+        let voice = json!({"attachment":{"filename":"a.m4a","voice":{"duration_ms":6000}}});
+        assert_eq!(quoted_text(&voice), "[语音] 0:06");
     }
 }
