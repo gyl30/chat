@@ -235,7 +235,13 @@ pub fn picture(
     let c = kit.colors();
     scene.face(frame, 8., rgb(c.subtle));
     if let Some(handle) = handle {
-        scene.image(handle, frame);
+        let wide = frame.width.min(320.);
+        let tall = frame.height.min(wide * 0.75);
+        let at = Point::new(
+            frame.x + ((frame.width - wide) / 2.).round(),
+            frame.y + ((frame.height - tall) / 2.).round(),
+        );
+        scene.image(handle, area(at.x, at.y, wide, tall));
         return;
     }
     let label = paragraph(

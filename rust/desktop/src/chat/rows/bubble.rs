@@ -12,13 +12,16 @@ use crate::{
     number, string,
 };
 use chat_ui_media::rich_text;
-use iced::{Point, Rectangle, Vector, widget::canvas::Path};
+use iced::{Color, Point, Rectangle, Vector, widget::canvas::Path};
 
 const RING: f32 = 9.;
 const GUTTER: f32 = 30.;
 const RECEIPT: f32 = 17.;
+const POST_PADDING: Vector = Vector::new(20., 14.);
 
 pub struct Built {
+    /// 铺在悬停底色下面的底色。
+    pub ground: Vec<(Rectangle, Color)>,
     frame: Scene,
     content: Scene,
     content_at: Vector,
@@ -74,6 +77,11 @@ impl Built {
         (part, self.failed_at(point))
     }
 
+    /// 日期、未读标记和时间条不响应指针。
+    pub fn separated(&self, point: Point) -> bool {
+        point.y < self.banner
+    }
+
     fn failed_at(&self, point: Point) -> Option<String> {
         self.failure.clone().filter(|_| self.bubble.contains(point))
     }
@@ -126,11 +134,15 @@ impl Row<'_> {
         let c = kit.colors();
         let sizes = &kit.metrics().message;
         let gutter = if self.choice.is_some() { GUTTER } else { 0. };
-        let padding = Vector::new(
-            f32::from(sizes.padding_horizontal),
-            f32::from(sizes.padding_vertical),
-        );
-        let limit = widest(kit, width, gutter);
+        let (padding, limit) = if self.channel.is_some() {
+            (POST_PADDING, (width - gutter).max(1.))
+        } else {
+            let padding = Vector::new(
+                f32::from(sizes.padding_horizontal),
+                f32::from(sizes.padding_vertical),
+            );
+            (padding, widest(kit, width, gutter))
+        };
         let content = self.content(kit, (limit - 2. * padding.x).max(80.));
         let deleted = self.message["deleted"] == true;
         let avatar_side = f32::from(sizes.avatar);
@@ -155,20 +167,34 @@ impl Row<'_> {
             frame.centered(label, band, rgb(c.text_secondary));
             top += band.height;
         }
+        if self.channel.is_some() {
+            let style = Style::semibold(kit, Size::Meta);
+            let band = area(0., top, width, style.height() + 16.);
+            frame.face(band, 0., rgb(c.canvas));
+            let clock = crate::view::date(&self.message["timestamp"], "%H:%M");
+            frame.centered(style.line(&clock), band, rgb(c.text_secondary));
+            top += band.height;
+        }
         let banner = top;
-        top += f32::from(if self.starts {
-            sizes.margin_top
+        let wide = if self.channel.is_some() {
+            limit
         } else {
-            sizes.margin_top_attached
-        });
-        let wide = limit.min(content.width + 2. * padding.x);
+            top += f32::from(if self.starts {
+                sizes.margin_top
+            } else {
+                sizes.margin_top_attached
+            });
+            limit.min(content.width + 2. * padding.x)
+        };
         let mut tall = content.height + 2. * padding.y;
         if show_avatar {
             tall = tall.max(avatar_side);
         }
         let side = f32::from(sizes.side_margin);
         let margin = side + f32::from(sizes.avatar_skip);
-        let left = if self.outgoing {
+        let left = if self.channel.is_some() {
+            gutter
+        } else if self.outgoing {
             width - margin - wide
         } else {
             margin + gutter
@@ -203,13 +229,28 @@ impl Row<'_> {
                 tip: Some(self.name.clone()),
             });
         }
-        self.backdrop(kit, &mut frame, bubble);
+        let mut ground = Vec::new();
+        if let Some(position) = self.channel {
+            ground.push((area(0., 0., width, banner), rgb(c.surface)));
+            let tint = rgb(c.channel_background(position));
+            ground.push((area(0., banner, width, height - banner), tint));
+            if self.outlined && self.choice.is_none() {
+                let path = Path::rectangle(
+                    Point::new(bubble.x + 1., bubble.y + 1.),
+                    iced::Size::new(bubble.width - 2., bubble.height - 2.),
+                );
+                frame.shape(Shape::stroke(path, rgb(c.message_focus), 1.5));
+            }
+        } else {
+            self.backdrop(kit, &mut frame, bubble);
+        }
         let content_at = Vector::new(bubble.x, bubble.y) + padding;
         let inner = content.hits.into_iter().map(|hit| Hit {
             area: hit.area + content_at,
             ..hit
         });
         Built {
+            ground,
             frame,
             content: content.scene,
             content_at,
@@ -329,7 +370,12 @@ impl Row<'_> {
             upload: self.receipt_waits(),
         };
         if attached && let Some((picture, status)) = &self.picture {
-            let frame = area(0., top, inner.min(320.), 240.);
+            let room = if self.channel.is_some() {
+                inner
+            } else {
+                inner.min(320.)
+            };
+            let frame = area(0., top, room, 240.);
             attachment::picture(kit, &mut scene, frame, picture.clone(), status);
             let chip = transfer.chip(kit, &mut scene, frame);
             hits.push(Hit::new(chip, Part::Transfer));
@@ -401,9 +447,18 @@ impl Row<'_> {
         };
         let meta = clock_width + gap + receipt_width;
         let needed = f32::from(sizes.time_gap) + meta;
-        let (time_top, reach) = place_time(body.end, body.height, needed, inner, small.height());
-        wide = wide.max(reach).max(meta);
-        let mut height = top + body.height.max(time_top + small.height());
+        let mut height = top + body.height;
+        let mut time_top = 0.;
+        if meta > 0. {
+            let line = small.height();
+            let (place, reach) = place_time(body.end, body.height, needed, inner, line);
+            time_top = place;
+            wide = wide.max(reach).max(meta);
+            height = height.max(top + time_top + line);
+        }
+        if self.channel.is_some() {
+            wide = inner;
+        }
 
         let chip_height = small.height() + 8.;
         let (mut x, mut y) = (0., 6.);
@@ -475,7 +530,7 @@ impl Row<'_> {
             for block in &mut blocks {
                 rich_text::mark_mentions(&mut block.runs, &names);
             }
-            return Body::markdown(kit, scene, at, &blocks, inner);
+            return Body::markdown(kit, scene, at, &blocks, &self.copied, inner);
         }
         let mut runs = if deleted {
             rich_text::plain("消息已撤回")
@@ -495,6 +550,9 @@ impl Row<'_> {
     }
 
     fn time(&self) -> String {
+        if self.channel.is_some() {
+            return String::new();
+        }
         let clock = crate::view::date(&self.message["timestamp"], "%H:%M");
         if number(&self.message["edited_at"]) > 0 && self.message["deleted"] != true {
             format!("已编辑 {clock}")
@@ -670,6 +728,29 @@ mod tests {
         assert_eq!(widest(kit, 500., 0.), 408.);
         assert_eq!(widest(kit, 500., 30.), 378.);
         assert_eq!(widest(kit, 100., 0.), 228.);
+    }
+
+    #[test]
+    fn channel_posts_span_the_view_and_look_the_same_for_everyone() {
+        let message = serde_json::json!({"id":4, "from":1, "timestamp":1736942400000_i64,
+            "content":"message", "text":"频道正文", "edited_at":1234});
+        let post = |user, position| {
+            let app = crate::App {
+                user,
+                ..Default::default()
+            };
+            let mut row = app.sent_row(&message, false);
+            row.post(position);
+            assert!(row.receipt.is_none() && row.time().is_empty());
+            row.build(app.kit(), 900.)
+        };
+        let owner = post(1, 0);
+        let subscriber = post(2, 7);
+        assert_eq!(owner.bubble, subscriber.bubble);
+        assert_eq!(owner.bubble.width, 900.);
+        assert_eq!(owner.ground, subscriber.ground);
+        assert_ne!(owner.ground, post(2, 1).ground);
+        assert!(owner.separated(Point::new(10., owner.banner - 1.)));
     }
 
     #[test]

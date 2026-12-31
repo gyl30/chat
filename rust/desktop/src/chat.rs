@@ -58,7 +58,7 @@ impl App {
     fn feed(&self, access: Access) -> Ui<'_> {
         let id = self.timeline.id;
         let kit = self.kit();
-        let history = self.history(access == Access::Group);
+        let history = self.history(access);
         let empty = self.timeline.messages.is_empty()
             && !self.pending.iter().any(|p| p.params["conversation"] == id)
             && self.outgoing(id).is_empty();

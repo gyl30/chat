@@ -302,7 +302,7 @@ impl Scene {
         let size = paragraph.min_bounds();
         let at = Point::new(
             (area.center_x() - size.width / 2.).round(),
-            area.y + ((area.height - size.height) / 2.).floor(),
+            area.y + ((area.height - size.height) / 2.).round(),
         );
         self.paragraph(paragraph, at, color);
     }

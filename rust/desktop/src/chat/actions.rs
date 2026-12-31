@@ -1,11 +1,17 @@
 //! 选择消息时的标题栏，以及聊天区自己的动作。
 use super::*;
 use crate::kit::{Entry, Size, icon};
+use std::time::{Duration, Instant};
+
+const COPY_SHOWN: Duration = Duration::from_millis(1500);
 
 #[derive(Clone, Debug)]
 pub(crate) enum ChatAction {
     Edit(EditAction),
     Copy(String),
+    /// 复制消息中的代码，代码块内短暂显示“已复制”。
+    CopyCode(i64, String),
+    CopyShown,
     Pick(Pick),
     /// 询问后撤回所选消息。
     AskRetract,
@@ -34,6 +40,19 @@ impl App {
         match action {
             ChatAction::Edit(action) => return self.edit_update(action),
             ChatAction::Copy(text) => return iced::clipboard::write(text),
+            ChatAction::CopyCode(id, code) => {
+                let copies = &mut self.timeline.code_copies;
+                copies.retain(|copy| (copy.0, &copy.1) != (id, &code));
+                copies.push((id, code.clone(), Instant::now()));
+                let shown = Task::perform(tokio::time::sleep(COPY_SHOWN), |()| {
+                    Action::Chat(ChatAction::CopyShown)
+                });
+                return iced::clipboard::write(code).chain(shown);
+            }
+            ChatAction::CopyShown => {
+                let copies = &mut self.timeline.code_copies;
+                copies.retain(|copy| copy.2.elapsed() < COPY_SHOWN);
+            }
             ChatAction::Pick(Pick::Press(id)) => {
                 self.timeline.press_row(id, self.modifiers.shift());
             }

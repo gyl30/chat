@@ -125,7 +125,11 @@ impl List<'_> {
         let index = state.row_at(point.y - bounds.y)?;
         let target = self.rows[index].1.target;
         let local = Point::new(point.x - bounds.x, point.y - bounds.y - state.tops[index]);
-        let (part, tip) = state.built.get(&target)?.1.part(local);
+        let built = &state.built.get(&target)?.1;
+        if built.separated(local) {
+            return None;
+        }
+        let (part, tip) = built.part(local);
         Some(Found {
             index,
             target,
@@ -514,6 +518,13 @@ impl Widget<Action, Theme, Renderer> for List<'_> {
                 height: built.height,
                 ..bounds
             };
+            for (ground, color) in &built.ground {
+                let quad = Quad {
+                    bounds: *ground + (area.position() - Point::ORIGIN),
+                    ..Default::default()
+                };
+                renderer.fill_quad(quad, *color);
+            }
             let hovered = state.hovered.as_ref().filter(|(over, _)| *over == index);
             if hovered.is_some() && row.choice != Some(true) {
                 renderer.fill_quad(

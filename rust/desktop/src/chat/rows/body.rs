@@ -25,8 +25,8 @@ type Spans = Vec<Span<'static, String>>;
 
 const INDENT: f32 = 22.;
 const CODE_PADDING: f32 = 7.;
-/// 代码块上下的外边距，包括 Qt 文档在代码块前后留下的空段落。
-const CODE_MARGIN: f32 = 8.;
+/// 代码块上下的外边距，包括 Qt 文档在代码块前后留下的空段落，因此不与相邻段落的外边距合并。
+const CODE_MARGIN: f32 = 5.;
 const CODE_LINE: f32 = 1.164;
 
 struct Piece {
@@ -259,7 +259,7 @@ impl Writer {
         bottom - top
     }
 
-    fn blocks(&mut self, blocks: &[Block], width: f32) {
+    fn blocks(&mut self, blocks: &[Block], copied: &[String], width: f32) {
         let c = self.kit.colors();
         let quote_indent = f32::from(self.kit.metrics().message.quote_indent);
         let size = self.kit.px(Size::Body);
@@ -276,10 +276,12 @@ impl Writer {
                 _ if block.marker.is_some() => (1., 1.),
                 _ => (4., 3.),
             };
-            if index > 0 {
+            let beside_code =
+                code || index > 0 && matches!(blocks[index - 1].kind, Kind::Code { .. });
+            if beside_code {
+                y += previous + above;
+            } else if index > 0 {
                 y += f32::max(above, previous);
-            } else if code {
-                y += above;
             }
             let quoted = block.quote > 0;
             let left = f32::from(block.quote) * quote_indent + f32::from(block.indent) * INDENT;
@@ -320,11 +322,13 @@ impl Writer {
                                 .color(appearance::rgb(c.text_secondary)),
                         );
                     }
-                    header.push(
-                        Span::new("复制代码")
-                            .color(appearance::rgb(c.link))
-                            .underline(true),
-                    );
+                    let fresh = copied.contains(&block.text());
+                    let ink = if fresh {
+                        Color::TRANSPARENT
+                    } else {
+                        appearance::rgb(c.link)
+                    };
+                    header.push(Span::new("复制代码").color(ink).underline(!fresh));
                     let mut below = inner.y + self.write(header, inner, room, size, tall) + 4.;
                     self.body.width += CODE_PADDING;
                     let header = self.body.pieces.len() - 1;
@@ -337,6 +341,7 @@ impl Writer {
                             + CODE_PADDING,
                     );
                     y = below + CODE_PADDING;
+                    self.body.width = width;
                     let (top, bottom) = (top, y);
                     frames.push((
                         Frame {
@@ -370,14 +375,15 @@ impl Writer {
             }
             previous = below;
         }
-        self.body.height = if blocks.is_empty() { 0. } else { y + previous };
+        self.body.height = y;
         if let Some(Block {
             kind: Kind::Code { .. },
             ..
         }) = blocks.last()
         {
-            self.body.height += 2.;
-            self.body.end = Some((0., self.body.height));
+            // 时间写在文档末尾的空段落上，略低于文档的底边。
+            self.body.height += CODE_MARGIN + 1.;
+            self.body.end = Some((0., y + 10.));
         }
         self.body.width = self.body.width.min(width);
         let offset = self.origin - Point::ORIGIN;
@@ -410,6 +416,11 @@ impl Writer {
                 .next()
                 .unwrap_or_default()
                 + (header.at - Point::ORIGIN);
+            if copied.contains(&code) {
+                let done = scene::Style::new(self.kit, Size::Body).line("已复制");
+                self.scene
+                    .centered(done, link + offset, appearance::rgb(c.online));
+            }
             self.body.copies.push((link, code.clone()));
             self.body.codes.push((bounds, code));
         }
@@ -489,6 +500,7 @@ impl Body {
         scene: Scene,
         origin: Point,
         blocks: &[Block],
+        copied: &[String],
         width: f32,
     ) -> (Scene, Self) {
         let mut writer = Writer {
@@ -497,7 +509,7 @@ impl Body {
             origin,
             body: Self::default(),
         };
-        writer.blocks(blocks, width);
+        writer.blocks(blocks, copied, width);
         writer.finish()
     }
 

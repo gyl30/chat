@@ -226,7 +226,8 @@ impl App {
             ));
         }
         if let Some(code) = &subject.code {
-            entries.push(copy("复制代码", code.clone()));
+            let action = ChatAction::CopyCode(subject.message, code.clone());
+            entries.push(Entry::new(icon!("copy"), "复制代码", Action::Chat(action)));
         }
         if let Some(link) = &subject.link {
             entries.push(Entry::new(

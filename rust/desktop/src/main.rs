@@ -240,6 +240,8 @@ struct Timeline {
     height: f32,
     /// 刚定位到的消息，短暂高亮。
     flash: i64,
+    /// 刚复制过的代码块：消息、代码和复制的时间。
+    code_copies: Vec<(i64, String, std::time::Instant)>,
     /// 标题栏下方的说明，例如消息要等连接恢复后才发送。
     status: String,
     offset: f32,

@@ -107,6 +107,8 @@ struct Row<'a> {
     /// 被引用消息的作者。
     quoted: String,
     outgoing: bool,
+    /// 频道消息横贯整个列表，值是它的位置，决定底色。
+    channel: Option<usize>,
     /// 群聊中显示对方的名称。
     sender: bool,
     day: Option<String>,
@@ -124,6 +126,8 @@ struct Row<'a> {
     /// 投票卡片上最近投票者的头像。
     recent: Vec<Option<Handle>>,
     poll: Option<PollCard<'a>>,
+    /// 刚复制过的代码。
+    copied: Vec<String>,
     /// 正在选择消息时为 Some，值表示这一条是否选中。
     choice: Option<bool>,
     selectable: bool,
@@ -141,6 +145,8 @@ impl Row<'_> {
         self.day.hash(&mut hash);
         self.receipt.hash(&mut hash);
         self.reacted.hash(&mut hash);
+        self.copied.hash(&mut hash);
+        self.channel.hash(&mut hash);
         self.voice.hash(&mut hash);
         format!("{:?}{:?}", self.phase, self.playback).hash(&mut hash);
         (
@@ -167,6 +173,18 @@ impl Row<'_> {
             (id(handle), status).hash(&mut hash);
         }
         hash.finish()
+    }
+
+    /// 改成频道的样式：不分左右和分组，也不显示阅读状态。
+    fn post(&mut self, position: usize) {
+        self.channel = Some(position);
+        self.outgoing = false;
+        self.starts = false;
+        self.ends = false;
+        self.receipt = self
+            .receipt
+            .take()
+            .filter(|receipt| matches!(receipt, Receipt::Waiting | Receipt::Failed(_)));
     }
 }
 
@@ -209,12 +227,12 @@ fn waveform(voice: &Value) -> Vec<u8> {
 
 impl App {
     /// 当前会话的消息列表，包括还没有送达的消息。
-    pub(super) fn history(&self, group: bool) -> Ui<'_> {
+    pub(super) fn history(&self, access: Access) -> Ui<'_> {
         let mut rows: Vec<Row<'_>> = self
             .timeline
             .messages
             .iter()
-            .map(|message| self.sent_row(message, group))
+            .map(|message| self.sent_row(message, access == Access::Group))
             .chain(self.unsent_rows())
             .collect();
         let today = Local::now().date_naive();
@@ -233,6 +251,11 @@ impl App {
             {
                 rows[index].starts = false;
                 rows[index - 1].ends = false;
+            }
+        }
+        if access.channel() {
+            for (position, row) in rows.iter_mut().enumerate() {
+                row.post(position);
             }
         }
         Element::new(list::List::new(self.kit(), rows))
@@ -271,6 +294,7 @@ impl App {
             name: String::new(),
             quoted: self.author(&message["reply"]).to_owned(),
             outgoing: from == self.user,
+            channel: None,
             sender: false,
             day: None,
             unread: false,
@@ -285,6 +309,7 @@ impl App {
             reacted: Vec::new(),
             recent: Vec::new(),
             poll: None,
+            copied: Vec::new(),
             choice: self.timeline.choosing().then_some(false),
             selectable: false,
             outlined: false,
@@ -307,6 +332,13 @@ impl App {
                 chat_client::Receipt::Sent => Receipt::Sent,
                 chat_client::Receipt::Read => Receipt::Read,
             });
+        row.copied = self
+            .timeline
+            .code_copies
+            .iter()
+            .filter(|copy| copy.0 == id)
+            .map(|copy| copy.1.clone())
+            .collect();
         row.outlined = self.timeline.flash == id;
         row.selectable = !deleted;
         if row.choice.is_some() {
@@ -457,7 +489,7 @@ impl App {
             Part::Avatar => Action::Show(Dialog::User(number(&message["from"]))),
             Part::Quote(target) => Action::Open(room, Some(target)),
             Part::Link(url) => Action::Link(url),
-            Part::CopyCode(code) => return iced::clipboard::write(code),
+            Part::CopyCode(code) => Action::Chat(ChatAction::CopyCode(id, code)),
             Part::Picture => Action::Files(files::FileAction::Preview(id, None)),
             Part::Transfer if self.download_phase(id, None) == Phase::Idle => {
                 Action::Files(files::FileAction::Download(id, None))
