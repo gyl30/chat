@@ -98,7 +98,7 @@ impl App {
     pub(crate) fn sync_message_menu(&mut self) {
         self.sync_edit();
         if self.viewed_message().is_some_and(|viewed| {
-            self.timeline.messages.is_empty()
+            self.timeline.messages.is_empty() && self.records.shared.message(viewed).is_none()
                 || find(&self.timeline.messages, viewed)["deleted"] == true
         }) {
             self.dialogs.retain(|dialog| *dialog != Dialog::Preview);

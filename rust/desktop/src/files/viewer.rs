@@ -167,7 +167,7 @@ impl App {
             ViewerAction::Save => {
                 viewer.choosing = true;
                 let source = viewer.attachment.source;
-                return self.choose_destination(source.message, source.item);
+                return self.choose_destination(source.message, source.item, false);
             }
         }
         Task::none()

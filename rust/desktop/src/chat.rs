@@ -20,7 +20,9 @@ use iced::{
     widget::{column, container, row, space},
 };
 pub(super) use menu::{Bookmark, Subject};
-pub(super) use rows::Event as RowEvent;
+pub(super) use rows::{
+    Event as RowEvent, SnapshotEvent, clock_label, file_row, snapshot, transfer_label,
+};
 
 /// 没有内容时留一个空位，使后面的控件保持自己的状态。
 fn slot(part: Option<Ui<'_>>) -> Ui<'_> {

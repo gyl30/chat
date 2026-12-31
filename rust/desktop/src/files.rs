@@ -67,6 +67,7 @@ pub(super) enum FileAction {
     /// 点按附件：取消、重试或打开下载，否则显示附件详情。
     Activate(i64, Option<i64>),
     Download(i64, Option<i64>),
+    DownloadAndOpen(i64),
     Saving(DownloadAction),
     Preview(i64, Option<i64>),
     Viewer(ViewerAction),
@@ -130,7 +131,12 @@ impl App {
             FileAction::Unstage(index) => self.files.strips.remove(room, index),
             FileAction::Upload(action) => return self.upload_update(action),
             FileAction::Activate(message, item) => return self.activate_file(message, item),
-            FileAction::Download(message, item) => return self.choose_destination(message, item),
+            FileAction::Download(message, item) => {
+                return self.choose_destination(message, item, false);
+            }
+            FileAction::DownloadAndOpen(message) => {
+                return self.choose_destination(message, None, true);
+            }
             FileAction::Saving(action) => return self.saving_update(action),
             FileAction::Preview(message, item) => return self.open_viewer(message, item),
             FileAction::Viewer(action) => return self.viewer_update(action),

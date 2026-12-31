@@ -282,6 +282,7 @@ pub(super) struct Skin {
     pub heading: u32,
     /// 弹窗内分隔线的上下两行颜色。
     pub groove: u32,
+    pub tabs: Option<Button>,
 }
 
 pub(super) fn skin(mode: Preference) -> Option<&'static Skin> {
@@ -333,6 +334,7 @@ const XP_MARK: Plate = plate(
 );
 
 static XP: Skin = Skin {
+    tabs: None,
     button: Button {
         idle: plate(XP_UP, even(0x003c74)).ink(0),
         hovered: plate(XP_LIT, even(XP_HOT)).ink(0),
@@ -515,6 +517,7 @@ const MAC_DROP: Plate = Plate {
 const MAC_MARK: Plate = plate(Fill::Diagonal(&[(0., 0xcccccc), (1., 0xffffff)]), even(0));
 
 static PLATINUM: Skin = Skin {
+    tabs: None,
     button: Button {
         idle: plate(MAC_UP, even(0)).ink(0),
         hovered: plate(MAC_LIT, even(0)).ink(0),
@@ -712,7 +715,32 @@ const AQUA_MARK: Plate = plate(
     even(0x8c8c8c),
 );
 
+const TAB_UP: Fill = Fill::Down(&[
+    (0., 0xffffff),
+    (0.5, 0xf1f1f1),
+    (0.51, 0xe2e2e2),
+    (1., 0xf5f5f5),
+]);
+const TAB_LIT: Fill = Fill::Down(&[
+    (0., 0xffffff),
+    (0.5, 0xf7f7f7),
+    (0.51, 0xeaeaea),
+    (1., 0xfafafa),
+]);
+const TAB_ON: Fill = Fill::Down(&[
+    (0., 0x9bc4f4),
+    (0.5, 0x5c97e3),
+    (0.51, 0x3f7fd9),
+    (1., 0x78acec),
+]);
+
 static AQUA: Skin = Skin {
+    tabs: Some(Button {
+        idle: plate(TAB_UP, even(0x8c8c8c)),
+        hovered: plate(TAB_LIT, even(0x8c8c8c)),
+        pressed: plate(TAB_ON, even(0x8c8c8c)),
+        disabled: plate(TAB_UP, even(0x8c8c8c)),
+    }),
     button: Button {
         idle: plate(AQUA_UP, AQUA_EDGE).ink(0),
         hovered: plate(

@@ -2,9 +2,11 @@
 mod attachment;
 mod body;
 mod bubble;
+mod file_row;
 mod list;
 mod poll;
 mod scene;
+mod snapshot;
 
 use super::*;
 use crate::{
@@ -12,6 +14,9 @@ use crate::{
     kit::{Entry, Popup, Spot, icon},
     records::{RecordAction, card::PollCard},
 };
+pub(crate) use file_row::file_row;
+pub(crate) use snapshot::{SnapshotEvent, snapshot};
+
 use chat_client::OutboxState;
 use chrono::{DateTime, Datelike, Local, NaiveDate};
 use iced::{Rectangle, widget::image::Handle};
@@ -186,6 +191,16 @@ impl Row<'_> {
             .take()
             .filter(|receipt| matches!(receipt, Receipt::Waiting | Receipt::Failed(_)));
     }
+}
+
+/// 附件的下载状态，没有下载时为空。
+pub(crate) fn transfer_label(phase: &Phase, size: u64) -> String {
+    attachment::transfer(phase, size)
+}
+
+/// 语音时长，至少一秒。
+pub(crate) fn clock_label(duration_ms: i64) -> String {
+    attachment::clock(attachment::seconds(duration_ms))
 }
 
 fn local_day(message: &Value) -> Option<NaiveDate> {

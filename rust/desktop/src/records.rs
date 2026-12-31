@@ -1,17 +1,21 @@
 //! 投票、合并聊天记录、共享内容、收藏和转发。
 pub(super) mod bookmarks;
+pub(super) mod bundle;
 pub(super) mod card;
 pub(super) mod form;
 pub(super) mod forward;
 mod locate;
 pub(super) mod results;
+pub(super) mod shared;
 
 use super::*;
 use crate::view::Ui;
 use bookmarks::BookmarkAction;
+use bundle::BundleAction;
 use form::FormAction;
 use forward::ForwardAction;
 use results::ResultsAction;
+use shared::SharedAction;
 
 /// Qt 布局的默认留白和间距。
 const MARGIN: f32 = 9.;
@@ -25,6 +29,8 @@ pub(super) struct Records {
     pub results: Option<results::Results>,
     pub bookmarks: bookmarks::Bookmarks,
     pub forward: forward::Forward,
+    pub bundle: bundle::Bundle,
+    pub shared: shared::Shared,
 }
 
 #[derive(Clone, Debug)]
@@ -44,6 +50,8 @@ pub(super) enum RecordAction {
     Results(ResultsAction),
     Bookmarks(BookmarkAction),
     Forward(ForwardAction),
+    Bundle(BundleAction),
+    Shared(SharedAction),
 }
 
 impl App {
@@ -70,21 +78,18 @@ impl App {
             RecordAction::Results(action) => return self.results_update(action),
             RecordAction::Bookmarks(action) => return self.bookmarks_update(action),
             RecordAction::Forward(action) => return self.forward_update(action),
+            RecordAction::Bundle(action) => return self.bundle_update(action),
+            RecordAction::Shared(action) => return self.shared_update(action),
         }
         Task::none()
     }
 
     pub(super) fn open_record(&mut self, message: i64) -> Task<Action> {
-        let room = self.timeline.id;
         match string(&find(&self.timeline.messages, message)["content"]) {
-            "bundle" => self.call(
-                "get_forwarded_messages",
-                json!({"conversation":room,"message":message}),
-            ),
-            "poll" => return self.open_results(message),
-            _ => {}
+            "bundle" => self.open_bundle(message),
+            "poll" => self.open_results(message),
+            _ => Task::none(),
         }
-        Task::none()
     }
 
     /// 打开本模块的弹窗，其他弹窗返回 None。
@@ -93,6 +98,7 @@ impl App {
             Dialog::Poll => self.open_poll_form(),
             Dialog::Bookmarks => self.open_bookmarks(),
             Dialog::Forward(messages) => self.open_forward(messages.clone()),
+            Dialog::Shared(room, category) => self.open_shared(*room, *category),
             _ => return None,
         })
     }
@@ -102,6 +108,8 @@ impl App {
             Dialog::Poll => self.poll_form(),
             Dialog::Bookmarks => self.bookmarks_view(),
             Dialog::Forward(_) => self.forward_view(),
+            Dialog::Bundle => self.bundle_view(),
+            Dialog::Shared(..) => self.shared_view(),
             _ => return None,
         })
     }
@@ -116,11 +124,20 @@ impl App {
         self.sync_ballots();
         self.sync_results();
         match event {
-            Event::Notification(method, params) => self.bookmarks_changed(method, params),
+            Event::Notification(method, params) => {
+                self.bundle_changed(method, params);
+                Task::batch([
+                    self.shared_changed(method, params),
+                    self.bookmarks_changed(method, params),
+                ])
+            }
             Event::Offline => {
-                if self.dialogs.contains(&Dialog::Bookmarks) {
-                    self.remove_dialog(&Dialog::Bookmarks);
+                for dialog in [Dialog::Bookmarks, Dialog::Bundle] {
+                    if self.dialogs.contains(&dialog) {
+                        self.remove_dialog(&dialog);
+                    }
                 }
+                self.close_shared();
                 Task::none()
             }
             _ => Task::none(),

@@ -38,7 +38,7 @@ struct Piece {
 }
 
 /// 正文中的一个位置。
-#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Position {
     piece: usize,
     line: usize,
@@ -593,6 +593,48 @@ impl Body {
 
     pub fn copy(&self, point: Point) -> Option<&str> {
         found(&self.copies, point)
+    }
+
+    /// 指针所在的代码块。
+    pub fn block(&self, point: Point) -> Option<usize> {
+        self.codes.iter().position(|(area, _)| area.contains(point))
+    }
+
+    pub fn block_code(&self, block: usize) -> Option<&str> {
+        self.codes.get(block).map(|(_, code)| code.as_str())
+    }
+
+    /// 复制代码之后，暂时用提示盖住这个代码块的“复制”。
+    pub fn draw_copied(
+        &self,
+        kit: Kit,
+        renderer: &mut Renderer,
+        origin: Point,
+        clip: Rectangle,
+        block: usize,
+    ) {
+        let Some((link, _)) = self.copies.get(block) else {
+            return;
+        };
+        let bounds = *link + (origin - Point::ORIGIN);
+        let Some(visible) = bounds.intersection(&clip) else {
+            return;
+        };
+        let c = kit.colors();
+        let label = scene::Style::new(kit, Size::Body).line("已复制");
+        let size = label.min_bounds();
+        let at = Point::new(
+            bounds.center_x() - size.width / 2.,
+            bounds.center_y() - size.height / 2.,
+        );
+        renderer.with_layer(clip, |renderer| {
+            let quad = Quad {
+                bounds: visible,
+                ..Default::default()
+            };
+            renderer.fill_quad(quad, appearance::rgb(c.subtle));
+            renderer.fill_paragraph(&label, at, appearance::rgb(c.online), clip);
+        });
     }
 
     pub fn text(&self, from: Position, to: Position) -> String {

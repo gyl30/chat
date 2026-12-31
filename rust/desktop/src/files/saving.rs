@@ -4,8 +4,8 @@ use downloads::Status;
 
 #[derive(Clone, Debug)]
 pub(crate) enum DownloadAction {
-    /// 保存对话框返回的位置。
-    Save(DownloadSource, Option<PathBuf>),
+    /// 保存对话框返回的位置，以及下载后是否打开。
+    Save(DownloadSource, Option<PathBuf>, bool),
     /// 下载按钮的菜单，列出同一附件的各次下载。
     Menu(DownloadSource, Spot),
     Cancel(u64),
@@ -30,18 +30,14 @@ fn saving(action: DownloadAction) -> Action {
 impl App {
     /// 消息或合并记录中的附件，消息已不在当前页面时为空。
     pub(super) fn attachment(&self, message: i64, item: Option<i64>) -> Option<Attachment> {
-        let source = DownloadSource {
-            conversation: self.timeline.id,
-            message,
-            item,
-        };
+        let source = self.download_source(message, item);
+        let records = &self.records;
         let details = match item {
-            Some(position) if self.bundle_id == message => self
-                .bundle
-                .iter()
-                .find(|entry| entry["position"] == position)?,
-            Some(_) => return None,
-            None => &find(&self.timeline.messages, message)["attachment"],
+            Some(position) => records.bundle.item(message, position)?,
+            None => match records.shared.message(message) {
+                Some((_, row)) => &row["attachment"],
+                None => &find(&self.timeline.messages, message)["attachment"],
+            },
         };
         let name = string(&details["filename"]);
         (!name.is_empty()).then(|| Attachment {
@@ -50,6 +46,26 @@ impl App {
             size: number(&details["size"]).max(0) as u64,
             picture: string(&details["media_type"]).starts_with("image/"),
         })
+    }
+
+    /// 共享内容中的消息不一定属于当前会话。
+    pub(super) fn download_source(&self, message: i64, item: Option<i64>) -> DownloadSource {
+        let shared = self.records.shared.message(message);
+        DownloadSource {
+            conversation: shared.map_or(self.timeline.id, |(room, _)| room),
+            message,
+            item,
+        }
+    }
+
+    /// 已下载并且仍在原处的文件。
+    pub(crate) fn downloaded(&self, message: i64, item: Option<i64>) -> Option<PathBuf> {
+        let task = self
+            .files
+            .downloads
+            .primary(self.download_source(message, item))?;
+        let ready = task.status() == Status::Complete && task.path.is_file();
+        ready.then(|| task.path.clone())
     }
 
     pub(super) fn activate_file(&mut self, message: i64, item: Option<i64>) -> Task<Action> {
@@ -69,28 +85,36 @@ impl App {
         }
     }
 
-    pub(super) fn choose_destination(&mut self, message: i64, item: Option<i64>) -> Task<Action> {
+    pub(super) fn choose_destination(
+        &mut self,
+        message: i64,
+        item: Option<i64>,
+        open: bool,
+    ) -> Task<Action> {
         let Some(attachment) = self.attachment(message, item) else {
             return Task::none();
         };
         let source = attachment.source;
         Task::perform(
             async move { downloads::choose_path(&attachment.name).await },
-            move |path| saving(DownloadAction::Save(source, path)),
+            move |path| saving(DownloadAction::Save(source, path, open)),
         )
     }
 
     pub(super) fn saving_update(&mut self, action: DownloadAction) -> Task<Action> {
         let result = match action {
-            DownloadAction::Save(_, None) => {
+            DownloadAction::Save(_, None, _) => {
                 self.viewer_choosing(false);
                 Ok(())
             }
-            DownloadAction::Save(source, Some(path)) => {
+            DownloadAction::Save(source, Some(path), open) => {
                 let Some(client) = &self.client else {
                     return Task::none();
                 };
                 let result = self.files.downloads.save(client, source, &path);
+                if let (Ok(id), true) = (&result, open) {
+                    self.files.downloads.open_when_done(*id);
+                }
                 self.viewer_saving(source, &result);
                 result.map(|_| ())
             }
@@ -125,6 +149,15 @@ impl App {
         }
         self.sync_viewer();
         Task::none()
+    }
+
+    /// 打开选择了“保存并打开”而且刚刚下载完的文件。
+    pub(crate) fn open_downloaded(&mut self) {
+        for id in self.files.downloads.take_finished() {
+            if let Err(reason) = self.files.downloads.open(id) {
+                self.fail(reason);
+            }
+        }
     }
 
     fn retry_download(&mut self, id: u64) -> Result<(), String> {

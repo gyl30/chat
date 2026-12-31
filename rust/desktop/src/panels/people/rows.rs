@@ -82,6 +82,7 @@ impl App {
             Dialog::Channels => Some(self.channel_rows()),
             Dialog::Bookmarks => Some(self.bookmark_rows()),
             Dialog::Forward(_) => Some(self.forward_rows()),
+            Dialog::Shared(..) => Some(self.shared_rows()),
             Dialog::Room(room)
                 if *room == self.people.room.id
                     && self.people.room.page == super::room::Page::Overview =>

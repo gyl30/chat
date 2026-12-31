@@ -69,7 +69,7 @@ enum Dialog {
     Readers(i64),
     EditMessage(i64),
     Preview,
-    Shared(i64),
+    Shared(i64, records::shared::Category),
     Bookmarks,
     Forward(Vec<i64>),
     Bundle,
@@ -325,9 +325,6 @@ struct App {
     unsaved: BTreeSet<i64>,
     records: records::Records,
     pending_bookmark_queries: usize,
-    bundle: Vec<Value>,
-    bundle_id: i64,
-    next_bundle: Option<Value>,
 }
 
 fn items(v: &Value) -> &[Value] {
@@ -793,6 +790,7 @@ impl App {
             }
             Action::Tick => {
                 if self.files.downloads.poll() {
+                    self.open_downloaded();
                     self.sync_viewer();
                 }
                 self.refresh_sidebar_menu();

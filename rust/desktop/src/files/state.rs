@@ -1,6 +1,5 @@
 use super::{FileAction, UploadAction};
 use crate::{Action, App, kit::Entry};
-use chat_client::DownloadSource;
 use chat_ui_media::downloads::Status;
 use iced::widget::image::Handle;
 
@@ -52,11 +51,7 @@ impl App {
     /// 已收到消息中附件的下载状态。`item` 是合并记录中的序号。
     /// 点按附件时发送 `FileAction::Activate(message, item)`。
     pub(crate) fn download_phase(&self, message: i64, item: Option<i64>) -> Phase {
-        let source = DownloadSource {
-            conversation: self.timeline.id,
-            message,
-            item,
-        };
+        let source = self.download_source(message, item);
         let Some(task) = self.files.downloads.primary(source) else {
             return Phase::Idle;
         };

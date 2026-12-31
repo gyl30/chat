@@ -14,6 +14,7 @@ mod rows;
 mod scroll;
 mod shade;
 mod skin;
+mod tabs;
 mod text;
 mod tip;
 

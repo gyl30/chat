@@ -37,7 +37,6 @@ impl App {
             Dialog::Preview => return self.viewer_dialog(),
             Dialog::EditMessage(_) => return self.edit_dialog(),
             Dialog::Settings => ("个人设置", self.settings()),
-            Dialog::Bundle => ("合并聊天记录", self.bundle()),
             _ => ("", column![].into()),
         };
         let body = self
@@ -47,43 +46,5 @@ impl App {
             .height(Fill);
         self.kit()
             .list_dialog(title, self.list_height(), body, Vec::new())
-    }
-
-    fn bundle(&self) -> Ui<'_> {
-        let mut list = column![].spacing(10);
-        for item in &self.bundle {
-            let mut entry = column![
-                hint(format!(
-                    "{}　{}",
-                    string(&item["author"]),
-                    date(&item["created"], "%m/%d %H:%M")
-                )),
-                text(string(&item["body"]))
-            ]
-            .spacing(8);
-            if !string(&item["caption"]).is_empty() {
-                entry = entry.push(text(string(&item["caption"])))
-            }
-            if !string(&item["filename"]).is_empty() {
-                let pos = item["position"].as_i64();
-                let mut controls = row![link(
-                    "另存为",
-                    Action::Files(files::FileAction::Download(self.bundle_id, pos))
-                )]
-                .spacing(8);
-                if string(&item["media_type"]).starts_with("image/") {
-                    controls = controls.push(link(
-                        "查看图片",
-                        Action::Files(files::FileAction::Preview(self.bundle_id, pos)),
-                    ));
-                }
-                entry = entry.push(controls);
-            }
-            list = list.push(card(entry));
-        }
-        if let Some(p) = &self.next_bundle {
-            list = list.push(rpc("继续查看", "get_forwarded_messages", p.clone()));
-        }
-        list.into()
     }
 }

@@ -568,22 +568,6 @@ impl App {
                     self.data.members = items(&r["members"]).to_vec()
                 }
             }
-            "get_forwarded_messages" if active => {
-                let first = p["after"].is_null();
-                if first {
-                    self.bundle.clear();
-                    self.bundle_id = number(&p["message"]);
-                }
-                self.bundle.extend_from_slice(items(&r["items"]));
-                self.next_bundle = (number(&r["next"]) > 0).then(|| {
-                    json!({
-                        "conversation":p["conversation"],"message":p["message"],"after":r["next"]
-                    })
-                });
-                if first {
-                    return self.show(Dialog::Bundle);
-                }
-            }
             "get_message_bookmark" => {
                 self.finish_bookmark_query(
                     number(&p["message"]),

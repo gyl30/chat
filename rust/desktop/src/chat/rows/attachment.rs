@@ -13,7 +13,7 @@ const BUTTON: f32 = 42.;
 const GAP: f32 = 10.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Symbol {
+pub enum Symbol {
     Download,
     Pause,
     Resume,
@@ -21,7 +21,7 @@ enum Symbol {
     Open,
 }
 
-fn symbol(phase: &Phase, upload: bool) -> Symbol {
+pub fn symbol(phase: &Phase, upload: bool) -> Symbol {
     match phase {
         Phase::Idle => Symbol::Download,
         Phase::Checking => Symbol::Cancel,
@@ -30,6 +30,14 @@ fn symbol(phase: &Phase, upload: bool) -> Symbol {
         Phase::Paused { .. } | Phase::Failed(_) => Symbol::Resume,
         Phase::Done => Symbol::Open,
     }
+}
+
+/// 已收到的附件的下载状态，没有下载时为空。
+pub fn transfer(phase: &Phase, size: u64) -> String {
+    if *phase == Phase::Idle {
+        return String::new();
+    }
+    details(phase, size, false)
 }
 
 fn details(phase: &Phase, size: u64, upload: bool) -> String {
@@ -49,6 +57,63 @@ fn details(phase: &Phase, size: u64, upload: bool) -> String {
     }
 }
 
+/// 圆形按钮、名称和说明，`mark` 为空时按钮里不画标记。
+pub fn row(
+    kit: Kit,
+    scene: &mut Scene,
+    row: Rectangle,
+    (name, about): (&str, &str),
+    phase: &Phase,
+    mark: Option<Symbol>,
+) {
+    let c = kit.colors();
+    let button = area(row.x, row.y + 6., BUTTON, BUTTON);
+    let ink = rgb(c.on_accent);
+    scene.face(button, BUTTON / 2., rgb(c.accent));
+    if let Phase::Running { done, total } | Phase::Paused { done, total } = phase {
+        let part = *done as f32 / (*total).max(1) as f32;
+        if part > 0. {
+            scene.shape(Shape::arc(button.shrink(4.), -90., 360. * part, ink, 2.));
+        }
+    }
+    let Point { x, y } = button.center();
+    let mut line = |points: &[(f32, f32)]| {
+        let points: Vec<_> = points.iter().map(|(dx, dy)| (x + dx, y + dy)).collect();
+        scene.shape(Shape::line(&points, ink, 2.));
+    };
+    match mark {
+        None => {}
+        Some(Symbol::Pause) => {
+            line(&[(-3., -6.), (-3., 6.)]);
+            line(&[(3., -6.), (3., 6.)]);
+        }
+        Some(Symbol::Resume) => scene.shape(Shape::polygon(
+            &[(x - 4., y - 7.), (x + 7., y), (x - 4., y + 7.)],
+            ink,
+        )),
+        Some(Symbol::Download) => {
+            line(&[(0., -7.), (0., 5.)]);
+            line(&[(-5., 0.), (0., 5.), (5., 0.)]);
+        }
+        Some(Symbol::Cancel) => {
+            line(&[(-5., -5.), (5., 5.)]);
+            line(&[(-5., 5.), (5., -5.)]);
+        }
+        Some(Symbol::Open) => line(&[(-6., 0.), (-2., 4.), (6., -5.)]),
+    }
+    let left = row.x + BUTTON + GAP;
+    let room = row.width - BUTTON - GAP;
+    if room <= 0. {
+        return;
+    }
+    let name = Style::semibold(kit, Size::Title).elided_middle(name, room);
+    let at = Point::new(left, row.y + 5. + ((24. - height(&name)) / 2.).round());
+    scene.paragraph(name, at, rgb(c.text));
+    let about = Style::new(kit, Size::Meta).elided(about, room);
+    let at = Point::new(left, row.y + 29. + ((19. - height(&about)) / 2.).round());
+    scene.paragraph(about, at, rgb(c.text_secondary));
+}
+
 pub struct File<'a> {
     pub name: &'a str,
     pub size: u64,
@@ -57,52 +122,17 @@ pub struct File<'a> {
 }
 
 impl File<'_> {
-    pub fn draw(&self, kit: Kit, scene: &mut Scene, row: Rectangle) {
-        let c = kit.colors();
-        let button = area(row.x, row.y + 6., BUTTON, BUTTON);
-        let ink = rgb(c.on_accent);
-        scene.face(button, BUTTON / 2., rgb(c.accent));
-        if let Phase::Running { done, total } | Phase::Paused { done, total } = self.phase {
-            let part = *done as f32 / (*total).max(1) as f32;
-            if part > 0. {
-                scene.shape(Shape::arc(button.shrink(4.), -90., 360. * part, ink, 2.));
-            }
-        }
-        let Point { x, y } = button.center();
-        let mut line = |points: &[(f32, f32)]| {
-            let points: Vec<_> = points.iter().map(|(dx, dy)| (x + dx, y + dy)).collect();
-            scene.shape(Shape::line(&points, ink, 2.));
-        };
-        match symbol(self.phase, self.upload) {
-            Symbol::Pause => {
-                line(&[(-3., -6.), (-3., 6.)]);
-                line(&[(3., -6.), (3., 6.)]);
-            }
-            Symbol::Resume => scene.shape(Shape::polygon(
-                &[(x - 4., y - 7.), (x + 7., y), (x - 4., y + 7.)],
-                ink,
-            )),
-            Symbol::Download => {
-                line(&[(0., -7.), (0., 5.)]);
-                line(&[(-5., 0.), (0., 5.), (5., 0.)]);
-            }
-            Symbol::Cancel => {
-                line(&[(-5., -5.), (5., 5.)]);
-                line(&[(-5., 5.), (5., -5.)]);
-            }
-            Symbol::Open => line(&[(-6., 0.), (-2., 4.), (6., -5.)]),
-        }
-        let left = row.x + BUTTON + GAP;
-        let room = row.width - BUTTON - GAP;
-        if room <= 0. {
-            return;
-        }
-        let name = Style::semibold(kit, Size::Title).elided_middle(self.name, room);
-        let at = Point::new(left, row.y + 5. + ((24. - height(&name)) / 2.).round());
-        scene.paragraph(name, at, rgb(c.text));
-        let about = Style::new(kit, Size::Meta).elided(&self.details(), room);
-        let at = Point::new(left, row.y + 29. + ((19. - height(&about)) / 2.).round());
-        scene.paragraph(about, at, rgb(c.text_secondary));
+    pub fn draw(&self, kit: Kit, scene: &mut Scene, bounds: Rectangle) {
+        let mark = symbol(self.phase, self.upload);
+        let about = self.details();
+        row(
+            kit,
+            scene,
+            bounds,
+            (self.name, &about),
+            self.phase,
+            Some(mark),
+        );
     }
 
     fn details(&self) -> String {
@@ -131,11 +161,11 @@ impl File<'_> {
     }
 }
 
-fn clock(seconds: i64) -> String {
+pub fn clock(seconds: i64) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
-fn seconds(duration_ms: i64) -> i64 {
+pub fn seconds(duration_ms: i64) -> i64 {
     (duration_ms / 1000).max(1)
 }
 

@@ -15,9 +15,9 @@ impl App {
     }
 
     pub(crate) fn load_pictures(&mut self) -> Task<Action> {
-        let (Some(session), Some(files)) = (&self.media.session, &self.media.files) else {
-            return Task::none();
-        };
+        let shared = self
+            .shared_pictures()
+            .map(|(room, wanted)| self.fetch_pictures(room, wanted));
         let rows = &self.timeline.messages;
         let top = self.timeline.top.and_then(|top| {
             rows.binary_search_by_key(&top.id, |m| number(&m["id"]))
@@ -26,13 +26,21 @@ impl App {
         let wanted = thumbnails::nearby(rows.len(), top)
             .map(|i| &rows[i])
             .filter(|m| thumbnails::picture(m) == Some(Status::Loading))
-            .map(|m| number(&m["id"]));
+            .map(|m| number(&m["id"]))
+            .collect();
+        let history = self.fetch_pictures(self.timeline.id, wanted);
+        Task::batch([shared.unwrap_or_else(Task::none), history])
+    }
+
+    fn fetch_pictures(&mut self, room: i64, wanted: Vec<i64>) -> Task<Action> {
+        let (Some(session), Some(files)) = (&self.media.session, &self.media.files) else {
+            return Task::none();
+        };
         let id = session.id;
-        let room = self.timeline.id;
         Task::batch(
             self.media
                 .pictures
-                .start(wanted)
+                .start(wanted.into_iter())
                 .into_iter()
                 .map(|message| {
                     let transfer = session.transfer.clone();

@@ -1,7 +1,8 @@
 use super::*;
+use crate::records::shared::Category;
 
 /// 资料页中按类型进入聊天记录的入口。
-const KINDS: [(&str, &str); 3] = [("images", "图片"), ("files", "文件"), ("links", "链接")];
+const KINDS: [Category; 3] = Category::ALL;
 const RETRY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// 一个会话里有没有图片、文件和链接，没有的类型不显示入口。
@@ -46,7 +47,7 @@ impl App {
         let room = self.people.history.room;
         self.ask(
             "get_messages",
-            json!({"conversation":room,"limit":1,"category":KINDS[kind].0}),
+            json!({"conversation":room,"limit":1,"category":KINDS[kind].key()}),
             move |result| PeopleAction::History(Event::Found(turn, kind, result)),
         )
     }
@@ -88,18 +89,16 @@ impl App {
 
     pub(super) fn history_entries(&self) -> Vec<Ui<'_>> {
         let history = &self.people.history;
-        let icons = [icon!("image"), icon!("file"), icon!("link")];
         KINDS
             .iter()
-            .zip(icons)
             .zip(history.present)
             .filter(|(_, present)| *present)
-            .map(|(((_, label), icon), _)| {
-                let open = Action::Show(Dialog::Shared(history.room));
+            .map(|(&kind, _)| {
+                let open = Action::Show(Dialog::Shared(history.room, kind));
                 self.kit()
                     .entry(Line {
                         chevron: false,
-                        ..Line::new(icon, *label, Some(open))
+                        ..Line::new(kind.glyph(), kind.label(), Some(open))
                     })
                     .into()
             })
