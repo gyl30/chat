@@ -103,6 +103,22 @@ pub struct Colors {
     pub badge_text: Rgb,
 }
 
+impl Colors {
+    pub fn channel_background(&self, position: usize) -> Rgb {
+        const ALPHA: u16 = 20;
+        const TINTS: [u32; 7] = [
+            0x577fa3, 0x9f7951, 0x52897b, 0x8874a3, 0x788954, 0xa3737c, 0x478997,
+        ];
+        let base = self.surface.channels();
+        let tint = Rgb(TINTS[position % TINTS.len()]).channels();
+        let [r, g, b] = std::array::from_fn(|i| {
+            let sum = u16::from(base[i]) * (255 - ALPHA) + u16::from(tint[i]) * ALPHA;
+            ((sum + 127) / 255) as u8
+        });
+        Rgb(u32::from_be_bytes([0, r, g, b]))
+    }
+}
+
 #[derive(Deserialize)]
 pub struct Font {
     pub families: Vec<String>,
@@ -410,6 +426,20 @@ mod tests {
             let c = &preference.theme(false).colors;
             for bg in [c.canvas, c.panel, c.subtle, c.surface] {
                 assert!(bg.contrast(c.danger) >= 4.5, "{preference}: {bg:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn channel_backgrounds_keep_text_and_links_readable() {
+        for preference in Preference::ALL {
+            let c = &preference.theme(false).colors;
+            for position in 0..7 {
+                let bg = c.channel_background(position);
+                assert!(bg.contrast(c.text) >= 7.0, "{preference}: {bg:?}");
+                assert!(bg.contrast(c.text_secondary) >= 4.5, "{preference}: {bg:?}");
+                assert!(bg.contrast(c.link) >= 4.5, "{preference}: {bg:?}");
+                assert!(bg.contrast(c.surface) < 1.15, "{preference}: {bg:?}");
             }
         }
     }

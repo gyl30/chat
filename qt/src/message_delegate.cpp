@@ -43,7 +43,7 @@ constexpr qsizetype kPreviewScanLength = 512;
 
 QColor channel_tint(int row)
 {
-    static constexpr std::array<QRgb, 7> kTints{0x3284eb, 0xeea029, 0x13ae87, 0x8e5ad7, 0x8ab638, 0x1ba9cf, 0xe85581};
+    static constexpr std::array<QRgb, 7> kTints{0x577fa3, 0x9f7951, 0x52897b, 0x8874a3, 0x788954, 0xa3737c, 0x478997};
     auto tint = QColor::fromRgb(kTints[row % kTints.size()]);
     tint.setAlpha(20);
     return tint;

@@ -2,24 +2,11 @@ use super::*;
 use chat_client::Receipt;
 use iced::{
     Alignment::{End, Start},
-    Color, Padding, border,
+    Padding, border,
     widget::{column, stack, svg},
 };
 
 const GROUP_INTERVAL_MS: i64 = 5 * 60 * 1000;
-
-fn channel_background(surface: Color, position: usize) -> Color {
-    const TINTS: [u32; 7] = [
-        0x3284eb, 0xeea029, 0x13ae87, 0x8e5ad7, 0x8ab638, 0x1ba9cf, 0xe85581,
-    ];
-    let tint = rgb(chat_theme::Rgb(TINTS[position % TINTS.len()]));
-    let mix = |base: f32, tone: f32| base + (tone - base) * (20. / 255.);
-    Color::from_rgb(
-        mix(surface.r, tint.r),
-        mix(surface.g, tint.g),
-        mix(surface.b, tint.b),
-    )
-}
 
 fn same_group(previous: &Value, current: &Value, new_day: bool, unread: bool) -> bool {
     let start = number(&previous["timestamp"]);
@@ -495,7 +482,7 @@ impl App {
                 container::background(if selected {
                     rgb(colors.selected)
                 } else {
-                    channel_background(rgb(colors.surface), position)
+                    rgb(colors.channel_background(position))
                 })
             });
         column![band, body].width(Fill).into()
@@ -597,7 +584,7 @@ mod tests {
 
     #[tokio::test]
     async fn channel_band_and_content_span_the_view_for_both_roles() {
-        use iced::{Font, Pixels, Renderer, Size, advanced::renderer::Headless};
+        use iced::{Color, Font, Pixels, Renderer, Size, advanced::renderer::Headless};
         use iced_runtime::user_interface::{Cache, UserInterface};
 
         let app = App {
