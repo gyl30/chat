@@ -1,6 +1,8 @@
 #ifndef CHAT_QT_SRC_MESSAGE_LIST_VIEW_HPP
 #define CHAT_QT_SRC_MESSAGE_LIST_VIEW_HPP
 
+#include "message_clipboard.hpp"
+
 #include <QListView>
 #include <QScrollBar>
 #include <QTimer>
@@ -11,6 +13,7 @@ class message_list_view final : public QListView
     Q_OBJECT
    public:
     explicit message_list_view(QWidget* parent);
+    message_clipboard code_copies_{*this};
     std::function<void()> selection_finished_;
     std::function<void(const std::function<void()>&)> preserve_layout_;
     QStyleOptionViewItem item_option(QModelIndex const& index) const;

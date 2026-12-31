@@ -9,6 +9,8 @@
 #include "chat_widget.hpp"
 #include "client_bridge.hpp"
 #include "message_markdown.hpp"
+#include "message_clipboard.hpp"
+#include "toast.hpp"
 #include "message_links.hpp"
 #include "sdk_conversion.hpp"
 #include "voice_presentation.hpp"
@@ -32,6 +34,9 @@ namespace
 {
 class snapshot_body final : public QTextBrowser
 {
+   public:
+    message_clipboard code_copies_{*this};
+
    protected:
     void paintEvent(QPaintEvent* event) override
     {
@@ -41,6 +46,7 @@ class snapshot_body final : public QTextBrowser
             QPainter painter(viewport());
             painter.translate(-horizontalScrollBar()->value(), -verticalScrollBar()->value());
             doc->draw_quote_guides(painter);
+            code_copies_.paint(painter, *doc);
         }
     }
 };
@@ -164,7 +170,13 @@ void show_image(client_bridge& client, QDialog& dialog, qint64 room, qint64 mess
     preview.exec();
 }
 
-void append_entry(QVBoxLayout& stream, chat::forwarded_item const& item, QDialog& dialog, client_bridge& client, qint64 room, qint64 message)
+void append_entry(QVBoxLayout& stream,
+                  chat::forwarded_item const& item,
+                  QDialog& dialog,
+                  toast& feedback,
+                  client_bridge& client,
+                  qint64 room,
+                  qint64 message)
 {
     auto* entry = new QWidget;
     entry->setObjectName(QStringLiteral("bundleEntry"));
@@ -261,14 +273,14 @@ void append_entry(QVBoxLayout& stream, chat::forwarded_item const& item, QDialog
         QObject::connect(body,
                          &QTextBrowser::anchorClicked,
                          body,
-                         [body](QUrl const& url)
+                         [body, &feedback](QUrl const& url)
                          {
                              if (auto* doc = dynamic_cast<message_markdown*>(body->document()))
                              {
                                  auto code = doc->code_for_link(url);
-                                 if (!code.isNull())
+                                 if (code.frame >= 0)
                                  {
-                                     QApplication::clipboard()->setText(code);
+                                     body->code_copies_.copy(code, feedback);
                                      return;
                                  }
                              }
@@ -282,7 +294,7 @@ void append_entry(QVBoxLayout& stream, chat::forwarded_item const& item, QDialog
         QObject::connect(body,
                          &QWidget::customContextMenuRequested,
                          body,
-                         [body, source, &dialog](QPoint point)
+                         [body, source, &dialog, &feedback](QPoint point)
                          {
                              QMenu menu(body);
                              QObject::connect(&dialog, &QDialog::finished, &menu, &QMenu::close);
@@ -290,9 +302,9 @@ void append_entry(QVBoxLayout& stream, chat::forwarded_item const& item, QDialog
                              auto* selection = selected.isEmpty() ? nullptr : menu.addAction(QStringLiteral("复制选中文字"));
                              menu.addAction(QStringLiteral("复制原文"));
                              auto* doc = dynamic_cast<message_markdown*>(body->document());
-                             auto code = doc ? doc->code_at(point) : QString{};
+                             auto code = doc ? doc->code_at(point) : message_code{};
                              menu.addSeparator();
-                             auto* block = code.isNull() ? nullptr : menu.addAction(QStringLiteral("复制代码"));
+                             auto* block = code.frame < 0 ? nullptr : menu.addAction(QStringLiteral("复制代码"));
                              auto const url = http_message_url(body->anchorAt(point));
                              auto* open_link = url.isEmpty() ? nullptr : menu.addAction(QStringLiteral("打开链接"));
                              auto* copy_link = url.isEmpty() ? nullptr : menu.addAction(QStringLiteral("复制链接"));
@@ -305,11 +317,14 @@ void append_entry(QVBoxLayout& stream, chat::forwarded_item const& item, QDialog
                              {
                                  QDesktopServices::openUrl(url);
                              }
+                             else if (action == block)
+                             {
+                                 body->code_copies_.copy(code, feedback);
+                             }
                              else
                              {
                                  QApplication::clipboard()->setText(action == copy_link   ? url.toString(QUrl::FullyEncoded)
                                                                     : action == selection ? selected
-                                                                    : action == block     ? code
                                                                                           : source);
                              }
                          });
@@ -326,6 +341,7 @@ void show_bundle(client_bridge& client, chat_widget& chat, qint64 room, qint64 m
     dialog.resize(chat_theme::metrics().dialog.wide_width, 540);
     auto* layout = new QVBoxLayout(&dialog);
     frame_dialog(dialog);
+    toast feedback(dialog);
     auto* scroller = new QScrollArea;
     scroller->setWidgetResizable(true);
     scroller->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -380,7 +396,7 @@ void show_bundle(client_bridge& client, chat_widget& chat, qint64 room, qint64 m
                          }
                          for (auto const& item : page.items)
                          {
-                             append_entry(*stream, item, dialog, client, room, message);
+                             append_entry(*stream, item, dialog, feedback, client, room, message);
                          }
                          cursor = page.next;
                          more->setVisible(cursor != 0);

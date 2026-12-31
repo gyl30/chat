@@ -700,6 +700,8 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
             });
     connect(messages_view_, &QListView::customContextMenuRequested, this, &chat_widget::show_message_menu);
     connect(messages_delegate, &message_delegate::reply_clicked, reading_, &reading_navigator::jump_to);
+    connect(messages_delegate, &message_delegate::copy_code_requested, this,
+            [this](QModelIndex const& index, message_code const& code) { messages_view_->code_copies_.copy(code, *toast_, index); });
     connect(messages_delegate,
             &message_delegate::avatar_clicked,
             this,

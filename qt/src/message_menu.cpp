@@ -62,7 +62,7 @@ class chat_widget::message_menu
     bool ordinary_;
     bool unpin_ = false;
     QString filename_;
-    QString code_;
+    message_code code_;
     QUrl url_;
     QVariant poll_;
     message_delegate* delegate_;
@@ -192,7 +192,7 @@ void chat_widget::message_menu::add_content_actions()
     {
         locate_reply_ = menu_action(menu_, u"reply", QStringLiteral("查看被回复的消息"));
     }
-    if (!code_.isEmpty())
+    if (!code_.text.isEmpty())
     {
         copy_code_ = menu_action(menu_, u"copy", QStringLiteral("复制代码"));
     }
@@ -319,7 +319,7 @@ bool chat_widget::message_menu::handle_content(QAction* selected)
     {
         if (message_delegate::code_at(owner_.messages_view_->item_option(target_), target_, position_) == code_)
         {
-            QGuiApplication::clipboard()->setText(code_);
+            owner_.messages_view_->code_copies_.copy(code_, *owner_.toast_, target_);
         }
         return true;
     }

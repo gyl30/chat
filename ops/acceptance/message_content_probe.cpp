@@ -15,6 +15,7 @@
 #include "message_model.hpp"
 #include "theme_manager.hpp"
 #include "theme.hpp"
+#include "toast.hpp"
 #include <QApplication>
 #include <QClipboard>
 #include <QDesktopServices>
@@ -29,6 +30,7 @@
 #include <QTimer>
 #include <QScrollBar>
 #include <QSet>
+#include <QStringListModel>
 #include <QEventLoop>
 #include <cassert>
 #include <iostream>
@@ -319,6 +321,8 @@ static void check_code_cards(QFont const& font)
     QStringList const expected{
         "indented code", "first\n- ~~~\n    ~~~", "  second 中文\n\nlast", "echo foo", "nested", QStringLiteral("```\n") + QString(180, u'x')};
     QStringList const headers{"", "cpp", "cpp", "sh", "", "text"};
+    QList<message_code> blocks;
+    QList<QRect> labels;
     int number = 0;
     for (auto b = doc.begin(); b.isValid(); b = b.next())
     {
@@ -335,13 +339,39 @@ static void check_code_cards(QFont const& font)
             auto line = b.layout()->lineForTextPosition(f.position() - b.position());
             QPointF point = rect.topLeft() + QPointF(line.cursorToX(f.position() - b.position() + 1), line.y() + line.height() / 2);
             QUrl link(doc.documentLayout()->anchorAt(point));
-            assert(doc.code_for_link(link) == expected[number]);
+            const auto copy = doc.code_for_link(link);
+            assert(copy.frame >= 0 && copy.text == expected[number]);
             auto code = doc.documentLayout()->blockBoundingRect(b.next());
-            assert(doc.code_at(code.topLeft() + QPointF(3, 5)) == expected[number]);
+            assert(doc.code_at(code.topLeft() + QPointF(3, 5)) == copy);
+            blocks.append(copy);
+            labels.append(rect.toAlignedRect());
             ++number;
         }
     }
     assert(number == expected.size() && doc.size().width() <= 240);
+    QStringListModel rows({source, source});
+    message_list_view view(nullptr);
+    toast feedback(view);
+    auto render = [&](int row)
+    {
+        QImage image(doc.size().toSize(), QImage::Format_RGB32);
+        image.fill(themed("surface"));
+        QPainter painter(&image);
+        doc.drawContents(&painter);
+        view.code_copies_.paint(painter, doc, rows.index(row));
+        painter.end();
+        return image;
+    };
+    const auto initial = render(0);
+    view.code_copies_.copy(blocks[0], feedback, rows.index(0));
+    const auto first = render(0);
+    assert(first.copy(labels[0]) != initial.copy(labels[0]));
+    assert(first.copy(labels[1]) == initial.copy(labels[1]));
+    view.code_copies_.copy(blocks[1], feedback, rows.index(0));
+    const auto both = render(0);
+    assert(both.copy(labels[0]) == first.copy(labels[0]));
+    assert(both.copy(labels[1]) != first.copy(labels[1]));
+    assert(render(1) == initial);
 }
 
 static void check_channel_posts()
@@ -422,7 +452,12 @@ static void check_multiline_selection(bool markdown, bool channel = false)
     item.markdown = markdown;
     const QString first = QStringLiteral("https://example.test/first");
     const QString third = QStringLiteral("https://example.test/third");
+    const QString code = QStringLiteral("  echo one\n\n  # 中文");
     item.text = QStringLiteral("long wrapped line ").repeated(640) + QStringLiteral("\n\n");
+    if (markdown)
+    {
+        item.text += QStringLiteral("~~~sh\n%1\n~~~\n\n").arg(code);
+    }
     item.text += markdown ? QStringLiteral("[first](%1)\n\n**second**\n\n[third](%2)").arg(first, third)
                           : first + QStringLiteral("\nsecond\n") + third;
     chat.set_messages(7, {item}, {}, history_page::kLatest, false, false, {}, true, false);
@@ -466,6 +501,59 @@ static void check_multiline_selection(bool markdown, bool channel = false)
     const auto start = link_start(QUrl(first));
     const auto end = link_start(QUrl(third));
     auto* delegate = static_cast<message_delegate*>(view.itemDelegate());
+    if (markdown)
+    {
+        auto render = [&]
+        {
+            QImage result(view.viewport()->size(), QImage::Format_RGB32);
+            result.fill(Qt::transparent);
+            QPainter painter(&result);
+            delegate->paint(&painter, option, index);
+            painter.end();
+            return result;
+        };
+        const auto image = render();
+        QRect label;
+        const auto ink = themed("link").rgb();
+        for (int y = 0; y < start.y(); ++y)
+        {
+            for (int x = image.width() / 2; x < image.width(); ++x)
+            {
+                if (image.pixel(x, y) == ink)
+                {
+                    label |= QRect(x, y, 1, 1);
+                }
+            }
+        }
+        assert(!label.isEmpty());
+        auto click = [&]
+        {
+            QApplication::clipboard()->setText("before");
+            mouse(QEvent::MouseButtonPress, label.center());
+            mouse(QEvent::MouseButtonRelease, label.center());
+            assert(QApplication::clipboard()->text() == code);
+        };
+        click();
+        auto* feedback = chat.findChild<QLabel*>("toastText");
+        assert(feedback && !feedback->isVisible());
+        const auto copied = render();
+        assert(image.copy(label) != copied.copy(label));
+        if (channel)
+        {
+            auto wait = [](int ms)
+            {
+                QEventLoop loop;
+                QTimer::singleShot(ms, Qt::PreciseTimer, &loop, &QEventLoop::quit);
+                loop.exec();
+            };
+            wait(900);
+            click();
+            wait(850);
+            assert(render() == copied);
+            wait(800);
+            assert(render() == image);
+        }
+    }
     for (bool reverse : {false, true})
     {
         mouse(QEvent::MouseButtonPress, reverse ? end : start);
@@ -513,6 +601,7 @@ static void check_message_avatars(QListView& view, message_delegate& delegate)
             const auto index = model.index(i, 0);
             QStyleOptionViewItem option;
             option.initFrom(&view);
+            option.state.setFlag(QStyle::State_MouseOver, false);
             option.widget = &view;
             option.rect = QRect(0, 0, 420, 1);
             option.rect.setHeight(delegate.sizeHint(option, index).height());
@@ -781,7 +870,7 @@ int main(int argc, char** argv)
         if (block.text() == "return 7;")
         {
             auto rect = doc.documentLayout()->blockBoundingRect(block);
-            assert(doc.code_at(rect.topLeft() + QPointF(3, 5)) == QStringLiteral("return 7;\n// 中文"));
+            assert(doc.code_at(rect.topLeft() + QPointF(3, 5)).text == QStringLiteral("return 7;\n// 中文"));
             code = true;
         }
         for (auto it = block.begin(); !it.atEnd(); ++it)
@@ -794,7 +883,7 @@ int main(int argc, char** argv)
             }
             if (f.text() == QStringLiteral("复制代码"))
             {
-                assert(f.charFormat().isAnchor() && doc.code_for_link(QUrl(f.charFormat().anchorHref())) == QStringLiteral("return 7;\n// 中文"));
+                assert(f.charFormat().isAnchor() && doc.code_for_link(QUrl(f.charFormat().anchorHref())).text == QStringLiteral("return 7;\n// 中文"));
             }
             else if (f.charFormat().isAnchor())
             {
@@ -811,7 +900,7 @@ int main(int argc, char** argv)
         if (b.text() == "line 2" || b.text() == "next block")
         {
             auto point = adjacent.documentLayout()->blockBoundingRect(b).topLeft() + QPointF(3, 5);
-            assert(adjacent.code_at(point) == (b.text() == "line 2" ? QStringLiteral("line 1\nline 2") : QStringLiteral("next block")));
+            assert(adjacent.code_at(point).text == (b.text() == "line 2" ? QStringLiteral("line 1\nline 2") : QStringLiteral("next block")));
         }
     }
     for (auto theme : {chat_appearance::kLight, chat_appearance::kDark})

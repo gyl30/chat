@@ -154,6 +154,8 @@ add_executable(client
     src/reconnect_controller.hpp
     src/main_window.hpp
     src/message_data.hpp
+    src/message_clipboard.cpp
+    src/message_clipboard.hpp
     src/message_markdown.cpp
     src/message_text.cpp
     src/message_text.hpp

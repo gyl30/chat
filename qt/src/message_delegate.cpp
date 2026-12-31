@@ -11,7 +11,6 @@
 #include <QToolTip>
 #include <QDesktopServices>
 #include <QApplication>
-#include <QClipboard>
 
 #include <algorithm>
 #include <array>
@@ -260,7 +259,7 @@ struct message_layout
         {
             local.ry() -= prefix_height;
             if (!extend && (!QRectF(QPointF(), markdown()->size()).contains(local) ||
-                            !markdown()->code_for_link(QUrl(markdown()->documentLayout()->anchorAt(local))).isEmpty()))
+                            markdown()->code_for_link(QUrl(markdown()->documentLayout()->anchorAt(local))).frame >= 0))
             {
                 return -1;
             }
@@ -742,6 +741,7 @@ void message_delegate::paint(QPainter* painter, QStyleOptionViewItem const& opti
 
     auto const layout = calculate_layout(option, index);
     auto y = option.rect.top();
+    auto const* timeline = qobject_cast<message_list_view const*>(option.widget);
 
     if (layout.band_height)
     {
@@ -972,6 +972,10 @@ void message_delegate::paint(QPainter* painter, QStyleOptionViewItem const& opti
         }
         layout.markdown()->documentLayout()->draw(painter, context);
         layout.markdown()->draw_quote_guides(*painter);
+        if (timeline)
+        {
+            timeline->code_copies_.paint(*painter, *layout.markdown(), index);
+        }
         painter->restore();
     }
 
@@ -1013,7 +1017,6 @@ void message_delegate::paint(QPainter* painter, QStyleOptionViewItem const& opti
         painter->drawText(rect, Qt::AlignCenter, reaction.emoji + QStringLiteral(" %1").arg(reaction.users.size()));
     }
 
-    auto const* timeline = qobject_cast<message_list_view const*>(option.widget);
     const bool located =
         (context_anchor_ && index.data(message_model::kIdRole).toLongLong() == *context_anchor_) || (timeline && timeline->is_location(index));
     const bool focused = (option.state & QStyle::State_HasFocus) && (option.state & QStyle::State_KeyboardFocusChange);
@@ -1049,7 +1052,7 @@ QUrl message_delegate::link_at(QStyleOptionViewItem const& option, QModelIndex c
     return calculate_layout(option, index).link_at(option.rect, position, index);
 }
 
-QString message_delegate::code_at(QStyleOptionViewItem const& option, QModelIndex const& index, QPoint point)
+message_code message_delegate::code_at(QStyleOptionViewItem const& option, QModelIndex const& index, QPoint point)
 {
     if (!index.data(message_model::kMarkdownRole).toBool())
     {
@@ -1181,9 +1184,9 @@ bool message_delegate::editorEvent(QEvent* event, QAbstractItemModel* model, QSt
     {
         auto const point = mouse->position() - layout.text_origin(option.rect) - QPoint(0, layout.prefix_height);
         auto const code = layout.markdown()->code_for_link(QUrl(layout.markdown()->documentLayout()->anchorAt(point)));
-        if (!code.isNull())
+        if (code.frame >= 0)
         {
-            QApplication::clipboard()->setText(code);
+            emit copy_code_requested(index, code);
             return true;
         }
     }
