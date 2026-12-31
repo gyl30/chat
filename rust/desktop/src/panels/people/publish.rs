@@ -229,8 +229,10 @@ mod tests {
 
     #[test]
     fn a_key_needs_a_short_visible_name() {
-        let mut state = Publish::default();
-        state.name = "  ".into();
+        let mut state = Publish {
+            name: "  ".into(),
+            ..Publish::default()
+        };
         assert!(!state.can_create());
         state.name = "名".repeat(MAX_NAME / 3 + 1);
         assert!(!state.can_create());

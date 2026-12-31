@@ -26,7 +26,7 @@ class Controls(NamedTuple):
     subscribe: tuple
 
 
-CONTROLS = Controls((190, 228), (108, 118), (483, 714), (301, 59), (1000, 218))
+CONTROLS = Controls((190, 228), (108, 118), (483, 714), (301, 59), (791, 675))
 THEMES = {"light": "daylight", "dark": "midnight", "xp": "xp", "platinum": "platinum", "aqua": "aqua"}
 
 
@@ -490,7 +490,7 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
     xdo("click", "--repeat", 48, "--delay", 45, 5)
     await until(read, "滚回底部后未恢复已读")
     await click(controls.directory)
-    await click((147, 189))
+    await click((360, 209))
     await capture("directory")
     await writer.ok("send_message", conversation=group, client_id=2005, text="目录中不标已读")
     await asyncio.sleep(0.8)

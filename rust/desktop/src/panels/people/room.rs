@@ -3,7 +3,7 @@ use iced::widget::{column, text_editor};
 
 pub(super) const SCROLL: &str = "room-overview";
 const BACK_GAP: f32 = 6.;
-const BODY_INSET: f32 = 44.;
+const BODY_MARGINS: f32 = 42.;
 const PIN_LENGTH: usize = 200;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -322,12 +322,12 @@ impl App {
         let (title, back, page) = match state.page {
             Page::Overview => (self.overview_title(), None, self.overview()),
             Page::Manage => (
-                kit.semibold("群管理", Size::Title).into(),
+                kit.bar_label("群管理".into(), Size::Title),
                 Some(Page::Overview),
                 self.manage_page(),
             ),
             Page::Requests => (
-                kit.semibold("入群申请", Size::Title).into(),
+                kit.bar_label("入群申请".into(), Size::Title),
                 Some(Page::Overview),
                 self.requests_list(),
             ),
@@ -369,8 +369,15 @@ impl App {
             - 24.
             - 2. * f32::from(sizes.dialog.close_button + sizes.group.header_button);
         let title = kit.elide(name(self.room()), Size::Title, kit.semibold_font(), room);
-        kit.semibold(format!("{title}\n{}", self.member_count()), Size::Title)
-            .into()
+        if sizes.title_bar.center_title {
+            return kit.bar_label(title, Size::Title);
+        }
+        // 两行标题比标题栏高，与 Qt 相同，上下各裁掉一部分。
+        let rise = f32::from(sizes.group.title_height) / 2. - kit.line(Size::Title);
+        let lines = kit
+            .bar_text(format!("{title}\n{}", self.member_count()), Size::Title)
+            .width(Fill);
+        iced::widget::pin(lines).y(rise).into()
     }
 
     pub(super) fn member_count(&self) -> String {
@@ -463,6 +470,11 @@ impl App {
             .into()
     }
 
+    fn body_width(&self) -> f32 {
+        let kit = self.kit();
+        f32::from(kit.metrics().dialog.medium_width) - 2. - BODY_MARGINS - kit.rail_width()
+    }
+
     /// 简介、公告、置顶消息和邀请码，全都没有时不占位置。
     fn room_details(&self) -> Option<Ui<'_>> {
         let kit = self.kit();
@@ -477,7 +489,7 @@ impl App {
         let notice = string(&room["announcement"]);
         if !notice.is_empty() {
             let limit = f32::from(sizes.announcement_max_height);
-            let width = f32::from(kit.metrics().dialog.medium_width) - 2. - BODY_INSET;
+            let width = self.body_width();
             parts.push(kit.section_heading("群公告"));
             parts.push(
                 container(kit.text(notice, Size::Body))
@@ -514,7 +526,7 @@ impl App {
             let words: Vec<_> = string(&pin["text"]).split_whitespace().collect();
             words.join(" ").graphemes(true).take(PIN_LENGTH).collect()
         };
-        let width = f32::from(kit.metrics().dialog.medium_width) - 2. - BODY_INSET - 26.;
+        let width = self.body_width() - 26.;
         let label = kit.elide(
             &format!("置顶消息 · {preview}"),
             Size::Body,
@@ -522,13 +534,20 @@ impl App {
             width,
         );
         Some(
-            press(container(kit.text(label, Size::Body)).center_y(Fill))
-                .width(Fill)
-                .height(f32::from(kit.metrics().control.button) + 2.)
-                .padding([0, 13])
-                .on_press(Action::Open(self.people.room.id, Some(message)))
-                .look(kit, Look::Plain)
-                .into(),
+            press(
+                container(
+                    kit.text(label, Size::Body)
+                        .wrapping(iced::widget::text::Wrapping::None),
+                )
+                .center_y(Fill)
+                .clip(true),
+            )
+            .width(Fill)
+            .height(f32::from(kit.metrics().control.button) + 2.)
+            .padding([0, 13])
+            .on_press(Action::Open(self.people.room.id, Some(message)))
+            .look(kit, Look::Plain)
+            .into(),
         )
     }
 

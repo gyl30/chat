@@ -408,9 +408,9 @@ impl App {
                 background: if selected || focused {
                     Some(rgb(c.selected).into())
                 } else {
-                    (index % 2 == 1).then(|| rgb(c.surface).into())
+                    (index % 2 == 1).then(|| rgb(c.canvas).into())
                 },
-                border: border::rounded(radius),
+                border: border::rounded(if selected || focused { radius } else { 0 }),
                 ..crate::kit::Face::default()
             });
         let row = if selected { row } else { row.skip_focus() };

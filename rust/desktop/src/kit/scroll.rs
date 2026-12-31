@@ -236,6 +236,11 @@ impl Kit {
         }
     }
 
+    /// 滚动条在内容旁边占用的宽度。
+    pub(crate) fn rail_width(self) -> f32 {
+        self.scroll_bar(false, false).width
+    }
+
     fn scroll_bar(self, overlay: bool, active: bool) -> Bar {
         let mut bar = match self.classic() {
             Some(skin) => {

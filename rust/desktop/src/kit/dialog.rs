@@ -124,36 +124,43 @@ impl Kit {
             padding = margins(sizes.setting.header_margins);
             height = f32::from(sizes.setting.header_button);
         }
-        let skin = self.classic();
-        let label = if skin.is_none_or(|skin| skin.bar_bold) {
-            Self::semibold
-        } else {
-            Self::text
-        };
-        let size = if skin.is_some() {
+        let size = if self.classic().is_some() {
             Size::Title
         } else {
             Size::Display
         };
-        let strip = self.title_strip();
-        let mut label =
-            label(self, title.clone(), size).wrapping(iced::widget::text::Wrapping::None);
-        if let Some(strip) = strip {
-            label = label.color(color(strip.ink));
-        }
-        let mut label = container(label).clip(true);
-        let title: Ui<'a> = if sizes.title_bar.center_title {
-            if !title.is_empty() {
-                label = label.padding([0, 8]);
-                if let Some(shade) = strip.and_then(|strip| strip.label) {
-                    label = label.style(move |_| container::background(color(shade)));
-                }
-            }
-            row![space::horizontal(), label, space::horizontal()].into()
+        let label = self.bar_label(title, size);
+        self.title_bar(leading, label, padding, height)
+    }
+
+    /// 标题栏上的文字，字重和颜色由主题决定。
+    pub(crate) fn bar_text<'a>(self, title: String, size: Size) -> iced::widget::Text<'a> {
+        let text = if self.classic().is_none_or(|skin| skin.bar_bold) {
+            self.semibold(title, size)
         } else {
-            label.width(Fill).into()
-        };
-        self.title_bar(leading, title, padding, height)
+            self.text(title, size)
+        }
+        .wrapping(iced::widget::text::Wrapping::None);
+        match self.title_strip() {
+            Some(strip) => text.color(color(strip.ink)),
+            None => text,
+        }
+    }
+
+    /// 标题栏里的单行标题，是否居中由主题决定。
+    pub(crate) fn bar_label<'a>(self, title: String, size: Size) -> Ui<'a> {
+        let empty = title.is_empty();
+        let mut label = container(self.bar_text(title, size)).clip(true);
+        if !self.metrics().title_bar.center_title {
+            return label.width(Fill).into();
+        }
+        if !empty {
+            label = label.padding([0, 8]);
+            if let Some(shade) = self.title_strip().and_then(|strip| strip.label) {
+                label = label.style(move |_| container::background(color(shade)));
+            }
+        }
+        row![space::horizontal(), label, space::horizontal()].into()
     }
 
     fn title_strip(self) -> Option<super::skin::Bar> {

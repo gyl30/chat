@@ -593,10 +593,39 @@ impl Kit {
     ) -> Ui<'a> {
         let colors = self.colors();
         let color = match look {
-            _ if action.is_none() => colors.text_muted,
             Look::Compose => colors.toolbar_icon,
             Look::Close | Look::Back => colors.popup_title_icon,
             _ => colors.navigation_icon,
+        };
+        self.tinted_tool(icon, [side, icon_side], look, color, hint, action)
+    }
+
+    /// 弹窗正文里的图标按钮，图标用次要文字的颜色。
+    pub(crate) fn quiet_tool<'a>(
+        self,
+        icon: super::Glyph,
+        side: u16,
+        hint: &'a str,
+        action: Option<Action>,
+    ) -> Ui<'a> {
+        let sides = [side, self.metrics().icon.action];
+        let color = self.colors().text_secondary;
+        self.tinted_tool(icon, sides, Look::Navigation, color, hint, action)
+    }
+
+    fn tinted_tool<'a>(
+        self,
+        icon: super::Glyph,
+        [side, icon_side]: [u16; 2],
+        look: Look,
+        color: chat_theme::Rgb,
+        hint: &'a str,
+        action: Option<Action>,
+    ) -> Ui<'a> {
+        let color = if action.is_none() {
+            self.colors().text_muted
+        } else {
+            color
         };
         let icon_side = match self.classic() {
             Some(skin) if matches!(look, Look::Close | Look::Back) => {

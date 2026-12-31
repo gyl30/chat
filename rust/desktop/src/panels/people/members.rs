@@ -241,16 +241,7 @@ impl App {
         } else {
             self.member_count()
         };
-        let tool = |icon, hint, action| {
-            kit.tool(
-                icon,
-                sizes.header_button,
-                kit.metrics().icon.action,
-                Look::Navigation,
-                hint,
-                action,
-            )
-        };
+        let tool = |icon, hint, action| kit.quiet_tool(icon, sizes.header_button, hint, action);
         let invite = (state.available && self.manages_room()).then(|| {
             let ready = self.room_ready() && !self.data.contacts.is_null();
             tool(
@@ -307,11 +298,14 @@ impl App {
         let mut width = label_width;
         if manageable {
             let more: Ui<'_> = if selected || state.hovered == id {
-                press(container(kit.quiet_glyph(icon!("more"), 20)).center(f32::from(MORE)))
-                    .skip_focus()
-                    .on_press_at(move |spot| Event::More(id, spot).into())
-                    .look(kit, Look::Navigation)
-                    .into()
+                press(
+                    container(kit.glyph(icon!("more"), 20, rgb(kit.colors().text_secondary)))
+                        .center(f32::from(MORE)),
+                )
+                .skip_focus()
+                .on_press_at(move |spot| Event::More(id, spot).into())
+                .look(kit, Look::Navigation)
+                .into()
             } else {
                 space::horizontal().width(f32::from(MORE)).into()
             };

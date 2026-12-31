@@ -121,7 +121,7 @@ impl Kit {
         let tint = if line.danger || line.action.is_none() {
             ink
         } else {
-            c.navigation_icon
+            c.text_secondary
         };
         let mut content = row![
             self.glyph(line.icon, 24, rgb(tint)),
@@ -171,7 +171,7 @@ impl Kit {
                 rgb(if danger || action.is_none() {
                     ink
                 } else {
-                    c.navigation_icon
+                    c.text_secondary
                 })
             ),
             self.tinted(label, Size::Body, ink)

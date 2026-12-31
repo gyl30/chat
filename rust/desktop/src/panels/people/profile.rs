@@ -345,11 +345,9 @@ impl App {
         let sizes = &kit.metrics().profile;
         let rows = fields.into_iter().map(|(label, value)| {
             let copy = (label == "用户名").then(|| {
-                kit.tool(
+                kit.quiet_tool(
                     icon!("copy"),
                     sizes.copy_button,
-                    kit.metrics().icon.action,
-                    Look::Navigation,
                     "复制用户名",
                     Some(PeopleAction::Copy(value.clone()).into()),
                 )
