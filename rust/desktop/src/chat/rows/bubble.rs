@@ -333,7 +333,7 @@ impl Row<'_> {
             };
             let label = style.elided(&label, inner - 10.);
             wide = wide.max(10. + width(&label));
-            scene.paragraph(label, Point::new(9., top), link);
+            scene.paragraph(label, Point::new(9., top + 1.), link);
             scene.face(area(0., top + 1., 3., style.height() - 1.), 0., link);
             top += style.height() + 6.;
         }

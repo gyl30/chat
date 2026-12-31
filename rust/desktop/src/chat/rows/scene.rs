@@ -25,6 +25,11 @@ use unicode_segmentation::UnicodeSegmentation;
 /// Qt 把彩色表情的宽度缩到字号，文字渲染器则保留字体自己的宽度。
 const EMOJI_SCALE: f32 = 0.88;
 
+/// 全是表情的一行按表情字体的行高排版。
+pub fn only_emoji(content: &str) -> bool {
+    !content.is_empty() && with_emoji(content, 1.).all(|part| part.size.is_some())
+}
+
 /// 把文字分成普通部分和缩小的表情。
 pub fn with_emoji(content: &str, size: f32) -> impl Iterator<Item = Span<'static, String>> {
     let emoji = |part: &str| {
@@ -69,13 +74,13 @@ pub fn paragraph(
 }
 
 /// 行高取整后基线不在整数位置，字会偏低一个像素。返回需要上移的距离。
-/// 等宽字体的行高另行计算，不在此列。
+/// 等宽字体的行高另行计算，Qt 对它的上伸部向下取整。
 pub fn lift(paragraph: &Paragraph) -> f32 {
     let size = paragraph.size().0;
     let line = paragraph.buffer().metrics().line_height;
     let ascent = size * 1.16;
     let extra = (line - size * LINE) / 2. + ascent - ascent.round();
-    if extra.abs() < 1. { extra } else { 0. }
+    if extra.abs() < 1. { extra } else { 1. }
 }
 
 /// 用线条画出的图形，或填充的形状。
@@ -300,9 +305,11 @@ impl Scene {
 
     pub fn centered(&mut self, paragraph: Paragraph, area: Rectangle, color: Color) {
         let size = paragraph.min_bounds();
+        // Qt 居中这个字号时基线低一个像素。
+        let drop = if paragraph.size().0 == 13. { 1. } else { 0. };
         let at = Point::new(
             (area.center_x() - size.width / 2.).round(),
-            area.y + ((area.height - size.height) / 2.).round(),
+            area.y + ((area.height - size.height) / 2.).round() + drop,
         );
         self.paragraph(paragraph, at, color);
     }

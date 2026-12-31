@@ -28,6 +28,7 @@ const CODE_PADDING: f32 = 7.;
 /// 代码块上下的外边距，包括 Qt 文档在代码块前后留下的空段落，因此不与相邻段落的外边距合并。
 const CODE_MARGIN: f32 = 5.;
 const CODE_LINE: f32 = 1.164;
+const EMOJI_LINE: f32 = 1.172;
 
 struct Piece {
     paragraph: Paragraph,
@@ -484,11 +485,13 @@ impl Body {
             writer.body.height = Kit::wrapped_line(kit.px(Size::Body));
             writer.body.end = Some((0., writer.body.height));
         } else {
-            let spans = writer.spans(runs, false, false);
-            let height = {
-                let size = kit.px(Size::Body);
-                writer.write(spans, Point::ORIGIN, width, size, Kit::wrapped_line(size))
+            let line = if runs.iter().all(|run| scene::only_emoji(&run.text)) {
+                (kit.px(Size::Body) * EMOJI_LINE).ceil()
+            } else {
+                Kit::wrapped_line(kit.px(Size::Body))
             };
+            let spans = writer.spans(runs, false, false);
+            let height = writer.write(spans, Point::ORIGIN, width, kit.px(Size::Body), line);
             writer.body.height = height;
             writer.body.end = Some((last_line(&writer.body.pieces[0].paragraph), height));
         }
