@@ -1,7 +1,7 @@
-use super::{Effect, Kit, Look, Size, Ui, animate, icon, press, skin::color};
+use super::{Effect, Kit, Look, Size, Ui, animate, icon, press, shade::Shade, skin::color};
 use crate::{Action, App, Dialog, appearance::rgb, view::margins};
 use iced::{
-    Center, Fill, Length, Padding, Rectangle, Shadow, Task, Vector,
+    Center, Fill, Length, Padding, Rectangle, Task,
     advanced::widget::{
         Id, Operation, operate,
         operation::{Focusable, focusable, scope, then},
@@ -84,22 +84,21 @@ impl Kit {
             Some(skin) => color(skin.dialog_edge),
             None => rgb(c.border),
         };
-        let shadow = Shadow {
+        let shade = Shade {
             color: rgb(c.shadow).scale_alpha(self.skin.opacity.popup_shadow),
-            offset: Vector::new(0., popup.shadow_offset.into()),
-            blur_radius: f32::from(popup.shadow_blur) * 2.,
+            offset: popup.shadow_offset.into(),
+            blur: f32::from(popup.shadow_blur) * 2.,
+            radius: radius.into(),
         };
-        container(content)
+        let panel = container(content)
             .width(width)
             .height(height)
             .clip(true)
-            .style(move |_| container::Style {
-                background: Some(rgb(c.panel).into()),
-                border: border::rounded(radius).width(1).color(edge),
-                shadow,
-                ..container::Style::default()
-            })
-            .into()
+            .style(move |_| {
+                container::background(rgb(c.panel))
+                    .border(border::rounded(radius).width(1).color(edge))
+            });
+        shade.behind(panel)
     }
 
     /// 弹窗标题栏，拖动标题可以移动窗口。标题和关闭按钮的位置由主题决定。

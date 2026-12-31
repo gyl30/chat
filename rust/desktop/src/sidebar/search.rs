@@ -8,6 +8,7 @@ const AVATAR: u16 = 32;
 const LETTER: f32 = 14.;
 const LEFT: f32 = 10.;
 const TEXT_LEFT: f32 = 52.;
+const CLOSE_ICON: u16 = 16;
 
 #[derive(Default)]
 pub(crate) struct Search {
@@ -398,7 +399,6 @@ impl App {
     fn scope_bar(&self, scope: i64) -> Ui<'_> {
         let kit = self.kit();
         let title = string(&find(&self.data.conversations, scope)["username"]);
-        let side = kit.metrics().icon.action;
         let label = kit
             .secondary(format!("在「{title}」中搜索"), Size::Meta)
             .wrapping(iced::widget::text::Wrapping::None);
@@ -406,8 +406,8 @@ impl App {
             container(label).width(Fill).clip(true),
             kit.tool(
                 icon!("close"),
-                side + 6,
-                side,
+                kit.metrics().icon.action + 6,
+                CLOSE_ICON,
                 Look::Close,
                 "退出会话内搜索",
                 Some(Action::Sidebar(SidebarAction::LeaveScope)),
@@ -434,8 +434,9 @@ impl App {
         };
         let directory = |title: &str, avatar: Ui<'a>| -> (Ui<'a>, f32) {
             let text = self.excerpt(title, width - TEXT_LEFT - LEFT);
+            let text = container(text).padding(Padding::ZERO.bottom(2));
             let line = row![avatar, text]
-                .spacing(TEXT_LEFT - LEFT - f32::from(AVATAR))
+                .spacing(TEXT_LEFT - LEFT - f32::from(AVATAR) - 1.)
                 .align_y(Center);
             (
                 container(line)

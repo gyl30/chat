@@ -169,7 +169,7 @@ impl Kit {
             content = content.push(self.glyph(icon, sizes.empty_glyph, rgb(c.text_muted)));
         }
         content = content.push(
-            self.semibold(message, Size::Body)
+            self.semibold(message, Size::Title)
                 .color(rgb(c.text_secondary))
                 .align_x(Center),
         );

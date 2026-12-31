@@ -164,10 +164,15 @@ impl Kit {
         let height = f32::from(self.metrics().control.input) + 2.;
         let field = make(self.sized_field(placeholder, value, Size::Meta, height));
         let padding = Padding::from([((height - self.line(Size::Meta)) / 2.).max(0.), 12.]);
-        let left = self.classic().map_or(6., |skin| skin.search_padding);
-        let glyph = self.glyph(icon!("search"), 18, rgb(self.colors().text_muted));
+        let (side, left) = self
+            .classic()
+            .map_or((16, 7.), |skin| (18, skin.search_padding));
+        let glyph = self.glyph(icon!("search"), side, rgb(self.colors().text_muted));
         stack![
-            Ui::from(self.rim(field.padding(padding.left(29. + left)), true)),
+            Ui::from(self.rim(
+                field.padding(padding.left(left + f32::from(side) + 11.)),
+                true
+            )),
             container(glyph)
                 .center_y(Fill)
                 .padding(Padding::ZERO.left(left))

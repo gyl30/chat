@@ -449,8 +449,9 @@ impl App {
         let time = chat_theme::conversation::timestamp(number(&room["last"]["timestamp"]));
         if !time.is_empty() {
             title_width -= kit.width(&time, Size::Small, kit.regular_font()).ceil() + 8.;
-            marks =
-                marks.push(container(kit.muted(time, Size::Small)).padding(Padding::ZERO.left(8)));
+            marks = marks.push(
+                container(kit.muted(time, Size::Small)).padding(Padding::ZERO.left(8).top(1)),
+            );
         }
         let font = kit.semibold_font();
         let title = kit.elide(name(room), Size::Title, font, title_width.max(0.));
@@ -493,10 +494,10 @@ impl App {
             kit.muted(preview, Size::Meta)
                 .wrapping(iced::widget::text::Wrapping::None)
                 .width(Fill),
-            badges
+            container(badges).padding(Padding::ZERO.top(1))
         ];
         let labels = column![
-            space::vertical().height(f32::from(sizes.name_top)),
+            space::vertical().height(f32::from(sizes.name_top - 1)),
             container(top).height(f32::from(sizes.preview_top - sizes.name_top)),
             bottom
         ];

@@ -751,6 +751,9 @@ impl App {
             Action::Events(events) => {
                 let mut tasks = Vec::new();
                 for event in events {
+                    if self.user == 0 && matches!(event, Event::Restored(_) | Event::Online(_)) {
+                        tasks.push(operation::focus(sidebar::FIELD));
+                    }
                     if let Event::Restored(user) | Event::Online(user) = &event
                         && self.user == 0
                     {
@@ -904,6 +907,9 @@ impl App {
                 self.push_dialog(Dialog::Confirm(Confirm::new(label, text, verb, then)));
             }
             Action::Escape => {
+                if self.popup.as_mut().is_some_and(kit::Popup::leave) {
+                    return Task::none();
+                }
                 if self.popup.take().is_some() || self.floating.take().is_some() {
                     return Task::none();
                 }
@@ -942,7 +948,7 @@ impl App {
                 } else if id > 0 {
                     self.remember();
                     self.close_timeline();
-                    return operation::focus("quick-search");
+                    return operation::focus(sidebar::FIELD);
                 }
             }
             Action::Unpin { room, .. } => {

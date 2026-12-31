@@ -60,6 +60,7 @@ const SIDE: f32 = 15.;
 const GAP: f32 = 11.;
 const TRAILING_GAP: f32 = 12.;
 const DOT: f32 = 10.;
+const RING: f32 = 2.;
 /// 在线圆点超出头像右下角的距离。
 const DOT_EDGE: f32 = 2.;
 
@@ -92,14 +93,16 @@ impl Widget<Action, iced::Theme, iced::Renderer> for Dot {
         _: mouse::Cursor,
         _: &Rectangle,
     ) {
-        let quad = renderer::Quad {
-            bounds: layout.bounds(),
-            border: border::rounded(self.side / 2.)
-                .width(2)
-                .color(style.text_color),
-            ..renderer::Quad::default()
+        let mut disc = |bounds: Rectangle, color| {
+            let quad = renderer::Quad {
+                bounds,
+                border: border::rounded(bounds.width / 2.),
+                ..renderer::Quad::default()
+            };
+            renderer.fill_quad(quad, color);
         };
-        renderer.fill_quad(quad, self.color);
+        disc(layout.bounds(), style.text_color);
+        disc(layout.bounds().shrink(RING), self.color);
     }
 }
 

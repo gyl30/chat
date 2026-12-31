@@ -12,6 +12,7 @@ mod press;
 mod rim;
 mod rows;
 mod scroll;
+mod shade;
 mod skin;
 mod text;
 

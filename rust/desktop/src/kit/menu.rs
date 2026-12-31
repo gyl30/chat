@@ -1,7 +1,7 @@
-use super::{Glyph, Kit, Size, Spot, Ui, icon, press, skin::color};
+use super::{Glyph, Kit, Size, Spot, Ui, icon, press, shade::Shade, skin::color};
 use crate::{Action, App, appearance::rgb};
 use iced::{
-    Center, Color, Fill, Point, Rectangle, Shadow, Task, Vector, border,
+    Center, Color, Fill, Point, Rectangle, Task, border,
     widget::{column, container, mouse_area, opaque, pin, responsive, row, space, stack, svg},
 };
 
@@ -285,6 +285,15 @@ impl Popup {
         }
     }
 
+    /// Esc 先收起最里层的子菜单，返回是否收起了一层。
+    pub(crate) fn leave(&mut self) -> bool {
+        let parent = self.path.pop();
+        if parent.is_some() {
+            self.focus = parent;
+        }
+        parent.is_some()
+    }
+
     fn key(&mut self, key: Key) -> Option<Action> {
         match key {
             Key::Up | Key::Down => {
@@ -294,9 +303,7 @@ impl Popup {
                 self.focus = step(self.innermost(), self.focus, key == Key::Down);
             }
             Key::Left => {
-                if let Some(parent) = self.path.pop() {
-                    self.focus = Some(parent);
-                }
+                self.leave();
             }
             Key::Right | Key::Enter => {
                 let Some(focus) = self.focus else {
@@ -511,6 +518,7 @@ impl Kit {
                 self.text(entry.label.as_str(), Size::Body).color(text),
                 space::horizontal()
             ]
+            .height(Fill)
             .align_y(Center);
             if matches!(entry.kind, Kind::Open(_)) {
                 let arrow = svg(svg::Handle::from_memory(ARROW))
@@ -551,22 +559,17 @@ impl Kit {
                 .color(color(skin.menu.edge)),
             None => border::rounded(radius.menu),
         };
-        let shadow = Shadow {
+        let shade = Shade {
             color: rgb(c.shadow).scale_alpha(self.skin.opacity.window_shadow),
-            offset: Vector::new(0., f32::from(self.metrics().popup.menu_shadow_offset)),
-            blur_radius: f32::from(self.metrics().popup.menu_shadow_blur) / 2.,
+            offset: self.metrics().popup.menu_shadow_offset.into(),
+            blur: f32::from(self.metrics().popup.menu_shadow_blur) / 2.,
+            radius: radius.menu.into(),
         };
-        opaque(
-            container(column(rows).padding([shape.outer, 0.]))
-                .width(size.width)
-                .height(size.height)
-                .style(move |_| container::Style {
-                    background: Some(fill.into()),
-                    border: edge,
-                    shadow,
-                    ..container::Style::default()
-                }),
-        )
+        let panel = container(column(rows).padding([shape.outer, 0.]))
+            .width(size.width)
+            .height(size.height)
+            .style(move |_| container::background(fill).border(edge));
+        opaque(shade.behind(panel))
     }
 }
 
@@ -657,7 +660,7 @@ impl App {
                 let top = parent.y + shape.top(outer, index);
                 shape = kit.menu_shape(entries, Style::Menu);
                 let size = kit.menu_size(&shape, entries);
-                let at = place_nested(parent, top, shape.outer, size, window);
+                let at = place_nested(parent, top, shape.outer.min(2.), size, window);
                 let focus = popup.highlight(depth + 1);
                 let panel = kit.menu_panel(entries, shape, size, focus, depth + 1);
                 layers = layers.push(pin(panel).position(at));
