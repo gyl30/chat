@@ -222,11 +222,14 @@ struct Bar {
 impl Kit {
     /// 纵向滚动区。内容超出时滚动条占去右侧的宽度。
     pub(crate) fn scroll<'a>(self, content: impl Into<Ui<'a>>) -> Scroll<'a> {
+        let content = content.into();
+        // 内容要占满宽度时滚动区也占满，否则同一行右边的控件会被挤出去。
+        let width = Length::Shrink.enclose(content.as_widget().size_hint().width);
         Scroll {
             kit: self,
-            content: content.into(),
+            content,
             id: None,
-            width: Length::Shrink,
+            width,
             height: Length::Shrink,
             overlay: false,
             on_scroll: None,
