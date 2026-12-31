@@ -186,8 +186,7 @@ impl App {
         let author = if remark.is_empty() { name(pin) } else { remark };
         let label = chat_client::pinned_summary(author, string(&pin["text"]));
         let manager = self.can_manage_group();
-        let height = f32::from(kit.metrics().control.button);
-        let unpin_height = height + UNPIN_EXTRA;
+        let unpin_height = f32::from(kit.metrics().control.button) + UNPIN_EXTRA;
         let margins = crate::view::margins(kit.metrics().chat.pinned_margins);
         let unpin = manager.then(|| {
             let unpin = Action::Unpin { room, message };
@@ -226,7 +225,11 @@ impl App {
                 .then(|| rgb(kit.colors().canvas_hover).into()),
             ..Face::default()
         });
-        let height = if manager { unpin_height } else { height };
+        let height = if manager {
+            unpin_height.max(PINNED)
+        } else {
+            PINNED
+        };
         let bar = row![jump].push(unpin).spacing(PIN_GAP).align_y(Center);
         Some(self.strip(container(bar).padding(margins), height))
     }
@@ -246,6 +249,8 @@ const SIDE: f32 = 16.;
 const PILL: f32 = 29.;
 const ACCENT: f32 = 3.;
 const PIN_GAP: f32 = 6.;
+/// 置顶消息按钮的最小高度，各主题相同。
+const PINNED: f32 = 32.;
 /// 工具按钮在样式的最小高度之外多出的高度。
 const UNPIN_EXTRA: f32 = 5.;
 /// 工具按钮在样式的内边距之外，两侧还各留一个空格。

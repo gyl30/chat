@@ -14,6 +14,7 @@ use crate::{
 use chat_ui_media::rich_text;
 use iced::{Color, Point, Rectangle, Vector, widget::canvas::Path};
 
+const AVATAR_LETTER: f32 = 13.;
 const RING: f32 = 9.;
 const GUTTER: f32 = 30.;
 const RECEIPT: f32 = 17.;
@@ -221,8 +222,7 @@ impl Row<'_> {
                 avatar_side,
                 avatar_side,
             );
-            let size = f32::from(kit.metrics().font.meta);
-            frame.avatar(kit, area, &self.name, self.avatar.clone(), size);
+            frame.avatar(kit, area, &self.name, self.avatar.clone(), AVATAR_LETTER);
             hits.push(Hit {
                 area,
                 part: Part::Avatar,
