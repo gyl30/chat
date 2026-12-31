@@ -448,7 +448,7 @@ impl canvas::Program<Action> for Picture {
             mouse::Event::CursorMoved { .. } => {
                 let from = pan.grabbed?;
                 let to = cursor.position_from(bounds.position())?;
-                pan.offset = pan.offset + (from - to);
+                pan.offset += from - to;
                 pan.grabbed = Some(to);
                 Some(canvas::Action::request_redraw().and_capture())
             }

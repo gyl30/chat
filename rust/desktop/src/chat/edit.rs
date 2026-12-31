@@ -257,7 +257,7 @@ mod tests {
         assert!(app.in_chat());
         assert_eq!(
             sent(&mut commands),
-            [json!({"conversation":9,"message":1,"text":"原文改过"})]
+            [json!({"conversation":9,"message":1,"text":"改过原文"})]
         );
         assert_eq!(app.drafts[&9].text, "新消息草稿");
     }
@@ -278,7 +278,7 @@ mod tests {
         assert_eq!(app.editing.notice, RETRACTED);
         save(&mut app);
         assert_eq!(app.dialog(), Some(&Dialog::EditMessage(1)));
-        assert_eq!(app.editing.text.text(), "原文改过");
+        assert_eq!(app.editing.text.text(), "改过原文");
         assert!(sent(&mut commands).is_empty());
         app.close_timeline();
         assert_eq!(app.dialog(), Some(&Dialog::EditMessage(1)));

@@ -261,7 +261,7 @@ impl Popup {
     /// 指针离开时返回需要等待的编号，回到按钮或菜单上时取消等待。
     fn track(&mut self, inside: bool) -> Option<u64> {
         let trail = self.trail.as_mut()?;
-        if trail.leaving == !inside {
+        if trail.leaving != inside {
             return None;
         }
         trail.leaving = !inside;
