@@ -303,6 +303,13 @@ impl Kit {
         face
     }
 
+    pub(crate) fn heading_ink(self) -> Color {
+        self.classic()
+            .map_or(rgb(self.colors().text_secondary), |skin| {
+                skin::color(skin.heading)
+            })
+    }
+
     /// 当前主题的外观表，只有经典主题才有。
     pub(super) fn classic(self) -> Option<&'static Skin> {
         skin::skin(self.mode)
@@ -584,6 +591,10 @@ impl Kit {
                     radius.medium,
                 ),
                 ..Face::default()
+            },
+            Look::Danger if status == Status::Disabled => Face {
+                border: outline(2., rgb(c.border), radius.medium),
+                ..self.face(Look::Plain, status, focused)
             },
             Look::Danger => Face {
                 background: tint(c.danger_hover, c.danger_hover, Some(c.danger)),
