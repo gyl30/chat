@@ -15,23 +15,29 @@
 void show_publish_dialog(QWidget* parent, client_bridge& client, qint64 conversation)
 {
     QDialog dialog(parent);
+    dialog.setObjectName(QStringLiteral("publishDialog"));
     dialog.setWindowTitle(QStringLiteral("频道发布 API"));
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->setSpacing(chat_theme::metrics().dialog.spacing);
     frame_dialog(dialog);
     dialog.resize(460, 390);
-    auto* layout = new QVBoxLayout(&dialog);
     auto* url = new QLineEdit(client.publish_url(conversation));
     url->setReadOnly(true);
     layout->addWidget(url);
     auto* copy = new QPushButton(QStringLiteral("复制发布地址"));
     layout->addWidget(copy);
     auto* keys = new QListWidget;
+    keys->setObjectName(QStringLiteral("publishKeyList"));
     layout->addWidget(keys);
     auto* revoke = new QPushButton(QStringLiteral("撤销所选密钥"));
+    revoke->setObjectName(QStringLiteral("revokePublishKey"));
     layout->addWidget(revoke);
     auto* name = new QLineEdit;
+    name->setObjectName(QStringLiteral("publishKeyName"));
     name->setPlaceholderText(QStringLiteral("密钥名称"));
     layout->addWidget(name);
     auto* create = new QPushButton(QStringLiteral("创建密钥"));
+    create->setObjectName(QStringLiteral("createPublishKey"));
     layout->addWidget(create);
     auto* status = new QLabel;
     status->setTextFormat(Qt::PlainText);
@@ -42,6 +48,7 @@ void show_publish_dialog(QWidget* parent, client_bridge& client, qint64 conversa
     secret->hide();
     layout->addWidget(secret);
     auto* save = new QPushButton(QStringLiteral("复制密钥并隐藏"));
+    save->setObjectName(QStringLiteral("copyPublishKey"));
     save->hide();
     layout->addWidget(save);
     quint64 request = client.list_publish_keys(conversation);

@@ -20,6 +20,32 @@ async def remove(ui, action):
     await ui.wait("state", lambda r: r["conv"] == 0)
 
 
+async def publish_keys(ui, owner, channel):
+    await ui.call("channels", details=True)
+    await ui.wait("channels", lambda r: r.get("canManageKeys"))
+    await ui.call("channels", channelKeysButton=True)
+    await ui.wait("publish_keys", lambda r: r.get("canCreate"), name="CI")
+    await ui.call("publish_keys", createPublishKey=True)
+    await ui.wait("publish_keys", lambda r: r.get("canCopy") and r["count"] == 1)
+    keys = (await owner.ok("list_publish_keys", conversation=channel))["keys"]
+    assert [key["name"] for key in keys] == ["CI"]
+    await ui.call("publish_keys", copyPublishKey=True)
+    await ui.wait("publish_keys", lambda r: not r["canCopy"] and r["canRevoke"], row=0)
+    await ui.call("publish_keys", close=True)
+    await ui.wait("publish_keys", lambda r: not r["open"])
+    await ui.call("channels", channelKeysButton=True)
+    reopened = await ui.wait("publish_keys", lambda r: r.get("canRevoke"), row=0)
+    assert not reopened["canCopy"] and reopened["count"] == 1
+    await ui.call("publish_keys", revokePublishKey=True)
+    await ui.wait("confirm", lambda r: r.get("open"))
+    await ui.wait("publish_keys", lambda r: r.get("count") == 0)
+    assert not (await owner.ok("list_publish_keys", conversation=channel))["keys"]
+    await ui.call("publish_keys", close=True)
+    await ui.wait("publish_keys", lambda r: not r["open"])
+    await ui.call("channels", close=True)
+    await ui.wait("channels", lambda r: not r.get("open"))
+
+
 async def run(root, probe):
     async with fixture() as (_, _, a, b, _, _):
         url = f"ws://127.0.0.1:{a.ws.remote_address[1]}/ws"
@@ -34,6 +60,7 @@ async def run(root, probe):
                 await owner.call("channels", title="产品更新")
                 opened = await owner.wait("state", lambda r: r["conv"] > 0 and r["enabled"])
                 channel = opened["conv"]
+                await publish_keys(owner, a, channel)
                 assert (await owner.call("send", text="发布说明"))["enabled"]
                 await owner.wait("state", lambda r: any(m["id"] > 0 and m["text"] == "发布说明" for m in r["rows"]))
                 assert not (await b.ok("list_channels", query="产品更新"))["channels"][0]["subscribed"]
@@ -49,7 +76,8 @@ async def run(root, probe):
                 )
                 await reader.call("channels", activate=True)
                 preview = await reader.wait("channels", lambda r: "@a" in r.get("status", ""))
-                assert f"#{channel}" in preview["status"] and "@a" in preview["rows"][0]
+                assert f"@channel_{channel}" in preview["status"] and "@a" in preview["rows"][0]
+                assert not preview["canManageKeys"]
                 assert not (await b.ok("list_channels", query="产品更新"))["channels"][0]["subscribed"]
                 await reader.call("channels", channelOpenButton=True)
                 state = await reader.wait(
@@ -63,7 +91,7 @@ async def run(root, probe):
                 assert not (await b.ok("list_channels", query="产品更新"))["channels"][0]["subscribed"]
                 await remove(owner, "删除频道")
                 assert not (await a.ok("list_channels", query="产品更新"))["channels"]
-                print("PASS Qt channel creation, publishing, search, subscription, read-only history, delivery, unsubscribe and deletion")
+                print("PASS Qt channel creation, publish keys, publishing, search, subscription, read-only history, delivery, unsubscribe and deletion")
             finally:
                 await reader.stop()
         finally:

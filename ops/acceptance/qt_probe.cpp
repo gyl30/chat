@@ -851,6 +851,7 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
                 emit list->itemActivated(list->currentItem());
             }
             out["remove"] = remove->isVisible() ? remove->text() : QString{};
+            out["canManageKeys"] = button("channelKeysButton")->isVisible();
             out["enabled"] = enter->isEnabled();
             QJsonArray rows;
             for (int i = 0; i < list->count(); ++i)
@@ -867,9 +868,42 @@ QJsonObject dispatch(main_window& window, probe_controls& controls, QJsonObject 
             {
                 list->setCurrentRow(cmd["row"].toInt());
             }
-            for (auto const* name : {"channelOpenButton", "channelCreateButton", "channelLeaveButton", "channelMoreButton"})
+            for (auto const* name : {"channelOpenButton", "channelCreateButton", "channelLeaveButton", "channelMoreButton", "channelKeysButton"})
             {
                 if (cmd[name].toBool() && button(name) && button(name)->isVisible())
+                {
+                    QTimer::singleShot(0, button(name), &QAbstractButton::click);
+                }
+            }
+            if (cmd["close"].toBool())
+            {
+                dialog->reject();
+            }
+        }
+    }
+    else if (op == "publish_keys")
+    {
+        auto* dialog = window.findChild<QDialog*>("publishDialog");
+        out["open"] = dialog && dialog->isVisible();
+        if (dialog && dialog->isVisible())
+        {
+            auto* keys = dialog->findChild<QListWidget*>("publishKeyList");
+            auto* save = button("copyPublishKey");
+            if (cmd.contains("name"))
+            {
+                dialog->findChild<QLineEdit*>("publishKeyName")->setText(cmd["name"].toString());
+            }
+            if (cmd.contains("row"))
+            {
+                keys->setCurrentRow(cmd["row"].toInt());
+            }
+            out["count"] = keys->count();
+            out["canCreate"] = button("createPublishKey")->isEnabled();
+            out["canRevoke"] = button("revokePublishKey")->isEnabled();
+            out["canCopy"] = save->isVisible();
+            for (auto const* name : {"createPublishKey", "copyPublishKey", "revokePublishKey"})
+            {
+                if (cmd[name].toBool() && button(name)->isVisible())
                 {
                     QTimer::singleShot(0, button(name), &QAbstractButton::click);
                 }
