@@ -404,10 +404,9 @@ impl App {
                             .is_some_and(|draft| draft.mention_all))
             }
             Action::StartMention | Action::Mention(_) => self.access(room) == Access::Group,
-            Action::Call(
-                "edit_message" | "delete_message" | "set_message_reaction" | "close_poll",
-                p,
-            ) => self.access(number(&p["conversation"])).writable(),
+            Action::Call("edit_message" | "delete_message" | "set_message_reaction", p) => {
+                self.access(number(&p["conversation"])).writable()
+            }
             _ => true,
         }
     }
@@ -491,10 +490,7 @@ mod tests {
             Action::Media(MediaAction::Play(41)),
             Action::Post(json!({"conversation":9,"forward":41})),
             Action::Post(json!({"conversation":8,"forward":41})),
-            Action::Call(
-                "vote_poll",
-                json!({"conversation":7,"message":20,"choices":1}),
-            ),
+            Action::Record(records::RecordAction::Choose(20, 1)),
         ] {
             assert!(app.permits(&action), "{action:?}")
         }

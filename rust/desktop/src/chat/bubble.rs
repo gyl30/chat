@@ -28,6 +28,35 @@ fn tail_width(metrics: &chat_theme::Message, mine: bool) -> u16 {
     metrics.tail_width + u16::from(!mine)
 }
 
+impl App {
+    fn ballot(&self, id: i64, poll: &Value) -> Ui<'static> {
+        use crate::records::{RecordAction, card::*};
+        let card = self.poll_card(id, poll);
+        let mut rows = column![hint(card.kind)].spacing(5);
+        for option in &card.options {
+            let mark = if option.mark == Mark::None {
+                "○"
+            } else {
+                "✓"
+            };
+            rows = rows.push(if card.results {
+                hint(format!("{}%　{} {mark}", option.percent, option.label))
+            } else {
+                link(
+                    format!("{mark} {}", option.label),
+                    Action::Record(RecordAction::Choose(id, option.position)),
+                )
+            });
+        }
+        rows.push(match card.footer {
+            Footer::Results(label) => link(label, Action::Record(RecordAction::Open(id))),
+            Footer::Submit(_) => link("投票", Action::Record(RecordAction::Submit(id))),
+            Footer::Count(label, _) => hint(label),
+        })
+        .into()
+    }
+}
+
 fn clock_width(font: &'static chat_theme::Font) -> iced::Length {
     use iced::advanced::{
         graphics::text::Paragraph,
@@ -347,7 +376,7 @@ impl App {
                 content = content.push(self.voice(m));
             }
             if m["poll"].is_object() {
-                content = content.push(self.ballot(id, &m["poll"]))
+                content = content.push(self.ballot(id, &m["poll"]));
             }
             if m["content"] == "bundle" {
                 content = content.push(rpc(

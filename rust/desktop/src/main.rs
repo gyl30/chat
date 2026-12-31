@@ -17,6 +17,7 @@ mod panels;
 mod poll;
 mod preferences;
 mod reading;
+mod records;
 mod selection;
 mod sidebar;
 mod timeline;
@@ -32,7 +33,7 @@ use icons::Icon;
 use kit::{Confirm, Prompt};
 use serde_json::{Value, json};
 use sidebar::SidebarMenu;
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap};
 use std::time::Instant;
 
 fn main() -> iced::Result {
@@ -219,7 +220,6 @@ enum Action {
     PollMode(poll::Mode),
     PollNamed,
     Correct(usize),
-    ToggleVote(i64, i64),
     RemoveOption(usize),
     SwapOptions(usize, usize),
     DragOption(usize),
@@ -229,6 +229,7 @@ enum Action {
     StartCapture,
     Capture(capture::CaptureAction),
     Post(Value),
+    Record(records::RecordAction),
     Retry(i64),
     Remove(i64),
     ToggleMember(i64),
@@ -375,7 +376,7 @@ struct App {
     unsaved: BTreeSet<i64>,
     hits: Vec<Value>,
     voters: poll::Voters,
-    pending_votes: VecDeque<i64>,
+    records: records::Records,
     pending_bookmark_queries: usize,
     bookmarks: Vec<Value>,
     bundle: Vec<Value>,
@@ -783,6 +784,7 @@ impl App {
                     tasks.push(self.event(event));
                     self.sync_sidebar_menu();
                     self.sync_message_menu();
+                    self.sync_ballots();
                     self.sync_voters();
                 }
                 if refresh || scope != self.quick_scope {
@@ -978,8 +980,7 @@ impl App {
             Action::Unpin { room, .. } => {
                 self.call("unpin_group_message", json!({"conversation":room}))
             }
-            Action::ToggleVote(message, position) => self.toggle_vote(message, position),
-            Action::Call("vote_poll", params) => self.submit_vote(params),
+            Action::Record(action) => return self.record_update(action),
             Action::Call("get_poll_voters", params) => self.load_voters(params),
             Action::Call(method, params) => self.call(method, params),
             Action::MentionEveryone => return self.mention_everyone(),
@@ -1021,7 +1022,7 @@ impl App {
             }
             Action::NextHit(reverse) => return self.next_hit(reverse),
             Action::LocateHit => return self.locate_hit(),
-            Action::Detail if self.in_chat() => self.detail(),
+            Action::Detail if self.in_chat() => self.open_record(self.timeline.selected),
             Action::Detail if self.dialog() == Some(&Dialog::Search) => return self.locate_hit(),
             Action::Detail => {}
             Action::ToggleSelection(mid) => {

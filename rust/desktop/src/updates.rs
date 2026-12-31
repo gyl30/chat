@@ -231,7 +231,6 @@ impl App {
                 self.timeline.bookmark = chat::Bookmark::Unavailable;
                 self.pending_bookmark_queries = 0;
                 self.voters.loading = false;
-                self.pending_votes.clear();
                 self.data.presence.clear();
                 self.timeline.typing.clear();
                 self.timeline.loading = false;
@@ -249,9 +248,6 @@ impl App {
                     "set_typing" => return Task::none(),
                     "get_message_bookmark" => self.finish_bookmark_query(0, None),
                     "get_poll_voters" => self.voters.loading = false,
-                    "vote_poll" => {
-                        self.pending_votes.pop_front();
-                    }
                     "get_messages" => {
                         self.timeline.loading = false;
                         // 先显示的内容仍可继续向前翻页。
@@ -728,10 +724,7 @@ impl App {
                     self.timeline.update_message(r, &mut self.page_changes);
                 }
             }
-            "vote_poll" | "close_poll" | "get_poll" => {
-                if method == "vote_poll" {
-                    self.pending_votes.pop_front();
-                }
+            "get_poll" => {
                 if active {
                     self.update_poll(number(&p["message"]), &r["summary"]);
                 }
@@ -843,14 +836,14 @@ mod tests {
         assert_eq!(app.timeline.messages[0]["poll"]["revision"], 3);
         let p = json!({"conversation":7,"message":10});
         let _ = app.reply(
-            "vote_poll",
+            "get_poll",
             p.clone(),
             json!({"summary":{"revision":4,"selection":2}}),
         );
         let _ = app.notification("poll_updated", event(7, 2));
         assert_eq!(app.timeline.messages[0]["poll"]["selection"], 2);
         let _ = app.reply(
-            "close_poll",
+            "get_poll",
             p,
             json!({"summary":{"revision":5,"closed":true}}),
         );

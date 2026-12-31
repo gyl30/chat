@@ -198,52 +198,7 @@ impl App {
         self.voters.loading = self.submit(Command::Call("get_poll_voters", params));
     }
 
-    pub(super) fn toggle_vote(&mut self, message: i64, position: i64) {
-        let poll = &find(&self.timeline.messages, message)["poll"];
-        if self.pending_votes.contains(&message)
-            || poll["multiple"] != true
-            || poll["closed"] == true
-            || number(&poll["selection"]) != 0
-            || !(1..=10).contains(&position)
-            || option(poll, position).is_null()
-        {
-            return;
-        }
-        let choices = self.timeline.votes.entry(message).or_default();
-        *choices ^= 1 << (position - 1);
-        if *choices == 0 {
-            self.timeline.votes.remove(&message);
-        }
-    }
-
-    pub(super) fn submit_vote(&mut self, params: Value) {
-        let message = number(&params["message"]);
-        let poll = &find(&self.timeline.messages, message)["poll"];
-        let retract = params["choices"] == 0;
-        if !self.connected
-            || params["conversation"] != self.timeline.id
-            || self.pending_votes.contains(&message)
-            || !poll.is_object()
-            || poll["closed"] == true
-            || retract != (number(&poll["selection"]) != 0)
-            || retract && poll["quiz"] == true
-        {
-            return;
-        }
-        if self.submit(Command::Call("vote_poll", params)) {
-            self.pending_votes.push_back(message);
-        }
-    }
-
     pub(super) fn sync_voters(&mut self) {
-        self.timeline.votes.retain(|&id, _| {
-            let message = find(&self.timeline.messages, id);
-            let poll = &message["poll"];
-            message["deleted"] != true
-                && poll["multiple"] == true
-                && poll["closed"] != true
-                && number(&poll["selection"]) == 0
-        });
         if self.dialog() == Some(&Dialog::Voters)
             && !can_show_voters(find(
                 &self.timeline.messages,
@@ -370,89 +325,6 @@ impl App {
             .into()
     }
 
-    pub(super) fn ballot(&self, id: i64, poll: &Value) -> Ui<'_> {
-        let mut options = column![].spacing(5);
-        let closed = poll["closed"] == true;
-        let current = number(&poll["selection"]);
-        let quiz = poll["quiz"] == true;
-        let multiple = poll["multiple"] == true;
-        let writable = self.connected && !closed && !self.pending_votes.contains(&id);
-        let selected = if current == 0 && !closed {
-            self.timeline.votes.get(&id).copied().unwrap_or_default()
-        } else {
-            current
-        };
-        let room = self.timeline.id;
-        for opt in items(&poll["options"]) {
-            let position = number(&opt["position"]);
-            if !(1..=10).contains(&position) {
-                continue;
-            }
-            let bit = 1_i64 << (position - 1);
-            let mut title = format!(
-                "{} {}",
-                if selected & bit != 0 { "✓" } else { "○" },
-                string(&opt["label"])
-            );
-            if closed || current != 0 {
-                title.push_str(&format!("　{} 票", number(&opt["votes"])))
-            }
-            if poll["correct"] == position {
-                title.push_str("　正确答案")
-            }
-            let choice = if !writable || current != 0 {
-                hint(title)
-            } else if multiple {
-                link(title, Action::ToggleVote(id, position))
-            } else {
-                rpc(
-                    title,
-                    "vote_poll",
-                    json!({"conversation":room,"message":id,"choices":bit}),
-                )
-            };
-            let mut line = row![choice].spacing(6).align_y(Center);
-            if public_results(poll) && number(&opt["votes"]) > 0 {
-                line = line.push(rpc(
-                    "查看投票人",
-                    "get_poll_voters",
-                    json!({"conversation":room,"message":id,"choice":position}),
-                ));
-            }
-            options = options.push(line);
-        }
-        let count = number(&poll["participants"]);
-        options = options.push(hint(format!(
-            "{} 人参与　{}",
-            count,
-            if closed {
-                "已结束"
-            } else if poll["anonymous"] == true {
-                "匿名"
-            } else {
-                "实名"
-            }
-        )));
-        if writable && multiple && current == 0 && selected != 0 {
-            options = options.push(rpc(
-                "提交投票",
-                "vote_poll",
-                json!({"conversation":room,"message":id,"choices":selected}),
-            ));
-        }
-        if writable && !quiz && current != 0 {
-            options = options.push(rpc(
-                "撤回投票",
-                "vote_poll",
-                json!({"conversation":room,"message":id,"choices":0}),
-            ))
-        }
-        if !string(&poll["explanation"]).is_empty() {
-            options = options.push(hint(string(&poll["explanation"])))
-        }
-        options.into()
-    }
-
     pub(super) fn voters(&self) -> Ui<'_> {
         let page = &self.voters;
         let message = find(&self.timeline.messages, number(&page.params["message"]));
@@ -499,34 +371,6 @@ impl Voters {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn multiple_choices_are_local_until_submitted_and_follow_the_voters_own_ballot() {
-        let mut app = App::default();
-        app.timeline.id = 3;
-        let summary = |revision, selection| {
-            json!({"revision":revision,"multiple":true,"selection":selection,
-            "options":[{"position":1},{"position":2},{"position":3}]})
-        };
-        app.timeline.messages = vec![json!({"id":42,"content":"poll","poll":summary(1,0)})];
-        for i in [1, 2, 3, 2] {
-            let _ = app.update(Action::ToggleVote(42, i));
-        }
-        assert_eq!(app.timeline.votes[&42], 5);
-        assert_eq!(app.timeline.messages[0]["poll"]["selection"], 0);
-        for (revision, selection) in [(2, 0), (3, 2), (4, 0)] {
-            let _ = app.update(Action::Events(vec![Event::Notification(
-                "poll_updated".into(),
-                json!({
-                    "conversation":3,"message":42,"summary":summary(revision,selection)
-                }),
-            )]));
-            assert_eq!(
-                app.timeline.votes.get(&42).copied(),
-                (revision == 2).then_some(5)
-            );
-        }
-    }
 
     #[test]
     fn quiz_follows_reordered_answers_and_preserves_punctuation() {

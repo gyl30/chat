@@ -41,22 +41,6 @@ impl Timeline {
     }
 }
 
-impl App {
-    pub fn detail(&mut self) {
-        let conversation = self.timeline.id;
-        let message = self.timeline.selected;
-        let selected = find(&self.timeline.messages, message);
-        if selected["content"] == "bundle" {
-            self.call(
-                "get_forwarded_messages",
-                json!({ "conversation":conversation, "message":message }),
-            );
-        } else if selected["content"] == "poll" {
-            self.load_voters(json!({ "conversation":conversation, "message":message,"choice":1 }));
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

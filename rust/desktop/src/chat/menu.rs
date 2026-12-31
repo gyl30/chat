@@ -373,16 +373,19 @@ impl App {
         if self.editable(m) {
             options = options.push(link("编辑", Action::Menu(Menu::Edit)));
         }
-        if access.writable()
-            && m["content"] == "poll"
-            && m["poll"]["closed"] != true
-            && (m["from"] == self.user || manager)
-        {
-            options = options.push(rpc(
-                "结束投票",
-                "close_poll",
-                json!({"conversation":id,"message":mid}),
-            ));
+        let poll = self.poll_menu(m);
+        for (shown, label, action) in [
+            (poll.results, "查看结果", records::RecordAction::Open(mid)),
+            (
+                poll.retract,
+                "撤回投票",
+                records::RecordAction::Retract(mid),
+            ),
+            (poll.finish, "结束投票", records::RecordAction::Finish(mid)),
+        ] {
+            if shown {
+                options = options.push(link(label, Action::Record(action)));
+            }
         }
         if access.writable() && m["from"] == self.user {
             options = options.push(danger(
