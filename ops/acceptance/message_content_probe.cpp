@@ -39,12 +39,8 @@
 #include <cassert>
 #include <iostream>
 
-static void check_popup_fade()
+static void check_popup_dismissal()
 {
-    if (motion::reduced())
-    {
-        return;
-    }
     struct animation_clock final : QAnimationDriver
     {
         qint64 now = 0;
@@ -65,7 +61,8 @@ static void check_popup_fade()
     struct test_dialog final : QDialog
     {
         using QDialog::QDialog;
-        void paintEvent(QPaintEvent*) override { QPainter(this).fillRect(rect(), Qt::green); }
+        QColor color = Qt::green;
+        void paintEvent(QPaintEvent*) override { QPainter(this).fillRect(rect(), color); }
     };
     clock.install();
     QWidget host;
@@ -78,20 +75,32 @@ static void check_popup_fade()
     dialog.show();
     clock.step(0);
     clock.step(motion::kStandardMs);
-    auto const before = host.grab().toImage();
-    auto const scale = before.devicePixelRatio();
-    auto const center = dialog.geometry().center() * scale;
-    auto const left = QPoint(qRound((dialog.x() + 2) * scale), center.y());
-    auto const top = QPoint(center.x(), qRound((dialog.y() + 2) * scale));
-    assert(before.pixelColor(center) == Qt::green);
-    dialog.close();
-    clock.step(0);
-    clock.step(motion::kFastMs * 3 / 4);
-    auto const fading = host.grab().toImage();
-    for (auto point : {center, left, top})
+    auto const center = dialog.geometry().center() * host.devicePixelRatioF();
+    assert(host.grab().toImage().pixelColor(center) == Qt::green);
+    test_dialog child(&dialog);
+    child.color = Qt::red;
+    child.resize(320, 200);
+    layer.present(child);
+    for (int elapsed : {motion::kStandardMs, motion::kStandardMs / 2})
     {
-        auto const color = fading.pixelColor(point);
-        assert(color != Qt::green && color.green() > color.red() + 80);
+        child.show();
+        clock.step(0);
+        clock.step(elapsed);
+        auto const covering = host.grab().toImage().pixelColor(center);
+        assert(covering.red() > covering.green());
+        child.reject();
+        clock.step(0);
+        assert(layer.top() == &dialog);
+        assert(host.grab().toImage().pixelColor(center) == Qt::green);
+    }
+    dialog.close();
+    for (int step : {0, motion::kFastMs / 2})
+    {
+        clock.step(step);
+        auto const image = host.grab().toImage();
+        assert(!layer.top());
+        assert(image.pixelColor(center) == image.pixelColor(0, 0));
+        assert(!layer.isVisible() || layer.testAttribute(Qt::WA_TransparentForMouseEvents));
     }
     clock.step(motion::kFastMs);
     assert(!layer.isVisible());
@@ -810,7 +819,7 @@ int main(int argc, char** argv)
     QCoreApplication::setOrganizationName("acceptance");
     QCoreApplication::setApplicationName("message-content");
     theme_manager::instance().load_settings();
-    check_popup_fade();
+    check_popup_dismissal();
     const auto original = app.font();
     auto large = original;
     large.setPixelSize(24);

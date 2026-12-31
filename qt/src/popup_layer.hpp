@@ -33,7 +33,6 @@ class popup_layer final : public QWidget
     void closed(QDialog* dialog);
     void restack();
     void dismiss();
-    void leave(QDialog& dialog);
     void fade_shade(QAbstractAnimation::Direction direction, qreal from, int duration);
     void place(QDialog& dialog);
     bool blocks_shortcut(QObject* receiver) const;
