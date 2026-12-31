@@ -530,7 +530,7 @@ impl Row<'_> {
             for block in &mut blocks {
                 rich_text::mark_mentions(&mut block.runs, &names);
             }
-            return Body::markdown(kit, scene, at, &blocks, &self.copied, inner);
+            return Body::markdown(kit, scene, at, &blocks, &self.copied, inner, false);
         }
         let mut runs = if deleted {
             rich_text::plain("消息已撤回")

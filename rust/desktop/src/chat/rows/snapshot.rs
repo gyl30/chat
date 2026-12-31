@@ -1,12 +1,12 @@
 //! 合并记录中的一段正文，可以选择文字、打开链接和复制代码。
 use super::{
     body::{Body, Position},
-    scene::{Scene, Style},
+    scene::Scene,
 };
 use crate::{
     Action,
     appearance::rgb,
-    kit::{Kit, Size as Font, Spot, input::window_offset},
+    kit::{Kit, Spot, input::window_offset},
     view::Ui,
 };
 use chat_ui_media::rich_text;
@@ -27,7 +27,7 @@ const DRAG_DISTANCE: f32 = 10.;
 #[derive(Clone, Debug)]
 pub(crate) enum SnapshotEvent {
     Link(String),
-    CopyCode(usize, String),
+    CopyCode(String),
     Context(Spot, Subject),
 }
 
@@ -35,7 +35,7 @@ pub(crate) enum SnapshotEvent {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Subject {
     pub selection: String,
-    pub code: Option<(usize, String)>,
+    pub code: Option<String>,
     pub link: Option<String>,
 }
 
@@ -43,16 +43,14 @@ struct Snapshot<'a> {
     kit: Kit,
     text: &'a str,
     markdown: bool,
-    /// 刚刚复制过的代码块。
-    copied: Vec<usize>,
+    /// 刚刚复制过的代码。
+    copied: Vec<String>,
     on_event: Box<dyn Fn(SnapshotEvent) -> Action + 'a>,
 }
 
 #[derive(Default)]
 struct State {
     built: Option<(Key, Scene, Body)>,
-    /// 盖在“复制”上的提示。
-    copied: Option<Paragraph>,
     selection: Option<Selection>,
     last_click: Option<mouse::Click>,
 }
@@ -62,6 +60,7 @@ struct Key {
     width: f32,
     skin: *const chat_theme::Theme,
     text: String,
+    copied: Vec<String>,
 }
 
 struct Selection {
@@ -85,7 +84,7 @@ pub(crate) fn snapshot<'a>(
     kit: Kit,
     text: &'a str,
     markdown: bool,
-    copied: Vec<usize>,
+    copied: Vec<String>,
     on_event: impl Fn(SnapshotEvent) -> Action + 'a,
 ) -> Ui<'a> {
     Element::new(Snapshot {
@@ -185,18 +184,29 @@ impl Widget<Action, Theme, Renderer> for Snapshot<'_> {
             width,
             skin: std::ptr::from_ref(self.kit.skin),
             text: self.text.to_owned(),
+            copied: self.copied.clone(),
         };
         if state.built.as_ref().is_none_or(|(known, ..)| *known != key) {
             let scene = Scene::default();
             let (scene, body) = if self.markdown {
                 let blocks = rich_text::markdown(self.text);
-                Body::markdown(self.kit, scene, Point::ORIGIN, &blocks, width)
+                Body::markdown(
+                    self.kit,
+                    scene,
+                    Point::ORIGIN,
+                    &blocks,
+                    &self.copied,
+                    width,
+                    true,
+                )
             } else {
                 let runs = rich_text::linked(self.text);
                 Body::plain(self.kit, scene, Point::ORIGIN, &runs, width)
             };
-            state.selection = None;
-            state.copied = Some(Style::new(self.kit, Font::Body).line("已复制"));
+            let known = state.built.as_ref();
+            if known.is_none_or(|(known, ..)| known.text != key.text || known.width != key.width) {
+                state.selection = None;
+            }
             state.built = Some((key, scene, body));
         }
         Node::new(Size::new(width, state.body().height + 2.))
@@ -235,10 +245,9 @@ impl Widget<Action, Theme, Renderer> for Snapshot<'_> {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
                 let Some(at) = over else { return };
                 let body = state.body();
-                let block = body.block(local(at));
                 let subject = Subject {
                     selection: state.selected(),
-                    code: block.and_then(|block| Some((block, body.block_code(block)?.into()))),
+                    code: body.code(local(at)).map(str::to_owned),
                     link: body.link(local(at)).map(str::to_owned),
                 };
                 let spot = Spot {
@@ -261,11 +270,8 @@ impl Widget<Action, Theme, Renderer> for Snapshot<'_> {
                 }
                 let Some(at) = over.map(local) else { return };
                 let body = state.body();
-                if body.copy(at).is_some()
-                    && let Some(block) = body.block(at)
-                    && let Some(code) = body.block_code(block)
-                {
-                    shell.publish((self.on_event)(SnapshotEvent::CopyCode(block, code.into())));
+                if let Some(code) = body.copy(at) {
+                    shell.publish((self.on_event)(SnapshotEvent::CopyCode(code.into())));
                 } else if let Some(link) = body.link(at) {
                     shell.publish((self.on_event)(SnapshotEvent::Link(link.into())));
                 }
@@ -326,16 +332,6 @@ impl Widget<Action, Theme, Renderer> for Snapshot<'_> {
             return;
         };
         scene.draw(renderer, bounds, visible);
-        for (block, label) in self.copied.iter().zip(state.copied.iter().cycle()) {
-            body.draw_copied(
-                self.kit,
-                renderer,
-                bounds.position(),
-                visible,
-                *block,
-                label,
-            );
-        }
         if let Some(selection) = &state.selection
             && let Some(range) = selection.range()
         {

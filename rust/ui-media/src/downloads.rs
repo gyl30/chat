@@ -141,6 +141,8 @@ impl Task {
 #[derive(Default)]
 pub struct Downloads {
     tasks: Vec<Task>,
+    /// 下载完成后要打开的任务。
+    opening: Vec<u64>,
     next: u64,
 }
 
@@ -231,6 +233,25 @@ impl Downloads {
             }
             None => Ok(()),
         }
+    }
+
+    pub fn open_when_done(&mut self, id: u64) {
+        self.opening.push(id);
+    }
+
+    /// 取出要打开并且已经完成的任务，失败和取消的不再打开。
+    pub fn take_finished(&mut self) -> Vec<u64> {
+        let opening = std::mem::take(&mut self.opening);
+        let (waiting, ended) = opening
+            .into_iter()
+            .partition(|&id| self.task(id).is_some_and(Task::running));
+        self.opening = waiting;
+        let complete = |id: &u64| {
+            self.task(*id)
+                .is_some_and(|task| matches!(task.state, State::Complete))
+        };
+        let ended: Vec<u64> = ended;
+        ended.into_iter().filter(complete).collect()
     }
 
     pub fn reveal(&self, id: u64) -> Result<(), String> {

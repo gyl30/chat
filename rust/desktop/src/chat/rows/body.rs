@@ -498,6 +498,7 @@ impl Body {
         writer.finish()
     }
 
+    /// `fill` 表示代码块占满整个宽度，否则与最长的一行一样宽。
     pub fn markdown(
         kit: Kit,
         scene: Scene,
@@ -505,6 +506,7 @@ impl Body {
         blocks: &[Block],
         copied: &[String],
         width: f32,
+        fill: bool,
     ) -> (Scene, Self) {
         let mut writer = Writer {
             kit,
@@ -512,6 +514,9 @@ impl Body {
             origin,
             body: Self::default(),
         };
+        if fill {
+            writer.body.width = width;
+        }
         writer.blocks(blocks, copied, width);
         writer.finish()
     }
@@ -593,48 +598,6 @@ impl Body {
 
     pub fn copy(&self, point: Point) -> Option<&str> {
         found(&self.copies, point)
-    }
-
-    /// 指针所在的代码块。
-    pub fn block(&self, point: Point) -> Option<usize> {
-        self.codes.iter().position(|(area, _)| area.contains(point))
-    }
-
-    pub fn block_code(&self, block: usize) -> Option<&str> {
-        self.codes.get(block).map(|(_, code)| code.as_str())
-    }
-
-    /// 复制代码之后，暂时用提示盖住这个代码块的“复制”。
-    pub fn draw_copied(
-        &self,
-        kit: Kit,
-        renderer: &mut Renderer,
-        origin: Point,
-        clip: Rectangle,
-        block: usize,
-        label: &Paragraph,
-    ) {
-        let Some((link, _)) = self.copies.get(block) else {
-            return;
-        };
-        let bounds = *link + (origin - Point::ORIGIN);
-        let Some(visible) = bounds.intersection(&clip) else {
-            return;
-        };
-        let c = kit.colors();
-        let size = label.min_bounds();
-        let at = Point::new(
-            bounds.center_x() - size.width / 2.,
-            bounds.center_y() - size.height / 2.,
-        );
-        renderer.with_layer(clip, |renderer| {
-            let quad = Quad {
-                bounds: visible,
-                ..Default::default()
-            };
-            renderer.fill_quad(quad, appearance::rgb(c.subtle));
-            renderer.fill_paragraph(label, at, appearance::rgb(c.online), clip);
-        });
     }
 
     pub fn text(&self, from: Position, to: Position) -> String {

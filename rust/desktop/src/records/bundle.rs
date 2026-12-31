@@ -31,14 +31,8 @@ pub(crate) struct Bundle {
     turn: u64,
     loading: bool,
     error: String,
-    copied: Vec<Copied>,
-}
-
-/// 刚刚复制过的代码块。
-struct Copied {
-    position: i64,
-    block: usize,
-    until: Instant,
+    /// 刚刚复制过的代码：所在条目、内容和提示到期的时间。
+    copied: Vec<(i64, String, Instant)>,
 }
 
 #[derive(Clone, Debug)]
@@ -47,7 +41,7 @@ pub(crate) enum BundleAction {
     More,
     Scrolled(Place),
     Body(i64, SnapshotEvent),
-    CopyCode(i64, usize, String),
+    CopyCode(i64, String),
     /// 复制提示到期。
     Faded,
     Menu(i64, Spot),
@@ -97,14 +91,10 @@ impl Bundle {
         }
     }
 
-    fn copied(&mut self, position: i64, block: usize, now: Instant) {
+    fn copied(&mut self, position: i64, code: &str, now: Instant) {
         self.copied
-            .retain(|copied| (copied.position, copied.block) != (position, block));
-        self.copied.push(Copied {
-            position,
-            block,
-            until: now + COPIED,
-        });
+            .retain(|copy| (copy.0, copy.1.as_str()) != (position, code));
+        self.copied.push((position, code.into(), now + COPIED));
     }
 }
 
@@ -156,15 +146,15 @@ impl App {
             BundleAction::Body(_, SnapshotEvent::Link(url)) => {
                 return Task::done(Action::Link(url));
             }
-            BundleAction::Body(position, SnapshotEvent::CopyCode(block, code))
-            | BundleAction::CopyCode(position, block, code) => {
-                state.copied(position, block, Instant::now());
+            BundleAction::Body(position, SnapshotEvent::CopyCode(code))
+            | BundleAction::CopyCode(position, code) => {
+                state.copied(position, &code, Instant::now());
                 let fade = Task::perform(tokio::time::sleep(COPIED), |()| BundleAction::Faded);
                 return Task::batch([iced::clipboard::write(code), fade.map(Action::from)]);
             }
             BundleAction::Faded => {
                 let now = Instant::now();
-                state.copied.retain(|copied| copied.until > now);
+                state.copied.retain(|copy| copy.2 > now);
             }
             BundleAction::Body(position, SnapshotEvent::Context(spot, subject)) => {
                 let Some(item) = state.item(state.message, position) else {
@@ -174,12 +164,16 @@ impl App {
                 if !subject.selection.is_empty() {
                     entries.push(copy("复制选中文字", subject.selection));
                 }
-                entries.push(copy("复制原文", string(&item["body"]).into()));
+                let source = match string(&item["filename"]) {
+                    "" => &item["body"],
+                    _ => &item["caption"],
+                };
+                entries.push(copy("复制原文", string(source).into()));
                 if subject.code.is_some() || subject.link.is_some() {
                     entries.push(Entry::separator());
                 }
-                if let Some((block, code)) = subject.code {
-                    let action = BundleAction::CopyCode(position, block, code);
+                if let Some(code) = subject.code {
+                    let action = BundleAction::CopyCode(position, code);
                     entries.push(Entry::plain("复制代码", action.into()));
                 }
                 if let Some(link) = subject.link {
@@ -262,13 +256,13 @@ impl App {
                 .into();
         }
         let copied = self.records.bundle.copied.iter();
-        let copied = copied.filter(|copied| copied.position == position);
+        let copied = copied.filter(|copy| copy.0 == position);
         content
             .push(snapshot(
                 kit,
                 string(&item["body"]),
                 item["markdown"] == true,
-                copied.map(|copied| copied.block).collect(),
+                copied.map(|copy| copy.1.clone()).collect(),
                 move |event| BundleAction::Body(position, event).into(),
             ))
             .into()
@@ -362,9 +356,9 @@ mod tests {
     fn copying_again_extends_the_hint() {
         let mut state = opened();
         let start = Instant::now();
-        state.copied(0, 1, start);
-        state.copied(0, 1, start + COPIED);
+        state.copied(0, "ls", start);
+        state.copied(0, "ls", start + COPIED);
         assert_eq!(state.copied.len(), 1);
-        assert_eq!(state.copied[0].until, start + 2 * COPIED);
+        assert_eq!(state.copied[0].2, start + 2 * COPIED);
     }
 }
