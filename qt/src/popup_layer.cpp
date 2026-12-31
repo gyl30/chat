@@ -59,26 +59,19 @@ class layer_shade final : public QWidget
 class popup_ghost final : public QWidget
 {
    public:
-    popup_ghost(QWidget& parent, QPixmap frame, QPoint position, qreal progress, int duration) : QWidget(&parent), frame_(std::move(frame))
+    popup_ghost(QWidget& parent, QPixmap frame, QPoint position, qreal progress, int duration)
+        : QWidget(&parent), frame_(std::move(frame)), entry_progress_(progress)
     {
         setAttribute(Qt::WA_TransparentForMouseEvents);
         auto const margins = popup_shadow_margins();
         origin_ = QPoint(margins.left(), margins.top());
         setGeometry(QRect(position, frame_.deviceIndependentSize().toSize()).marginsAdded(margins));
         animation_.setDuration(duration);
-        animation_.setStartValue(progress);
+        animation_.setStartValue(1.0);
         animation_.setEndValue(0.0);
         animation_.setEasingCurve(QEasingCurve::InCubic);
-        connect(&animation_,
-                &QVariantAnimation::valueChanged,
-                this,
-                [this](QVariant const& value)
-                {
-                    progress_ = value.toReal();
-                    update();
-                });
+        connect(&animation_, &QVariantAnimation::valueChanged, this, qOverload<>(&QWidget::update));
         connect(&animation_, &QVariantAnimation::finished, this, &QObject::deleteLater);
-        progress_ = progress;
         show();
         raise();
         animation_.start();
@@ -88,13 +81,14 @@ class popup_ghost final : public QWidget
     void paintEvent(QPaintEvent*) override
     {
         QPainter painter(this);
-        paint_popup(painter, frame_, origin_, progress_);
+        painter.setOpacity(animation_.currentValue().toReal());
+        paint_popup(painter, frame_, origin_, entry_progress_);
     }
 
    private:
     QPixmap frame_;
     QPoint origin_;
-    qreal progress_ = 1.0;
+    const qreal entry_progress_;
     QVariantAnimation animation_;
 };
 

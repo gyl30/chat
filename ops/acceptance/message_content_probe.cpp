@@ -13,10 +13,14 @@
 #include <QAbstractTextDocumentLayout>
 #include <QTextBlock>
 #include "message_model.hpp"
+#include "motion.hpp"
+#include "popup_layer.hpp"
 #include "theme_manager.hpp"
 #include "theme.hpp"
 #include "toast.hpp"
+#include <QAnimationDriver>
 #include <QApplication>
+#include <QDialog>
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QKeyEvent>
@@ -34,6 +38,65 @@
 #include <QEventLoop>
 #include <cassert>
 #include <iostream>
+
+static void check_popup_fade()
+{
+    if (motion::reduced())
+    {
+        return;
+    }
+    struct animation_clock final : QAnimationDriver
+    {
+        qint64 now = 0;
+        qint64 elapsed() const override { return now; }
+        void start() override
+        {
+            now = 0;
+            QAnimationDriver::start();
+        }
+        void step(int ms)
+        {
+            QApplication::processEvents();
+            now += ms;
+            advance();
+            QApplication::processEvents();
+        }
+    } clock;
+    struct test_dialog final : QDialog
+    {
+        using QDialog::QDialog;
+        void paintEvent(QPaintEvent*) override { QPainter(this).fillRect(rect(), Qt::green); }
+    };
+    clock.install();
+    QWidget host;
+    host.resize(820, 540);
+    popup_layer layer(host);
+    host.show();
+    test_dialog dialog(&host);
+    dialog.resize(600, 360);
+    layer.present(dialog);
+    dialog.show();
+    clock.step(0);
+    clock.step(motion::kStandardMs);
+    auto const before = host.grab().toImage();
+    auto const scale = before.devicePixelRatio();
+    auto const center = dialog.geometry().center() * scale;
+    auto const left = QPoint(qRound((dialog.x() + 2) * scale), center.y());
+    auto const top = QPoint(center.x(), qRound((dialog.y() + 2) * scale));
+    assert(before.pixelColor(center) == Qt::green);
+    dialog.close();
+    clock.step(0);
+    clock.step(motion::kFastMs * 3 / 4);
+    auto const fading = host.grab().toImage();
+    for (auto point : {center, left, top})
+    {
+        auto const color = fading.pixelColor(point);
+        assert(color != Qt::green && color.green() > color.red() + 80);
+    }
+    clock.step(motion::kFastMs);
+    assert(!layer.isVisible());
+    clock.uninstall();
+}
 
 static void check_sidebar_status(chat_widget& chat, conversation_data item)
 {
@@ -747,6 +810,7 @@ int main(int argc, char** argv)
     QCoreApplication::setOrganizationName("acceptance");
     QCoreApplication::setApplicationName("message-content");
     theme_manager::instance().load_settings();
+    check_popup_fade();
     const auto original = app.font();
     auto large = original;
     large.setPixelSize(24);
