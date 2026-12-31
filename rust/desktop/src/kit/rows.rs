@@ -15,11 +15,12 @@ use iced::{
     border,
     widget::{column, container, row, space, stack},
 };
+use std::borrow::Cow;
 
 /// 资料和设置弹窗里的整行条目。
 pub struct Line<'a> {
     pub icon: Glyph,
-    pub label: &'a str,
+    pub label: Cow<'a, str>,
     /// 右侧的数量或状态。
     pub detail: String,
     pub chevron: bool,
@@ -28,10 +29,10 @@ pub struct Line<'a> {
 }
 
 impl<'a> Line<'a> {
-    pub(crate) fn new(icon: Glyph, label: &'a str, action: Option<Action>) -> Self {
+    pub(crate) fn new(icon: Glyph, label: impl Into<Cow<'a, str>>, action: Option<Action>) -> Self {
         Self {
             icon,
-            label,
+            label: label.into(),
             detail: String::new(),
             chevron: true,
             danger: false,

@@ -1,4 +1,3 @@
-mod group;
 pub(super) mod people;
 pub(super) mod search;
 mod settings;
@@ -35,17 +34,7 @@ impl App {
             Dialog::Poll => return self.poll_form(),
             Dialog::Prompt(prompt) => return self.prompt_view(prompt),
             Dialog::Preview => return self.viewer_dialog(),
-            Dialog::Channels => ("频道", self.channel_page()),
             Dialog::Settings => ("个人设置", self.settings()),
-            Dialog::CreateGroup => ("创建或加入群聊", self.new_group()),
-            Dialog::Room(_) => (
-                if self.access(self.timeline.id).channel() {
-                    "频道设置"
-                } else {
-                    "会话设置"
-                },
-                self.details(),
-            ),
             Dialog::Search => ("搜索聊天记录", self.search(false)),
             Dialog::Bookmarks => ("我的收藏", self.search(true)),
             Dialog::Forward(messages) => ("转发到", self.forward(messages)),

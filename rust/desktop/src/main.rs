@@ -59,8 +59,13 @@ enum Dialog {
     CreateGroup,
     JoinGroup,
     JoinRequests,
+    Invite(i64),
     Room(i64),
+    Announcement(i64),
+    Description(i64),
+    MuteMember(i64, i64),
     Channels,
+    Publish(i64),
     Readers(i64),
     EditMessage(i64),
     Preview,
@@ -103,23 +108,18 @@ enum Field {
     Search,
     StartDate,
     EndDate,
-    Title,
-    Notice,
-    About,
     Nickname,
     Signature,
     CurrentPassword,
     NewPassword,
     RepeatPassword,
-    Token,
     Edit,
-    ChannelQuery,
-    ChannelTitle,
-    KeyName,
 }
 
 #[derive(Clone, Debug)]
 enum Action {
+    /// 只读输入框的修改，不做任何事。
+    Ignore,
     Input(Field, String),
     CancelDrag,
     Connect,
@@ -157,11 +157,6 @@ enum Action {
     Accept,
     EditPrompt(String),
     SubmitPrompt,
-    Browse(bool),
-    CreateChannel,
-    ManageKeys(i64),
-    CopyPublishKey,
-    ToggleCreate,
     Open(i64, Option<i64>),
     Unpin {
         room: i64,
@@ -204,7 +199,6 @@ enum Action {
     Record(records::RecordAction),
     Retry(i64),
     Remove(i64),
-    ToggleMember(i64),
     Copy(String),
     /// 消息列表中的点按、双击和右键。
     Row(chat::RowEvent),
@@ -239,10 +233,8 @@ struct Directory {
     folders: Vec<Value>,
     members: Vec<Value>,
     members_room: i64,
-    join_requests: Vec<Value>,
     blocks: Vec<Value>,
     devices: Vec<Value>,
-    invite: String,
 }
 
 #[derive(Default)]
@@ -285,16 +277,11 @@ struct Timeline {
 #[derive(Default)]
 struct Form {
     search: String,
-    title: String,
-    token: String,
-    notice: String,
-    about: String,
     nickname: String,
     signature: String,
     current_password: String,
     new_password: String,
     repeat_password: String,
-    members: BTreeSet<i64>,
 }
 
 #[derive(Default)]
@@ -334,7 +321,6 @@ struct App {
     /// 登录页上的状态文字。
     status: String,
     data: Directory,
-    channels: channels::Channels,
     people: panels::people::People,
     form: Form,
     timeline: Timeline,
@@ -601,9 +587,7 @@ impl App {
         };
         self.media
             .reshape_avatars(self.skin().metrics.radius.avatar_percent);
-        if !self.dialogs.contains(&Dialog::Channels) {
-            self.channels.keys = Default::default();
-        }
+        self.forget_publish_secret();
         if self.popup.is_none() {
             self.timeline.subject = None;
         }
@@ -689,7 +673,7 @@ impl App {
                     "username"
                 });
             }
-            Action::Sidebar(SidebarAction::Arrow(up)) if self.moves_rows() => {
+            Action::Sidebar(SidebarAction::Arrow(up)) if !self.in_chat() => {
                 return self.people_update(panels::people::PeopleAction::Arrow(up));
             }
             Action::Sidebar(action) => return self.sidebar_update(action),
@@ -728,6 +712,7 @@ impl App {
             Action::Connect => {}
             Action::ChangePassword => self.change_password(),
             Action::Input(_, _) if self.user == 0 && self.client.is_some() => {}
+            Action::Ignore => {}
             Action::People(action) => return self.people_update(action),
             Action::Input(field, value) => {
                 self.input(field, value);
@@ -854,44 +839,11 @@ impl App {
                     return self.handle((prompt.then)(prompt.subject, prompt.value));
                 }
             }
-            Action::Browse(more) => self.browse_channels(more),
-            Action::ToggleCreate => {
-                self.channels.show_create = !self.channels.show_create;
-                return operation::focus(if self.channels.show_create {
-                    "channel-title"
-                } else {
-                    "channels"
-                });
-            }
-            Action::ManageKeys(channel) => {
-                self.channels.keys = Default::default();
-                self.channels.keys.channel = channel;
-                if channel > 0 {
-                    self.call("list_publish_keys", json!({"conversation":channel}));
-                }
-            }
-            Action::CopyPublishKey => {
-                if let Some(secret) = self.channels.keys.secret.take() {
-                    self.notify("发布密钥已复制，请妥善保存");
-                    return iced::clipboard::write(secret);
-                }
-            }
-            Action::CreateChannel => {
-                let title = self.channels.title.trim();
-                if title.is_empty() || title.len() > 256 {
-                    self.fail("请输入频道名称，最多 256 字节")
-                } else if !self.channels.creating {
-                    self.channels.creating =
-                        self.submit(Command::Call("create_channel", json!({"title":title})));
-                }
-            }
             Action::Open(conversation, around) => return self.open(conversation, around),
             Action::Confirm(label, method, params) => {
-                let (text, verb) = self
-                    .channel_confirmation(method, &params)
-                    .unwrap_or_else(|| (format!("确认{label}？"), label));
+                let text = format!("确认{label}？");
                 let then = Action::Call(method, params);
-                self.push_dialog(Dialog::Confirm(Confirm::new(label, text, verb, then)));
+                self.push_dialog(Dialog::Confirm(Confirm::new(label, text, label, then)));
             }
             Action::Escape => {
                 if self.popup.as_mut().is_some_and(kit::Popup::leave) {
@@ -912,10 +864,6 @@ impl App {
                 if self.timeline.menu != Menu::Closed {
                     self.timeline.menu = Menu::Closed;
                     return Task::none();
-                }
-                if self.dialog() == Some(&Dialog::Channels) && self.channels.show_create {
-                    self.channels.show_create = false;
-                    return operation::focus("channels");
                 }
                 if !self.in_chat() {
                     return self.close_top();
@@ -1019,11 +967,6 @@ impl App {
             Action::Remove(mid) => {
                 self.submit(Command::Remove(mid));
             }
-            Action::ToggleMember(uid) => {
-                if !self.form.members.remove(&uid) {
-                    self.form.members.insert(uid);
-                }
-            }
             Action::Row(event) => return self.row_event(event),
             Action::Link(url) => {
                 let open = move || chat_ui_media::rich_text::open_link(&url);
@@ -1061,18 +1004,11 @@ impl App {
             Field::Search => &mut self.form.search,
             Field::StartDate => &mut self.search.since,
             Field::EndDate => &mut self.search.until,
-            Field::Title => &mut self.form.title,
-            Field::Notice => &mut self.form.notice,
-            Field::About => &mut self.form.about,
             Field::Nickname => &mut self.form.nickname,
             Field::Signature => &mut self.form.signature,
             Field::CurrentPassword => &mut self.form.current_password,
             Field::NewPassword => &mut self.form.new_password,
             Field::RepeatPassword => &mut self.form.repeat_password,
-            Field::Token => &mut self.form.token,
-            Field::ChannelQuery => &mut self.channels.query,
-            Field::KeyName => &mut self.channels.keys.name,
-            Field::ChannelTitle => &mut self.channels.title,
             Field::Edit => &mut self.timeline.edit.text,
         };
         *target = value;

@@ -78,13 +78,16 @@ impl App {
             Dialog::Friends => Some(self.friend_rows()),
             Dialog::AddFriend => Some(self.found_rows()),
             Dialog::Groups => Some(self.group_rows()),
+            Dialog::CreateGroup | Dialog::Invite(_) => Some(self.picker_rows()),
+            Dialog::Channels => Some(self.channel_rows()),
+            Dialog::Room(room)
+                if *room == self.people.room.id
+                    && self.people.room.page == super::room::Page::Overview =>
+            {
+                Some(self.member_rows())
+            }
             _ => None,
         }
-    }
-
-    /// 方向键现在应该移动弹窗中的列表，而不是会话列表。
-    pub(crate) fn moves_rows(&self) -> bool {
-        self.rows().is_some()
     }
 
     pub(super) fn move_row(&mut self, up: bool) -> Task<Action> {
@@ -93,6 +96,9 @@ impl App {
         };
         let next = step(&rows.ids, self.people.current.as_deref(), up).cloned();
         self.people.current.clone_from(&next);
+        if self.dialog() == Some(&Dialog::Channels) {
+            self.select_current_channel();
+        }
         match next {
             Some(row) => {
                 operation::focus(row.clone()).chain(iced::advanced::widget::operate(Reveal {

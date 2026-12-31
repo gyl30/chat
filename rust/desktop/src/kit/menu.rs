@@ -162,6 +162,8 @@ enum Style {
     Menu,
     /// 覆盖在下拉框上的选项列表，宽度与下拉框相同，当前项与下拉框重合。
     Combo { current: usize },
+    /// 右边与按钮右边对齐的菜单。
+    Right,
     /// 与上方控件等宽的菜单。
     Wide,
 }
@@ -197,6 +199,11 @@ impl Popup {
     /// 在按钮下方弹出；下方放不下时改到上方。
     pub(crate) fn below(spot: Spot, entries: Vec<Entry>) -> Action {
         Self::at(spot.bounds, entries, Style::Menu)
+    }
+
+    /// 在按钮下方弹出，右边与按钮对齐。
+    pub(crate) fn below_right(spot: Spot, entries: Vec<Entry>) -> Action {
+        Self::at(spot.bounds, entries, Style::Right)
     }
 
     /// 在输入框下方弹出，与输入框等宽。
@@ -624,6 +631,7 @@ impl App {
             let mut anchor = popup.anchor;
             match popup.style {
                 Style::Menu => {}
+                Style::Right => anchor.x += anchor.width - size.width,
                 Style::Wide => size.width = anchor.width,
                 Style::Combo { current } => {
                     size.width = anchor.width.max(size.width);

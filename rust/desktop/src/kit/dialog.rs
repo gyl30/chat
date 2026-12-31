@@ -105,9 +105,9 @@ impl Kit {
     pub(crate) fn dialog_title<'a>(self, title: impl Into<String>, back: Option<Action>) -> Ui<'a> {
         let sizes = self.metrics();
         let title = title.into();
-        let mut bar = row![].align_y(Center);
         let mut padding = margins(sizes.dialog.title_margins);
         let mut height = f32::from(sizes.dialog.close_button);
+        let mut leading = None;
         if let Some(back) = back {
             let button = self.tool(
                 icon!("back"),
@@ -117,8 +117,8 @@ impl Kit {
                 "返回",
                 Some(back),
             );
-            bar = bar.push(button);
-            bar = bar.push(space::horizontal().width(f32::from(sizes.setting.header_spacing)));
+            let gap = space::horizontal().width(f32::from(sizes.setting.header_spacing));
+            leading = Some(row![button, gap].into());
             padding = margins(sizes.setting.header_margins);
             height = f32::from(sizes.setting.header_button);
         }
@@ -133,37 +133,51 @@ impl Kit {
         } else {
             Size::Display
         };
-        let strip = skin.map(|skin| if self.faded { skin.bar_faded } else { skin.bar });
+        let strip = self.title_strip();
         let mut label =
             label(self, title.clone(), size).wrapping(iced::widget::text::Wrapping::None);
         if let Some(strip) = strip {
             label = label.color(color(strip.ink));
         }
         let mut label = container(label).clip(true);
-        if sizes.title_bar.center_title && !title.is_empty() {
-            label = label.padding([0, 8]);
-            if let Some(shade) = strip.and_then(|strip| strip.label) {
-                label = label.style(move |_| container::background(color(shade)));
+        let title: Ui<'a> = if sizes.title_bar.center_title {
+            if !title.is_empty() {
+                label = label.padding([0, 8]);
+                if let Some(shade) = strip.and_then(|strip| strip.label) {
+                    label = label.style(move |_| container::background(color(shade)));
+                }
             }
-        }
+            row![space::horizontal(), label, space::horizontal()].into()
+        } else {
+            label.width(Fill).into()
+        };
+        self.title_bar(leading, title, padding, height)
+    }
+
+    fn title_strip(self) -> Option<super::skin::Bar> {
+        self.classic()
+            .map(|skin| if self.faded { skin.bar_faded } else { skin.bar })
+    }
+
+    /// 标题位置放任意内容的标题栏，`leading` 是返回按钮。
+    pub(crate) fn title_bar<'a>(
+        self,
+        leading: Option<Ui<'a>>,
+        title: Ui<'a>,
+        padding: Padding,
+        height: f32,
+    ) -> Ui<'a> {
+        let sizes = self.metrics();
         let mut line = row![].align_y(Center);
-        line = if sizes.title_bar.close_left {
-            line.push(self.close_button()).push(bar)
-        } else {
-            line.push(bar)
-        };
-        line = if sizes.title_bar.center_title {
-            line.push(space::horizontal())
-                .push(label)
-                .push(space::horizontal())
-        } else {
-            line.push(label.width(Fill))
-        };
+        if sizes.title_bar.close_left {
+            line = line.push(self.close_button());
+        }
+        line = line.push(leading).push(title);
         if !sizes.title_bar.close_left {
             line = line.push(self.close_button());
         }
         let line = container(line.padding(padding));
-        let bar: Ui<'a> = match strip {
+        let bar: Ui<'a> = match self.title_strip() {
             Some(strip) => {
                 let corner = f32::from(sizes.radius.dialog);
                 press(line.height(height + padding.top + padding.bottom))

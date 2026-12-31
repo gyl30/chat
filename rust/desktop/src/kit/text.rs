@@ -75,23 +75,44 @@ impl Kit {
 
     /// 单行文字的实际宽度，用来决定菜单宽度和省略位置。
     pub(crate) fn width(self, value: &str, size: Size, font: iced::Font) -> f32 {
+        self.measure(value, size, font, iced::Size::INFINITE).width
+    }
+
+    /// 按给定宽度换行后的高度。
+    pub(crate) fn wrapped_height(self, value: &str, size: Size, width: f32) -> f32 {
+        let bounds = iced::Size::new(width, f32::INFINITY);
+        self.measure(value, size, self.regular_font(), bounds)
+            .height
+    }
+
+    fn measure(self, value: &str, size: Size, font: iced::Font, bounds: iced::Size) -> iced::Size {
         use iced::advanced::{
             graphics::text::Paragraph,
             text::{Alignment, Paragraph as _, Shaping, Text, Wrapping},
         };
         Paragraph::with_text(Text {
             content: value,
-            bounds: iced::Size::INFINITE,
+            bounds,
             size: self.px(size).into(),
-            line_height: LineHeight::Relative(LINE),
+            line_height: LineHeight::Absolute(Pixels(self.line(size))),
             font,
             align_x: Alignment::Default,
             align_y: iced::alignment::Vertical::Top,
             shaping: Shaping::Advanced,
-            wrapping: Wrapping::None,
+            wrapping: if bounds.width.is_finite() {
+                Wrapping::default()
+            } else {
+                Wrapping::None
+            },
         })
         .min_bounds()
-        .width
+    }
+
+    /// 资料和设置中各部分的小标题。
+    pub(crate) fn section_heading<'a>(self, value: &'a str) -> super::Ui<'a> {
+        self.semibold(value, Size::Meta)
+            .color(rgb(self.colors().text_secondary))
+            .into()
     }
 
     /// 单行放不下时在末尾省略，宽度按像素计算，与 Qt 的 elidedText 一致。
@@ -135,5 +156,28 @@ impl Kit {
             0 => "…".into(),
             kept => format!("{}…", &value[..ends[kept - 1]]),
         }
+    }
+
+    /// 单行放不下时省略中间部分。
+    pub(crate) fn elide_middle(
+        self,
+        value: &str,
+        size: Size,
+        font: iced::Font,
+        width: f32,
+    ) -> String {
+        use unicode_segmentation::UnicodeSegmentation;
+        if self.width(value, size, font) <= width {
+            return value.into();
+        }
+        let parts: Vec<&str> = value.graphemes(true).collect();
+        let cut = |kept: usize| {
+            let head = kept.div_ceil(2);
+            let tail = parts.len() - (kept - head);
+            format!("{}…{}", parts[..head].concat(), parts[tail..].concat())
+        };
+        let counts: Vec<usize> = (0..parts.len()).collect();
+        let kept = counts.partition_point(|&kept| self.width(&cut(kept), size, font) <= width);
+        cut(kept.saturating_sub(1))
     }
 }

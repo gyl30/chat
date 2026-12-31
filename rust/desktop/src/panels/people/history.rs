@@ -96,7 +96,12 @@ impl App {
             .filter(|(_, present)| *present)
             .map(|(((_, label), icon), _)| {
                 let open = Action::Show(Dialog::Shared(history.room));
-                self.kit().entry(Line::new(icon, label, Some(open))).into()
+                self.kit()
+                    .entry(Line {
+                        chevron: false,
+                        ..Line::new(icon, *label, Some(open))
+                    })
+                    .into()
             })
             .collect()
     }

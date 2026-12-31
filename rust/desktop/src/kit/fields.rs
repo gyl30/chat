@@ -147,11 +147,17 @@ impl Kit {
 
     /// 单行输入框，高度与 Qt 的 QLineEdit 相同。
     pub(crate) fn input<'a>(self, placeholder: &str, value: &str) -> Input<'a> {
+        self.input_sized(placeholder, value, Size::Body)
+    }
+    /// 字号不同的单行输入框，高度不变。
+    pub(crate) fn input_sized<'a>(self, placeholder: &str, value: &str, size: Size) -> Input<'a> {
         let height = f32::from(self.metrics().control.input) + 2.;
-        Input(self.rim(
-            self.sized_field(placeholder, value, Size::Body, height),
-            false,
-        ))
+        Input(self.rim(self.sized_field(placeholder, value, size, height), false))
+    }
+
+    /// 只读的单行内容，可以选择和复制。
+    pub(crate) fn read_only<'a>(self, placeholder: &str, value: &str) -> Input<'a> {
+        self.input(placeholder, value).on_input(|_| Action::Ignore)
     }
 
     /// 带放大镜的搜索框。`make` 用来补充 id 和回调。

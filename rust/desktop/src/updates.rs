@@ -116,8 +116,6 @@ impl App {
         if self.connected && readers == Readers::Group {
             self.call("get_members", json!({"conversation":id}));
         }
-        self.data.invite.clear();
-        self.data.join_requests.clear();
         self.load_page();
         if self.connected && self.conversation()["marked_unread"] == true {
             self.call("set_unread_mark", json!({"conversation":id,"marked":false}));
@@ -154,13 +152,7 @@ impl App {
         if matches!(dialog, Dialog::Poll) {
             return self.show_record(dialog);
         }
-        self.form.members.clear();
         match &dialog {
-            Dialog::Channels => self.browse_channels(false),
-            Dialog::CreateGroup => {
-                self.form.title.clear();
-                self.form.token.clear()
-            }
             Dialog::Settings => {
                 self.call("get_user_profile", json!({"user":self.user}));
                 self.call("list_login_sessions", json!({}));
@@ -169,21 +161,6 @@ impl App {
             Dialog::Bookmarks => {
                 self.form.search.clear();
                 self.call("list_message_bookmarks", json!({}));
-            }
-            Dialog::Room(_) => {
-                let id = self.timeline.id;
-                self.form.title = string(&self.conversation()["username"]).into();
-                self.form.notice = string(&self.conversation()["announcement"]).into();
-                self.form.about = string(&self.conversation()["description"]).into();
-                if self.access(id) == Access::Group {
-                    self.call("get_members", json!({"conversation":id}));
-                }
-                if self.access(id) == Access::Group
-                    && number(&self.conversation()["speech_role"]) > 0
-                {
-                    self.call("get_group_invite", json!({"conversation":id}));
-                    self.call("get_group_join_requests", json!({"conversation":id}));
-                }
             }
             _ => {}
         }
@@ -261,8 +238,6 @@ impl App {
                 self.timeline.loading = false;
                 self.timeline.opening = false;
                 self.page_changes = Default::default();
-                self.channels.loading = false;
-                self.channels.creating = false;
                 self.connected = false;
                 self.review_uploads();
                 self.dialogs.retain(|dialog| *dialog != Dialog::Preview);
@@ -294,8 +269,6 @@ impl App {
                             return Task::none();
                         }
                     }
-                    "list_channels" => self.channels.loading = false,
-                    "create_channel" => self.channels.creating = false,
                     _ => {}
                 }
                 self.fail(reason);
@@ -419,7 +392,7 @@ impl App {
         self.close_dialogs();
     }
 
-    fn remove_conversation(&mut self, id: i64) {
+    pub(super) fn remove_conversation(&mut self, id: i64) {
         self.files.strips.take(id);
         self.unsaved.remove(&id);
         self.positions.remove(&id);
@@ -451,9 +424,6 @@ impl App {
             "conversation_view" | "conversation" | "join_request" => {
                 if p["action"] == "clear" {
                     self.recent.take(number(&p["conversation"]));
-                }
-                if method == "conversation" && self.dialog() == Some(&Dialog::Channels) {
-                    self.refresh_channel(number(&p["conversation"]));
                 }
                 if p["removed"] == true {
                     self.remove_conversation(number(&p["conversation"]));
@@ -537,47 +507,6 @@ impl App {
     fn reply(&mut self, method: &str, p: Value, r: Value) -> Task<Action> {
         let active = p["conversation"] == self.timeline.id;
         match method {
-            "list_channels" => self.receive_channels(&p, r),
-            "list_publish_keys" | "create_publish_key" | "revoke_publish_key"
-                if self.dialog() == Some(&Dialog::Channels)
-                    && p["conversation"] == self.channels.keys.channel =>
-            {
-                if method == "list_publish_keys" {
-                    self.channels.keys.items = r["keys"].as_array().cloned().unwrap_or_default();
-                } else {
-                    if method == "create_publish_key" {
-                        self.channels.keys.secret = r["token"].as_str().map(str::to_owned);
-                        self.channels.keys.name.clear();
-                    }
-                    self.call(
-                        "list_publish_keys",
-                        json!({"conversation":self.channels.keys.channel}),
-                    );
-                }
-            }
-            "create_channel" | "subscribe_channel" => {
-                let id = if method == "create_channel" {
-                    self.channels.creating = false;
-                    self.channels.title.clear();
-                    self.channels.show_create = false;
-                    number(&r["conversation"])
-                } else {
-                    number(&p["conversation"])
-                };
-                if id > 0 {
-                    return self.open(id, None);
-                }
-            }
-            "unsubscribe_channel" | "delete_channel" => {
-                let id = number(&p["conversation"]);
-                self.remove_conversation(id);
-                if active || (self.timeline.id == 0 && self.in_chat()) {
-                    if !self.refresh_channel(id) {
-                        return self.show(Dialog::Channels);
-                    }
-                    self.push_dialog(Dialog::Channels);
-                }
-            }
             "get_contacts" => self.data.contacts = r,
             "get_friend_requests" => self.data.requests = r,
             "get_presence" => {
@@ -622,11 +551,6 @@ impl App {
                 {
                     self.data.members_room = number(&p["conversation"]);
                     self.data.members = items(&r["members"]).to_vec()
-                }
-            }
-            "get_group_join_requests" => {
-                if active {
-                    self.data.join_requests = items(&r["requests"]).to_vec()
                 }
             }
             "message_search_scopes" => self.search.scopes = items(&r).to_vec(),
@@ -681,13 +605,7 @@ impl App {
                 }
             }
             "respond_friend_request" | "unblock_user" => self.reload_contacts(),
-            "open_direct_conversation" | "create_group" | "join_group" => {
-                if r["state"] == "pending" || number(&r["conversation"]) <= 0 {
-                    self.notify("已提交入群申请")
-                } else {
-                    return self.open(number(&r["conversation"]), None);
-                }
-            }
+            "open_direct_conversation" => return self.open(number(&r["conversation"]), None),
             "get_user_profile" => {
                 if r["id"] == self.user {
                     self.form.nickname = string(&r["nickname"]).into();
@@ -702,11 +620,6 @@ impl App {
             "revoke_login_session" | "revoke_other_login_sessions" | "change_password" => {
                 self.notify("账号安全设置已更新");
                 self.call("list_login_sessions", json!({}));
-            }
-            "get_group_invite" | "create_group_invite" | "revoke_group_invite" => {
-                if active {
-                    self.data.invite = string(&r["token"]).into()
-                }
             }
             "send_message" => {
                 if active && self.timeline.anchor.is_some() {
@@ -734,26 +647,12 @@ impl App {
                 }
             }
             "pin_group_message" | "unpin_group_message" => {}
-            "leave_group" | "dissolve_group" | "hide_conversation" => {
+            "hide_conversation" => {
                 if active {
                     self.close_timeline();
                 }
             }
-            _ => {
-                self.notify("已更新");
-                if self.dialog() == Some(&Dialog::Room(self.timeline.id))
-                    && active
-                    && self.access(self.timeline.id) == Access::Group
-                {
-                    self.call("get_members", json!({"conversation":self.timeline.id}));
-                    if method == "respond_group_join_request" {
-                        self.call(
-                            "get_group_join_requests",
-                            json!({"conversation":self.timeline.id}),
-                        );
-                    }
-                }
-            }
+            _ => {}
         }
         Task::none()
     }
@@ -1120,14 +1019,5 @@ mod tests {
         let _ = app.notification("conversation", json!({"conversation":7,"removed":true}));
         assert!(!app.unsaved.contains(&7));
         assert_eq!(app.drafts[&7].text, "准备发布");
-    }
-
-    #[test]
-    fn late_unsubscribe_keeps_the_new_room_open() {
-        let mut app = channel_app();
-        let _ = app.reply("unsubscribe_channel", json!({"conversation":8}), json!({}));
-        assert!(app.in_chat());
-        assert_eq!(app.timeline.id, 7);
-        assert_eq!(app.hits, [json!({"conversation":7})]);
     }
 }

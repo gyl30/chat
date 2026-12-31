@@ -285,17 +285,8 @@ impl App {
         .into()
     }
 
-    pub(crate) fn avatar_tools(&self, group: bool) -> Ui<'_> {
-        let (name, id, params) = if group {
-            (
-                name(self.conversation()),
-                self.timeline.id,
-                json!({"conversation":self.timeline.id}),
-            )
-        } else {
-            (self.account.username.as_str(), self.user, json!({}))
-        };
-        let image = self.avatar(name, id, group);
+    pub(crate) fn avatar_tools(&self) -> Ui<'_> {
+        let image = self.avatar(&self.account.username, self.user, false);
         if self.media.avatars.editing {
             return row![image, view::hint("正在更新头像…")]
                 .align_y(iced::Center)
@@ -304,11 +295,8 @@ impl App {
         }
         row![
             image,
-            view::link(
-                "更换头像",
-                Action::Media(MediaAction::Choose(group.then_some(self.timeline.id)))
-            ),
-            view::danger("清除头像", "clear_avatar", params)
+            view::link("更换头像", Action::Media(MediaAction::Choose(None))),
+            view::danger("清除头像", "clear_avatar", json!({}))
         ]
         .align_y(iced::Center)
         .spacing(6)

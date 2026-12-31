@@ -1,10 +1,17 @@
 //! 好友、群聊和频道的弹窗。每个弹窗取回的数据只放在它自己的状态里。
 mod add_friend;
+mod channels;
 mod friends;
 mod groups;
 mod history;
+mod join;
+mod manage;
+mod members;
+mod picker;
 mod profile;
+mod publish;
 mod requests;
+mod room;
 mod rows;
 
 use super::*;
@@ -31,6 +38,11 @@ pub(crate) struct People {
     groups: groups::Groups,
     history: history::History,
     requests: requests::Requests,
+    room: room::Room,
+    picker: picker::Picker,
+    join: join::Join,
+    channels: channels::Channels,
+    publish: publish::Publish,
 }
 
 #[derive(Clone, Debug)]
@@ -41,6 +53,11 @@ pub(crate) enum PeopleAction {
     Groups(groups::Event),
     Requests(requests::Event),
     History(history::Event),
+    Room(room::Event),
+    Picker(picker::Event),
+    Join(join::Event),
+    Channels(channels::Event),
+    Publish(publish::Event),
     Arrow(bool),
     /// 打开与该好友的会话。
     Chat(i64),
@@ -67,6 +84,15 @@ impl People {
     }
 }
 
+/// 群名和频道名：不能为空白，最多 256 字节，不含控制书写方向的字符。
+fn valid_title(title: &str) -> bool {
+    !title.trim().is_empty()
+        && title.len() <= 256
+        && !title
+            .chars()
+            .any(|c| c == '\0' || chat_protocol::directional(c))
+}
+
 fn contains(user: &Value, needle: &str) -> bool {
     ["remark", "nickname", "username"]
         .iter()
@@ -80,7 +106,16 @@ fn needle(query: &str) -> String {
 impl App {
     /// 准备弹窗的内容并开始加载。不能打开时返回需要提示的原因。
     pub(crate) fn open_people(&mut self, dialog: &Dialog) -> Result<Task<Action>, &'static str> {
-        if !matches!(dialog, Dialog::User(_)) {
+        if matches!(
+            dialog,
+            Dialog::Friends
+                | Dialog::AddFriend
+                | Dialog::Groups
+                | Dialog::CreateGroup
+                | Dialog::Invite(_)
+                | Dialog::Room(_)
+                | Dialog::Channels
+        ) {
             self.people.current = None;
         }
         Ok(match *dialog {
@@ -89,6 +124,13 @@ impl App {
             Dialog::User(user) => self.open_profile(user),
             Dialog::Groups => self.open_groups(),
             Dialog::JoinRequests => self.open_requests(None),
+            Dialog::CreateGroup => self.open_picker(None)?,
+            Dialog::Invite(room) => self.open_picker(Some(room))?,
+            Dialog::JoinGroup => self.open_join(),
+            Dialog::Room(room) if self.access(room).channel() => self.open_channels(room)?,
+            Dialog::Room(room) => self.open_room(room),
+            Dialog::Channels => self.open_channels(0)?,
+            Dialog::Publish(room) => self.open_publish(room),
             _ => Task::none(),
         })
     }
@@ -100,6 +142,15 @@ impl App {
             Dialog::User(user) => self.profile_view(*user),
             Dialog::Groups => self.groups_view(),
             Dialog::JoinRequests => self.requests_dialog(),
+            Dialog::CreateGroup | Dialog::Invite(_) => self.picker_view(),
+            Dialog::JoinGroup => self.join_view(),
+            Dialog::Room(room) if *room == self.people.channels.focus => self.channels_view(),
+            Dialog::Room(_) => self.room_view(),
+            Dialog::Announcement(_) => self.announcement_view(),
+            Dialog::Description(_) => self.description_view(),
+            Dialog::MuteMember(..) => self.mute_view(),
+            Dialog::Channels => self.channels_view(),
+            Dialog::Publish(_) => self.publish_view(),
             _ => return None,
         })
     }
@@ -112,6 +163,11 @@ impl App {
             PeopleAction::Groups(event) => self.groups_update(event),
             PeopleAction::Requests(event) => self.requests_update(event),
             PeopleAction::History(event) => self.history_update(event),
+            PeopleAction::Room(event) => self.room_update(event),
+            PeopleAction::Picker(event) => self.picker_update(event),
+            PeopleAction::Join(event) => self.join_update(event),
+            PeopleAction::Channels(event) => self.channels_update(event),
+            PeopleAction::Publish(event) => self.publish_update(event),
             PeopleAction::Arrow(up) => self.move_row(up),
             PeopleAction::Chat(user) => self.chat_with(user),
             PeopleAction::Copy(text) => iced::clipboard::write(text),
@@ -131,10 +187,17 @@ impl App {
             Event::Notification(method, params) => Task::batch([
                 self.profile_changed(method, params),
                 self.history_changed(method, params),
+                self.room_notified(method, params),
             ]),
-            Event::Conversations(_) | Event::Conversation(_) => self.requests_changed(),
+            Event::Conversations(_) | Event::Conversation(_) => {
+                self.room_changed();
+                self.requests_changed()
+            }
             Event::Offline => {
                 self.requests_offline();
+                self.room_offline();
+                self.join_offline();
+                self.channels_offline();
                 Task::none()
             }
             _ => Task::none(),
@@ -197,7 +260,7 @@ impl App {
         let id = number(&user["id"]);
         let online = self.data.presence.is_online(id);
         Person {
-            avatar: self.avatar_sized(string(&user["username"]), id, false, ROW_AVATAR),
+            avatar: self.avatar_sized(name(user), id, false, ROW_AVATAR),
             avatar_size: ROW_AVATAR,
             on_avatar: Some(Action::Show(Dialog::User(id))),
             name: name(user).to_owned(),

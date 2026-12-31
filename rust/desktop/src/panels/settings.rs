@@ -56,7 +56,7 @@ impl App {
                 link("退出登录", Action::Logout)
             ]
             .align_y(Center),
-            self.avatar_tools(false),
+            self.avatar_tools(),
             input("昵称", &f.nickname, Field::Nickname),
             input("个性签名", &f.signature, Field::Signature),
             btn(
