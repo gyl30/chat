@@ -104,7 +104,7 @@ impl App {
     }
 
     pub(crate) fn refine(&mut self, filter: Filter) {
-        let saved = self.page == Page::Bookmarks;
+        let saved = self.dialog() == Some(&Dialog::Bookmarks);
         let search = &mut self.search;
         search.current = None;
         match filter {
@@ -120,18 +120,15 @@ impl App {
             Filter::Sender(Choice(id, _)) => search.sender = (id > 0).then_some(id),
             Filter::Mention(mentions) => search.mentions = mentions,
             Filter::Run => match search.params(&self.form.search, saved) {
-                Ok(p) => {
-                    self.info.clear();
-                    self.call(
-                        if saved {
-                            "list_message_bookmarks"
-                        } else {
-                            "search_all_messages"
-                        },
-                        p,
-                    )
-                }
-                Err(e) => self.info = e.into(),
+                Ok(p) => self.call(
+                    if saved {
+                        "list_message_bookmarks"
+                    } else {
+                        "search_all_messages"
+                    },
+                    p,
+                ),
+                Err(e) => self.fail(e),
             },
             Filter::Reset => {
                 self.form.search.clear();
@@ -147,7 +144,7 @@ impl App {
 
     pub(crate) fn next_hit(&mut self, reverse: bool) -> Task<Action> {
         let n = self.hits.len();
-        if n == 0 || self.page != Page::Search {
+        if n == 0 || self.dialog() != Some(&Dialog::Search) {
             return Task::none();
         }
         let idx = match self.search.current {

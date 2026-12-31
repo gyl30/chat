@@ -63,7 +63,7 @@ fn pattern(theme: &Theme) -> sk::Shader<'static> {
         tile().as_ref(),
         sk::SpreadMode::Repeat,
         sk::FilterQuality::Bilinear,
-        theme.pattern_opacity,
+        theme.opacity.background_pattern,
         sk::Transform::from_scale(scale, scale),
     )
 }

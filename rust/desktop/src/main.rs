@@ -8,6 +8,8 @@ mod emoji;
 mod files;
 mod frame;
 mod icons;
+#[allow(dead_code, unused_imports)]
+mod kit;
 mod links;
 mod login;
 mod media;
@@ -27,6 +29,7 @@ use chat_client::{Client, Command, Draft, Event, Login, Pending};
 use chat_ui_media::scale::UiScale;
 use iced::{Element, Subscription, Task, Theme, keyboard, widget::operation};
 use icons::Icon;
+use kit::{Confirm, Prompt};
 use serde_json::{Value, json};
 use sidebar::SidebarMenu;
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -38,28 +41,58 @@ fn main() -> iced::Result {
         .title("Chat")
         .window(frame::settings())
         .centered()
+        .default_font(appearance::default_font())
         .theme(App::theme)
         .scale_factor(|_| UiScale::factor())
         .subscription(App::subscription)
         .run()
 }
 
-#[derive(Default, Clone, Debug, PartialEq)]
-enum Page {
-    #[default]
-    Chat,
-    Contacts,
-    Channels,
-    Person(i64),
-    NewGroup,
-    Search,
-    Bookmarks,
+/// 叠在工作区上面的弹窗，后打开的在上面。
+#[derive(Clone, Debug, PartialEq)]
+enum Dialog {
     Settings,
-    Details,
-    Forward(i64),
+    Profile,
+    Sessions,
+    Password,
+    Blocked,
+    Registration,
+    Friends,
+    AddFriend,
+    User(i64),
+    Groups,
+    CreateGroup,
+    JoinGroup,
+    JoinRequests,
+    Room(i64),
+    Channels,
+    Readers(i64),
+    EditMessage(i64),
+    Preview,
+    Search,
+    Shared(i64),
+    Bookmarks,
+    Forward(Vec<i64>),
+    Bundle,
     Poll,
     Voters,
-    Bundle,
+    Link(String),
+    Confirm(Confirm),
+    Prompt(Prompt),
+}
+
+/// 与服务器的连接进度，聊天标题下方的提示据此显示。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Connection {
+    #[default]
+    Online,
+    Connecting,
+    Restoring,
+    Waiting {
+        seconds: u64,
+    },
+    /// 刚刚恢复，短暂显示后回到 Online。
+    Restored,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -99,7 +132,10 @@ enum Action {
     Input(Field, String),
     Quick(sidebar::QuickAction),
     DragRoom(i64),
-    DropRoom { target: Option<i64>, folder: i64 },
+    DropRoom {
+        target: Option<i64>,
+        folder: i64,
+    },
     CancelDrag,
     Connect,
     ChangePassword,
@@ -109,7 +145,7 @@ enum Action {
     ToggleRegistration,
     SelectAccount(String),
     Frame(frame::Control),
-    WindowResized(iced::window::Id),
+    WindowResized(iced::window::Id, iced::Size),
     Maximized(bool),
     ServerOptions,
     Events(Vec<Event>),
@@ -121,17 +157,31 @@ enum Action {
     SystemTheme(iced::theme::Mode),
     Media(media::MediaAction),
     Logout,
-    Show(Page),
+    /// 不等倒计时，立即重连。
+    Reconnect,
+    Show(Dialog),
+    /// 关闭最上层弹窗。
+    Close,
+    Popup(kit::PopupEvent),
+    PopupKey(kit::Key),
+    Toast(kit::ToastEvent),
+    Ask(Confirm),
+    /// 确认框中的操作按钮：先关闭确认框，再执行。
+    Accept,
+    EditPrompt(String),
+    SubmitPrompt,
     Browse(bool),
     CreateChannel,
     ManageKeys(i64),
     CopyPublishKey,
     ToggleCreate,
     Open(i64, Option<i64>),
-    Unpin { room: i64, message: i64 },
+    Unpin {
+        room: i64,
+        message: i64,
+    },
     Call(&'static str, Value),
     Confirm(&'static str, &'static str, Value),
-    Dismiss,
     Compose(String),
     InsertEmoji(&'static str),
     StartMention,
@@ -288,17 +338,22 @@ struct App {
     files: files::Files,
     user: i64,
     connected: bool,
+    connection: Connection,
     focused: bool,
     modifiers: keyboard::Modifiers,
-    page: Page,
+    window: iced::Size,
+    dialogs: Vec<Dialog>,
+    shade: kit::Fade,
+    zoom: kit::Fade,
+    popup: Option<kit::Popup>,
+    toast: kit::Toast,
     sidebar_menu: SidebarMenu,
     quick: sidebar::QuickSearch,
     quick_scope: Option<i64>,
     drag_room: Option<i64>,
     collapsed_folders: BTreeSet<i64>,
-    info: String,
-    destination: Option<String>,
-    confirm: Option<(&'static str, &'static str, Value)>,
+    /// 登录页上的状态文字。
+    status: String,
     data: Directory,
     channels: channels::Channels,
     form: Form,
@@ -353,6 +408,7 @@ impl App {
     fn boot() -> (Self, Task<Action>) {
         let mut app = Self {
             focused: true,
+            window: frame::login_size(),
             appearance: appearance::Preference::load(),
             background: preferences::load("background.json").unwrap_or_default(),
             recent_emoji: emoji::Recent::load(),
@@ -392,8 +448,8 @@ impl App {
                 iced::Event::Window(iced::window::Event::FileDropped(path)) => {
                     Some(Action::Files(files::FileAction::Drop(path)))
                 }
-                iced::Event::Window(iced::window::Event::Resized(_)) => {
-                    Some(Action::WindowResized(window))
+                iced::Event::Window(iced::window::Event::Resized(size)) => {
+                    Some(Action::WindowResized(window, size))
                 }
                 iced::Event::Window(iced::window::Event::Focused) => Some(Action::Focus(true)),
                 iced::Event::Window(iced::window::Event::Unfocused) => Some(Action::Focus(false)),
@@ -460,6 +516,7 @@ impl App {
             events,
             iced::system::theme_changes().map(Action::SystemTheme),
             self.mute_expiry(),
+            self.toast_expiry(),
         ]);
         let events = if self.unsaved.is_empty() {
             events
@@ -497,7 +554,7 @@ impl App {
                     }
                     return true;
                 }
-                Err(e) => self.info = e.into(),
+                Err(e) => self.fail(e),
             }
         }
         false
@@ -507,27 +564,50 @@ impl App {
         self.submit(Command::Call(method, params));
     }
 
+    /// 发送请求并把它自己的结果交给 `then`，用于需要区分是哪次操作的弹窗。
+    fn request(
+        &mut self,
+        method: &'static str,
+        params: Value,
+        then: impl FnOnce(Result<Value, String>) -> Action + Send + 'static,
+    ) -> Task<Action> {
+        let (reply, result) = tokio::sync::oneshot::channel();
+        if !self.submit(Command::Request(method, params, reply)) {
+            return Task::none();
+        }
+        Task::perform(result, move |result| {
+            then(result.unwrap_or_else(|_| Err("连接已断开".into())))
+        })
+    }
+
     fn conversation(&self) -> &Value {
         find(&self.data.conversations, self.timeline.id)
     }
 
     fn update(&mut self, action: Action) -> Task<Action> {
-        let in_chat = self.page == Page::Chat;
+        let in_chat = self.in_chat();
         let paused = in_chat && !self.can_read();
         let login = self.user == 0;
-        let settings = self.page == Page::Settings;
+        let depth = self.dialogs.len();
         let editing = self.timeline.menu == Menu::Edit;
         let task = self.handle(action);
-        if self.page != Page::Channels {
+        let task = if self.dialogs.len() > depth {
+            kit::unfocus().chain(task)
+        } else {
+            task
+        };
+        self.media
+            .reshape_avatars(self.skin().metrics.radius.avatar_percent);
+        if !self.dialogs.contains(&Dialog::Channels) {
             self.channels.keys = Default::default();
         }
         if editing && self.timeline.menu != Menu::Edit {
             self.timeline.edit = chat::EditDraft::default();
         }
-        if settings && self.page != Page::Settings {
+        if !self.dialogs.contains(&Dialog::Settings) {
             self.form.clear_passwords();
         }
-        if in_chat && self.page != Page::Chat {
+        if in_chat && !self.in_chat() {
             self.stop_typing();
         }
         if login != (self.user == 0) {
@@ -557,6 +637,20 @@ impl App {
                     | Action::Page(_)
                     | Action::Latest
                     | Action::CopySelection
+                    | Action::NextHit(_)
+                    | Action::Detail
+            )
+        {
+            return Task::none();
+        }
+        if self.popup.is_some()
+            && matches!(
+                action,
+                Action::Quick(sidebar::QuickAction::Arrow(_))
+                    | Action::Adjacent(_)
+                    | Action::Tab(_)
+                    | Action::Page(_)
+                    | Action::Latest
                     | Action::NextHit(_)
                     | Action::Detail
             )
@@ -601,7 +695,9 @@ impl App {
                     .and_then(|id| iced::window::set_mode(id, iced::window::Mode::Hidden));
             }
             Action::Frame(control) => return control.perform(),
-            Action::WindowResized(window) => {
+            Action::WindowResized(window, size) => {
+                self.window = size;
+                self.popup = None;
                 return iced::window::is_maximized(window).map(Action::Maximized);
             }
             Action::Maximized(maximized) => self.maximized = maximized,
@@ -658,7 +754,7 @@ impl App {
                 if matches!(field, Field::Filter) {
                     return self.restart_quick();
                 }
-                if self.page == Page::Search {
+                if self.dialog() == Some(&Dialog::Search) {
                     self.search.current = None
                 }
             }
@@ -687,37 +783,35 @@ impl App {
             Action::SystemTheme(mode) => self.system_theme = mode,
             Action::Scale(scale) => match scale.save() {
                 Ok(()) => self.next_scale = scale,
-                Err(error) => self.info = format!("无法保存界面缩放：{error}"),
+                Err(error) => self.fail(format!("无法保存界面缩放：{error}")),
             },
             Action::ReduceMotion(enabled) => match preferences::save("reduce_motion.json", enabled)
             {
                 Ok(()) => self.reduce_motion = enabled,
-                Err(e) => self.info = format!("无法保存动态效果偏好：{e}"),
+                Err(e) => self.fail(format!("无法保存动态效果偏好：{e}")),
             },
             Action::ControlEnter(enabled) => {
                 self.control_enter = enabled;
                 if let Err(e) = preferences::save("control_enter.json", enabled) {
-                    self.info = format!("无法保存发送快捷键：{e}");
+                    self.fail(format!("无法保存发送快捷键：{e}"));
                 }
             }
             Action::Background(background) => {
                 match preferences::save("background.json", background) {
                     Ok(()) => self.background = background,
-                    Err(e) => self.info = format!("无法保存聊天背景：{e}"),
+                    Err(e) => self.fail(format!("无法保存聊天背景：{e}")),
                 }
             }
             Action::Appearance(preference) => {
                 self.appearance = preference;
                 if let Err(e) = preference.save() {
-                    self.info = format!("无法保存外观偏好：{e}");
+                    self.fail(format!("无法保存外观偏好：{e}"));
                 }
             }
             Action::Media(action) => return self.media_update(action),
-            Action::StartCapture
-                if self.page == Page::Chat && id > 0 && !self.media.recording() =>
-            {
+            Action::StartCapture if self.in_chat() && id > 0 && !self.media.recording() => {
                 if self.files.busy() {
-                    self.info = "文件传输完成后再截图".into()
+                    self.notify("文件传输完成后再截图")
                 } else {
                     return self.start_capture();
                 }
@@ -729,12 +823,9 @@ impl App {
                 self.stop_typing();
                 self.submit(Command::Logout);
             }
+            Action::Reconnect => {}
             Action::Tab(backwards) => {
-                return if backwards {
-                    operation::focus_previous()
-                } else {
-                    operation::focus_next()
-                };
+                return self.move_focus(backwards);
             }
             Action::Focus(focused) => {
                 self.focused = focused;
@@ -760,7 +851,29 @@ impl App {
                 self.try_send_typing(command);
                 return self.window_action();
             }
-            Action::Show(page) => return self.show(page),
+            Action::Show(dialog) => return self.show(dialog),
+            Action::Close => return self.close_top(),
+            Action::Popup(event) => return self.popup_update(event),
+            Action::PopupKey(key) => return self.popup_key(key),
+            Action::Toast(event) => self.toast_update(event),
+            Action::Ask(confirm) => self.push_dialog(Dialog::Confirm(confirm)),
+            Action::Accept => {
+                if let Some(Dialog::Confirm(confirm)) = self.dialog().cloned() {
+                    self.pop_dialog();
+                    return self.handle(*confirm.then);
+                }
+            }
+            Action::EditPrompt(value) => {
+                if let Some(Dialog::Prompt(prompt)) = self.dialogs.last_mut() {
+                    prompt.value = value;
+                }
+            }
+            Action::SubmitPrompt => {
+                if let Some(Dialog::Prompt(prompt)) = self.dialog().cloned() {
+                    self.pop_dialog();
+                    return self.handle((prompt.then)(prompt.subject, prompt.value));
+                }
+            }
             Action::Browse(more) => self.browse_channels(more),
             Action::ToggleCreate => {
                 self.channels.show_create = !self.channels.show_create;
@@ -779,32 +892,32 @@ impl App {
             }
             Action::CopyPublishKey => {
                 if let Some(secret) = self.channels.keys.secret.take() {
-                    self.info = "发布密钥已复制，请妥善保存".into();
+                    self.notify("发布密钥已复制，请妥善保存");
                     return iced::clipboard::write(secret);
                 }
             }
             Action::CreateChannel => {
                 let title = self.channels.title.trim();
                 if title.is_empty() || title.len() > 256 {
-                    self.info = "请输入频道名称，最多 256 字节".into()
+                    self.fail("请输入频道名称，最多 256 字节")
                 } else if !self.channels.creating {
-                    self.info.clear();
                     self.channels.creating =
                         self.submit(Command::Call("create_channel", json!({"title":title})));
                 }
             }
             Action::Open(conversation, around) => return self.open(conversation, around),
-            Action::Confirm(label, method, params) => self.confirm = Some((label, method, params)),
-            Action::Dismiss => {
-                self.destination = None;
-                self.confirm = None;
-                self.info.clear()
+            Action::Confirm(label, method, params) => {
+                let (text, verb) = self
+                    .channel_confirmation(method, &params)
+                    .unwrap_or_else(|| (format!("确认{label}？"), label));
+                let then = Action::Call(method, params);
+                self.push_dialog(Dialog::Confirm(Confirm::new(label, text, verb, then)));
             }
             Action::Escape => {
-                if self.drag_room.take().is_some() || self.form.poll.dragging.take().is_some() {
+                if self.popup.take().is_some() {
                     return Task::none();
                 }
-                if self.destination.take().is_some() {
+                if self.drag_room.take().is_some() || self.form.poll.dragging.take().is_some() {
                     return Task::none();
                 }
                 if self.files.picture.take().is_some() {
@@ -813,9 +926,6 @@ impl App {
                 if self.capture.active() {
                     return self.capture_update(capture::CaptureAction::Cancel);
                 }
-                if self.confirm.take().is_some() {
-                    return Task::none();
-                }
                 if self.timeline.menu == Menu::Edit && self.timeline.edit.confirm.take().is_some() {
                     return operation::focus("edit-message");
                 }
@@ -823,12 +933,12 @@ impl App {
                     self.timeline.menu = Menu::Closed;
                     return Task::none();
                 }
-                if self.page == Page::Channels && self.channels.show_create {
+                if self.dialog() == Some(&Dialog::Channels) && self.channels.show_create {
                     self.channels.show_create = false;
                     return operation::focus("channels");
                 }
-                if self.page != Page::Chat {
-                    return self.show(Page::Chat);
+                if !self.in_chat() {
+                    return self.close_top();
                 }
                 if !self.form.filter.is_empty() {
                     self.form.filter.clear();
@@ -859,11 +969,7 @@ impl App {
             Action::ToggleVote(message, position) => self.toggle_vote(message, position),
             Action::Call("vote_poll", params) => self.submit_vote(params),
             Action::Call("get_poll_voters", params) => self.load_voters(params),
-            Action::Call(method, params) => {
-                self.confirm = None;
-                self.info.clear();
-                self.call(method, params)
-            }
+            Action::Call(method, params) => self.call(method, params),
             Action::MentionEveryone => return self.mention_everyone(),
             Action::InsertEmoji(value) => return self.insert_emoji(value),
             Action::StartMention => return self.start_mention(),
@@ -881,8 +987,8 @@ impl App {
             Action::Scrolled => return self.timeline.measure(None, true),
             Action::Measured(metrics) => return self.measured(metrics),
             Action::JumpBack => return self.jump_back(),
-            Action::Latest if id > 0 && self.page == Page::Chat => self.go_latest(),
-            Action::Page(down) if id > 0 && self.page == Page::Chat => {
+            Action::Latest if id > 0 && self.in_chat() => self.go_latest(),
+            Action::Page(down) if id > 0 && self.in_chat() => {
                 return operation::scroll_by(
                     "messages",
                     operation::AbsoluteOffset {
@@ -894,23 +1000,21 @@ impl App {
             }
             Action::Latest | Action::Page(_) => {}
             Action::Modifiers(modifiers) => self.modifiers = modifiers,
-            Action::CopySelection
-                if self.page == Page::Chat && !self.timeline.selection.is_empty() =>
-            {
+            Action::CopySelection if self.in_chat() && !self.timeline.selection.is_empty() => {
                 return iced::clipboard::write(self.timeline.selected_text());
             }
             Action::CopySelection => {}
-            Action::NextHit(reverse) if self.page != Page::Search => {
+            Action::NextHit(reverse) if self.dialog() != Some(&Dialog::Search) => {
                 return self.step_quick(reverse, true);
             }
             Action::NextHit(reverse) => return self.next_hit(reverse),
             Action::LocateHit => return self.locate_hit(),
-            Action::Detail if self.page == Page::Chat => self.detail(),
-            Action::Detail if self.page == Page::Search => return self.locate_hit(),
+            Action::Detail if self.in_chat() => self.detail(),
+            Action::Detail if self.dialog() == Some(&Dialog::Search) => return self.locate_hit(),
             Action::Detail => {}
             Action::ToggleSelection(mid) => {
                 if let Err(reason) = self.timeline.toggle(mid, self.modifiers.shift()) {
-                    self.info = reason.into()
+                    self.fail(reason)
                 }
             }
             Action::Select(mid) => self.timeline.select_message(mid, false),
@@ -937,7 +1041,7 @@ impl App {
             Action::DragOption(i) => self.form.poll.dragging = Some(i),
             Action::MoveOption(i) => self.form.poll.drag_to(i),
             Action::Send if self.files.defer_send(id, self.drafts.get(&id)) => {
-                self.info = "正在处理粘贴内容或上传图片".into();
+                self.notify("正在处理粘贴内容或上传图片");
             }
             Action::Send if self.files.pictures_only() => {
                 return self.files_update(files::FileAction::Confirm);
@@ -950,7 +1054,7 @@ impl App {
             Action::Post(value) => {
                 if self.submit(Command::Send(value, None)) {
                     self.form.poll = Default::default();
-                    self.page = Page::Chat;
+                    self.close_dialogs();
                     self.timeline.selected = 0;
                     self.timeline.selection.clear();
                 }
@@ -970,7 +1074,7 @@ impl App {
             Action::Visit => return self.visit_link(),
             Action::Visited(ok) => {
                 if !ok {
-                    self.info = "无法打开浏览器，可复制链接手动访问".into()
+                    self.fail("无法打开浏览器，可复制链接手动访问")
                 }
             }
             Action::Excerpt(change) => {
@@ -979,8 +1083,7 @@ impl App {
                 }
             }
             Action::Copy(value) => {
-                self.destination = None;
-                self.info = "已复制".into();
+                self.notify("已复制");
                 return iced::clipboard::write(value);
             }
             Action::Search(true) if self.user > 0 => {
@@ -1000,7 +1103,7 @@ impl App {
                 }
                 self.hits.clear();
                 self.next_search = None;
-                self.page = Page::Search;
+                self.push_dialog(Dialog::Search);
                 return operation::focus("search");
             }
             Action::Search(_) => {}
@@ -1068,7 +1171,7 @@ impl App {
         d.edited = now().max(d.edited.saturating_add(1));
         let nonempty = !d.text.is_empty();
         self.unsaved.insert(id);
-        if text_changed && self.page == Page::Chat && self.can_type() {
+        if text_changed && self.in_chat() && self.can_type() {
             let command = self.timeline.typing.edit(id, nonempty, Instant::now());
             self.try_send_typing(command);
         }

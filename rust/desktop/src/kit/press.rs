@@ -1,0 +1,454 @@
+use super::{Face, Kit, Look, Size, Ui};
+use crate::Action;
+use iced::{
+    Color, Element, Event, Length, Padding, Point, Rectangle, Size as Extent, Vector,
+    advanced::{
+        Clipboard, Layout, Renderer as _, Shell, Widget,
+        layout::{self, Limits},
+        mouse, overlay,
+        renderer::{self, Quad},
+        widget::{
+            Id, Operation, Tree,
+            operation::Focusable,
+            tree::{self, Tag},
+        },
+    },
+    keyboard::{self, key::Named},
+    window,
+};
+use std::time::{Duration, Instant};
+
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+
+/// 触发时控件所在的位置和指针位置，菜单据此决定从哪里弹出。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    pub bounds: Rectangle,
+    pub cursor: Point,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Idle,
+    Hovered,
+    Pressed,
+    Disabled,
+}
+
+type Handler<'a> = Box<dyn Fn(Spot) -> Action + 'a>;
+type Paint<'a> = Box<dyn Fn(Status, bool) -> Face + 'a>;
+
+/// 可点按的区域。支持键盘聚焦、右键和双击，外观由 `Look` 决定。
+pub struct Press<'a> {
+    content: Ui<'a>,
+    id: Option<Id>,
+    on_press: Option<Handler<'a>>,
+    on_double: Option<Handler<'a>>,
+    on_context: Option<Handler<'a>>,
+    width: Length,
+    height: Length,
+    padding: Padding,
+    focusable: bool,
+    paint: Paint<'a>,
+}
+
+#[derive(Default)]
+struct State {
+    pressed: bool,
+    focused: bool,
+    last_click: Option<Instant>,
+    shown: Option<(Status, bool)>,
+}
+
+impl Focusable for State {
+    fn is_focused(&self) -> bool {
+        self.focused
+    }
+    fn focus(&mut self) {
+        self.focused = true;
+    }
+    fn unfocus(&mut self) {
+        self.focused = false;
+    }
+}
+
+pub(crate) fn press<'a>(content: impl Into<Ui<'a>>) -> Press<'a> {
+    Press {
+        content: content.into(),
+        id: None,
+        on_press: None,
+        on_double: None,
+        on_context: None,
+        width: Length::Shrink,
+        height: Length::Shrink,
+        padding: Padding::ZERO,
+        focusable: true,
+        paint: Box::new(|_, _| Face::default()),
+    }
+}
+
+impl<'a> Press<'a> {
+    pub(crate) fn id(mut self, id: impl Into<Id>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    pub(crate) fn on_press(self, action: Action) -> Self {
+        self.on_press_at(move |_| action.clone())
+    }
+
+    pub(crate) fn on_press_maybe(self, action: Option<Action>) -> Self {
+        match action {
+            Some(action) => self.on_press(action),
+            None => self,
+        }
+    }
+
+    pub(crate) fn on_press_at(mut self, action: impl Fn(Spot) -> Action + 'a) -> Self {
+        self.on_press = Some(Box::new(action));
+        self
+    }
+
+    pub(crate) fn on_double(mut self, action: Action) -> Self {
+        self.on_double = Some(Box::new(move |_| action.clone()));
+        self
+    }
+
+    pub(crate) fn on_context(mut self, action: impl Fn(Spot) -> Action + 'a) -> Self {
+        self.on_context = Some(Box::new(action));
+        self
+    }
+
+    pub(crate) fn width(mut self, width: impl Into<Length>) -> Self {
+        self.width = width.into();
+        self
+    }
+
+    pub(crate) fn height(mut self, height: impl Into<Length>) -> Self {
+        self.height = height.into();
+        self
+    }
+
+    pub(crate) fn padding(mut self, padding: impl Into<Padding>) -> Self {
+        self.padding = padding.into();
+        self
+    }
+
+    /// 对应 Qt 的 NoFocus：Tab 不会停在这个控件上。
+    pub(crate) fn skip_focus(mut self) -> Self {
+        self.focusable = false;
+        self
+    }
+
+    pub(crate) fn look(self, kit: Kit, look: Look) -> Self {
+        self.paint(move |status, focused| kit.face(look, status, focused))
+    }
+
+    pub(crate) fn paint(mut self, paint: impl Fn(Status, bool) -> Face + 'a) -> Self {
+        self.paint = Box::new(paint);
+        self
+    }
+
+    fn status(&self, state: &State, layout: Layout<'_>, cursor: mouse::Cursor) -> Status {
+        if self.on_press.is_none() {
+            Status::Disabled
+        } else if !cursor.is_over(layout.bounds()) {
+            Status::Idle
+        } else if state.pressed {
+            Status::Pressed
+        } else {
+            Status::Hovered
+        }
+    }
+}
+
+impl Widget<Action, iced::Theme, iced::Renderer> for Press<'_> {
+    fn tag(&self) -> Tag {
+        Tag::of::<State>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(State::default())
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn size(&self) -> Extent<Length> {
+        Extent::new(self.width, self.height)
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &iced::Renderer,
+        limits: &Limits,
+    ) -> layout::Node {
+        layout::padded(limits, self.width, self.height, self.padding, |limits| {
+            self.content
+                .as_widget_mut()
+                .layout(&mut tree.children[0], renderer, limits)
+        })
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        operation.container(self.id.as_ref(), layout.bounds());
+        if self.focusable && self.on_press.is_some() {
+            let state = tree.state.downcast_mut::<State>();
+            operation.focusable(self.id.as_ref(), layout.bounds(), state);
+        }
+        operation.traverse(&mut |operation| {
+            self.content.as_widget_mut().operate(
+                &mut tree.children[0],
+                layout.children().next().unwrap(),
+                renderer,
+                operation,
+            );
+        });
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Action>,
+        viewport: &Rectangle,
+    ) {
+        self.content.as_widget_mut().update(
+            &mut tree.children[0],
+            event,
+            layout.children().next().unwrap(),
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+        let state = tree.state.downcast_mut::<State>();
+        let bounds = layout.bounds();
+        let local = cursor.position();
+        let offset = local.map_or(Vector::ZERO, super::input::window_offset);
+        let spot = Spot {
+            bounds: bounds + offset,
+            cursor: local.unwrap_or(bounds.center()) + offset,
+        };
+        if matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_))) {
+            state.focused = false;
+        }
+        if !shell.is_event_captured() {
+            match event {
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                    if self.on_press.is_some() && cursor.is_over(bounds) =>
+                {
+                    state.pressed = true;
+                    shell.capture_event();
+                }
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                    if state.pressed =>
+                {
+                    state.pressed = false;
+                    if cursor.is_over(bounds) {
+                        let now = Instant::now();
+                        let repeated = state
+                            .last_click
+                            .is_some_and(|at| now.duration_since(at) < DOUBLE_CLICK);
+                        state.last_click = Some(now);
+                        let handler = match &self.on_double {
+                            Some(double) if repeated => Some(double),
+                            _ => self.on_press.as_ref(),
+                        };
+                        if let Some(handler) = handler {
+                            shell.publish(handler(spot));
+                        }
+                    }
+                    shell.capture_event();
+                }
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right))
+                    if cursor.is_over(bounds) =>
+                {
+                    if let Some(handler) = &self.on_context {
+                        shell.publish(handler(spot));
+                        shell.capture_event();
+                    }
+                }
+                Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. })
+                    if state.focused =>
+                {
+                    let chosen = matches!(
+                        key.as_ref(),
+                        keyboard::Key::Named(Named::Enter | Named::Space)
+                    );
+                    let handler = match key.as_ref() {
+                        keyboard::Key::Named(Named::ContextMenu) => self.on_context.as_ref(),
+                        keyboard::Key::Named(Named::F10) if modifiers.shift() => {
+                            self.on_context.as_ref()
+                        }
+                        _ if chosen => self.on_press.as_ref(),
+                        _ => None,
+                    };
+                    if let Some(handler) = handler {
+                        shell.publish(handler(Spot {
+                            cursor: Point::new(
+                                spot.bounds.center_x(),
+                                spot.bounds.y + spot.bounds.height,
+                            ),
+                            ..spot
+                        }));
+                        shell.capture_event();
+                    }
+                }
+                _ => {}
+            }
+        }
+        let status = self.status(state, layout, cursor);
+        let shown = Some((status, state.focused));
+        if let Event::Window(window::Event::RedrawRequested(_)) = event {
+            state.shown = shown;
+        } else if state.shown.is_some() && state.shown != shown {
+            shell.request_redraw();
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut iced::Renderer,
+        theme: &iced::Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let state = tree.state.downcast_ref::<State>();
+        let face = (self.paint)(self.status(state, layout, cursor), state.focused);
+        let bounds = layout.bounds();
+        if face.background.is_some() || face.border.width > 0. {
+            renderer.fill_quad(
+                Quad {
+                    bounds,
+                    border: face.border,
+                    ..Quad::default()
+                },
+                face.background.unwrap_or(Color::TRANSPARENT.into()),
+            );
+        }
+        self.content.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            &renderer::Style {
+                text_color: face.text.unwrap_or(style.text_color),
+            },
+            layout.children().next().unwrap(),
+            cursor,
+            viewport,
+        );
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        let inner = self.content.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout.children().next().unwrap(),
+            cursor,
+            viewport,
+            renderer,
+        );
+        if inner == mouse::Interaction::None
+            && self.on_press.is_some()
+            && cursor.is_over(layout.bounds())
+        {
+            mouse::Interaction::Pointer
+        } else {
+            inner
+        }
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &iced::Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Action, iced::Theme, iced::Renderer>> {
+        self.content.as_widget_mut().overlay(
+            &mut tree.children[0],
+            layout.children().next().unwrap(),
+            renderer,
+            viewport,
+            translation,
+        )
+    }
+}
+
+impl<'a> From<Press<'a>> for Ui<'a> {
+    fn from(press: Press<'a>) -> Self {
+        Element::new(press)
+    }
+}
+
+impl Kit {
+    /// 文字按钮，高度和左右留白取自 Qt 样式表中对应的按钮。
+    pub(crate) fn button<'a>(
+        self,
+        label: impl iced::widget::text::IntoFragment<'a>,
+        look: Look,
+    ) -> Press<'a> {
+        let label = if look.semibold() {
+            self.semibold(label, Size::Body)
+        } else {
+            self.text(label, Size::Body)
+        };
+        let height = f32::from(self.metrics().control.button) + 2. * look.border();
+        press(iced::widget::container(label).center_y(iced::Fill))
+            .height(height)
+            .padding([0., look.side_padding() + look.border()])
+            .look(self, look)
+    }
+
+    /// 只有图标的按钮，`hint` 是悬停提示。
+    pub(crate) fn tool<'a>(
+        self,
+        icon: super::Glyph,
+        side: u16,
+        icon_side: u16,
+        look: Look,
+        hint: &'a str,
+        action: Option<Action>,
+    ) -> Ui<'a> {
+        let colors = self.colors();
+        let color = match look {
+            _ if action.is_none() => colors.text_muted,
+            Look::Compose => colors.toolbar_icon,
+            Look::Close => colors.popup_title_icon,
+            _ => colors.navigation_icon,
+        };
+        let glyph = self.glyph(icon, icon_side, crate::appearance::rgb(color));
+        let button = press(iced::widget::container(glyph).center(f32::from(side)))
+            .on_press_maybe(action)
+            .look(self, look);
+        self.tooltip(button, hint)
+    }
+}

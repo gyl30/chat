@@ -78,7 +78,7 @@ impl Timeline {
 
 impl App {
     pub(crate) fn toggle_menu(&mut self, menu: Menu) -> Task<Action> {
-        if self.page != Page::Chat
+        if !self.in_chat()
             || (matches!(
                 menu,
                 Menu::Message | Menu::Readers | Menu::Reactions | Menu::Edit | Menu::Excerpt
@@ -211,7 +211,7 @@ impl App {
                 bar = bar.push(link("回复", Action::Reply(mid)));
             }
             if m["content"] == "message" {
-                bar = bar.push(link("转发", Action::Show(Page::Forward(mid))));
+                bar = bar.push(link("转发", Action::Show(Dialog::Forward(vec![mid]))));
             }
             if access.writable() {
                 bar = bar.push(link("回应", Action::Menu(Menu::Reactions)));
@@ -315,7 +315,7 @@ impl App {
         ]
         .spacing(6);
         if matches!(access, Access::Group | Access::ChannelOwner) {
-            options = options.push(link("发起投票", Action::Show(Page::Poll)));
+            options = options.push(link("发起投票", Action::Show(Dialog::Poll)));
         }
         if self.can_mention_all() {
             let active = draft.is_some_and(|d| d.mention_all);

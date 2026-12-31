@@ -10,7 +10,9 @@ impl App {
         .spacing(8);
         for u in items(&self.data.contacts["users"]) {
             let id = number(&u["id"]);
-            if self.page == Page::Details && !find(&self.data.members, id).is_null() {
+            if self.dialog() == Some(&Dialog::Room(self.timeline.id))
+                && !find(&self.data.members, id).is_null()
+            {
                 continue;
             }
             users = users.push(

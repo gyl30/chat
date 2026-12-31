@@ -328,7 +328,7 @@ impl App {
         }
         let (tx, rx) = tokio::sync::oneshot::channel();
         if !self.submit(Command::Request("search_all_messages", params, tx)) {
-            self.quick.phase = Phase::Failed(self.info.clone());
+            self.quick.phase = Phase::Failed(self.message().into());
             return Task::none();
         }
         let request = Instant::now();

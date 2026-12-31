@@ -7,25 +7,62 @@ use iced::{
     widget::{pick_list, row, space},
 };
 
-pub fn text_font(font: &'static chat_theme::Font) -> iced::Font {
+/// 第一个已安装的字体。字重取已安装的最接近的一档，同样接近时取较细的，
+/// 因为缺少对应字重时 cosmic-text 会换成另一种字体。
+fn pick(font: &'static chat_theme::Font, weight: u16) -> iced::Font {
     use iced::advanced::graphics::text::font_system;
-    use std::{collections::HashSet, sync::LazyLock};
+    use iced::font::Weight;
+    use std::{collections::HashMap, sync::LazyLock};
 
-    static INSTALLED: LazyLock<HashSet<String>> = LazyLock::new(|| {
-        let Ok(mut fonts) = font_system().write() else {
-            return HashSet::new();
-        };
-        fonts
-            .raw()
-            .db()
-            .faces()
-            .flat_map(|face| face.families.iter().map(|(name, _)| name.clone()))
-            .collect()
+    static INSTALLED: LazyLock<HashMap<String, Vec<u16>>> = LazyLock::new(|| {
+        let mut installed: HashMap<String, Vec<u16>> = HashMap::new();
+        if let Ok(mut fonts) = font_system().write() {
+            for face in fonts.raw().db().faces() {
+                for (name, _) in &face.families {
+                    let weights = installed.entry(name.clone()).or_default();
+                    weights.push(face.weight.0);
+                }
+            }
+        }
+        installed
     });
-    font.families
+    let Some((name, weights)) = font
+        .families
         .iter()
-        .find(|name| INSTALLED.contains(*name))
-        .map_or(iced::Font::DEFAULT, |name| iced::Font::with_name(name))
+        .find_map(|name| Some((name, INSTALLED.get(name)?)))
+    else {
+        return iced::Font::DEFAULT;
+    };
+    let nearest = weights
+        .iter()
+        .min_by_key(|&&installed| (installed.abs_diff(weight), installed));
+    iced::Font {
+        weight: match nearest {
+            Some(..=149) => Weight::Thin,
+            Some(150..=249) => Weight::ExtraLight,
+            Some(250..=349) => Weight::Light,
+            Some(450..=549) => Weight::Medium,
+            Some(550..=649) => Weight::Semibold,
+            Some(650..=749) => Weight::Bold,
+            Some(750..=849) => Weight::ExtraBold,
+            Some(850..) => Weight::Black,
+            _ => Weight::Normal,
+        },
+        ..iced::Font::with_name(name)
+    }
+}
+
+pub fn font(skin: &'static chat_theme::Theme, weight: u16) -> iced::Font {
+    pick(&skin.metrics.font, weight)
+}
+
+pub fn text_font(font: &'static chat_theme::Font) -> iced::Font {
+    pick(font, 400)
+}
+
+/// 没有单独指定字体的控件使用的字体。
+pub fn default_font() -> iced::Font {
+    text_font(&Preference::System.theme(false).metrics.font)
 }
 
 /// cosmic-text 只在带斜体的字体中查找斜体字，而中文字体通常没有斜体。
@@ -55,10 +92,7 @@ pub fn allow_upright_italics() {
 }
 
 pub fn semibold(font: &'static chat_theme::Font) -> iced::Font {
-    iced::Font {
-        weight: iced::font::Weight::Semibold,
-        ..text_font(font)
-    }
+    pick(font, 600)
 }
 
 pub fn rgb(value: chat_theme::Rgb) -> Color {

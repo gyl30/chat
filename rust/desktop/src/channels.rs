@@ -139,12 +139,11 @@ impl App {
             json!({"query":hub.filter,"before":hub.next})
         } else {
             if hub.query.len() > 256 {
-                self.info = "频道关键词不能超过 256 字节".into();
+                self.fail("频道关键词不能超过 256 字节");
                 return;
             }
             json!({"query":hub.query})
         };
-        self.info.clear();
         self.channels.loading = self.submit(Command::Call("list_channels", params));
     }
 
@@ -158,7 +157,7 @@ impl App {
             self.channels.loading = false;
         }
         if let Err(reason) = self.channels.accept(params, result) {
-            self.info = reason
+            self.fail(reason)
         }
     }
 
@@ -319,7 +318,7 @@ impl App {
                 "频道仅允许创建者发布消息。退订后可以重新订阅。"
             }),
             row![
-                link("发现频道", Action::Show(Page::Channels)),
+                link("发现频道", Action::Show(Dialog::Channels)),
                 space::horizontal(),
                 action
             ]
@@ -391,7 +390,7 @@ impl App {
                 self.access(room).writable()
                     && self.posting(self.conversation()) != chat_client::Posting::Blocked
             }
-            Action::Show(Page::Poll) => {
+            Action::Show(Dialog::Poll) => {
                 self.can_post_to(room)
                     && matches!(self.access(room), Access::Group | Access::ChannelOwner)
             }
@@ -477,14 +476,14 @@ mod tests {
             Action::Files(FileAction::Drop("image.png".into())),
             Action::Files(FileAction::Pick),
             Action::Media(MediaAction::Record),
-            Action::Show(Page::Poll),
+            Action::Show(Dialog::Poll),
             Action::Post(json!({"conversation":7,"forward":12})),
         ] {
             assert!(!app.permits(&action), "{action:?}");
             let _ = app.update(action);
         }
         assert!(app.drafts.is_empty() && !app.files.staging());
-        assert_eq!(app.page, Page::Chat);
+        assert!(app.in_chat());
         for action in [
             Action::Search(true),
             Action::Copy("公告".into()),
@@ -502,21 +501,21 @@ mod tests {
         app.timeline.id = 8;
         let _ = app.update(Action::Compose("发布内容".into()));
         assert_eq!(app.drafts[&8].text, "发布内容");
-        assert!(app.permits(&Action::Show(Page::Poll)));
+        assert!(app.permits(&Action::Show(Dialog::Poll)));
         assert!(!app.permits(&Action::MentionAll));
     }
 
     #[test]
     fn escape_collapses_creation_before_leaving_and_confirmation_identifies_the_channel() {
         let mut app = App {
-            page: Page::Channels,
+            dialogs: vec![Dialog::Channels],
             ..App::default()
         };
         let _ = app.update(Action::ToggleCreate);
         let _ = app.update(Action::Input(Field::ChannelTitle, "公告".into()));
         let _ = app.update(Action::Escape);
         assert!(!app.channels.show_create);
-        assert_eq!(app.page, Page::Channels);
+        assert_eq!(app.dialog(), Some(&Dialog::Channels));
         assert_eq!(app.channels.title, "公告");
 
         app.data.conversations = vec![json!({"id":8,"kind":"channel","username":"公告"})];

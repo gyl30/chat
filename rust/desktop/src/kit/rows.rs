@@ -1,0 +1,224 @@
+use super::{Entry, Glyph, Kit, Look, Popup, Press, Size, Ui, icon, press};
+use crate::{Action, appearance::rgb};
+use chat_theme::Rgb;
+use iced::{
+    Center, Fill, Padding, border,
+    widget::{column, container, row, space, stack},
+};
+
+/// 资料和设置弹窗里的整行条目。
+pub struct Line<'a> {
+    pub icon: Glyph,
+    pub label: &'a str,
+    /// 右侧的数量或状态。
+    pub detail: String,
+    pub chevron: bool,
+    pub danger: bool,
+    pub action: Option<Action>,
+}
+
+impl<'a> Line<'a> {
+    pub(crate) fn new(icon: Glyph, label: &'a str, action: Option<Action>) -> Self {
+        Self {
+            icon,
+            label,
+            detail: String::new(),
+            chevron: true,
+            danger: false,
+            action,
+        }
+    }
+}
+
+/// 联系人、群聊、成员等列表中的一行。
+pub struct Person<'a> {
+    pub avatar: Ui<'a>,
+    pub avatar_size: u16,
+    /// 点按头像时执行，没有时与整行相同。
+    pub on_avatar: Option<Action>,
+    pub name: String,
+    pub about: String,
+    pub about_color: Rgb,
+    pub online: bool,
+    pub trailing: Option<Ui<'a>>,
+    pub height: u16,
+    pub width: f32,
+}
+
+const SIDE: f32 = 15.;
+const GAP: f32 = 12.;
+const DOT: f32 = 10.;
+
+impl Kit {
+    /// 图标在左、文字在 60 像素处的整行条目。
+    pub(crate) fn entry<'a>(self, line: Line<'a>) -> Press<'a> {
+        let c = self.colors();
+        let ink = if line.action.is_none() {
+            c.text_muted
+        } else if line.danger {
+            c.danger
+        } else {
+            c.text
+        };
+        let tint = if line.danger || line.action.is_none() {
+            ink
+        } else {
+            c.navigation_icon
+        };
+        let mut content = row![
+            self.glyph(line.icon, 24, rgb(tint)),
+            space::horizontal().width(22),
+            self.tinted(line.label, Size::Body, ink),
+            space::horizontal(),
+        ]
+        .align_y(Center);
+        if !line.detail.is_empty() {
+            content = content.push(self.secondary(line.detail, Size::Meta));
+        }
+        if line.chevron {
+            content = content.push(space::horizontal().width(8)).push(self.glyph(
+                icon!("chevron-right"),
+                16,
+                rgb(c.text_muted),
+            ));
+        }
+        press(container(content).center_y(Fill))
+            .width(Fill)
+            .height(46)
+            .padding([0, 14])
+            .on_press_maybe(line.action)
+            .look(self, Look::Row)
+    }
+
+    /// 图标在上、文字在下的方块按钮。
+    pub(crate) fn tile<'a>(
+        self,
+        icon: Glyph,
+        label: &'a str,
+        danger: bool,
+        action: Option<Action>,
+    ) -> Press<'a> {
+        let c = self.colors();
+        let ink = if action.is_none() {
+            c.text_muted
+        } else if danger {
+            c.danger
+        } else {
+            c.text
+        };
+        let content = column![
+            self.glyph(
+                icon,
+                24,
+                rgb(if danger || action.is_none() {
+                    ink
+                } else {
+                    c.navigation_icon
+                })
+            ),
+            self.tinted(label, Size::Body, ink)
+        ]
+        .spacing(2)
+        .align_x(Center);
+        press(container(content).center(Fill))
+            .width(Fill)
+            .height(60)
+            .on_press_maybe(action)
+            .look(
+                self,
+                if danger {
+                    Look::ActionDanger
+                } else {
+                    Look::Action
+                },
+            )
+    }
+
+    /// 列表行。`width` 是整行宽度，名称和说明按它省略。
+    pub(crate) fn person<'a>(self, person: Person<'a>) -> Press<'a> {
+        let c = self.colors();
+        let size = f32::from(person.avatar_size);
+        let avatar: Ui<'a> = match person.on_avatar {
+            Some(action) => press(person.avatar).skip_focus().on_press(action).into(),
+            None => person.avatar,
+        };
+        let mut picture = stack![container(avatar).center(size)];
+        if person.online {
+            let dot = container(space::horizontal())
+                .width(DOT)
+                .height(DOT)
+                .style(move |_| {
+                    container::background(rgb(c.online))
+                        .border(border::rounded(DOT / 2.).width(2).color(rgb(c.panel)))
+                });
+            picture = picture.push(container(dot).align_right(size).align_bottom(size));
+        }
+        let room = person.width
+            - 2. * SIDE
+            - size
+            - GAP
+            - if person.trailing.is_some() { 40. } else { 0. };
+        let name_size = if person.avatar_size > 40 {
+            Size::Title
+        } else {
+            Size::Body
+        };
+        let name = self.elide(&person.name, name_size, self.semibold_font(), room);
+        let mut labels = column![self.semibold(name, name_size)]
+            .spacing(2)
+            .width(Fill);
+        if !person.about.is_empty() {
+            let about = self.elide(&person.about, Size::Meta, self.regular_font(), room);
+            labels = labels.push(self.tinted(about, Size::Meta, person.about_color));
+        }
+        let content = row![picture, labels]
+            .push(person.trailing)
+            .spacing(GAP)
+            .align_y(Center);
+        press(container(content).center_y(Fill))
+            .width(Fill)
+            .height(f32::from(person.height))
+            .padding(Padding::from([0., SIDE]))
+            .look(self, Look::Row)
+    }
+
+    /// 下拉框。`options` 是按显示顺序排列的选项，当前项显示在框内。
+    pub(crate) fn combo<'a>(self, options: Vec<(String, Action)>, current: usize) -> Ui<'a> {
+        let c = self.colors();
+        let label = options
+            .get(current)
+            .map(|(label, _)| label.clone())
+            .unwrap_or_default();
+        let content = row![
+            self.text(label, Size::Body),
+            space::horizontal(),
+            self.glyph(icon!("chevron-down"), 12, rgb(c.text_secondary))
+        ]
+        .align_y(Center);
+        press(container(content).center_y(Fill))
+            .width(Fill)
+            .height(f32::from(self.metrics().control.input) + 2.)
+            .padding([0, 10])
+            .on_press_at(move |spot| {
+                let entries = options
+                    .iter()
+                    .map(|(label, action)| Entry::plain(label.clone(), action.clone()))
+                    .collect();
+                Popup::combo(spot, entries, current)
+            })
+            .paint(move |status, focused| super::Face {
+                background: Some(rgb(c.surface).into()),
+                text: None,
+                border: border::rounded(self.metrics().radius.medium)
+                    .width(1)
+                    .color(rgb(if focused {
+                        c.focus
+                    } else if status == super::Status::Hovered {
+                        c.input_hover
+                    } else {
+                        c.input_border
+                    })),
+            })
+            .into()
+    }
+}

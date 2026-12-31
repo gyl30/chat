@@ -1,0 +1,372 @@
+use super::{Effect, Kit, Look, Size, Ui, animate, icon};
+use crate::{Action, App, Dialog, appearance::rgb, view::margins};
+use iced::{
+    Center, Fill, Length, Padding, Shadow, Task, Vector,
+    advanced::widget::{
+        Id, operate,
+        operation::{focusable, scope},
+    },
+    border,
+    widget::{Column, column, container, mouse_area, opaque, operation, row, space, stack},
+};
+
+/// 最上层弹窗的容器名称，Tab 只在它里面移动。
+pub const TOP: &str = "dialog";
+
+/// 危险操作前的确认。
+#[derive(Clone, Debug)]
+pub struct Confirm {
+    pub title: String,
+    pub text: String,
+    pub action: String,
+    pub cancel: String,
+    pub then: Box<Action>,
+}
+
+impl Confirm {
+    pub(crate) fn new(
+        title: impl Into<String>,
+        text: impl Into<String>,
+        action: impl Into<String>,
+        then: Action,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            text: text.into(),
+            action: action.into(),
+            cancel: "取消".into(),
+            then: Box::new(then),
+        }
+    }
+}
+
+/// 只有一个输入框的弹窗，用于重命名等操作。
+#[derive(Clone, Debug)]
+pub struct Prompt {
+    pub title: String,
+    pub label: String,
+    pub value: String,
+    pub then: fn(i64, String) -> Action,
+    /// 原样传给 `then`，通常是会话或分组的编号。
+    pub subject: i64,
+}
+
+impl PartialEq for Confirm {
+    fn eq(&self, other: &Self) -> bool {
+        self.title == other.title && self.text == other.text
+    }
+}
+
+impl PartialEq for Prompt {
+    fn eq(&self, other: &Self) -> bool {
+        self.title == other.title && self.subject == other.subject
+    }
+}
+
+/// 弹窗打开时让输入框失去焦点，避免键盘输入落到被遮住的内容上。
+pub(crate) fn unfocus() -> Task<Action> {
+    operate(focusable::unfocus())
+}
+
+impl Kit {
+    /// 弹窗外框：圆角、描边、阴影和内容。
+    pub(crate) fn dialog_box<'a>(
+        self,
+        content: impl Into<Ui<'a>>,
+        width: impl Into<Length>,
+        height: impl Into<Length>,
+    ) -> Ui<'a> {
+        let c = self.colors();
+        let popup = &self.metrics().popup;
+        let radius = self.metrics().radius.dialog;
+        let shadow = Shadow {
+            color: rgb(c.shadow).scale_alpha(self.skin.opacity.popup_shadow),
+            offset: Vector::new(0., popup.shadow_offset.into()),
+            blur_radius: f32::from(popup.shadow_blur) * 2.,
+        };
+        container(content)
+            .width(width)
+            .height(height)
+            .padding(1)
+            .clip(true)
+            .style(move |_| container::Style {
+                background: Some(rgb(c.panel).into()),
+                border: border::rounded(radius).width(1).color(rgb(c.border)),
+                shadow,
+                ..container::Style::default()
+            })
+            .into()
+    }
+
+    /// 弹窗标题栏：标题在左，关闭按钮在右，拖动标题可以移动窗口。
+    pub(crate) fn dialog_title<'a>(self, title: impl Into<String>, back: Option<Action>) -> Ui<'a> {
+        let sizes = &self.metrics().dialog;
+        let mut padding = margins(sizes.title_margins);
+        let title = container(
+            self.semibold(title.into(), Size::Display)
+                .wrapping(iced::widget::text::Wrapping::None),
+        )
+        .width(Fill)
+        .clip(true);
+        let mut bar = row![].align_y(Center).spacing(8);
+        if let Some(back) = back {
+            padding.left = 8.;
+            bar = bar.push(self.tool(
+                icon!("back"),
+                sizes.close_button,
+                self.metrics().icon.action,
+                Look::Close,
+                "返回",
+                Some(back),
+            ));
+        }
+        let bar = bar.push(title).push(self.close_button());
+        mouse_area(bar.padding(padding))
+            .on_press(Action::Frame(crate::frame::Control::Drag))
+            .into()
+    }
+
+    pub(crate) fn close_button<'a>(self) -> Ui<'a> {
+        self.tool(
+            icon!("close"),
+            self.metrics().dialog.close_button,
+            self.metrics().icon.action,
+            Look::Close,
+            "关闭",
+            Some(Action::Close),
+        )
+    }
+
+    /// 普通弹窗：标题栏加内容，高度随内容变化。
+    pub(crate) fn dialog<'a>(
+        self,
+        title: impl Into<String>,
+        width: u16,
+        content: impl Into<Ui<'a>>,
+    ) -> Ui<'a> {
+        self.dialog_box(
+            column![self.dialog_title(title, None), content.into()],
+            f32::from(width),
+            Length::Shrink,
+        )
+    }
+
+    /// 列表弹窗：固定宽高，内容填满，底部是可选的文字按钮。
+    pub(crate) fn list_dialog<'a>(
+        self,
+        title: impl Into<String>,
+        height: f32,
+        content: impl Into<Ui<'a>>,
+        footer: Vec<Ui<'a>>,
+    ) -> Ui<'a> {
+        let sizes = &self.metrics().dialog;
+        let mut body = column![
+            self.dialog_title(title, None),
+            container(content).width(Fill).height(Fill)
+        ];
+        if !footer.is_empty() {
+            let mut line = row![].spacing(f32::from(sizes.list_footer_spacing));
+            for (index, button) in footer.into_iter().enumerate() {
+                line = line.push(button);
+                if index == 0 {
+                    line = line.push(space::horizontal());
+                }
+            }
+            body = body.push(line.padding(margins(sizes.list_footer_margins)));
+        }
+        self.dialog_box(
+            body.padding(margins(sizes.list_margins)),
+            f32::from(sizes.narrow_width),
+            height,
+        )
+    }
+
+    /// 弹窗内容的标准留白和行距。
+    pub(crate) fn dialog_body<'a>(self, content: Column<'a, Action>) -> Column<'a, Action> {
+        let sizes = &self.metrics().dialog;
+        content
+            .spacing(f32::from(sizes.spacing))
+            .padding(f32::from(sizes.padding))
+    }
+
+    /// 右对齐的按钮行。
+    pub(crate) fn button_row<'a>(self, buttons: Vec<Ui<'a>>) -> Ui<'a> {
+        row![space::horizontal()]
+            .extend(buttons)
+            .spacing(f32::from(self.metrics().dialog.spacing))
+            .align_y(Center)
+            .into()
+    }
+}
+
+impl App {
+    /// 打开弹窗时，Tab 只在最上层弹窗内移动。
+    pub(crate) fn move_focus(&self, backwards: bool) -> Task<Action> {
+        match (self.in_chat(), backwards) {
+            (true, true) => operation::focus_previous(),
+            (true, false) => operation::focus_next(),
+            (false, true) => operate(scope(Id::new(TOP), focusable::focus_previous())),
+            (false, false) => operate(scope(Id::new(TOP), focusable::focus_next())),
+        }
+    }
+
+    /// Qt 列表弹窗的高度：窗口高度的五分之四，限制在主题给定的范围内。
+    pub(crate) fn list_height(&self) -> f32 {
+        let sizes = &self.skin().metrics.dialog;
+        (self.window.height * 0.8)
+            .floor()
+            .clamp(sizes.list_min_height.into(), sizes.list_max_height.into())
+    }
+
+    pub(crate) fn dialog(&self) -> Option<&Dialog> {
+        self.dialogs.last()
+    }
+
+    pub(crate) fn in_chat(&self) -> bool {
+        self.dialogs.is_empty()
+    }
+
+    /// 打开弹窗。同一个弹窗不会叠加两次。
+    pub(crate) fn push_dialog(&mut self, dialog: Dialog) {
+        self.popup = None;
+        if self.dialog() != Some(&dialog) {
+            self.dialogs.push(dialog);
+        }
+        let duration = self.motion(super::STANDARD);
+        self.shade.go(true, duration);
+        self.zoom = Default::default();
+        self.zoom.go(true, duration);
+    }
+
+    pub(crate) fn pop_dialog(&mut self) {
+        self.dialogs.pop();
+        self.settle_dialogs();
+    }
+
+    pub(crate) fn close_dialogs(&mut self) {
+        self.dialogs.clear();
+        self.settle_dialogs();
+    }
+
+    fn settle_dialogs(&mut self) {
+        self.popup = None;
+        if self.dialogs.is_empty() {
+            self.shade.go(false, self.motion(super::FAST));
+        }
+    }
+
+    /// 工作区、下层弹窗、遮罩和最上层弹窗。
+    pub(crate) fn with_dialogs<'a>(&'a self, workspace: Ui<'a>) -> Ui<'a> {
+        let kit = self.kit();
+        let place = |view: Ui<'a>| -> Ui<'a> {
+            container(mouse_area(opaque(view)).interaction(iced::mouse::Interaction::Idle))
+                .padding(f32::from(kit.metrics().popup.margin))
+                .center(Fill)
+                .into()
+        };
+        let mut layers = stack![workspace].width(Fill).height(Fill);
+        let (top, lower) = match self.dialogs.split_last() {
+            Some((top, lower)) => (Some(top), lower),
+            None => (None, &[][..]),
+        };
+        for dialog in lower {
+            layers = layers.push(place(self.dialog_view(dialog)));
+        }
+        if self.shade.visible() {
+            let shade = self.shade;
+            let color = rgb(kit.colors().scrim);
+            let alpha = kit.skin.opacity.scrim;
+            let scrim = container(space::horizontal())
+                .width(Fill)
+                .height(Fill)
+                .style(move |_| container::background(color.scale_alpha(alpha * shade.value())));
+            let scrim = opaque(mouse_area(scrim).on_press(Action::Close));
+            layers = layers.push(animate(scrim, shade, Effect::Fade));
+        }
+        if let Some(top) = top {
+            let view = place(self.dialog_view(top));
+            layers = layers.push(
+                container(animate(view, self.zoom, Effect::Zoom))
+                    .id(TOP)
+                    .width(Fill)
+                    .height(Fill),
+            );
+        }
+        layers.into()
+    }
+
+    pub(crate) fn confirm_view<'a>(&self, confirm: &'a Confirm) -> Ui<'a> {
+        let kit = self.kit();
+        kit.dialog(
+            confirm.title.as_str(),
+            kit.metrics().dialog.narrow_width,
+            kit.dialog_body(column![
+                kit.text(confirm.text.as_str(), Size::Body),
+                kit.button_row(vec![
+                    kit.button(confirm.action.as_str(), Look::Danger)
+                        .on_press(Action::Accept)
+                        .into(),
+                    kit.button(confirm.cancel.as_str(), Look::Plain)
+                        .id("cancel")
+                        .on_press(Action::Close)
+                        .into(),
+                ])
+            ]),
+        )
+    }
+
+    pub(crate) fn prompt_view<'a>(&self, prompt: &'a Prompt) -> Ui<'a> {
+        let kit = self.kit();
+        let submit = Action::SubmitPrompt;
+        kit.dialog(
+            prompt.title.as_str(),
+            kit.metrics().dialog.narrow_width,
+            kit.dialog_body(column![
+                kit.text(prompt.label.as_str(), Size::Body),
+                kit.input("", &prompt.value)
+                    .id("prompt")
+                    .on_input(Action::EditPrompt)
+                    .on_submit(submit.clone()),
+                kit.button_row(vec![
+                    kit.button("确定", Look::Plain).on_press(submit).into(),
+                    kit.button("取消", Look::Plain)
+                        .on_press(Action::Close)
+                        .into(),
+                ])
+            ]),
+        )
+    }
+}
+
+impl Kit {
+    /// 弹窗开头的圆形图标、说明和提示。
+    pub(crate) fn intro<'a>(
+        self,
+        icon: super::Glyph,
+        text: &'a str,
+        hint: &'a str,
+        error: bool,
+    ) -> Ui<'a> {
+        let c = self.colors();
+        let sizes = &self.metrics().dialog;
+        let radius = self.metrics().radius.intro_icon;
+        let badge = container(self.glyph(icon, sizes.intro_icon, rgb(c.accent)))
+            .center(f32::from(sizes.intro_circle))
+            .style(move |_| container::background(rgb(c.subtle)).border(border::rounded(radius)));
+        let gap = f32::from(sizes.intro_spacing);
+        let mut content = column![
+            container(badge).padding(Padding::ZERO.bottom(gap)),
+            self.semibold(text, Size::Title)
+                .color(rgb(if error { c.danger } else { c.text }))
+                .align_x(Center)
+        ]
+        .width(Fill)
+        .align_x(Center)
+        .spacing(gap)
+        .padding(margins(sizes.intro_margins));
+        if !hint.is_empty() {
+            content = content.push(self.secondary(hint, Size::Meta).align_x(Center));
+        }
+        content.into()
+    }
+}

@@ -85,7 +85,7 @@ impl App {
         }
         let message = find(&self.timeline.messages, id);
         if !self.editable(message) {
-            self.info = "当前无法修改这条消息".into();
+            self.fail("当前无法修改这条消息");
             return;
         }
         let edit = &mut self.timeline.edit;
@@ -94,18 +94,17 @@ impl App {
             self.timeline.menu = Menu::Closed;
             self.timeline.selected = 0;
         } else if edit.text.is_empty() || edit.text.contains('\0') {
-            self.info = "消息内容不能为空或包含空字符".into();
+            self.fail("消息内容不能为空或包含空字符");
         } else if (edit.revision != revision || edit.original != string(&message["text"]))
             && edit.confirm != Some(revision)
         {
             if edit.confirm.replace(revision).is_some() {
-                self.info = "消息再次更新，请重新确认".into();
+                self.fail("消息再次更新，请重新确认");
             }
         } else {
             let params = json!({"conversation":self.timeline.id,"message":id,"text":edit.text});
             if self.submit(Command::Call("edit_message", params)) {
                 self.timeline.menu = Menu::Closed;
-                self.info.clear();
             }
         }
     }

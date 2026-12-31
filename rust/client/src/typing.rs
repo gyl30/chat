@@ -21,6 +21,11 @@ static NAMES: LazyLock<CollatorBorrowed<'static>> = LazyLock::new(|| {
     Collator::try_new(prefs, options).expect("中文排序数据缺失")
 });
 
+/// 按中文拼音和数字大小比较名称，与 Qt 客户端的排序一致。
+pub fn natural_compare(a: &str, b: &str) -> std::cmp::Ordering {
+    NAMES.compare(a, b)
+}
+
 struct Local {
     conversation: i64,
     sent: Instant,

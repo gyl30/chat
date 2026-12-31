@@ -32,11 +32,11 @@ impl App {
         let transfer = match client.transfer() {
             Ok(t) => t,
             Err(e) => {
-                self.info = e;
+                self.fail(e);
                 return Task::none();
             }
         };
-        self.info = "正在打开图片…".into();
+        self.notify("正在打开图片…");
         self.files.start(
             Operation::Preview(mid),
             Task::perform(

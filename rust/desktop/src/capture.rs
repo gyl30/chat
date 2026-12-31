@@ -3,7 +3,7 @@ mod canvas;
 mod editor;
 use chat_ui_media::{clipboard::Owner, screen};
 
-use crate::{Action, App, Page, view::Ui};
+use crate::{Action, App, view::Ui};
 use editor::Editor;
 use iced::{Color, Point, Task, widget::image::Handle};
 use image::RgbaImage;
@@ -53,11 +53,7 @@ pub(crate) enum CaptureAction {
 
 impl App {
     pub(crate) fn start_capture(&mut self) -> Task<Action> {
-        if self.capture.active()
-            || self.timeline.id == 0
-            || self.user == 0
-            || self.page != Page::Chat
-        {
+        if self.capture.active() || self.timeline.id == 0 || self.user == 0 || !self.in_chat() {
             return Task::none();
         }
         let ticket = Arc::new(());
@@ -80,9 +76,7 @@ impl App {
 
     pub(crate) fn capture_view(&self) -> Option<Ui<'_>> {
         let session = self.capture.session.as_ref()?;
-        if session.user != self.user
-            || session.conversation != self.timeline.id
-            || self.page != Page::Chat
+        if session.user != self.user || session.conversation != self.timeline.id || !self.in_chat()
         {
             return None;
         }
@@ -95,7 +89,7 @@ impl App {
         };
         if session.user != self.user
             || session.conversation != self.timeline.id
-            || self.page != Page::Chat
+            || !self.dialogs.is_empty()
             || matches!(action, CaptureAction::Cancel)
         {
             self.capture.cancel();
@@ -109,7 +103,7 @@ impl App {
                         Ok(None) => self.capture.session = None,
                         Err(()) => {
                             self.capture.session = None;
-                            self.info = "桌面未能提供截图，可用系统截图后在输入框中粘贴图片".into();
+                            self.fail("桌面未能提供截图，可用系统截图后在输入框中粘贴图片");
                         }
                     }
                 }

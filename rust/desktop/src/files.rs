@@ -1,5 +1,7 @@
 mod preview;
 mod staging;
+#[allow(dead_code)]
+pub(crate) mod state;
 use super::*;
 use crate::view::{Ui, clip, hint, link};
 use chat_client::{DownloadSource, Upload};
@@ -123,12 +125,11 @@ impl App {
             Download(..) | Preview(..) | Pick | Resume(_) | ContinueQueue | Confirm | Drop(_)
         ) && self.files.active.is_some()
         {
-            self.info = "已有文件正在传输".into();
+            self.notify("已有文件正在传输");
             return Task::none();
         }
         match action {
             Pick => {
-                self.info.clear();
                 return self.files.start(
                     Operation::Select,
                     Task::perform(
@@ -147,29 +148,27 @@ impl App {
                 );
             }
             Paste(silent) => return self.prepare_picture(silent, staging::clipboard),
-            Drop(path)
-                if self.page == Page::Chat && conversation > 0 && !self.media.recording() =>
-            {
+            Drop(path) if self.in_chat() && conversation > 0 && !self.media.recording() => {
                 if let Err(e) = self.files.add(Item::path(path)) {
-                    self.info = e
+                    self.fail(e)
                 }
             }
             Drop(_) => {}
             Staged(id, silent, result) => {
                 let previous = self.files.active.take();
-                if self.page != Page::Chat || id != conversation {
+                if !self.in_chat() || id != conversation {
                     return Task::none();
                 }
                 match result {
                     Ok(items) => {
                         for item in items {
                             if let Err(e) = self.files.add(item) {
-                                self.info = e;
+                                self.fail(e);
                                 break;
                             }
                         }
                     }
-                    Err(e) if !silent => self.info = e,
+                    Err(e) if !silent => self.fail(e),
                     Err(_) => {
                         if let Some((Operation::PastedText(paste), _)) = previous
                             && paste.send
@@ -200,7 +199,7 @@ impl App {
                 }
             }
             Confirm if !self.can_post_to(conversation) => {
-                self.info = "当前无法发送，请恢复连接或发言权限后重试".into();
+                self.fail("当前无法发送，请恢复连接或发言权限后重试");
             }
             Confirm => {
                 let caption_index = self.files.caption_index();
@@ -215,7 +214,7 @@ impl App {
                     None => match chat_client::attachment_caption(&self.files.caption) {
                         Ok(value) => value,
                         Err(error) => {
-                            self.info = error.into();
+                            self.fail(error);
                             return Task::none();
                         }
                     },
@@ -254,7 +253,7 @@ impl App {
                             return Task::none();
                         };
                         if !self.can_post_to(last.conversation) {
-                            self.info = "当前无法发送，已保留暂存附件".into();
+                            self.fail("当前无法发送，已保留暂存附件");
                             return Task::none();
                         }
                         if let Some(draft) = draft {
@@ -270,7 +269,7 @@ impl App {
                         }
                         return self.send_next();
                     }
-                    Err(e) => self.info = e,
+                    Err(e) => self.fail(e),
                 }
             }
             Resume(id) => {
@@ -284,14 +283,14 @@ impl App {
                 }
                 if matches!(action, Cancel(_)) {
                     if self.submit(Command::Call("cancel_attachment", json!({"upload":id}))) {
-                        self.info = "已停止本地上传".into();
+                        self.notify("已停止本地上传");
                     }
                     if self.files.active.is_none() {
                         return self.send_next();
                     }
                 } else {
                     self.call("pause_attachment", json!({"upload":id}));
-                    self.info = "已暂停上传".into()
+                    self.notify("已暂停上传")
                 }
             }
             ClosePreview => self.files.picture = None,
@@ -301,11 +300,10 @@ impl App {
                     return Task::none();
                 }
                 self.files.active = None;
-                self.info.clear();
                 if id == conversation {
                     match result {
                         Ok(handle) => self.files.picture = Some(handle),
-                        Err(e) => self.info = e,
+                        Err(e) => self.fail(e),
                     }
                 }
             }
@@ -337,27 +335,19 @@ impl App {
                 if self.files.active(Operation::Choose(source)) {
                     self.files.active = None;
                     if let Some(path) = path {
-                        self.info = self
-                            .files
-                            .downloads
-                            .save(client, source, &path)
-                            .err()
-                            .unwrap_or_default();
+                        let saved = self.files.downloads.save(client, source, &path);
+                        self.fail(saved.err().unwrap_or_default());
                     }
                 }
             }
             Manage(id, action) => {
-                self.info = self
-                    .files
-                    .downloads
-                    .perform(client, id, action)
-                    .err()
-                    .unwrap_or_default();
+                let done = self.files.downloads.perform(client, id, action);
+                self.fail(done.err().unwrap_or_default());
             }
             Abort => {
                 if matches!(self.files.active, Some((Operation::Preview(_), _))) {
                     self.files.active = None;
-                    self.info = "预览已取消".into()
+                    self.notify("预览已取消")
                 }
             }
             Sent(id, result) => {
@@ -367,14 +357,14 @@ impl App {
                 self.files.active = None;
                 match result {
                     Ok(message) => {
-                        self.info = "文件已发送".into();
+                        self.notify("文件已发送");
                         self.files.temporary.remove(&id);
                         if let Some(draft) = self.files.picture_drafts.remove(&id) {
                             self.finish_picture_draft(draft);
                         }
                         return Task::batch([self.incoming(message), self.send_next()]);
                     }
-                    Err(e) => self.info = e,
+                    Err(e) => self.fail(e),
                 }
             }
         }
@@ -396,7 +386,7 @@ impl App {
             return self.send_file(job);
         }
         if !self.files.queue.is_empty() {
-            self.info = "上传队列已暂停，恢复连接或发言权限后可继续".into();
+            self.notify("上传队列已暂停，恢复连接或发言权限后可继续");
         }
         Task::none()
     }
@@ -408,14 +398,13 @@ impl App {
         let transfer = match client.transfer() {
             Ok(t) => t,
             Err(e) => {
-                self.info = e;
+                self.fail(e);
                 return Task::none();
             }
         };
         if !self.files.uploads.iter().any(|u| u.id == job.id) {
             self.files.uploads.push(job.clone())
         }
-        self.info.clear();
         let id = job.id;
         self.files.start(
             Operation::Upload(id),

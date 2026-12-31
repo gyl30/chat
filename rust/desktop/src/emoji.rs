@@ -17,7 +17,7 @@ impl App {
         ))));
         self.recent_emoji.remember(value);
         if let Err(error) = self.recent_emoji.save() {
-            self.info = format!("无法保存最近使用的表情：{error}");
+            self.fail(format!("无法保存最近使用的表情：{error}"));
         }
         operation::focus("compose")
     }

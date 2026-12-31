@@ -159,8 +159,9 @@ impl App {
         else {
             return;
         };
+        let watching =
+            self.dialog() == Some(&Dialog::Voters) && self.voters.params["message"] == id;
         let row = &mut self.timeline.messages[i];
-        let watching = self.page == Page::Voters && self.voters.params["message"] == id;
         let choice = number(&self.voters.params["choice"]);
         // 单次投票没有改变该选项票数时，已加载的投票人和分页位置仍然有效。
         let unchanged = watching
@@ -169,7 +170,7 @@ impl App {
         if chat_client::merge::summary(row, summary) && watching {
             if !can_show_voters(row) {
                 self.voters = Voters::default();
-                self.page = Page::Chat;
+                self.close_dialogs();
             } else if !unchanged {
                 if self.voters.loading {
                     self.voters.refresh = true;
@@ -190,7 +191,7 @@ impl App {
                 params: params.clone(),
                 ..Default::default()
             };
-            self.page = Page::Voters;
+            self.push_dialog(Dialog::Voters);
         } else if !self.voters.matches(&params) || self.voters.loading {
             return;
         }
@@ -243,14 +244,14 @@ impl App {
                 && poll["closed"] != true
                 && number(&poll["selection"]) == 0
         });
-        if self.page == Page::Voters
+        if self.dialog() == Some(&Dialog::Voters)
             && !can_show_voters(find(
                 &self.timeline.messages,
                 number(&self.voters.params["message"]),
             ))
         {
             self.voters = Voters::default();
-            self.page = Page::Chat;
+            self.close_dialogs();
         }
     }
 

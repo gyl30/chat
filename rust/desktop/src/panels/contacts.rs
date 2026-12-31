@@ -96,7 +96,7 @@ impl App {
                         hint(format!("{}　{status}", string(&u["group"])))
                     ],
                     space::horizontal(),
-                    link("资料", Action::Show(Page::Person(id))),
+                    link("资料", Action::Show(Dialog::User(id))),
                     rpc("发消息", "open_direct_conversation", json!({"user":id}))
                 ]
                 .spacing(10)
@@ -176,7 +176,7 @@ impl App {
         }
         person = person.push(
             row![
-                link("返回联系人", Action::Show(Page::Contacts)),
+                link("返回联系人", Action::Show(Dialog::Friends)),
                 space::horizontal(),
                 danger("屏蔽用户", "block_user", json!({"user":id})),
                 danger("删除好友", "remove_contact", json!({"user":id}))

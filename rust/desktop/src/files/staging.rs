@@ -193,7 +193,7 @@ impl App {
         prepare: impl FnOnce() -> Result<Item, String> + Send + 'static,
     ) -> Task<Action> {
         let id = self.timeline.id;
-        if self.files.active.is_some() || id == 0 || self.page != Page::Chat {
+        if self.files.active.is_some() || id == 0 || !self.in_chat() {
             return Task::none();
         }
         self.files.start(

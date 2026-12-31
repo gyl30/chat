@@ -52,6 +52,10 @@ pub(super) struct Media {
 }
 
 impl Media {
+    pub fn reshape_avatars(&mut self, percent: u8) {
+        self.avatars.reshape(percent);
+    }
+
     pub fn recording(&self) -> bool {
         matches!(self.sound, Sound::Recording { .. })
     }
@@ -86,7 +90,7 @@ pub(super) enum MediaAction {
     Preview(bool),
     Choose(bool),
     Uploaded(u64, Avatar, Result<Option<i64>, String>),
-    Fetched(u64, Avatar, i64, Option<(i64, Option<Handle>)>),
+    Fetched(u64, Avatar, i64, Option<(i64, Option<::image::RgbaImage>)>),
     Loaded(u64, i64, Result<Handle, Status>),
     Reload(i64),
     ClearPictures,
@@ -118,7 +122,7 @@ impl App {
                                 downloads: Arc::new(Semaphore::new(4)),
                             })
                         }
-                        Err(e) => self.info = e,
+                        Err(e) => self.fail(e),
                     }
                 }
             }
@@ -162,16 +166,16 @@ impl App {
         use MediaAction::*;
         if let CloseToTray(enabled) = action {
             if self.desktop.set_close_to_tray(enabled).is_err() {
-                self.info = "无法保存窗口设置".into();
+                self.fail("无法保存窗口设置");
             }
             return Task::none();
         }
         if let ClearPictures = action {
             if let Some(files) = &self.media.files {
-                self.info = match files.clear() {
-                    Ok(()) => "已清除图片缓存".into(),
-                    Err(_) => "无法清除图片缓存".into(),
-                };
+                self.fail(match files.clear() {
+                    Ok(()) => "已清除图片缓存",
+                    Err(_) => "无法清除图片缓存",
+                });
             }
             return Task::none();
         }
@@ -197,7 +201,7 @@ impl App {
                         return self.media.avatars.change(key, revision, true, session);
                     }
                     Ok(None) => {}
-                    Err(e) => self.info = e,
+                    Err(e) => self.fail(e),
                 }
             }
             Fetched(s, key, revision, picture) if s == id => {
@@ -269,7 +273,7 @@ impl App {
                         return self.incoming(message);
                     }
                     Ok(None) => {}
-                    Err(e) => self.info = e,
+                    Err(e) => self.fail(e),
                 }
             }
             _ => {}

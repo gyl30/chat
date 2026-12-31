@@ -145,10 +145,8 @@ impl App {
         self.connected
             && !self.desktop.hidden()
             && self.focused
-            && self.page == Page::Chat
-            && self.confirm.is_none()
+            && self.in_chat()
             && self.files.picture.is_none()
-            && self.destination.is_none()
             && !self.capture.active()
             && self.sidebar_menu == SidebarMenu::Closed
             && self.timeline.menu == Menu::Closed
@@ -158,7 +156,7 @@ impl App {
 
     pub fn measured(&mut self, metric: Metrics) -> Task<Action> {
         let timeline = &mut self.timeline;
-        if metric.conversation != timeline.id || self.page != Page::Chat {
+        if metric.conversation != timeline.id || !self.dialogs.is_empty() {
             return Task::none();
         }
         if !timeline.has_newer

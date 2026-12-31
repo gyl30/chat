@@ -119,7 +119,7 @@ impl App {
             )
             .is_err()
         {
-            self.info = "无法保存会话分组的折叠状态".into();
+            self.fail("无法保存会话分组的折叠状态");
         }
     }
 
@@ -300,25 +300,25 @@ impl App {
                 ]
                 .align_y(Center)
                 .spacing(10),
-                link("消息", Action::Show(Page::Chat)),
+                link("消息", Action::Close),
                 link(
                     if count == 0 {
                         "联系人".into()
                     } else {
                         format!("联系人 · {count}")
                     },
-                    Action::Show(Page::Contacts)
+                    Action::Show(Dialog::Friends)
                 ),
-                link("收藏", Action::Show(Page::Bookmarks)),
-                link("频道", Action::Show(Page::Channels)),
+                link("收藏", Action::Show(Dialog::Bookmarks)),
+                link("频道", Action::Show(Dialog::Channels)),
                 link("搜索聊天记录", Action::Search(false)),
                 rpc("全部已读", "mark_conversations_read", json!({})),
-                link("设置", Action::Show(Page::Settings))
+                link("设置", Action::Show(Dialog::Settings))
             ],
             SidebarMenu::New => column![
-                link("添加好友", Action::Show(Page::Contacts)),
-                link("创建或加入群聊", Action::Show(Page::NewGroup)),
-                link("发现或创建频道", Action::Show(Page::Channels))
+                link("添加好友", Action::Show(Dialog::Friends)),
+                link("创建或加入群聊", Action::Show(Dialog::CreateGroup)),
+                link("发现或创建频道", Action::Show(Dialog::Channels))
             ],
             SidebarMenu::Room(id, top, section) => self.room_menu(id, top, section),
         };
@@ -582,7 +582,7 @@ impl App {
         };
         let font = &self.skin().metrics.font;
         let active = if self.form.filter.trim().is_empty() {
-            self.timeline.id == id && self.page == Page::Chat
+            self.timeline.id == id && self.in_chat()
         } else {
             self.quick.highlights(id)
         };

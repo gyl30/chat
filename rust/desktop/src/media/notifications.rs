@@ -58,7 +58,7 @@ impl App {
             _ => return Task::none(),
         }
         if notices.set_preferences(next).is_err() {
-            self.info = "无法保存通知设置，请检查配置目录权限".into();
+            self.fail("无法保存通知设置，请检查配置目录权限");
         }
         Task::none()
     }

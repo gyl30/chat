@@ -5,15 +5,63 @@ pub(super) use chat_ui_media::avatar::edit;
 use chat_ui_media::avatar::prepare;
 use chat_ui_media::avatar::thumbnail;
 use iced::widget::{container, image, row, text};
-type Icon = iced::widget::image::Handle;
+type Picture = ::image::RgbaImage;
+const SIDE: u32 = 96;
+
+struct Icon {
+    original: Picture,
+    shown: image::Handle,
+}
+
+impl Icon {
+    fn new(original: Picture, percent: u8) -> Self {
+        let mut shown = original.clone();
+        round_corners(&mut shown, percent);
+        Self {
+            shown: image::Handle::from_rgba(SIDE, SIDE, shown.into_raw()),
+            original,
+        }
+    }
+}
+
+/// 软件渲染不支持图片圆角，因此直接改图片四角的透明度。
+fn round_corners(picture: &mut Picture, percent: u8) {
+    let side = SIDE as f32;
+    let radius = side * f32::from(percent.min(50)) / 100.;
+    for (x, y, pixel) in picture.enumerate_pixels_mut() {
+        let outside = |at: u32| {
+            let at = at as f32 + 0.5;
+            (radius - at).max(at - (side - radius)).max(0.)
+        };
+        let distance = outside(x).hypot(outside(y));
+        let coverage = (radius - distance + 0.5).clamp(0., 1.);
+        if radius > 0. {
+            pixel[3] = (f32::from(pixel[3]) * coverage).round() as u8;
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Avatars {
     icons: HashMap<Avatar, (i64, Option<Icon>)>,
+    percent: u8,
     pub editing: bool,
 }
 
 impl Avatars {
+    /// 换主题后按新的圆角比例重新裁剪。
+    pub fn reshape(&mut self, percent: u8) {
+        if self.percent == percent {
+            return;
+        }
+        self.percent = percent;
+        for (_, icon) in self.icons.values_mut() {
+            if let Some(old) = icon.take() {
+                *icon = Some(Icon::new(old.original, percent));
+            }
+        }
+    }
+
     pub fn change(
         &mut self,
         key: Avatar,
@@ -43,8 +91,7 @@ impl Avatars {
                     return Some((picture.revision, None));
                 }
                 let icon = tokio::task::spawn_blocking(move || {
-                    let pixels = thumbnail(&picture.data, 96)?.into_rgba8().into_raw();
-                    Ok::<_, String>(Icon::from_rgba(96, 96, pixels))
+                    Ok::<_, String>(thumbnail(&picture.data, SIDE)?.into_rgba8())
                 })
                 .await
                 .ok()?
@@ -55,14 +102,20 @@ impl Avatars {
         )
     }
 
-    pub fn received(&mut self, key: Avatar, revision: i64, picture: Option<(i64, Option<Icon>)>) {
+    pub fn received(
+        &mut self,
+        key: Avatar,
+        revision: i64,
+        picture: Option<(i64, Option<Picture>)>,
+    ) {
         if self
             .icons
             .get(&key)
             .is_some_and(|(pending, _)| *pending == revision)
         {
-            if let Some(value) = picture {
-                self.icons.insert(key, value);
+            if let Some((revision, picture)) = picture {
+                let icon = picture.map(|picture| Icon::new(picture, self.percent));
+                self.icons.insert(key, (revision, icon));
             } else {
                 self.icons.remove(&key);
             }
@@ -161,14 +214,9 @@ impl App {
         };
         let border = self.avatar_border(size);
         let edge = f32::from(size);
-        container(
-            image(icon.clone())
-                .width(edge)
-                .height(edge)
-                .border_radius(border.radius),
-        )
-        .style(move |_| container::Style::default().border(border))
-        .into()
+        container(image(icon.shown.clone()).width(edge).height(edge))
+            .style(move |_| container::Style::default().border(border))
+            .into()
     }
 
     fn avatar_border(&self, size: u16) -> iced::Border {
@@ -185,7 +233,7 @@ impl App {
         let border = self.avatar_border(size);
         container(
             text(chat_theme::initial(name))
-                .size((f32::from(size) * 0.37).round())
+                .size((f32::from(size) * 9. / 22.).floor())
                 .color(view::rgb(skin.colors.avatar_text))
                 .font(appearance::semibold(&skin.metrics.font)),
         )
@@ -225,6 +273,19 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rounding_clears_the_corners_and_keeps_the_middle() {
+        let full = Picture::from_pixel(SIDE, SIDE, ::image::Rgba([10, 20, 30, 255]));
+        let mut round = full.clone();
+        round_corners(&mut round, 50);
+        assert_eq!(round.get_pixel(0, 0)[3], 0);
+        assert!(round.get_pixel(SIDE / 2, 0)[3] > 250);
+        assert_eq!(round.get_pixel(SIDE / 2, SIDE / 2)[3], 255);
+        let mut square = full.clone();
+        round_corners(&mut square, 0);
+        assert_eq!(square, full);
+    }
 
     #[test]
     fn cropped_avatar_is_square_and_preserves_transparency() {

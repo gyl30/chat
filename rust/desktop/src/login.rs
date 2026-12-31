@@ -46,11 +46,11 @@ impl Account {
 
 impl App {
     pub(super) fn connect(&mut self) -> Task<Action> {
-        self.info.clear();
+        self.status.clear();
         let login = match self.account.credentials() {
             Ok(login) => login,
             Err(reason) => {
-                self.info = reason.into();
+                self.fail(reason);
                 return Task::none();
             }
         };
@@ -60,7 +60,7 @@ impl App {
                 Task::run(batches::batches(events), Action::Events)
             }
             Err(e) => {
-                self.info = e;
+                self.fail(e);
                 Task::none()
             }
         }
@@ -70,7 +70,7 @@ impl App {
         if self.client.is_some() || self.user != 0 {
             return Task::none();
         }
-        self.info.clear();
+        self.status.clear();
         self.account.password.clear();
         if let Some(form) = self.account.registration.take() {
             self.account.username = form.previous;
@@ -87,7 +87,7 @@ impl App {
         if self.client.is_some() || self.account.registration.is_some() {
             return Task::none();
         }
-        self.info.clear();
+        self.status.clear();
         self.account.username = username;
         self.account.password.clear();
         operation::focus("password")
@@ -209,7 +209,7 @@ impl App {
         form = form
             .push(
                 container(
-                    text(&self.info)
+                    text(&self.status)
                         .size(f32::from(metrics.font.meta))
                         .style(|t| text::Style {
                             color: Some(rgb(skin(t).colors.danger)),
@@ -278,7 +278,7 @@ mod tests {
         let _ = app.update(Action::Input(Field::Password, "pass".into()));
         let _ = app.update(Action::Input(Field::ConfirmPassword, "oops".into()));
         let _ = app.update(Action::Connect);
-        assert_eq!(app.info, "两次输入的密码不一致");
+        assert_eq!(app.message(), "两次输入的密码不一致");
         assert!(app.client.is_none());
         let _ = app.update(Action::Escape);
         assert!(app.account.registration.is_none());

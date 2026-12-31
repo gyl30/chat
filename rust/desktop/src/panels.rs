@@ -7,7 +7,7 @@ use super::*;
 use crate::view::*;
 use iced::{
     Center, Fill,
-    widget::{column, container, row, scrollable, space, text},
+    widget::{column, container, row, space, text},
 };
 
 fn card<'a>(content: impl Into<Ui<'a>>) -> Ui<'a> {
@@ -19,14 +19,17 @@ fn card<'a>(content: impl Into<Ui<'a>>) -> Ui<'a> {
 }
 
 impl App {
-    pub fn panels(&self) -> Ui<'_> {
-        let (title, body) = match self.page {
-            Page::Channels => ("频道", self.channel_page()),
-            Page::Contacts => ("联系人", self.contacts()),
-            Page::Person(user) => ("好友资料", self.person(user)),
-            Page::Settings => ("个人设置", self.settings()),
-            Page::NewGroup => ("创建或加入群聊", self.new_group()),
-            Page::Details => (
+    pub fn dialog_view<'a>(&'a self, dialog: &'a Dialog) -> Ui<'a> {
+        let (title, body) = match dialog {
+            Dialog::Link(url) => return self.link_dialog(url),
+            Dialog::Confirm(confirm) => return self.confirm_view(confirm),
+            Dialog::Prompt(prompt) => return self.prompt_view(prompt),
+            Dialog::Channels => ("频道", self.channel_page()),
+            Dialog::Friends => ("联系人", self.contacts()),
+            &Dialog::User(user) => ("好友资料", self.person(user)),
+            Dialog::Settings => ("个人设置", self.settings()),
+            Dialog::CreateGroup => ("创建或加入群聊", self.new_group()),
+            Dialog::Room(_) => (
                 if self.access(self.timeline.id).channel() {
                     "频道设置"
                 } else {
@@ -34,35 +37,24 @@ impl App {
                 },
                 self.details(),
             ),
-            Page::Search => ("搜索聊天记录", self.search(false)),
-            Page::Bookmarks => ("我的收藏", self.search(true)),
-            Page::Forward(mid) => ("转发到", self.forward(mid)),
-            Page::Poll => ("发起投票", self.poll()),
-            Page::Voters => ("投票人", self.voters()),
-            Page::Bundle => ("合并聊天记录", self.bundle()),
-            Page::Chat => return self.chat(),
+            Dialog::Search => ("搜索聊天记录", self.search(false)),
+            Dialog::Bookmarks => ("我的收藏", self.search(true)),
+            Dialog::Forward(messages) => ("转发到", self.forward(messages)),
+            Dialog::Poll => ("发起投票", self.poll()),
+            Dialog::Voters => ("投票人", self.voters()),
+            Dialog::Bundle => ("合并聊天记录", self.bundle()),
+            _ => ("", column![].into()),
         };
-        container(
-            column![
-                row![
-                    heading(title),
-                    space::horizontal(),
-                    link("返回聊天", Action::Show(Page::Chat))
-                ]
-                .align_y(Center),
-                scrollable(container(body).width(Fill).padding([0, 10]))
-                    .id("panels")
-                    .height(Fill),
-            ]
-            .spacing(20),
-        )
-        .padding(24)
-        .width(Fill)
-        .height(Fill)
-        .into()
+        let body = self
+            .kit()
+            .scroll(container(body).width(Fill).padding([0, 10]))
+            .id("panels")
+            .height(Fill);
+        self.kit()
+            .list_dialog(title, self.list_height(), body, Vec::new())
     }
 
-    fn forward(&self, mid: i64) -> Ui<'_> {
+    fn forward(&self, messages: &[i64]) -> Ui<'_> {
         let mut list = column![].spacing(10);
         for c in self
             .data
@@ -76,10 +68,9 @@ impl App {
                     space::horizontal(),
                     btn(
                         "转发",
-                        Action::Post(if mid == 0 {
-                            json!({"conversation":c["id"],"bundle":self.timeline.selection})
-                        } else {
-                            json!({"conversation":c["id"],"forward":mid})
+                        Action::Post(match messages {
+                            [message] => json!({"conversation":c["id"],"forward":message}),
+                            _ => json!({"conversation":c["id"],"bundle":messages}),
                         })
                     )
                 ]

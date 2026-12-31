@@ -44,9 +44,7 @@ impl App {
         self.timeline.receipts.set_readers(readers);
         self.refresh_posting_access();
         self.data.folders = update.folders;
-        if previous == Access::Unknown
-            && self.page == Page::Chat
-            && self.access(self.timeline.id).writable()
+        if previous == Access::Unknown && self.in_chat() && self.access(self.timeline.id).writable()
         {
             if self.connected && self.access(self.timeline.id) == Access::Group {
                 self.call("get_members", json!({"conversation":self.timeline.id}));
@@ -81,7 +79,7 @@ impl App {
             None
         };
         self.media.stop();
-        self.page = Page::Chat;
+        self.close_dialogs();
         self.capture.cancel();
         self.files.picture = None;
         if self.timeline.id != id {
@@ -91,8 +89,6 @@ impl App {
         if self.timeline.id != id {
             self.keep_timeline();
         }
-        self.confirm = None;
-        self.info.clear();
         self.timeline = Timeline {
             id,
             anchor,
@@ -131,38 +127,36 @@ impl App {
         })
     }
 
-    pub fn show(&mut self, page: Page) -> Task<Action> {
-        self.confirm = None;
-        self.info.clear();
+    pub fn show(&mut self, dialog: Dialog) -> Task<Action> {
         self.media.stop();
         self.form.members.clear();
-        match page {
-            Page::Channels => self.browse_channels(false),
-            Page::Contacts => {
+        match &dialog {
+            Dialog::Channels => self.browse_channels(false),
+            Dialog::Friends => {
                 self.form.search.clear();
                 self.data.users.clear();
                 self.reload_contacts()
             }
-            Page::NewGroup => {
+            Dialog::CreateGroup => {
                 self.form.title.clear();
                 self.form.token.clear()
             }
-            Page::Person(user) => {
+            &Dialog::User(user) => {
                 self.form.remark =
                     string(&find(items(&self.data.contacts["users"]), user)["remark"]).into();
                 self.data.profile = Value::Null;
                 self.call("get_user_profile", json!({"user":user}));
             }
-            Page::Settings => {
+            Dialog::Settings => {
                 self.call("get_user_profile", json!({"user":self.user}));
                 self.call("list_login_sessions", json!({}));
                 self.call("list_blocked_users", json!({}));
             }
-            Page::Bookmarks => {
+            Dialog::Bookmarks => {
                 self.form.search.clear();
                 self.call("list_message_bookmarks", json!({}));
             }
-            Page::Details => {
+            Dialog::Room(_) => {
                 let id = self.timeline.id;
                 self.form.title = string(&self.conversation()["username"]).into();
                 self.form.notice = string(&self.conversation()["announcement"]).into();
@@ -177,18 +171,22 @@ impl App {
                     self.call("get_group_join_requests", json!({"conversation":id}));
                 }
             }
-            Page::Chat => {
-                if self.conversation()["kind"] == "group" {
-                    self.call("get_members", json!({"conversation":self.timeline.id}));
-                }
-                self.page = page;
-                return operation::focus("compose")
-                    .chain(self.timeline.measure(self.timeline.top, false));
-            }
             _ => {}
         }
-        self.page = page;
+        self.push_dialog(dialog);
         operation::snap_to("panels", iced::widget::scrollable::RelativeOffset::START)
+    }
+
+    /// 关闭最上层弹窗；全部关闭后回到输入框。
+    pub fn close_top(&mut self) -> Task<Action> {
+        self.pop_dialog();
+        if !self.in_chat() {
+            return Task::none();
+        }
+        if self.connected && self.access(self.timeline.id) == Access::Group {
+            self.call("get_members", json!({"conversation":self.timeline.id}));
+        }
+        operation::focus("compose").chain(self.timeline.measure(self.timeline.top, false))
     }
 
     fn draft(&mut self, d: Draft) {
@@ -209,7 +207,7 @@ impl App {
         match event {
             Event::Restored(user) => {
                 self.signed_in(user);
-                self.info = "正在连接…".into();
+                self.notify("正在连接…");
             }
             Event::Online(user) => {
                 self.signed_in(user);
@@ -217,7 +215,6 @@ impl App {
                 if self.timeline.menu == Menu::Message {
                     self.query_bookmark();
                 }
-                self.info.clear();
                 self.reload_contacts();
                 self.call("get_drafts", json!({}));
                 if self.timeline.id != 0 {
@@ -244,9 +241,9 @@ impl App {
                 self.channels.creating = false;
                 self.connected = false;
                 self.data.permissions_synced = false;
-                self.info = "连接中断，正在重连。文字消息可排队发送。".into()
+                self.notify("连接中断，正在重连。文字消息可排队发送。")
             }
-            Event::Error(e) => self.info = e,
+            Event::Error(e) => self.fail(e),
             Event::CallFailed { method, reason } => {
                 match method {
                     "set_typing" => return Task::none(),
@@ -265,7 +262,7 @@ impl App {
                             && self.timeline.abandon_position()
                         {
                             self.go_latest();
-                            self.info = "该位置的消息已不可用，已转到最新消息".into();
+                            self.fail("该位置的消息已不可用，已转到最新消息");
                             return Task::none();
                         }
                     }
@@ -273,7 +270,7 @@ impl App {
                     "create_channel" => self.channels.creating = false,
                     _ => {}
                 }
-                self.info = reason;
+                self.fail(reason);
             }
             Event::LoggedOut(info) => {
                 *self = Self {
@@ -285,7 +282,8 @@ impl App {
                     control_enter: self.control_enter,
                     reduce_motion: self.reduce_motion,
                     system_theme: self.system_theme,
-                    info,
+                    window: self.window,
+                    status: info,
                     ..Self::default()
                 };
             }
@@ -329,7 +327,7 @@ impl App {
                 }
                 self.draft(d);
                 self.unsaved.insert(id);
-                self.info = reason;
+                self.fail(reason);
             }
             Event::Queued(d) => {
                 self.draft(Draft {
@@ -392,11 +390,10 @@ impl App {
         self.files.clear_staging();
         self.files.picture = None;
         self.capture.cancel();
-        self.confirm = None;
         self.form.poll = Default::default();
         self.timeline = Timeline::default();
         self.page_changes.clear();
-        self.page = Page::Chat;
+        self.close_dialogs();
     }
 
     fn remove_conversation(&mut self, id: i64) {
@@ -434,7 +431,7 @@ impl App {
                 if p["action"] == "clear" {
                     self.recent.take(number(&p["conversation"]));
                 }
-                if method == "conversation" && self.page == Page::Channels {
+                if method == "conversation" && self.dialog() == Some(&Dialog::Channels) {
                     self.refresh_channel(number(&p["conversation"]));
                 }
                 if p["removed"] == true {
@@ -471,14 +468,14 @@ impl App {
             "contacts_changed" | "friendship" | "profile_changed" | "blocks_changed" | "avatar" => {
                 self.reload_contacts();
             }
-            "login_sessions_changed" if self.page == Page::Settings => {
+            "login_sessions_changed" if self.dialog() == Some(&Dialog::Settings) => {
                 self.call("list_login_sessions", json!({}))
             }
             "message_bookmark_changed" => {
                 if self.timeline.menu == Menu::Message && p["message"] == self.timeline.selected {
                     self.query_bookmark();
                 }
-                if self.page == Page::Bookmarks {
+                if self.dialog() == Some(&Dialog::Bookmarks) {
                     self.reload_bookmarks();
                 }
             }
@@ -506,7 +503,7 @@ impl App {
     fn refresh_posting_access(&mut self) {
         if self.media.recording() && !self.can_type() {
             self.media.stop();
-            self.info = "当前会话无法发送语音，录音已取消".into();
+            self.fail("当前会话无法发送语音，录音已取消");
         }
         if self.access(self.timeline.id) == Access::Unknown {
             self.timeline.typing.clear();
@@ -520,7 +517,7 @@ impl App {
         match method {
             "list_channels" => self.receive_channels(&p, r),
             "list_publish_keys" | "create_publish_key" | "revoke_publish_key"
-                if self.page == Page::Channels
+                if self.dialog() == Some(&Dialog::Channels)
                     && p["conversation"] == self.channels.keys.channel =>
             {
                 if method == "list_publish_keys" {
@@ -552,12 +549,11 @@ impl App {
             "unsubscribe_channel" | "delete_channel" => {
                 let id = number(&p["conversation"]);
                 self.remove_conversation(id);
-                if active || (self.timeline.id == 0 && self.page == Page::Chat) {
+                if active || (self.timeline.id == 0 && self.in_chat()) {
                     if !self.refresh_channel(id) {
-                        return self.show(Page::Channels);
+                        return self.show(Dialog::Channels);
                     }
-                    self.info.clear();
-                    self.page = Page::Channels;
+                    self.push_dialog(Dialog::Channels);
                 }
             }
             "get_contacts" => self.data.contacts = r,
@@ -581,7 +577,7 @@ impl App {
                 return task;
             }
             "get_poll_voters" => {
-                if active && self.page == Page::Voters && self.voters.matches(&p) {
+                if active && self.dialog() == Some(&Dialog::Voters) && self.voters.matches(&p) {
                     self.voters.loading = false;
                     if self.voters.refresh {
                         self.load_voters(self.voters.params.clone());
@@ -602,8 +598,8 @@ impl App {
                     self.timeline.typing.retain_members(items(&r["members"]));
                     self.timeline.receipts.replace_members(items(&r["members"]));
                 }
-                if (active && self.page != Page::Search)
-                    || (self.page == Page::Search
+                if (active && self.dialog() != Some(&Dialog::Search))
+                    || (self.dialog() == Some(&Dialog::Search)
                         && self.search.scope == p["conversation"].as_i64())
                 {
                     self.data.members_room = number(&p["conversation"]);
@@ -646,7 +642,7 @@ impl App {
                     })
                 });
                 if first {
-                    return self.show(Page::Bundle);
+                    return self.show(Dialog::Bundle);
                 }
             }
             "get_message_bookmark" => {
@@ -658,16 +654,15 @@ impl App {
                 );
             }
             "set_message_bookmark" => {
-                self.info = if p["bookmarked"] == true {
+                self.notify(if p["bookmarked"] == true {
                     "已收藏"
                 } else {
                     "已取消收藏"
-                }
-                .into();
+                });
                 if p["message"] == self.timeline.selected && self.timeline.menu == Menu::Closed {
                     self.timeline.selected = 0;
                 }
-                if self.page == Page::Bookmarks {
+                if self.dialog() == Some(&Dialog::Bookmarks) {
                     self.reload_bookmarks();
                 }
             }
@@ -681,20 +676,19 @@ impl App {
             | "move_friend"
             | "block_user"
             | "unblock_user" => {
-                self.info = if method == "send_friend_request" {
+                self.notify(if method == "send_friend_request" {
                     "已提交好友申请"
                 } else {
                     "已更新联系人"
-                }
-                .into();
+                });
                 self.reload_contacts();
                 if method == "remove_contact" {
-                    self.page = Page::Contacts
+                    self.dialogs.retain(|open| !matches!(open, Dialog::User(_)))
                 }
             }
             "open_direct_conversation" | "create_group" | "join_group" => {
                 if r["state"] == "pending" || number(&r["conversation"]) <= 0 {
-                    self.info = "已提交入群申请".into()
+                    self.notify("已提交入群申请")
                 } else {
                     return self.open(number(&r["conversation"]), None);
                 }
@@ -708,12 +702,12 @@ impl App {
                 }
             }
             "set_user_profile" => {
-                self.info = "个人资料已保存".into();
+                self.notify("个人资料已保存");
                 self.reload_contacts();
             }
             "list_login_sessions" => self.data.devices = items(&r["sessions"]).to_vec(),
             "revoke_login_session" | "revoke_other_login_sessions" | "change_password" => {
-                self.info = "账号安全设置已更新".into();
+                self.notify("账号安全设置已更新");
                 self.call("list_login_sessions", json!({}));
             }
             "get_group_invite" | "create_group_invite" | "revoke_group_invite" => {
@@ -760,8 +754,8 @@ impl App {
                 }
             }
             _ => {
-                self.info = "已更新".into();
-                if self.page == Page::Details
+                self.notify("已更新");
+                if self.dialog() == Some(&Dialog::Room(self.timeline.id))
                     && active
                     && self.access(self.timeline.id) == Access::Group
                 {
@@ -921,9 +915,9 @@ mod tests {
             json!({"conversation":7,"message":10,
             "summary":{"revision":2,"selection":0,"anonymous":false}}),
         );
-        assert_eq!(app.page, Page::Chat);
+        assert!(app.in_chat());
         let _ = app.reply("get_poll_voters", params(2), json!({"members":[{"id":4}]}));
-        assert_eq!(app.page, Page::Chat);
+        assert!(app.in_chat());
         assert!(app.voters.members.is_empty());
     }
 
@@ -1104,12 +1098,12 @@ mod tests {
         assert!(!app.timeline.typing.is_active());
         let _ = app.update(Action::Compose("修改".into()));
         assert!(app.timeline.typing.is_active());
-        app.info = "消息发送失败".into();
+        app.fail("消息发送失败");
         let _ = app.event(Event::CallFailed {
             method: "set_typing",
             reason: "提示失败".into(),
         });
-        assert_eq!(app.info, "消息发送失败");
+        assert_eq!(app.message(), "消息发送失败");
         let _ = app.update(Action::Compose(String::new()));
         assert!(!app.timeline.typing.is_active());
         let _ = app.update(Action::Compose("草稿".into()));
@@ -1211,7 +1205,7 @@ mod tests {
     fn late_unsubscribe_keeps_the_new_room_open() {
         let mut app = channel_app();
         let _ = app.reply("unsubscribe_channel", json!({"conversation":8}), json!({}));
-        assert_eq!(app.page, Page::Chat);
+        assert!(app.in_chat());
         assert_eq!(app.timeline.id, 7);
         assert_eq!(app.hits, [json!({"conversation":7})]);
     }
@@ -1231,7 +1225,7 @@ mod poll_reconnect {
         let group = |muted| listed(json!([{"kind":"group","id":3,"group_muted":muted}]));
         app.timeline.id = 3;
         let _ = app.event(group(false));
-        let _ = app.update(Action::Show(Page::Poll));
+        let _ = app.update(Action::Show(Dialog::Poll));
         let _ = app.update(Action::Input(Field::Question, "几点见？".into()));
         let _ = app.update(Action::Input(Field::PollOption(0), "九点".into()));
         let _ = app.update(Action::Input(Field::PollOption(1), "十点".into()));
@@ -1245,7 +1239,7 @@ mod poll_reconnect {
         assert!(!app.permits(&publish));
         let _ = app.event(group(false));
         assert!(app.permits(&publish));
-        assert_eq!(app.page, Page::Poll);
+        assert_eq!(app.dialog(), Some(&Dialog::Poll));
         assert_eq!(app.form.poll.question, "几点见？");
         assert_eq!(app.form.poll.options, ["九点", "十点"]);
         let _ = app.open(4, None);

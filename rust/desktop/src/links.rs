@@ -1,12 +1,9 @@
 mod markdown;
 mod selectable;
 use super::*;
-use crate::view::{Ui, btn, heading, link};
+use crate::kit::{Look, Size, Ui};
 use chat_ui_media::rich_text::{RichText, open_link, public_url};
-use iced::{
-    Center, Fill,
-    widget::{column, container, row, span, text},
-};
+use iced::widget::{column, span, text};
 use std::sync::Arc;
 
 pub(crate) struct Message {
@@ -63,16 +60,17 @@ impl App {
             return;
         }
         if let Some(url) = public_url(&raw) {
-            self.destination = Some(url)
+            self.push_dialog(Dialog::Link(url))
         } else {
-            self.info = "只能打开 HTTP 或 HTTPS 链接".into()
+            self.fail("只能打开 HTTP 或 HTTPS 链接")
         }
     }
 
     pub fn visit_link(&mut self) -> Task<Action> {
-        let Some(url) = self.destination.take() else {
+        let Some(Dialog::Link(url)) = self.dialog().cloned() else {
             return Task::none();
         };
+        self.pop_dialog();
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || open_link(&url))
@@ -83,26 +81,22 @@ impl App {
         )
     }
 
-    pub fn link_dialog(&self) -> Option<Ui<'_>> {
-        let url = self.destination.as_ref()?;
-        Some(
-            container(
-                column![
-                    heading("在默认浏览器打开此链接？"),
-                    text(url).size(16),
-                    row![
-                        link("取消", Action::Dismiss),
-                        link("复制地址", Action::Copy(url.clone())),
-                        btn("打开链接", Action::Visit)
-                    ]
-                    .spacing(8)
-                    .align_y(Center)
-                ]
-                .spacing(16)
-                .max_width(510),
-            )
-            .center(Fill)
-            .into(),
+    pub fn link_dialog<'a>(&self, url: &'a str) -> Ui<'a> {
+        let kit = self.kit();
+        kit.dialog(
+            "打开链接",
+            kit.metrics().dialog.narrow_width,
+            kit.dialog_body(column![
+                kit.text(url, Size::Body),
+                kit.button_row(vec![
+                    kit.button("复制地址", Look::Plain)
+                        .on_press(Action::Copy(url.into()))
+                        .into(),
+                    kit.button("打开链接", Look::Primary)
+                        .on_press(Action::Visit)
+                        .into(),
+                ])
+            ]),
         )
     }
 }

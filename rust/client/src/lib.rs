@@ -25,7 +25,7 @@ pub use registration::validate_registration;
 pub use revisions::{MessageRevision, PageChanges};
 pub use store::{PICTURES, private_directory};
 pub use transfer::{DownloadSource, Transfer, Upload};
-pub use typing::Typing;
+pub use typing::{Typing, natural_compare};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

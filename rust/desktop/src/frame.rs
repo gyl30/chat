@@ -10,7 +10,7 @@ const CHAT_SIZE: Size = Size::new(1080., 740.);
 const CHAT_MIN: Size = Size::new(900., 600.);
 const SYSTEM_BAR: bool = cfg!(target_os = "macos");
 
-fn login_size() -> Size {
+pub fn login_size() -> Size {
     let m = &chat_theme::Preference::Light.theme(false).metrics.window;
     Size::new(m.login_width.into(), m.login_height.into())
 }
@@ -203,7 +203,13 @@ impl App {
         if !SYSTEM_BAR && !login && !self.maximized {
             frame = frame.push(resize_edges(self.skin().metrics.window.resize_border));
         }
-        frame.into()
+        if let Some(menu) = self.popup_layer() {
+            frame = frame.push(menu);
+        }
+        if let Some(toast) = self.toast_layer() {
+            frame = frame.push(toast);
+        }
+        kit::track(frame)
     }
 
     fn title_bar(&self, mode: appearance::Preference) -> Ui<'static> {

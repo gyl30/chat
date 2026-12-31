@@ -48,8 +48,8 @@ impl App {
                     text("Chat").size(36).font(BOLD).style(accent),
                     hint("选择左侧会话，或开始新的聊天"),
                     row![
-                        btn("添加好友", Action::Show(Page::Contacts)),
-                        link("创建或加入群聊", Action::Show(Page::NewGroup))
+                        btn("添加好友", Action::Show(Dialog::Friends)),
+                        link("创建或加入群聊", Action::Show(Dialog::CreateGroup))
                     ]
                     .spacing(6)
                 ]
@@ -103,7 +103,7 @@ impl App {
         )
         .padding(0)
         .style(button::text)
-        .on_press(Action::Show(Page::Details));
+        .on_press(Action::Show(Dialog::Room(self.timeline.id)));
         let header = row![
             details,
             space::horizontal(),
@@ -201,7 +201,12 @@ impl App {
             .align_y(Center)
             .spacing(8);
             if selected.len() > 1 {
-                tools = tools.push(link("合并转发", Action::Show(Page::Forward(0))));
+                tools = tools.push(link(
+                    "合并转发",
+                    Action::Show(Dialog::Forward(
+                        self.timeline.selection.iter().copied().collect(),
+                    )),
+                ));
             }
             body = body.push(tools.push(link("取消", Action::ToggleSelection(0))));
         }

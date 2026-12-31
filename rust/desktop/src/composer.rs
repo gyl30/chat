@@ -54,7 +54,6 @@ impl App {
         {
             self.unsaved.remove(&draft.conversation);
             self.clear_sent_draft(&draft);
-            self.info.clear();
         }
     }
 

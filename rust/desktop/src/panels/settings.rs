@@ -15,13 +15,12 @@ impl App {
         if !chat_protocol::valid_password(&self.form.current_password)
             || !chat_protocol::valid_password(&self.form.new_password)
         {
-            self.info = "请输入当前密码和新密码，密码不能超过 72 个 UTF-8 字节".into();
+            self.fail("请输入当前密码和新密码，密码不能超过 72 个 UTF-8 字节");
         } else if self.form.new_password != self.form.repeat_password {
-            self.info = "两次输入的新密码不一致".into();
+            self.fail("两次输入的新密码不一致");
         } else {
             let params = json!({"current_password":self.form.current_password,"new_password":self.form.new_password});
             if self.submit(Command::Call("change_password", params)) {
-                self.info.clear();
                 self.form.clear_passwords();
             }
         }
@@ -232,14 +231,14 @@ mod tests {
     fn changing_password_needs_confirmation_and_leaving_settings_discards_secrets() {
         let mut app = App {
             user: 1,
-            page: Page::Settings,
+            dialogs: vec![Dialog::Settings],
             ..App::default()
         };
         let _ = app.update(Action::Input(Field::CurrentPassword, "old".into()));
         let _ = app.update(Action::Input(Field::NewPassword, "new".into()));
         let _ = app.update(Action::Input(Field::RepeatPassword, "old".into()));
         let _ = app.update(Action::ChangePassword);
-        assert_eq!(app.info, "两次输入的新密码不一致");
+        assert_eq!(app.message(), "两次输入的新密码不一致");
         let _ = app.update(Action::Open(42, None));
         assert!(app.form.current_password.is_empty());
         assert!(app.form.new_password.is_empty());

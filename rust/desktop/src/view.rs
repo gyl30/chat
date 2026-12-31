@@ -1,6 +1,6 @@
 use super::*;
 use iced::{
-    Center, Color, Fill, Font, Padding, border, font,
+    Color, Fill, Font, Padding, border, font,
     widget::{button, container, row, space, text, text_input},
 };
 
@@ -148,60 +148,16 @@ impl App {
     }
 
     fn workspace(&self) -> Ui<'_> {
-        if let Some(view) = self.link_dialog() {
-            return view;
-        }
         if let Some(view) = self.preview_image() {
             return view;
         }
-        let mut main = iced::widget::keyed::Column::new();
-        if let Some((label, method, params)) = &self.confirm {
-            let (prompt, verb) = self
-                .channel_confirmation(method, params)
-                .unwrap_or_else(|| (format!("确认{label}？"), "确认"));
-            main = main.push(
-                "banner",
-                container(
-                    row![
-                        text(prompt).size(15).width(Fill),
-                        link("取消", Action::Dismiss),
-                        button(verb)
-                            .style(button::danger)
-                            .on_press(Action::Call(method, params.clone()))
-                    ]
-                    .align_y(Center)
-                    .spacing(8),
-                )
-                .padding(10)
-                .style(|theme| panel(rgb(skin(theme).colors.danger_soft), 0.)),
-            );
-        } else if !self.info.is_empty() {
-            main = main.push(
-                "banner",
-                container(
-                    row![
-                        text(&self.info).size(14),
-                        space::horizontal(),
-                        link("关闭", Action::Dismiss)
-                    ]
-                    .align_y(Center),
-                )
-                .padding([4, 18])
-                .style(|theme| panel(rgb(skin(theme).colors.selected), 0.)),
-            );
-        }
-        let body = if self.page == Page::Chat {
-            self.chat()
-        } else {
-            self.panels()
-        };
         let window = row![
             self.sidebar(),
             container(space::horizontal().width(1).height(Fill))
                 .style(|t| container::background(rgb(skin(t).colors.border))),
-            main.push("body", body).height(Fill).width(Fill)
+            container(self.chat()).width(Fill).height(Fill)
         ]
         .height(Fill);
-        self.with_sidebar_menu(window.into())
+        self.with_dialogs(self.with_sidebar_menu(window.into()))
     }
 }

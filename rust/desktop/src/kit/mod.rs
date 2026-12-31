@@ -1,0 +1,82 @@
+//! 与 Qt 客户端外观一致的公共控件。颜色和尺寸都来自共用的主题文件。
+mod dialog;
+mod feedback;
+mod fields;
+mod input;
+mod look;
+mod menu;
+mod motion;
+mod press;
+mod rows;
+mod text;
+
+pub(crate) use dialog::{Confirm, Prompt, unfocus};
+pub(crate) use feedback::{Toast, ToastEvent};
+pub(crate) use input::{capture_keys, track};
+pub(crate) use look::{Face, Look};
+pub(crate) use menu::{Entry, Key, Popup, PopupEvent};
+pub(crate) use motion::{Effect, FAST, Fade, SLOW, STANDARD, animate};
+pub(crate) use press::{Press, Spot, Status, press};
+pub(crate) use rows::{Line, Person};
+pub(crate) use text::Size;
+
+use crate::appearance::rgb;
+use iced::{
+    Color, Element,
+    widget::{Svg, svg},
+};
+
+pub type Ui<'a> = Element<'a, crate::Action>;
+
+/// 内置图标，名称对应 qt/resources/icons 下的文件。
+macro_rules! icon {
+    ($name:literal) => {
+        &include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../qt/resources/icons/",
+            $name,
+            ".svg"
+        ))[..]
+    };
+}
+pub(crate) use icon;
+
+pub type Glyph = &'static [u8];
+
+/// 当前主题下的控件工厂，由 `App::kit` 取得。
+#[derive(Clone, Copy)]
+pub struct Kit {
+    pub skin: &'static chat_theme::Theme,
+    pub mode: chat_theme::Preference,
+}
+
+impl Kit {
+    pub(crate) fn colors(self) -> &'static chat_theme::Colors {
+        &self.skin.colors
+    }
+
+    pub(crate) fn metrics(self) -> &'static chat_theme::Metrics {
+        &self.skin.metrics
+    }
+
+    pub(crate) fn glyph<'a>(self, icon: Glyph, side: u16, color: Color) -> Svg<'a, iced::Theme> {
+        svg(svg::Handle::from_memory(icon))
+            .width(f32::from(side))
+            .height(f32::from(side))
+            .style(move |_, _| svg::Style { color: Some(color) })
+    }
+
+    /// 弹窗标题栏和侧栏用的次要图标颜色。
+    pub(crate) fn quiet_glyph<'a>(self, icon: Glyph, side: u16) -> Svg<'a, iced::Theme> {
+        self.glyph(icon, side, rgb(self.colors().navigation_icon))
+    }
+}
+
+impl crate::App {
+    pub(crate) fn kit(&self) -> Kit {
+        Kit {
+            skin: self.skin(),
+            mode: self.mode(),
+        }
+    }
+}
