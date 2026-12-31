@@ -1,4 +1,8 @@
-use super::{Kit, Look, Size, Ui, icon, press};
+use super::{
+    Face, Input, Kit, Look, Size, Ui, icon, press,
+    rim::Rim,
+    skin::{Plate, color},
+};
 use crate::{Action, appearance::rgb, view::margins};
 use iced::{
     Center, Color, Fill, Length, Padding, Pixels, Point, Rectangle, Renderer, Theme, border, mouse,
@@ -9,23 +13,53 @@ use iced::{
 };
 
 impl Kit {
+    /// 输入框四边在平时和悬停时的颜色，依次为上、右、下、左。
+    fn field_sides(self, search: bool) -> [[Color; 4]; 2] {
+        let c = self.colors();
+        let hovered = [rgb(c.input_hover); 4];
+        match self.classic() {
+            Some(skin) if search => [
+                skin.search.map(color),
+                skin.search_hover.map_or(hovered, |sides| sides.map(color)),
+            ],
+            Some(skin) => [skin.field.map(color), hovered],
+            None => [
+                [rgb(if search { c.border } else { c.input_border }); 4],
+                hovered,
+            ],
+        }
+    }
+
+    fn field_radius(self, search: bool) -> f32 {
+        match self.classic() {
+            Some(skin) if search => skin.search_radius,
+            Some(_) => 0.,
+            None if search => self.metrics().radius.large.into(),
+            None => self.metrics().radius.medium.into(),
+        }
+    }
+
     fn field_style(
         self,
         search: bool,
     ) -> impl Fn(&Theme, text_input::Status) -> text_input::Style + 'static {
         let c = self.colors();
-        let radius = &self.metrics().radius;
+        let [idle, hovered] = self.field_sides(search);
+        let radius = self.field_radius(search);
+        let skin = self.classic();
+        let focus = match skin {
+            Some(skin) if search => skin.search_focus.map_or(rgb(c.focus), color),
+            None if search => rgb(c.focus).scale_alpha(0.65),
+            _ => rgb(c.focus),
+        };
+        let selection = self.selection();
         move |_, status| text_input::Style {
             background: rgb(c.surface).into(),
-            border: border::rounded(if search { radius.large } else { radius.medium })
-                .width(1)
-                .color(match status {
-                    text_input::Status::Focused { .. } if search => rgb(c.focus).scale_alpha(0.65),
-                    text_input::Status::Focused { .. } => rgb(c.focus),
-                    text_input::Status::Hovered => rgb(c.input_hover),
-                    _ if search => rgb(c.border),
-                    _ => rgb(c.input_border),
-                }),
+            border: border::rounded(radius).width(1).color(match status {
+                text_input::Status::Focused { .. } => focus,
+                text_input::Status::Hovered => hovered[0],
+                _ => idle[0],
+            }),
             icon: rgb(c.text_muted),
             placeholder: rgb(c.text_muted),
             value: rgb(if matches!(status, text_input::Status::Disabled) {
@@ -33,7 +67,63 @@ impl Kit {
             } else {
                 c.text
             }),
-            selection: rgb(c.accent).scale_alpha(0.35),
+            selection,
+        }
+    }
+
+    /// 多行输入框的外框。
+    pub(crate) fn area_face(self, hovered: bool, focused: bool) -> Face {
+        let [idle, hot] = self.field_sides(false);
+        self.framed(
+            self.field_radius(false),
+            if hovered { hot } else { idle },
+            focused,
+        )
+    }
+
+    /// 消息输入框的外框，只有经典主题才画。
+    pub(crate) fn compose_face(self, hovered: bool, focused: bool) -> Face {
+        let Some(skin) = self.classic() else {
+            return Face::default();
+        };
+        let sides = if hovered {
+            [rgb(self.colors().input_hover); 4]
+        } else {
+            skin.compose.map(color)
+        };
+        self.framed(skin.search_radius, sides, focused)
+    }
+
+    fn framed(self, radius: f32, sides: [Color; 4], focused: bool) -> Face {
+        let c = self.colors();
+        let face = Face {
+            background: Some(rgb(c.surface).into()),
+            border: border::rounded(radius).width(1).color(sides[0]),
+            ..Face::default()
+        }
+        .edged(sides);
+        if focused {
+            face.outlined(rgb(c.focus))
+        } else {
+            face
+        }
+    }
+
+    /// 选中文字的底色。
+    pub(super) fn selection(self) -> Color {
+        self.classic()
+            .map_or(rgb(self.colors().accent).scale_alpha(0.35), |skin| {
+                skin.selection
+            })
+    }
+
+    fn rim<'a>(self, input: TextInput<'a, Action>, search: bool) -> Rim<'a> {
+        let [idle, hovered] = self.field_sides(search);
+        Rim {
+            input: input.style(self.field_style(search)),
+            radius: self.field_radius(search),
+            idle,
+            hovered,
         }
     }
 
@@ -49,14 +139,19 @@ impl Kit {
             .font(self.regular_font())
             .size(self.px(size))
             .line_height(LineHeight::Absolute(Pixels(line)))
-            .padding([((height - line) / 2.).max(0.), 12.])
+            .padding([
+                ((height - line) / 2.).max(0.),
+                if self.classic().is_some() { 7. } else { 15. },
+            ])
     }
 
     /// 单行输入框，高度与 Qt 的 QLineEdit 相同。
-    pub(crate) fn input<'a>(self, placeholder: &str, value: &str) -> TextInput<'a, Action> {
+    pub(crate) fn input<'a>(self, placeholder: &str, value: &str) -> Input<'a> {
         let height = f32::from(self.metrics().control.input) + 2.;
-        self.sized_field(placeholder, value, Size::Body, height)
-            .style(self.field_style(false))
+        Input(self.rim(
+            self.sized_field(placeholder, value, Size::Body, height),
+            false,
+        ))
     }
 
     /// 带放大镜的搜索框。`make` 用来补充 id 和回调。
@@ -69,14 +164,13 @@ impl Kit {
         let height = f32::from(self.metrics().control.input) + 2.;
         let field = make(self.sized_field(placeholder, value, Size::Meta, height));
         let padding = Padding::from([((height - self.line(Size::Meta)) / 2.).max(0.), 12.]);
+        let left = self.classic().map_or(6., |skin| skin.search_padding);
         let glyph = self.glyph(icon!("search"), 18, rgb(self.colors().text_muted));
         stack![
-            field
-                .padding(padding.left(34))
-                .style(self.field_style(true)),
+            Ui::from(self.rim(field.padding(padding.left(29. + left)), true)),
             container(glyph)
                 .center_y(Fill)
-                .padding(Padding::ZERO.left(6))
+                .padding(Padding::ZERO.left(left))
         ]
         .height(height)
         .into()
@@ -88,14 +182,22 @@ impl Kit {
         }
         let c = self.colors();
         let radius = self.metrics().radius.medium;
+        let (face, padding) = match self.classic() {
+            Some(skin) => (skin.tooltip.face(0.), [9.5, 12.]),
+            None => (
+                Face {
+                    background: Some(rgb(c.panel).into()),
+                    border: border::rounded(radius).width(1).color(rgb(c.border)),
+                    ..Face::default()
+                },
+                [6., 10.],
+            ),
+        };
         tooltip(
             content,
             container(self.text(hint, Size::Body))
-                .padding([6, 10])
-                .style(move |_| {
-                    container::background(rgb(c.panel))
-                        .border(border::rounded(radius).width(1).color(rgb(c.border)))
-                }),
+                .padding(padding)
+                .style(move |_| face.container()),
             tooltip::Position::FollowCursor,
         )
         .padding(0)
@@ -183,42 +285,73 @@ impl Kit {
 
     fn choice<'a>(self, label: &'a str, on: bool, action: Option<Action>, round: bool) -> Ui<'a> {
         let c = self.colors();
+        let side = self.mark_side();
+        press(self.text(label, Size::Body))
+            .on_press_maybe(action)
+            .padding(Padding::ZERO.left(side + 8.))
+            .indicator(side, move |status, focused| {
+                self.mark_face(on, round, status, focused)
+            })
+            .paint(move |status, _| Face {
+                text: Some(rgb(if status == super::Status::Disabled {
+                    c.text_muted
+                } else {
+                    c.text
+                })),
+                ..Face::default()
+            })
+            .into()
+    }
+
+    /// 勾选框和单选框图形的边长。
+    pub(crate) fn mark_side(self) -> f32 {
+        self.classic().map_or(18., |skin| skin.mark.side)
+    }
+
+    pub(crate) fn mark_face(
+        self,
+        on: bool,
+        round: bool,
+        status: super::Status,
+        focused: bool,
+    ) -> Face {
+        let c = self.colors();
         let radius = &self.metrics().radius;
-        let enabled = action.is_some();
-        let (border_width, fill, edge) = match (on, round) {
-            (true, true) => (5., c.on_accent, c.accent),
-            (true, false) => (1., c.accent, c.accent),
-            _ if enabled => (1., c.surface, c.border_strong),
-            _ => (1., c.surface, c.border),
-        };
-        let corner = if round { radius.radio } else { radius.small };
-        let mark: Ui<'_> = if on && !round {
-            self.glyph(icon!("check"), 16, rgb(c.check_mark)).into()
+        let disabled = status == super::Status::Disabled;
+        let face = if let Some(skin) = self.classic() {
+            let mark = &skin.mark;
+            let plate: &Plate = match (on, round, status) {
+                (true, true, _) => &mark.chosen,
+                (true, false, _) => &mark.checked,
+                (_, _, super::Status::Hovered | super::Status::Pressed) => &mark.hovered,
+                _ => &mark.idle,
+            };
+            plate.face(if round { 7. } else { mark.radius })
         } else {
-            space::horizontal().width(16).height(16).into()
+            let (width, fill, edge) = match (on, round) {
+                (true, true) => (5., c.on_accent, c.accent),
+                (true, false) => (1., c.accent, c.accent),
+                _ if disabled => (1., c.surface, c.border),
+                _ => (1., c.surface, c.border_strong),
+            };
+            Face {
+                background: Some(rgb(fill).into()),
+                border: border::rounded(if round { radius.radio } else { radius.small })
+                    .width(width)
+                    .color(rgb(edge)),
+                ..Face::default()
+            }
         };
-        let indicator = container(mark).padding(1).style(move |_| {
-            container::background(rgb(fill))
-                .border(border::rounded(corner).width(border_width).color(rgb(edge)))
-        });
-        press(
-            row![indicator, self.text(label, Size::Body)]
-                .spacing(8)
-                .align_y(Center),
-        )
-        .on_press_maybe(action)
-        .paint(move |status, focused| super::Face {
-            text: Some(rgb(if status == super::Status::Disabled {
-                c.text_muted
-            } else {
-                c.text
-            })),
-            border: border::rounded(radius.small)
-                .width(if focused { 1. } else { 0. })
-                .color(rgb(c.focus)),
-            ..super::Face::default()
-        })
-        .into()
+        let face = if focused {
+            face.outlined(rgb(c.focus))
+        } else {
+            face
+        };
+        if on && !round {
+            face.icon(icon!("check"), self.mark_side() - 2., rgb(c.check_mark))
+        } else {
+            face
+        }
     }
 }
 

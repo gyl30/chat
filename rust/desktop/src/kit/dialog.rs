@@ -1,4 +1,4 @@
-use super::{Effect, Kit, Look, Size, Ui, animate, icon};
+use super::{Effect, Kit, Look, Size, Ui, animate, icon, press, skin::color};
 use crate::{Action, App, Dialog, appearance::rgb, view::margins};
 use iced::{
     Center, Fill, Length, Padding, Rectangle, Shadow, Task, Vector,
@@ -80,6 +80,10 @@ impl Kit {
         let c = self.colors();
         let popup = &self.metrics().popup;
         let radius = self.metrics().radius.dialog;
+        let edge = match self.classic() {
+            Some(skin) => color(skin.dialog_edge),
+            None => rgb(c.border),
+        };
         let shadow = Shadow {
             color: rgb(c.shadow).scale_alpha(self.skin.opacity.popup_shadow),
             offset: Vector::new(0., popup.shadow_offset.into()),
@@ -88,41 +92,89 @@ impl Kit {
         container(content)
             .width(width)
             .height(height)
-            .padding(1)
             .clip(true)
             .style(move |_| container::Style {
                 background: Some(rgb(c.panel).into()),
-                border: border::rounded(radius).width(1).color(rgb(c.border)),
+                border: border::rounded(radius).width(1).color(edge),
                 shadow,
                 ..container::Style::default()
             })
             .into()
     }
 
-    /// 弹窗标题栏：标题在左，关闭按钮在右，拖动标题可以移动窗口。
+    /// 弹窗标题栏，拖动标题可以移动窗口。标题和关闭按钮的位置由主题决定。
     pub(crate) fn dialog_title<'a>(self, title: impl Into<String>, back: Option<Action>) -> Ui<'a> {
-        let sizes = &self.metrics().dialog;
-        let mut padding = margins(sizes.title_margins);
-        let title = container(
-            self.semibold(title.into(), Size::Display)
-                .wrapping(iced::widget::text::Wrapping::None),
-        )
-        .width(Fill)
-        .clip(true);
-        let mut bar = row![].align_y(Center).spacing(8);
+        let sizes = self.metrics();
+        let title = title.into();
+        let mut bar = row![].align_y(Center);
+        let mut padding = margins(sizes.dialog.title_margins);
+        let mut height = f32::from(sizes.dialog.close_button);
         if let Some(back) = back {
-            padding.left = 8.;
-            bar = bar.push(self.tool(
+            let button = self.tool(
                 icon!("back"),
-                sizes.close_button,
-                self.metrics().icon.action,
-                Look::Close,
+                sizes.setting.header_button,
+                sizes.icon.action,
+                Look::Back,
                 "返回",
                 Some(back),
-            ));
+            );
+            bar = bar.push(button);
+            bar = bar.push(space::horizontal().width(f32::from(sizes.setting.header_spacing)));
+            padding = margins(sizes.setting.header_margins);
+            height = f32::from(sizes.setting.header_button);
         }
-        let bar = bar.push(title).push(self.close_button());
-        mouse_area(bar.padding(padding))
+        let skin = self.classic();
+        let label = if skin.is_none_or(|skin| skin.bar_bold) {
+            Self::semibold
+        } else {
+            Self::text
+        };
+        let size = if skin.is_some() {
+            Size::Title
+        } else {
+            Size::Display
+        };
+        let strip = skin.map(|skin| if self.faded { skin.bar_faded } else { skin.bar });
+        let mut label =
+            label(self, title.clone(), size).wrapping(iced::widget::text::Wrapping::None);
+        if let Some(strip) = strip {
+            label = label.color(color(strip.ink));
+        }
+        let mut label = container(label).clip(true);
+        if sizes.title_bar.center_title && !title.is_empty() {
+            label = label.padding([0, 8]);
+            if let Some(shade) = strip.and_then(|strip| strip.label) {
+                label = label.style(move |_| container::background(color(shade)));
+            }
+        }
+        let mut line = row![].align_y(Center);
+        line = if sizes.title_bar.close_left {
+            line.push(self.close_button()).push(bar)
+        } else {
+            line.push(bar)
+        };
+        line = if sizes.title_bar.center_title {
+            line.push(space::horizontal())
+                .push(label)
+                .push(space::horizontal())
+        } else {
+            line.push(label.width(Fill))
+        };
+        if !sizes.title_bar.close_left {
+            line = line.push(self.close_button());
+        }
+        let line = container(line.padding(padding));
+        let bar: Ui<'a> = match strip {
+            Some(strip) => {
+                let corner = f32::from(sizes.radius.dialog);
+                press(line.height(height + padding.top + padding.bottom))
+                    .skip_focus()
+                    .paint(move |_, _| strip.face(corner))
+                    .into()
+            }
+            None => line.into(),
+        };
+        mouse_area(bar)
             .on_press(Action::Frame(crate::frame::Control::Drag))
             .into()
     }
@@ -316,9 +368,11 @@ impl App {
             Some((top, lower)) => (Some(top), lower),
             None => (None, &[][..]),
         };
+        self.behind.set(true);
         for dialog in lower {
             layers = layers.push(place(self.dialog_view(dialog)));
         }
+        self.behind.set(false);
         if self.shade.visible() {
             let shade = self.shade;
             let color = rgb(kit.colors().scrim);

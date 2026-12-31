@@ -1,4 +1,4 @@
-use super::{Effect, FAST, Fade, Glyph, Kit, SLOW, STANDARD, Size, Ui, animate};
+use super::{Effect, FAST, Face, Fade, Glyph, Kit, SLOW, STANDARD, Size, Ui, animate, skin::color};
 use crate::{Action, App, appearance::rgb, view::margins};
 use iced::{
     Center, Color, Event, Fill, FillPortion, Point, Rectangle, Renderer, Subscription, Theme,
@@ -92,27 +92,24 @@ impl App {
             return None;
         }
         let kit = self.kit();
-        let c = kit.colors();
         let fade = toast.fade;
         let popup = &kit.metrics().popup;
-        let radius = kit.metrics().radius.large;
-        let fill = if toast.error {
-            rgb(c.danger)
-        } else {
-            Color::from_rgba8(28, 28, 32, 232. / 255.)
-        };
+        let face = kit.toast_face(toast.error);
+        let ink = face.text.unwrap_or(Color::WHITE);
         let label = kit
             .text(toast.text.as_str(), Size::Body)
             .align_x(Center)
             .style(move |_| text::Style {
-                color: Some(Color::WHITE.scale_alpha(fade.value())),
+                color: Some(ink.scale_alpha(fade.value())),
             });
         let card = container(label)
             .padding(margins(popup.toast_margins))
             .max_width(f32::from(popup.toast_max_width))
             .style(move |_| {
-                container::background(fill.scale_alpha(fade.value()))
-                    .border(border::rounded(radius))
+                let mut style = face.container();
+                style.background = style.background.map(|fill| fill.scale_alpha(fade.value()));
+                style.border.color = style.border.color.scale_alpha(fade.value());
+                style
             });
         let card = mouse_area(card)
             .on_enter(Action::Toast(ToastEvent::Hover(true)))
@@ -126,6 +123,32 @@ impl App {
 }
 
 impl Kit {
+    fn toast_face(self, error: bool) -> Face {
+        let c = self.colors();
+        let radius = self.metrics().radius.large;
+        let danger = Some(rgb(c.danger).into());
+        match self.classic() {
+            Some(skin) if error => Face {
+                background: danger,
+                text: Some(Color::WHITE),
+                border: border::rounded(radius)
+                    .width(1)
+                    .color(color(skin.toast_error)),
+                ..Face::default()
+            },
+            Some(skin) => skin.toast.face(radius),
+            None => Face {
+                background: if error {
+                    danger
+                } else {
+                    Some(Color::from_rgba8(28, 28, 32, 232. / 255.).into())
+                },
+                border: border::rounded(radius),
+                ..Face::default()
+            },
+        }
+    }
+
     /// 列表为空时居中显示的图标、说明、提示和可选按钮。
     pub(crate) fn empty_state<'a>(
         self,

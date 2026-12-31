@@ -341,6 +341,8 @@ struct App {
     modifiers: keyboard::Modifiers,
     window: iced::Size,
     dialogs: Vec<Dialog>,
+    /// 正在构造下层弹窗的界面。
+    behind: std::cell::Cell<bool>,
     shade: kit::Fade,
     zoom: kit::Fade,
     popup: Option<kit::Popup>,

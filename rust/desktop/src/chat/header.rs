@@ -160,6 +160,7 @@ impl App {
                     background: Some(rgb(background).into()),
                     text: Some(rgb(text)),
                     border,
+                    ..Face::default()
                 }
             });
         Some(container(pill).center_x(Fill).into())

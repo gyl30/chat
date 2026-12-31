@@ -3,10 +3,9 @@ use crate::{Action, appearance::rgb};
 use iced::{
     Color, Element, Event, Length, Padding, Pixels, Rectangle, Size as Extent, Vector,
     advanced::{
-        Clipboard, InputMethod, Layout, Renderer as _, Shell, Widget,
+        Clipboard, InputMethod, Layout, Shell, Widget,
         layout::{self, Limits},
-        mouse, overlay,
-        renderer::{self, Quad},
+        mouse, overlay, renderer,
         text::highlighter::PlainText,
         widget::{
             Id, Operation, Tree,
@@ -197,14 +196,7 @@ impl Widget<Action, iced::Theme, iced::Renderer> for Area<'_> {
         let state = tree.state.downcast_ref::<State>();
         let bounds = layout.bounds();
         let face = (self.paint)(cursor.is_over(bounds), state.focused);
-        renderer.fill_quad(
-            Quad {
-                bounds,
-                border: face.border,
-                ..Quad::default()
-            },
-            face.background.unwrap_or(Color::TRANSPARENT.into()),
-        );
+        face.draw(renderer, bounds);
         self.content.as_widget().draw(
             &tree.children[0],
             renderer,
@@ -260,25 +252,13 @@ impl Kit {
         height: f32,
         make: impl FnOnce(Editor<'a>) -> Editor<'a>,
     ) -> Ui<'a> {
-        let c = self.colors();
-        let radius = self.metrics().radius.medium;
         self.area_frame(
             placeholder,
             content,
             [height, height],
             Padding::new(7.).horizontal(10.),
             make,
-            move |hovered, focused| Face {
-                background: Some(rgb(c.surface).into()),
-                text: None,
-                border: border::rounded(radius).width(1).color(rgb(if focused {
-                    c.focus
-                } else if hovered {
-                    c.input_hover
-                } else {
-                    c.input_border
-                })),
-            },
+            move |hovered, focused| self.area_face(hovered, focused),
         )
     }
 
@@ -311,7 +291,7 @@ impl Kit {
                 } else {
                     c.text
                 }),
-                selection: rgb(c.accent).scale_alpha(0.35),
+                selection: self.selection(),
             });
         let content = container(self.scroll(make(editor))).max_height(heights[1]);
         Element::new(Area {

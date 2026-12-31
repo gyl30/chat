@@ -1,4 +1,7 @@
-use super::{Entry, Glyph, Kit, Look, Popup, Press, Size, Ui, icon, press};
+use super::{
+    Entry, Face, Glyph, Kit, Look, Popup, Press, Size, Status, Ui, icon, press,
+    skin::{Combo, color},
+};
 use crate::{Action, appearance::rgb};
 use chat_theme::Rgb;
 use iced::{
@@ -138,7 +141,7 @@ impl Kit {
             .height(46)
             .padding([0, 14])
             .on_press_maybe(line.action)
-            .look(self, Look::Row)
+            .look(self, Look::Entry)
     }
 
     /// 图标在上、文字在下的方块按钮。
@@ -246,16 +249,21 @@ impl Kit {
             .get(current)
             .map(|(label, _)| label.clone())
             .unwrap_or_default();
+        let chevron = self.glyph(icon!("chevron-down"), 12, rgb(c.text_secondary));
+        let (drop, left): (Ui<'a>, f32) = match self.classic() {
+            Some(skin) => (self.drop_button(&skin.combo, chevron), skin.combo.padding),
+            None => (container(chevron).padding([0, 9]).into(), 11.),
+        };
         let content = row![
+            space::horizontal().width(left),
             self.text(label, Size::Body),
             space::horizontal(),
-            self.glyph(icon!("chevron-down"), 12, rgb(c.text_secondary))
+            drop
         ]
         .align_y(Center);
         press(container(content).center_y(Fill))
             .width(Fill)
             .height(f32::from(self.metrics().control.input) + 2.)
-            .padding([0, 10])
             .on_press_at(move |spot| {
                 let entries = options
                     .iter()
@@ -263,19 +271,59 @@ impl Kit {
                     .collect();
                 Popup::combo(spot, entries, current)
             })
-            .paint(move |status, focused| super::Face {
-                background: Some(rgb(c.surface).into()),
-                text: None,
-                border: border::rounded(self.metrics().radius.medium)
-                    .width(1)
-                    .color(rgb(if focused {
-                        c.focus
-                    } else if status == super::Status::Hovered {
-                        c.input_hover
-                    } else {
-                        c.input_border
-                    })),
-            })
+            .paint(move |status, focused| self.combo_face(status, focused))
             .into()
+    }
+
+    /// 经典主题下拉框右侧单独的箭头按钮。
+    fn drop_button<'a>(self, combo: &'static Combo, chevron: impl Into<Ui<'a>>) -> Ui<'a> {
+        let clear = Color::TRANSPARENT;
+        let button = press(container(chevron).center(Fill))
+            .width(combo.drop_width)
+            .height(Fill)
+            .passive()
+            .paint(move |status, _| {
+                let plate = if status == Status::Hovered {
+                    &combo.drop.hovered
+                } else {
+                    &combo.drop.idle
+                };
+                let face = plate.face(border::right((combo.radius - 1.).max(0.)));
+                match combo.drop_line {
+                    Some(line) => face.edged([clear, clear, clear, color(line)]),
+                    None => face,
+                }
+            });
+        container(button)
+            .padding(Padding::from([1, 0]).right(1))
+            .into()
+    }
+
+    fn combo_face(self, status: Status, focused: bool) -> Face {
+        let c = self.colors();
+        let hovered = status == Status::Hovered;
+        if let Some(skin) = self.classic() {
+            let face = skin.combo.plate.face(skin.combo.radius);
+            return if focused {
+                face.outlined(rgb(c.focus))
+            } else if hovered {
+                face.outlined(rgb(c.input_hover))
+            } else {
+                face
+            };
+        }
+        Face {
+            background: Some(rgb(c.surface).into()),
+            border: border::rounded(self.metrics().radius.medium)
+                .width(1)
+                .color(rgb(if focused {
+                    c.focus
+                } else if hovered {
+                    c.input_hover
+                } else {
+                    c.input_border
+                })),
+            ..Face::default()
+        }
     }
 }

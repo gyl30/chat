@@ -9,18 +9,21 @@ mod menu;
 mod motion;
 mod panel;
 mod press;
+mod rim;
 mod rows;
 mod scroll;
+mod skin;
 mod text;
 
 pub(crate) use dialog::{Confirm, Prompt, unfocus};
 pub(crate) use feedback::{Toast, ToastEvent};
 pub(crate) use input::{capture_keys, key_area, track, watch_field};
-pub(crate) use look::{Face, Look};
+pub(crate) use look::{Cap, Face, Look};
 pub(crate) use menu::{Entry, Key, Popup, PopupEvent};
 pub(crate) use motion::{Effect, FAST, Fade, SLOW, STANDARD, animate};
 pub(crate) use panel::{Floating, PanelEvent, Side};
 pub(crate) use press::{Press, Spot, Status, press};
+pub(crate) use rim::Input;
 pub(crate) use rows::{Line, Person, presence_dot};
 pub(crate) use scroll::{Place, Scroll};
 pub(crate) use text::Size;
@@ -55,6 +58,8 @@ pub struct Kit {
     pub mode: chat_theme::Preference,
     /// 用户或系统要求减少动态效果。
     pub still: bool,
+    /// 正在画被其他弹窗压住的弹窗，标题栏显示为非活动状态。
+    faded: bool,
 }
 
 impl Kit {
@@ -85,6 +90,7 @@ impl crate::App {
             skin: self.skin(),
             mode: self.mode(),
             still: self.reduce_motion,
+            faded: self.behind.get(),
         }
     }
 }

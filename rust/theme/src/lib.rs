@@ -5,7 +5,6 @@ pub use avatar::avatar_index;
 pub use background::{Background, Pattern, Wallpaper};
 pub mod conversation;
 mod preference;
-mod title;
 pub use preference::Preference;
 use serde::Deserialize;
 use serde_json::Value;
@@ -521,10 +520,7 @@ impl Sidebar {
 
 pub struct Theme {
     pub opacity: Opacity,
-    pub title_strip: Vec<Rgb>,
-    pub title_ink: Rgb,
     pub colors: Colors,
-    pub header: [Rgb; 2],
     pub metrics: Metrics,
     pub avatars: [Rgb; AVATAR_COUNT],
 }
@@ -549,7 +545,7 @@ fn merge(base: &mut Value, changes: Value) {
     }
 }
 
-fn parse(source: &str, mode: Preference) -> serde_json::Result<Theme> {
+fn parse(source: &str) -> serde_json::Result<Theme> {
     let mut json: Value = serde_json::from_str(source)?;
     let mut metrics = serde_json::from_str(include_str!("../../../qt/themes/metrics.json"))?;
     if let Some(overrides) = json.get_mut("metrics") {
@@ -559,19 +555,6 @@ fn parse(source: &str, mode: Preference) -> serde_json::Result<Theme> {
     let colors: Colors = serde_json::from_value(json["colors"].take())?;
     let theme = Theme {
         opacity: serde_json::from_value(json["opacity"].take())?,
-        header: match mode {
-            Preference::Xp => [Rgb(0xffffff), Rgb(0xece9d8)],
-            Preference::Aqua => [Rgb(0xe6e6e6), Rgb(0xcfcfcf)],
-            Preference::Platinum => [Rgb(0xeeeeee), Rgb(0xd4d4d4)],
-            _ => [colors.chat_title_bar; 2],
-        },
-        title_strip: title::strip(mode, &colors, metrics.title_bar.height),
-        title_ink: match mode {
-            Preference::Xp => Rgb(0xffffff),
-            Preference::Aqua => Rgb(0x262626),
-            Preference::Platinum => Rgb(0),
-            _ => colors.text_secondary,
-        },
         colors,
         metrics,
         avatars: serde_json::from_value(json["avatars"].take())?,
@@ -587,11 +570,8 @@ impl Preference {
             ($name:literal) => {{
                 static THEME: OnceLock<Theme> = OnceLock::new();
                 THEME.get_or_init(|| {
-                    parse(
-                        include_str!(concat!("../../../qt/themes/", $name, ".json")),
-                        mode,
-                    )
-                    .expect(concat!("无效的 Qt 主题 ", $name))
+                    parse(include_str!(concat!("../../../qt/themes/", $name, ".json")))
+                        .expect(concat!("无效的 Qt 主题 ", $name))
                 })
             }};
         }

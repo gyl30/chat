@@ -3,10 +3,9 @@ use crate::Action;
 use iced::{
     Color, Element, Event, Length, Padding, Point, Rectangle, Size as Extent, Vector,
     advanced::{
-        Clipboard, Layout, Renderer as _, Shell, Widget,
+        Clipboard, Layout, Shell, Widget,
         layout::{self, Limits},
-        mouse, overlay,
-        renderer::{self, Quad},
+        mouse, overlay, renderer,
         widget::{
             Id, Operation, Tree,
             operation::Focusable,
@@ -54,7 +53,10 @@ pub struct Press<'a> {
     height: Length,
     padding: Padding,
     focusable: bool,
+    passive: bool,
     paint: Paint<'a>,
+    /// 左侧的方形标记，随整个控件的状态变化。内容要自己留出位置。
+    indicator: Option<(f32, Paint<'a>)>,
 }
 
 #[derive(Default)]
@@ -91,7 +93,9 @@ pub(crate) fn press<'a>(content: impl Into<Ui<'a>>) -> Press<'a> {
         height: Length::Shrink,
         padding: Padding::ZERO,
         focusable: true,
+        passive: false,
         paint: Box::new(|_, _| Face::default()),
+        indicator: None,
     }
 }
 
@@ -170,6 +174,13 @@ impl<'a> Press<'a> {
         self
     }
 
+    /// 自己不处理点按，只反映指针是否停在上面。
+    pub(super) fn passive(mut self) -> Self {
+        self.passive = true;
+        self.focusable = false;
+        self
+    }
+
     pub(crate) fn look(self, kit: Kit, look: Look) -> Self {
         self.paint(move |status, focused| kit.face(look, status, focused))
     }
@@ -179,8 +190,17 @@ impl<'a> Press<'a> {
         self
     }
 
+    pub(super) fn indicator(
+        mut self,
+        side: f32,
+        paint: impl Fn(Status, bool) -> Face + 'a,
+    ) -> Self {
+        self.indicator = Some((side, Box::new(paint)));
+        self
+    }
+
     fn status(&self, state: &State, layout: Layout<'_>, cursor: mouse::Cursor) -> Status {
-        if self.on_press.is_none() {
+        if self.on_press.is_none() && !self.passive {
             Status::Disabled
         } else if !cursor.is_over(layout.bounds()) {
             Status::Idle
@@ -384,17 +404,17 @@ impl Widget<Action, iced::Theme, iced::Renderer> for Press<'_> {
         viewport: &Rectangle,
     ) {
         let state = tree.state.downcast_ref::<State>();
-        let face = (self.paint)(self.status(state, layout, cursor), state.focused);
+        let status = self.status(state, layout, cursor);
+        let face = (self.paint)(status, state.focused);
         let bounds = layout.bounds();
-        if face.background.is_some() || face.border.width > 0. {
-            renderer.fill_quad(
-                Quad {
-                    bounds,
-                    border: face.border,
-                    ..Quad::default()
-                },
-                face.background.unwrap_or(Color::TRANSPARENT.into()),
+        face.draw(renderer, bounds);
+        if let Some((side, paint)) = &self.indicator {
+            let corner = Point::new(
+                bounds.x + self.padding.left,
+                bounds.y + ((bounds.height - side) / 2.).floor(),
             );
+            let mark = Rectangle::new(corner, Extent::new(*side, *side));
+            paint(status, state.focused).draw(renderer, mark);
         }
         self.content.as_widget().draw(
             &tree.children[0],
@@ -465,15 +485,21 @@ impl Kit {
         label: impl iced::widget::text::IntoFragment<'a>,
         look: Look,
     ) -> Press<'a> {
-        let label = if look.semibold() {
+        let label = if self.semibold_look(look) {
             self.semibold(label, Size::Body)
         } else {
             self.text(label, Size::Body)
         };
-        let height = f32::from(self.metrics().control.button) + 2. * look.border();
+        let border = self.button_border(look);
+        let height = f32::from(self.metrics().control.button) + 2. * border;
+        let label = iced::widget::column![
+            iced::widget::space::horizontal().width(self.button_width(look)),
+            label
+        ]
+        .align_x(iced::Center);
         press(iced::widget::container(label).center(iced::Fill))
             .height(height)
-            .padding([0., look.side_padding() + look.border()])
+            .padding([0., self.button_padding(look) + border])
             .look(self, look)
     }
 
@@ -513,6 +539,15 @@ impl Kit {
             })
     }
 
+    /// 消息列表右下角的跳转按钮。
+    pub(crate) fn jump_button<'a>(self, content: impl Into<Ui<'a>>) -> Press<'a> {
+        let (height, padding) = self.classic().map_or((36., 9.), |skin| skin.jump);
+        press(iced::widget::container(content).center_y(iced::Fill))
+            .height(height)
+            .padding([0., padding])
+            .look(self, Look::Jump)
+    }
+
     /// 只有图标的按钮，`hint` 是悬停提示。
     pub(crate) fn tool<'a>(
         self,
@@ -527,8 +562,14 @@ impl Kit {
         let color = match look {
             _ if action.is_none() => colors.text_muted,
             Look::Compose => colors.toolbar_icon,
-            Look::Close => colors.popup_title_icon,
+            Look::Close | Look::Back => colors.popup_title_icon,
             _ => colors.navigation_icon,
+        };
+        let icon_side = match self.classic() {
+            Some(skin) if matches!(look, Look::Close | Look::Back) => {
+                icon_side.min(side - 2 * skin.caps.dialog_margin as u16 - 2)
+            }
+            _ => icon_side,
         };
         let glyph = self.glyph(icon, icon_side, crate::appearance::rgb(color));
         let button = press(iced::widget::container(glyph).center(f32::from(side)))

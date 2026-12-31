@@ -1,8 +1,9 @@
 use super::*;
+use crate::kit::{Cap, icon};
 use crate::view::*;
 use iced::{
-    Center, Color, Fill, Length, Point, Size, gradient, mouse,
-    widget::{button, column, container, mouse_area, row, space, stack, svg, text},
+    Center, Fill, Length, Point, Size, gradient, mouse,
+    widget::{column, container, mouse_area, row, space, stack},
     window::{self, Direction},
 };
 
@@ -89,38 +90,6 @@ fn resize_edges(width: u16) -> Ui<'static> {
     .into()
 }
 
-fn gradient(from: Color, to: Color) -> iced::Background {
-    gradient::Linear::new(iced::Degrees(180.))
-        .add_stop(0., from)
-        .add_stop(1., to)
-        .into()
-}
-
-fn control_face(mode: appearance::Preference, action: &Action) -> (f32, f32, container::Style) {
-    use appearance::Preference::*;
-    let (horizontal, vertical, radius, border, top, bottom) = match mode {
-        Aqua => {
-            let (edge, top, bottom) = match action {
-                Action::Frame(Control::Minimize) => (0xa97a1c, 0xc98e12, 0xfff0a8),
-                Action::Frame(Control::Maximize) => (0x4e8a2c, 0x4c9a26, 0xd6f7b0),
-                Action::Frame(Control::Close) => (0xa8352b, 0xc2301f, 0xffb9a8),
-                _ => (0x8a8a8a, 0x9c9c9c, 0xf4f4f4),
-            };
-            (3., 4., 7, edge, top, bottom)
-        }
-        Xp if matches!(action, Action::Frame(Control::Close)) => {
-            (1., 3., 3, 0xffffff, 0xee9c80, 0xb53a13)
-        }
-        Xp => (1., 3., 3, 0xffffff, 0x7daaf8, 0x1c4fc9),
-        Platinum => (4., 5., 0, 0x333333, 0xffffff, 0x9a9a9a),
-        _ => return (0., 0., container::Style::default()),
-    };
-    let color = |value| rgb(chat_theme::Rgb(value));
-    let face = container::background(gradient(color(top), color(bottom)))
-        .border(iced::border::rounded(radius).width(1).color(color(border)));
-    (horizontal, vertical, face)
-}
-
 impl App {
     pub fn with_window(&self, run: impl FnOnce(window::Id) -> Task<Action>) -> Task<Action> {
         self.main_window.map_or_else(Task::none, run)
@@ -160,27 +129,13 @@ impl App {
 
     /// 底部有分隔线的横条，经典主题下带渐变。
     pub fn strip<'a>(&self, content: impl Into<Ui<'a>>, height: f32) -> Ui<'a> {
-        use appearance::Preference::*;
-        let [start, end] = self.skin().header;
-        let border = match self.mode() {
-            Aqua => iced::color!(0x8f8f8f),
-            Platinum => iced::color!(0x777777),
-            _ => rgb(self.skin().colors.border),
-        };
-        let bar = container(content)
+        let face = self.kit().header_face(self.skin().colors.chat_title_bar);
+        kit::press(container(content).center_y(Fill))
             .width(Fill)
-            .center_y(height)
-            .style(move |_| {
-                if start == end {
-                    container::background(rgb(start))
-                } else {
-                    container::background(gradient(rgb(start), rgb(end)))
-                }
-            });
-        let line = container(space::horizontal())
-            .height(1)
-            .style(move |_| container::background(border));
-        stack![bar, container(line).align_bottom(Fill)].into()
+            .height(height)
+            .skip_focus()
+            .paint(move |_, _| face)
+            .into()
     }
 
     pub fn frame<'a>(&'a self, body: Ui<'a>) -> Ui<'a> {
@@ -188,7 +143,7 @@ impl App {
         let mode = self.mode();
         let mut content = column![];
         if !SYSTEM_BAR || login {
-            content = content.push(self.title_bar(mode));
+            content = content.push(self.title_bar());
         }
         let window = container(content.push(body))
             .width(Fill)
@@ -206,6 +161,8 @@ impl App {
                             .add_stop(0.42, rgb(colors.canvas))
                             .add_stop(1., rgb(colors.canvas)),
                     )
+                } else if login {
+                    rgb(colors.panel).into()
                 } else {
                     rgb(colors.canvas).into()
                 };
@@ -227,78 +184,59 @@ impl App {
         kit::track(frame)
     }
 
-    fn title_bar(&self, mode: appearance::Preference) -> Ui<'static> {
-        use appearance::Preference::*;
+    fn title_bar(&self) -> Ui<'static> {
         let login = self.user == 0;
-        let m = &self.skin().metrics.title_bar;
-        let bar = |action: Action, bytes: &'static [u8]| {
-            let close = matches!(action, Action::Frame(Control::Close));
-            let side = f32::from(m.icon);
-            let icon = svg(svg::Handle::from_memory(bytes))
-                .width(side)
-                .height(side)
-                .style(move |theme, _| svg::Style {
-                    color: Some(rgb(skin(theme).colors.title_bar_icon)),
-                });
-            let (x, y, face) = control_face(mode, &action);
-            let cap = container(icon)
-                .center_x(f32::from(m.button_width) - 2. * x)
-                .center_y(f32::from(m.height) - 2. * y)
-                .style(move |_| face);
+        let kit = self.kit();
+        let m = &kit.metrics().title_bar;
+        let button = |cap, icon, hint, action| -> Ui<'static> {
+            let glyph = kit.glyph(icon, m.icon, rgb(kit.colors().title_bar_icon));
+            let button = kit::press(container(glyph).center(Fill))
+                .width(f32::from(m.button_width))
+                .height(f32::from(m.height))
+                .skip_focus()
+                .on_press(action)
+                .paint(move |status, _| kit.cap_face(cap, status));
+            kit.tooltip(button, hint)
+        };
+        let close = || {
             button(
-                container(cap)
-                    .center_x(f32::from(m.button_width))
-                    .center_y(f32::from(m.height)),
+                Cap::Close,
+                icon!("close"),
+                "关闭",
+                Action::Frame(Control::Close),
             )
-            .padding(0)
-            .on_press(action)
-            .style(move |t, status| {
-                let c = &skin(t).colors;
-                let background = match status {
-                    button::Status::Hovered | button::Status::Pressed if close => {
-                        Some(rgb(c.danger_soft).into())
-                    }
-                    button::Status::Hovered | button::Status::Pressed => {
-                        Some(rgb(c.text).scale_alpha(0.12).into())
-                    }
-                    _ => None,
-                };
-                button::Style {
-                    background,
-                    ..Default::default()
-                }
-            })
         };
         let mut left = row![];
         let mut right = row![];
-        let close = || {
-            bar(
-                Action::Frame(Control::Close),
-                include_bytes!("../../../qt/resources/icons/close.svg"),
-            )
-        };
         if login {
-            right = right.push(bar(
+            right = right.push(button(
+                Cap::Tool,
+                icon!("settings"),
+                "服务器设置",
                 Action::ServerOptions,
-                include_bytes!("../../../qt/resources/icons/settings.svg"),
             ));
         }
         if !SYSTEM_BAR {
             if m.close_left {
                 left = left.push(close());
             }
-            let mut controls = row![bar(
+            let mut controls = row![button(
+                Cap::Minimize,
+                icon!("window-minimize"),
+                "最小化",
                 Action::Frame(Control::Minimize),
-                include_bytes!("../../../qt/resources/icons/window-minimize.svg")
             )];
             if !login {
-                controls = controls.push(bar(
+                let (icon, hint) = if self.maximized {
+                    (icon!("window-restore"), "还原")
+                } else {
+                    (icon!("window-maximize"), "最大化")
+                };
+                controls = controls.push(button(
+                    Cap::Maximize,
+                    icon,
+                    hint,
                     Action::Frame(Control::Maximize),
-                    if self.maximized {
-                        include_bytes!("../../../qt/resources/icons/window-restore.svg")
-                    } else {
-                        include_bytes!("../../../qt/resources/icons/window-maximize.svg")
-                    },
                 ));
             }
             if m.controls_left {
@@ -310,60 +248,28 @@ impl App {
                 right = right.push(close());
             }
         }
-        let mut strip = row![left];
-        if m.show_title && !m.center_title {
-            let font = &self.skin().metrics.font;
-            strip = strip.push(
-                text("Chat")
-                    .size(f32::from(font.title))
-                    .font(appearance::semibold(font))
-                    .color(Color::WHITE),
-            );
+        let mut line = row![left].align_y(Center);
+        if m.center_title {
+            line = line.push(space::horizontal());
         }
-        let mut surface = stack![
-            strip
-                .push(space::horizontal())
-                .push(right)
-                .padding(margins(m.margins))
-                .align_y(Center)
-        ];
-        if m.show_title && m.center_title {
-            let font = &self.skin().metrics.font;
-            let title = container(
-                text("Chat")
-                    .color(rgb(self.skin().title_ink))
-                    .size(f32::from(font.title))
-                    .font(if mode == Aqua {
-                        appearance::text_font(font)
-                    } else {
-                        appearance::semibold(font)
-                    }),
-            )
-            .padding([0, 8])
-            .style(move |theme| {
-                if mode == Platinum {
-                    container::background(rgb(skin(theme).colors.chat_title_bar))
-                } else {
-                    container::Style::default()
-                }
-            });
-            surface = surface.push(container(title).center(Fill));
+        if m.show_title {
+            line = line.push(kit.window_title("Chat"));
         }
-        let mut drag = mouse_area(surface.height(f32::from(m.height)))
+        let line = line
+            .push(space::horizontal())
+            .push(right)
+            .padding(margins(m.margins));
+        let mut drag = mouse_area(container(line).center_y(f32::from(m.height)))
             .on_press(Action::Frame(Control::Drag))
             .on_right_press(Action::Frame(Control::SystemMenu));
         if !login {
             drag = drag.on_double_click(Action::Frame(Control::Maximize));
         }
-        if login && !m.show_title {
-            return drag.into();
-        }
-        let background = column(self.skin().title_strip.iter().map(|&shade| {
-            container(space::horizontal())
-                .height(1)
-                .style(move |_| container::background(rgb(shade)))
-                .into()
-        }));
-        stack![background, drag].height(f32::from(m.height)).into()
+        let face = kit.window_bar_face(login);
+        kit::press(drag)
+            .width(Fill)
+            .skip_focus()
+            .paint(move |_, _| face)
+            .into()
     }
 }

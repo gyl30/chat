@@ -1,17 +1,55 @@
-use super::{Glyph, Kit, Size, Spot, Ui, icon, press};
+use super::{Glyph, Kit, Size, Spot, Ui, icon, press, skin::color};
 use crate::{Action, App, appearance::rgb};
 use iced::{
-    Border, Center, Fill, Point, Rectangle, Shadow, Task, Vector, border,
-    widget::{column, container, mouse_area, opaque, pin, responsive, row, space, stack},
+    Center, Color, Fill, Point, Rectangle, Shadow, Task, Vector, border,
+    widget::{column, container, mouse_area, opaque, pin, responsive, row, space, stack, svg},
 };
 
-const EDGE: f32 = 6.;
-const ROW: f32 = 36.;
-const SEPARATOR: f32 = 11.;
 const GLYPH: u16 = 22;
-const TEXT_LEFT: f32 = 48.;
-const PLAIN_TEXT_LEFT: f32 = 22.;
-const TEXT_RIGHT: f32 = 34.;
+/// Qt 在带子菜单的行末画的实心三角。
+const ARROW: &[u8] =
+    b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 4 8'><path d='M0 0L4 4L0 8Z'/></svg>";
+
+/// 菜单各部分的尺寸。图标列只在有图标的菜单里出现。
+#[derive(Clone, Copy)]
+struct Shape {
+    outer: f32,
+    inset: f32,
+    line: f32,
+    padding: f32,
+    separator: f32,
+    separator_inset: f32,
+    text_left: f32,
+    text_right: f32,
+    icons: bool,
+    /// 下拉列表的当前项。
+    current: Option<usize>,
+}
+
+impl Shape {
+    fn row(&self, entry: &Entry) -> f32 {
+        if matches!(entry.kind, Kind::Separator) {
+            self.separator
+        } else if entry.icon.is_some() {
+            self.line.max(GLYPH.into()) + self.padding
+        } else {
+            self.line + self.padding
+        }
+    }
+
+    /// 前 `count` 行之前和之间的高度，也就是下一行的顶部。
+    fn top(&self, entries: &[Entry], count: usize) -> f32 {
+        self.outer
+            + entries[..count]
+                .iter()
+                .map(|entry| self.row(entry))
+                .sum::<f32>()
+    }
+
+    fn height(&self, entries: &[Entry]) -> f32 {
+        self.top(entries, entries.len()) + self.outer
+    }
+}
 
 #[derive(Clone, Debug)]
 enum Kind {
@@ -102,14 +140,6 @@ impl Entry {
             Kind::Choose(action) => action.is_some(),
             Kind::Open(entries) => !entries.is_empty(),
             Kind::Separator => false,
-        }
-    }
-
-    fn height(&self) -> f32 {
-        if matches!(self.kind, Kind::Separator) {
-            SEPARATOR
-        } else {
-            ROW
         }
     }
 }
@@ -294,19 +324,6 @@ fn step(entries: &[Entry], from: Option<usize>, down: bool) -> Option<usize> {
         .find(|&index| entries[index].selectable())
 }
 
-/// 只有带图标的菜单才留出图标列。
-fn text_left(entries: &[Entry]) -> f32 {
-    if entries.iter().any(|entry| entry.icon.is_some()) {
-        TEXT_LEFT
-    } else {
-        PLAIN_TEXT_LEFT
-    }
-}
-
-fn height(entries: &[Entry]) -> f32 {
-    2. * EDGE + entries.iter().map(Entry::height).sum::<f32>()
-}
-
 /// 菜单左上角：优先在锚点下方，超出窗口时翻到上方，再收进窗口内。
 fn place(anchor: Rectangle, menu: iced::Size, window: iced::Size) -> Point {
     let below = anchor.y + anchor.height;
@@ -322,47 +339,137 @@ fn place(anchor: Rectangle, menu: iced::Size, window: iced::Size) -> Point {
 }
 
 /// 子菜单紧贴父菜单右侧，放不下时改到左侧。
-fn place_nested(parent: Rectangle, top: f32, menu: iced::Size, window: iced::Size) -> Point {
-    let right = parent.x + parent.width - EDGE;
+fn place_nested(
+    parent: Rectangle,
+    top: f32,
+    overlap: f32,
+    menu: iced::Size,
+    window: iced::Size,
+) -> Point {
+    let right = parent.x + parent.width - overlap;
     let x = if right + menu.width <= window.width {
         right
     } else {
-        parent.x - menu.width + EDGE
+        parent.x - menu.width + overlap
     };
     Point::new(
         x.max(0.),
-        (top - EDGE).min(window.height - menu.height).max(0.),
+        (top - overlap).min(window.height - menu.height).max(0.),
     )
 }
 
 impl Kit {
-    fn menu_size(self, entries: &[Entry]) -> iced::Size {
+    fn menu_shape(self, entries: &[Entry], style: Style) -> Shape {
+        let line = self.line(Size::Body);
+        let icons = entries.iter().any(|entry| entry.icon.is_some());
+        let skin = self.classic();
+        if let Style::Combo { current } = style {
+            let outer = if skin.is_some() { 1. } else { 0. };
+            return Shape {
+                outer,
+                inset: outer,
+                line,
+                padding: 8.,
+                separator: 0.,
+                separator_inset: 0.,
+                text_left: outer + 7.,
+                text_right: outer + 7.,
+                icons: false,
+                current: Some(current),
+            };
+        }
+        let (left, right) = if icons { (26., 4.) } else { (0., 0.) };
+        match skin {
+            Some(skin) => {
+                let menu = &skin.menu;
+                Shape {
+                    outer: menu.outer,
+                    inset: menu.inset,
+                    line,
+                    padding: menu.row,
+                    separator: menu.separator.0,
+                    separator_inset: menu.inset,
+                    text_left: menu.inset + 20. + left,
+                    text_right: menu.inset + 24. + right,
+                    icons,
+                    current: None,
+                }
+            }
+            None => Shape {
+                outer: 6.,
+                inset: 6.,
+                line,
+                padding: 14.,
+                separator: 11.,
+                separator_inset: 14.,
+                text_left: 22. + left,
+                text_right: 30. + right,
+                icons,
+                current: None,
+            },
+        }
+    }
+
+    fn menu_size(self, shape: &Shape, entries: &[Entry]) -> iced::Size {
         let font = self.regular_font();
         let text = entries
             .iter()
             .map(|entry| self.width(&entry.label, Size::Body, font))
             .fold(0., f32::max);
         iced::Size::new(
-            text_left(entries) + text.ceil() + TEXT_RIGHT,
-            height(entries),
+            shape.text_left + text.ceil() + shape.text_right,
+            shape.height(entries),
         )
+    }
+
+    /// 高亮行的底色、边框和文字颜色。
+    fn lit_row(self, combo: bool) -> super::Face {
+        let c = self.colors();
+        let flat = |fill: Color, text: Color| super::Face {
+            background: Some(fill.into()),
+            text: Some(text),
+            ..super::Face::default()
+        };
+        match self.classic() {
+            Some(skin) if combo && skin.combo.list_filled => flat(rgb(c.accent), Color::WHITE),
+            _ if combo => super::Face {
+                border: border::width(1).color(color(0xa0a0a0)),
+                ..super::Face::default()
+            },
+            Some(skin) => super::Face {
+                background: skin.menu.selected.background(),
+                text: Some(Color::WHITE),
+                ..super::Face::default()
+            },
+            None => super::Face {
+                border: border::rounded(self.metrics().radius.small),
+                ..flat(rgb(c.selected), rgb(c.text))
+            },
+        }
     }
 
     fn menu_panel<'a>(
         self,
         entries: &'a [Entry],
+        shape: Shape,
         size: iced::Size,
         focus: Option<usize>,
         depth: usize,
     ) -> Ui<'a> {
         let c = self.colors();
         let radius = &self.metrics().radius;
+        let skin = self.classic();
+        let combo = shape.current.is_some();
+        let separator = skin.map_or(rgb(c.border), |skin| color(skin.menu.separator.1));
+        let lit_face = self.lit_row(combo);
         let rows = entries.iter().enumerate().map(|(index, entry)| {
             if matches!(entry.kind, Kind::Separator) {
                 let line = container(space::horizontal().height(1))
                     .width(Fill)
-                    .style(move |_| container::background(rgb(c.border)));
-                return container(line).padding([5, 14]).into();
+                    .style(move |_| container::background(separator));
+                return container(line)
+                    .padding([(shape.separator - 1.) / 2., shape.separator_inset])
+                    .into();
             }
             let enabled = entry.selectable();
             let ink = if !enabled {
@@ -374,57 +481,83 @@ impl Kit {
             } else {
                 c.text_secondary
             };
-            let glyph: Ui<'_> = match entry.icon {
-                Some(icon) => self.glyph(icon, GLYPH, rgb(ink)).into(),
-                None => space::horizontal().width(0).into(),
+            let lit = enabled && focus == Some(index);
+            let text = if !enabled {
+                rgb(c.text_muted)
+            } else if lit && let Some(text) = lit_face.text {
+                text
+            } else {
+                rgb(c.text)
             };
-            let label = self.tinted(
-                entry.label.as_str(),
-                Size::Body,
-                if enabled { c.text } else { c.text_muted },
-            );
+            // Qt 在填充高亮的下拉列表里给对勾留出位置，文字随之右移。
+            let ticked = lit && combo && lit_face.background.is_some();
+            let glyph: Option<Ui<'_>> = match entry.icon {
+                Some(icon) => Some(self.glyph(icon, GLYPH, rgb(ink)).into()),
+                None if ticked && shape.current == Some(index) => {
+                    Some(self.glyph(icon!("check"), 16, text).into())
+                }
+                None => None,
+            };
+            let column = shape.text_left - shape.inset + if ticked { 26. } else { 0. };
             let mut line = row![
-                glyph,
-                space::horizontal()
-                    .width(text_left(entries) - EDGE - entry.icon.map_or(0., |_| f32::from(GLYPH))),
-                label,
+                container(glyph.unwrap_or_else(|| space::horizontal().into()))
+                    .padding(iced::Padding::ZERO.left(if ticked { 6. } else { 0. }))
+                    .width(column),
+                self.text(entry.label.as_str(), Size::Body).color(text),
                 space::horizontal()
             ]
             .align_y(Center);
             if matches!(entry.kind, Kind::Open(_)) {
-                line = line.push(self.glyph(icon!("chevron-right"), 12, rgb(c.text_secondary)));
-                line = line.push(space::horizontal().width(8));
+                let arrow = svg(svg::Handle::from_memory(ARROW))
+                    .width(4)
+                    .height(8)
+                    .style(move |_, _| svg::Style {
+                        color: Some(rgb(c.text_secondary)),
+                    });
+                line = line.push(arrow).push(space::horizontal().width(10));
             }
-            let lit = enabled && focus == Some(index);
             let item = press(line)
                 .width(Fill)
-                .height(ROW)
+                .height(shape.row(entry))
                 .skip_focus()
                 .on_press_maybe(enabled.then_some(Action::Popup(PopupEvent::Choose(depth, index))))
-                .paint(move |_, _| super::Face {
-                    background: lit.then_some(rgb(c.selected).into()),
-                    border: border::rounded(radius.small),
-                    ..super::Face::default()
+                .paint(move |_, _| {
+                    if lit {
+                        lit_face
+                    } else {
+                        super::Face::default()
+                    }
                 });
             container(mouse_area(item).on_enter(Action::Popup(PopupEvent::Hover(depth, index))))
-                .padding([0., EDGE])
+                .padding([0., shape.inset])
                 .into()
         });
+        let fill = match skin {
+            Some(_) => Color::WHITE,
+            None if combo => rgb(c.surface),
+            None => rgb(c.panel),
+        };
+        let edge = match skin {
+            Some(skin) if combo => border::rounded(radius.popup)
+                .width(1)
+                .color(color(skin.combo.list_edge)),
+            Some(skin) => border::rounded(radius.menu)
+                .width(1)
+                .color(color(skin.menu.edge)),
+            None => border::rounded(radius.menu),
+        };
         let shadow = Shadow {
             color: rgb(c.shadow).scale_alpha(self.skin.opacity.window_shadow),
             offset: Vector::new(0., f32::from(self.metrics().popup.menu_shadow_offset)),
             blur_radius: f32::from(self.metrics().popup.menu_shadow_blur) / 2.,
         };
         opaque(
-            container(column(rows).padding([EDGE, 0.]))
+            container(column(rows).padding([shape.outer, 0.]))
                 .width(size.width)
                 .height(size.height)
                 .style(move |_| container::Style {
-                    background: Some(rgb(c.panel).into()),
-                    border: Border {
-                        radius: radius.menu.into(),
-                        ..Border::default()
-                    },
+                    background: Some(fill.into()),
+                    border: edge,
                     shadow,
                     ..container::Style::default()
                 }),
@@ -478,14 +611,17 @@ impl App {
         let kit = self.kit();
         let close = Action::Popup(PopupEvent::Close);
         let layer = responsive(move |window| {
-            let mut size = kit.menu_size(&popup.entries);
+            let shape = kit.menu_shape(&popup.entries, popup.style);
+            let mut size = kit.menu_size(&shape, &popup.entries);
             let mut anchor = popup.anchor;
             match popup.style {
                 Style::Menu => {}
                 Style::Wide => size.width = anchor.width,
                 Style::Combo { current } => {
                     size.width = anchor.width.max(size.width);
-                    let above = EDGE + current as f32 * ROW + ROW / 2.;
+                    let above = (shape.top(&popup.entries, current)
+                        + shape.top(&popup.entries, current + 1))
+                        / 2.;
                     anchor.y += anchor.height / 2. - above;
                     anchor.height = 0.;
                 }
@@ -497,18 +633,22 @@ impl App {
                         .on_press(close.clone())
                         .on_right_press(close.clone())
                 ),
-                pin(kit.menu_panel(&popup.entries, size, popup.highlight(0), 0)).position(at)
+                pin(kit.menu_panel(&popup.entries, shape, size, popup.highlight(0), 0))
+                    .position(at)
             ];
             let mut parent = Rectangle::new(at, size);
+            let mut shape = shape;
             for (depth, &index) in popup.path.iter().enumerate() {
                 let (Some(outer), Some(entries)) = (popup.level(depth), popup.level(depth + 1))
                 else {
                     break;
                 };
-                let top = parent.y + EDGE + outer[..index].iter().map(Entry::height).sum::<f32>();
-                let size = kit.menu_size(entries);
-                let at = place_nested(parent, top, size, window);
-                let panel = kit.menu_panel(entries, size, popup.highlight(depth + 1), depth + 1);
+                let top = parent.y + shape.top(outer, index);
+                shape = kit.menu_shape(entries, Style::Menu);
+                let size = kit.menu_size(&shape, entries);
+                let at = place_nested(parent, top, shape.outer, size, window);
+                let focus = popup.highlight(depth + 1);
+                let panel = kit.menu_panel(entries, shape, size, focus, depth + 1);
                 layers = layers.push(pin(panel).position(at));
                 parent = Rectangle::new(at, size);
             }
@@ -588,7 +728,7 @@ mod tests {
         );
         let parent = Rectangle::new(Point::new(250., 100.), menu);
         assert_eq!(
-            place_nested(parent, 250., menu, window),
+            place_nested(parent, 250., 6., menu, window),
             Point::new(106., 180.)
         );
     }

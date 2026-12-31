@@ -1,6 +1,6 @@
 //! 消息列表右下角的按钮：返回上次阅读位置、前往未读消息或最新消息。
 use super::*;
-use crate::kit::{Look, Size, Status};
+use crate::kit::Size;
 use crate::reading::Aim;
 
 impl Timeline {
@@ -79,24 +79,9 @@ impl App {
             .push(count)
             .spacing(4)
             .align_y(Center);
-        let modern = matches!(
-            self.mode(),
-            appearance::Preference::Light | appearance::Preference::Dark
-        );
-        let button = kit::press(container(content).center_y(36))
-            .padding([0, 9])
-            .on_press_maybe(enabled.then_some(Action::JumpBack))
-            .paint(move |status, focused| {
-                let status = match status {
-                    Status::Pressed if modern => Status::Hovered,
-                    status => status,
-                };
-                let mut face = kit.face(Look::Plain, status, focused);
-                if modern {
-                    face.border = face.border.rounded(kit.metrics().radius.pill);
-                }
-                face
-            });
+        let button = kit
+            .jump_button(content)
+            .on_press_maybe(enabled.then_some(Action::JumpBack));
         let hint = if returning {
             "返回上次阅读位置"
         } else if unread > 0 {

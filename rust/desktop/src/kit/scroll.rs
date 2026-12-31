@@ -1,22 +1,18 @@
-use super::{Face, Kit, STANDARD, Ui};
-use crate::{Action, appearance::rgb};
-use chat_theme::Preference;
+use super::{Face, Kit, STANDARD, Ui, skin::color};
+use crate::Action;
 use iced::{
-    Background, Color, Degrees, Element, Event, Length, Rectangle, Size, Vector,
+    Color, Element, Event, Length, Rectangle, Size, Vector,
     advanced::{
         Clipboard, InputMethod, Layout, Renderer as _, Shell, Widget,
         layout::{self, Limits, Node},
-        mouse, overlay,
-        renderer::{self, Quad},
+        mouse, overlay, renderer,
         widget::{
             Id, Operation, Tree,
             operation::scrollable::{AbsoluteOffset, RelativeOffset, Scrollable},
             tree::{self, Tag},
         },
     },
-    border,
-    gradient::Linear,
-    window,
+    border, window,
 };
 use std::time::{Duration, Instant};
 
@@ -217,10 +213,10 @@ impl Scrollable for State {
 /// 滚动条的样式，对应样式表中的 QScrollBar。
 struct Bar {
     width: f32,
-    track: Option<Background>,
-    edge: Option<Color>,
+    track: Face,
     handle: Face,
-    margin: Vector,
+    /// 滑块与滚动条左、右、上下边界的距离。
+    margin: [f32; 3],
 }
 
 impl Kit {
@@ -238,60 +234,22 @@ impl Kit {
     }
 
     fn scroll_bar(self, overlay: bool, active: bool) -> Bar {
-        let across = |stops: &[(f32, u32)]| -> Background {
-            stops
-                .iter()
-                .fold(Linear::new(Degrees(90.)), |line, &(at, color)| {
-                    line.add_stop(at, rgb(chat_theme::Rgb(color)))
-                })
-                .into()
-        };
-        let solid = |color| rgb(chat_theme::Rgb(color));
-        let handle = |face: Background, line, radius: f32| Face {
-            background: Some(face),
-            border: border::rounded(radius).width(1).color(line),
-            ..Face::default()
-        };
-        let mut bar = match self.mode {
-            Preference::Xp => Bar {
-                width: 15.,
-                track: Some(solid(0xf7f7f2).into()),
-                edge: Some(solid(0xeeede5)),
-                handle: handle(
-                    across(&[(0., 0xd2defc), (0.5, 0xc1d3fb), (1., 0xadc3f4)]),
-                    solid(if active { 0x7e9de3 } else { 0x9ab0e8 }),
-                    2.,
-                ),
-                margin: Vector::new(1., 1.),
-            },
-            Preference::Aqua => Bar {
-                width: 15.,
-                track: Some(across(&[(0., 0xc8c8c8), (0.3, 0xe6e6e6), (1., 0xf5f5f5)])),
-                edge: Some(solid(0xb5b5b5)),
-                handle: handle(
-                    across(&[
-                        (0., 0xa9cdf6),
-                        (0.45, 0x6fa3e6),
-                        (0.5, 0x4f8bdc),
-                        (1., 0x8dbdf2),
-                    ]),
-                    solid(0x3f6bb0),
-                    6.,
-                ),
-                margin: Vector::new(1., 1.),
-            },
-            Preference::Platinum => Bar {
-                width: 15.,
-                track: Some(solid(0xcccccc).into()),
-                edge: Some(solid(0x888888)),
-                handle: handle(
-                    across(&[(0., 0xddddff), (0.5, 0xaaaadd), (1., 0x8888bb)]),
-                    solid(0x333333),
-                    0.,
-                ),
-                margin: Vector::ZERO,
-            },
-            _ => {
+        let mut bar = match self.classic() {
+            Some(skin) => {
+                let rail = &skin.rail;
+                let handle = rail.thumb.face(rail.radius);
+                Bar {
+                    width: 15.,
+                    track: rail.track_face(),
+                    handle: if active {
+                        handle.outlined(color(rail.hovered_edge))
+                    } else {
+                        handle
+                    },
+                    margin: [1. + rail.margin, rail.margin, rail.margin],
+                }
+            }
+            None => {
                 let radius = &self.metrics().radius;
                 let (alpha, corner, side) = if active {
                     (170., radius.small, 0.)
@@ -300,14 +258,13 @@ impl Kit {
                 };
                 Bar {
                     width: 8.,
-                    track: None,
-                    edge: None,
+                    track: Face::default(),
                     handle: Face {
                         background: Some(Color::from_rgba8(128, 128, 128, alpha / 255.).into()),
                         border: border::rounded(corner),
                         ..Face::default()
                     },
-                    margin: Vector::new(side, 2.),
+                    margin: [side, side, 2.],
                 }
             }
         };
@@ -619,38 +576,17 @@ impl Widget<Action, iced::Theme, iced::Renderer> for Scroll<'_> {
             .kit
             .scroll_bar(self.overlay, state.hovered || state.grabbed.is_some());
         let track = extent.track(bar.width);
-        let edge = if bar.edge.is_some() { 1. } else { 0. };
         renderer.with_layer(visible, |renderer| {
-            let mut fill = |bounds, border, background: Background| {
-                renderer.fill_quad(
-                    Quad {
-                        bounds,
-                        border,
-                        ..Quad::default()
-                    },
-                    background,
-                );
-            };
-            if let Some(background) = bar.track {
-                fill(track, border::rounded(0), background);
-            }
-            if let Some(color) = bar.edge {
-                fill(
-                    Rectangle { width: 1., ..track },
-                    border::rounded(0),
-                    color.into(),
-                );
-            }
+            bar.track.draw(renderer, track);
             let handle = extent.handle(bar.width, shift.y);
+            let [left, right, edge] = bar.margin;
             let handle = Rectangle {
-                x: handle.x + edge + bar.margin.x,
-                y: handle.y + bar.margin.y,
-                width: handle.width - edge - 2. * bar.margin.x,
-                height: handle.height - 2. * bar.margin.y,
+                x: handle.x + left,
+                y: handle.y + edge,
+                width: handle.width - left - right,
+                height: handle.height - 2. * edge,
             };
-            if let Some(background) = bar.handle.background {
-                fill(handle, bar.handle.border, background);
-            }
+            bar.handle.draw(renderer, handle);
         });
     }
 

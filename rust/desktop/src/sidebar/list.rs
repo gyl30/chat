@@ -523,6 +523,7 @@ impl App {
                     } else {
                         border::color(Color::TRANSPARENT)
                     },
+                    ..Face::default()
                 }
             })
             .into()
