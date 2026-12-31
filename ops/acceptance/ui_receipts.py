@@ -6,7 +6,7 @@ import subprocess
 from desktop import until
 
 
-def outgoing_pixels(win, region="350x530+710+96"):
+def outgoing_pixels(win, region="350x530+770+96"):
     return subprocess.check_output(
         ["import", "-window", win, "-crop", region, "-depth", "8", "rgb:-"],
         timeout=5,
@@ -80,7 +80,7 @@ async def check_receipts(win, author, peer, rooms, switch, capture):
     await capture("latest")
 
     def visible_text():
-        return outgoing_pixels(win, "178x400+730+170")
+        return outgoing_pixels(win, "240x400+800+170")
 
     bottom = visible_text()
     subprocess.run(["xdotool", "mousemove", "--window", win, "560", "420", "click",

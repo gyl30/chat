@@ -3,10 +3,10 @@ import asyncio
 from websockets.asyncio.server import serve
 
 from desktop import until
-from ui_sending import difference, timeline
+from ui_sending import WIDTH, difference, timeline
 
 COUNT = 70
-PILL = 29 * 700 * 3
+PILL = 29 * WIDTH * 3
 
 
 async def settled(win):

@@ -266,7 +266,7 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
         print(f"PASS 多行输入与发送 {args.check_compose}")
         return
     if args.check_rich:
-        await check_rich(win, writer, group, read, xdo, click, capture)
+        await check_rich(win, writer, group, read, xdo, click, capture, args.data / "opened")
         return
     if args.check_tools:
         start = len(gate.messages)
@@ -556,6 +556,11 @@ async def run(args, storage=None):
                            XDG_SESSION_TYPE="x11", XMODIFIERS="@im=none",
                            PULSE_SERVER="unix:/nonexistent")
                 env.pop("WAYLAND_DISPLAY", None)
+                if args.check_rich:
+                    browser = Path(data) / "browser"
+                    browser.write_text(f'#!/bin/sh\nprintf %s "$1" > "{data}/opened"\n')
+                    browser.chmod(0o755)
+                    env["BROWSER"] = str(browser)
                 if args.check_desktop:
                     args.desktop.configure(env)
                 if args.check_appearance:
@@ -639,7 +644,7 @@ if __name__ == "__main__":
     checks.add_argument("--check-picture", action="store_true", help="用隔离对象存储检查聊天中直接显示图片")
     checks.add_argument("--check-picture-send", action="store_true", help="用隔离对象存储检查发送图片和说明")
     checks.add_argument("--check-capture", action="store_true", help="检查截图和框选预览")
-    checks.add_argument("--check-rich", action="store_true", help="检查 Markdown 链接确认和复制地址")
+    checks.add_argument("--check-rich", action="store_true", help="检查 Markdown 拖选、打开链接和复制代码")
     checks.add_argument("--check-tools", action="store_true", help="检查右键菜单")
     checks.add_argument("--check-desktop", action="store_true", help="在私有 D-Bus 上检查托盘和通知唤回")
     options = parser.parse_args()

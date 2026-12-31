@@ -2,7 +2,8 @@ import subprocess
 
 from desktop import until
 
-TIMELINE = "700x530+350+110"
+WIDTH = 760
+TIMELINE = f"{WIDTH}x530+350+110"
 
 
 def timeline(win):
