@@ -96,13 +96,13 @@ impl Peer {
     }
 }
 
-/// 跳过会话列表的事件。
+/// 跳过会话列表和连接进度的事件。
 pub(super) async fn event(rx: &mut Receiver<Event>) -> Option<Event> {
     loop {
         let event = rx.recv().await;
         if !matches!(
             event,
-            Some(Event::Conversations(_) | Event::Conversation(_))
+            Some(Event::Conversations(_) | Event::Conversation(_) | Event::Progress(_))
         ) {
             return event;
         }
@@ -785,7 +785,7 @@ pub(super) async fn start(
     listener: &TcpListener,
     password: &str,
 ) -> (
-    tokio::task::JoinHandle<Result<()>>,
+    tokio::task::JoinHandle<std::result::Result<(), Ending>>,
     Sender<Command>,
     Receiver<Event>,
 ) {
@@ -830,7 +830,7 @@ async fn resume(listener: &TcpListener, token: &str) -> Peer {
 async fn requires_password(dir: &std::path::Path, listener: &TcpListener) {
     let (task, _tx, _rx) = start(dir, listener, "").await;
     let result = time::timeout(Duration::from_secs(5), task).await.unwrap();
-    assert!(matches!(result.unwrap(), Err(Error::Rejected(_))));
+    assert!(matches!(result.unwrap(), Err(Ending::Failed(_))));
 }
 
 async fn wait_for(rx: &mut Receiver<Event>, expected: fn(&Event) -> bool) {
@@ -891,12 +891,46 @@ async fn offline_logout_also_ends_clients_sharing_the_login() {
             drop(peer);
             wait_for(&mut rx, |e| matches!(e, Event::Offline)).await;
             tx.send(Command::Logout).await.unwrap();
-            assert!(matches!(first.await.unwrap(), Err(Error::Rejected(_))));
+            wait_for(&mut rx, |e| {
+                matches!(e, Event::LoggedOut(Ending::Unconfirmed(_)))
+            })
+            .await;
+            assert!(first.await.unwrap().is_ok());
 
             drop(shared);
             let result = time::timeout(Duration::from_secs(5), second).await.unwrap();
-            assert!(matches!(result.unwrap(), Err(Error::Rejected(_))));
+            assert!(matches!(result.unwrap(), Err(Ending::ResumeFailed(_))));
             requires_password(dir.path(), &listener).await;
         })
         .await;
+}
+
+async fn progress(rx: &mut Receiver<Event>) -> Progress {
+    loop {
+        if let Event::Progress(progress) = rx.recv().await.unwrap() {
+            return progress;
+        }
+    }
+}
+
+#[tokio::test]
+async fn failed_attempts_wait_longer_and_reconnect_ends_the_wait() {
+    with_session(async move |listener, tx, mut rx| {
+        let peer = Peer::accept(&listener, "authenticate").await;
+        assert_eq!(progress(&mut rx).await, Progress::Connecting);
+        assert_eq!(progress(&mut rx).await, Progress::SigningIn);
+        drop(peer);
+        for seconds in [1, 2, 4] {
+            drop(listener.accept().await.unwrap());
+            assert_eq!(progress(&mut rx).await, Progress::Connecting);
+            assert_eq!(progress(&mut rx).await, Progress::Waiting(seconds));
+            tx.send(Command::Reconnect).await.unwrap();
+        }
+        let peer = Peer::accept(&listener, "resume_session").await;
+        assert_eq!(progress(&mut rx).await, Progress::Connecting);
+        assert_eq!(progress(&mut rx).await, Progress::SigningIn);
+        while !matches!(event(&mut rx).await, Some(Event::Online(5))) {}
+        peer.logout_after(tx, rx).await;
+    })
+    .await;
 }

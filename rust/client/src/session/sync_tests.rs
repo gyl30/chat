@@ -502,7 +502,6 @@ async fn an_offline_start_shows_the_stored_list_and_messages() {
         let update = list(&mut rx).await;
         assert!(update.replace && !update.settled);
         assert_eq!(update.conversations[0]["last"]["text"], "第 2 条");
-        while !matches!(rx.recv().await, Some(Event::Offline)) {}
         open(&tx);
         assert_eq!(ids(&reply(&mut rx, "get_messages").await), [1, 2]);
         call(&tx, "get_messages", json!({"conversation":8}));

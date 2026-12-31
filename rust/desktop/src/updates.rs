@@ -212,11 +212,14 @@ impl App {
         match event {
             Event::Restored(user) => {
                 self.signed_in(user);
-                self.notify("正在连接…");
+                self.recovery.begin(Instant::now());
             }
+            Event::Progress(progress) => self.connection_progress(progress),
             Event::Online(user) => {
                 self.signed_in(user);
                 self.connected = true;
+                self.recovery.finish(Instant::now());
+                self.refresh_connection();
                 self.query_bookmark();
                 self.reload_contacts();
                 self.call("get_drafts", json!({}));
@@ -248,7 +251,7 @@ impl App {
                 if self.pending.iter().any(waiting) {
                     self.timeline.status = "连接已断开，未发送的消息会在重新连接后自动发送".into();
                 }
-                self.notify("连接中断，正在重连。文字消息可排队发送。")
+                self.recovery.begin(Instant::now());
             }
             Event::Error(e) => self.fail(e),
             Event::CallFailed { method, reason } => {
@@ -273,7 +276,8 @@ impl App {
                 }
                 self.fail(reason);
             }
-            Event::LoggedOut(info) => {
+            Event::LoggedOut(ending) => {
+                let (status, status_error) = connection::farewell(ending);
                 *self = Self {
                     account: std::mem::take(&mut self.account),
                     desktop: std::mem::take(&mut self.desktop),
@@ -284,7 +288,8 @@ impl App {
                     reduce_motion: self.reduce_motion,
                     system_theme: self.system_theme,
                     window: self.window,
-                    status: info,
+                    status,
+                    status_error,
                     ..Self::default()
                 };
             }

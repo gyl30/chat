@@ -178,7 +178,37 @@ pub enum Command {
     Remove(i64),
     /// 重新核对会话列表。
     Refresh,
+    /// 不等倒计时，立即重连。
+    Reconnect,
     Logout,
+}
+
+/// 登录或重连进行到哪一步。连上之后由 `Online` 表示。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Progress {
+    Connecting,
+    Registering,
+    SigningIn,
+    /// 上一次尝试失败，这些秒之后再试。
+    Waiting(u64),
+}
+
+/// 会话结束的原因。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ending {
+    /// 用户退出，服务器已确认。
+    Quit,
+    /// 用户退出，本机凭证已清除，服务器没有确认。
+    Unconfirmed(String),
+    /// 在其他设备上被退出。
+    Revoked,
+    Deleted,
+    /// 已登录过的会话无法恢复。
+    ResumeFailed(String),
+    /// 恢复会话时服务器不再承认这次登录。
+    Expired,
+    /// 没能登录。
+    Failed(String),
 }
 
 #[derive(Clone, Debug)]
@@ -187,7 +217,8 @@ pub enum Event {
     Restored(i64),
     Online(i64),
     Offline,
-    LoggedOut(String),
+    Progress(Progress),
+    LoggedOut(Ending),
     Notification(String, Value),
     Conversations(conversations::ListUpdate),
     /// 收发消息或已读改变的一个会话，先于对应的通知或回复送达。
@@ -240,17 +271,15 @@ impl Client {
 
     pub fn connect(mut login: Login) -> Result<(Self, ReceiverStream<Event>), String> {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-        let url = Url::parse(&login.server).map_err(|_| "服务器地址格式不正确")?;
+        let invalid = || "无法连接服务器（无效的参数）";
+        let url = Url::parse(&login.server).map_err(|_| invalid())?;
         if !matches!(url.scheme(), "ws" | "wss")
             || !url.has_host()
             || url.fragment().is_some()
             || !url.username().is_empty()
             || url.password().is_some()
         {
-            return Err("请填写有效的 ws:// 或 wss:// 地址".into());
-        }
-        if login.username.is_empty() || (login.register && login.password.is_empty()) {
-            return Err("请填写账号和密码".into());
+            return Err(invalid().into());
         }
         login.server = url.to_string();
         let directory = store::Store::directory(&login.server, &login.username)?;
@@ -264,7 +293,7 @@ impl Client {
                     .build();
                 let result = match runtime {
                     Ok(rt) => rt.block_on(session::run(login, rx, &events)),
-                    Err(e) => Err(e.to_string()),
+                    Err(e) => Err(Ending::Failed(e.to_string())),
                 };
                 if let Err(e) = result {
                     let _ = events.blocking_send(Event::LoggedOut(e));

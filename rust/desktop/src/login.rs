@@ -66,6 +66,12 @@ impl App {
         }
     }
 
+    /// 登录页上的进度文字，不是错误。
+    pub(super) fn show_status(&mut self, message: impl Into<String>) {
+        self.status = message.into();
+        self.status_error = false;
+    }
+
     pub(super) fn toggle_registration(&mut self) -> Task<Action> {
         if self.client.is_some() || self.user != 0 {
             return Task::none();
@@ -212,7 +218,11 @@ impl App {
                     text(&self.status)
                         .size(f32::from(metrics.font.meta))
                         .style(|t| text::Style {
-                            color: Some(rgb(skin(t).colors.danger)),
+                            color: Some(rgb(if self.status_error {
+                                skin(t).colors.danger
+                            } else {
+                                skin(t).colors.text_secondary
+                            })),
                         }),
                 )
                 .center_y(if register { 36 } else { 20 }),

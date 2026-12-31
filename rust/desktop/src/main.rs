@@ -4,6 +4,7 @@ mod capture;
 mod channels;
 mod chat;
 mod composer;
+mod connection;
 mod emoji;
 mod files;
 mod frame;
@@ -145,6 +146,7 @@ enum Action {
     Logout,
     /// 不等倒计时，立即重连。
     Reconnect,
+    ConnectionTick,
     Show(Dialog),
     /// 关闭最上层弹窗。
     Close,
@@ -306,6 +308,7 @@ struct App {
     user: i64,
     connected: bool,
     connection: Connection,
+    recovery: connection::Recovery,
     focused: bool,
     modifiers: keyboard::Modifiers,
     window: iced::Size,
@@ -320,6 +323,7 @@ struct App {
     sidebar: Sidebar,
     /// 登录页上的状态文字。
     status: String,
+    status_error: bool,
     data: Directory,
     people: panels::people::People,
     form: Form,
@@ -491,6 +495,7 @@ impl App {
             self.mute_expiry(),
             self.toast_expiry(),
             self.capture_events(),
+            self.connection_ticks(),
         ]);
         let events = if self.media.playing() {
             let progress = iced::time::every(std::time::Duration::from_millis(100))
@@ -780,7 +785,10 @@ impl App {
                 self.stop_typing();
                 self.submit(Command::Logout);
             }
-            Action::Reconnect => {}
+            Action::Reconnect => {
+                self.submit(Command::Reconnect);
+            }
+            Action::ConnectionTick => self.refresh_connection(),
             Action::Tab(backwards) => {
                 return self.move_focus(backwards);
             }

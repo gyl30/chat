@@ -29,10 +29,10 @@ pub enum Error {
 impl Error {
     pub fn reason(self) -> String {
         match self {
-            Self::Disconnected => "连接中断，请检查服务器地址或网络".into(),
+            Self::Disconnected => "连接已断开".into(),
             Self::Rejected(s) => s,
             Self::MissingUpload => "上传任务不存在或已失效".into(),
-            Self::Revoked => "登录已失效，请重新输入密码".into(),
+            Self::Revoked => "登录状态已失效，请重新登录".into(),
         }
     }
 }
@@ -91,17 +91,33 @@ fn rejection(error: &Value) -> Error {
     Error::Rejected(reason.into())
 }
 
+pub fn unreachable(reason: &str) -> Error {
+    Error::Rejected(format!("无法连接服务器（{reason}）"))
+}
+
+fn io_reason(error: &std::io::Error) -> String {
+    use std::io::ErrorKind;
+    match error.kind() {
+        ErrorKind::ConnectionRefused => "拒绝连接".into(),
+        ErrorKind::ConnectionReset => "连接被对方重置".into(),
+        ErrorKind::TimedOut => "连接超时".into(),
+        ErrorKind::HostUnreachable => "没有到主机的路由".into(),
+        ErrorKind::NetworkUnreachable => "网络不可达".into(),
+        _ => error.to_string(),
+    }
+}
+
 impl Wire {
     pub async fn open(server: &str) -> Result<Self, Error> {
         let (socket, _) = timeout(Duration::from_secs(10), connect_async(server))
             .await
-            .map_err(|_| Error::Disconnected)?
+            .map_err(|_| unreachable("连接超时"))?
             .map_err(|e| match e {
                 WsError::Http(r) if r.status().as_u16() == 503 => {
                     Error::Rejected("服务器繁忙，请稍后重试".into())
                 }
-                WsError::Tls(_) => Error::Rejected("无法建立安全连接，请检查证书".into()),
-                _ => Error::Disconnected,
+                WsError::Io(e) => unreachable(&io_reason(&e)),
+                e => unreachable(&e.to_string()),
             })?;
         Ok(Self {
             socket,

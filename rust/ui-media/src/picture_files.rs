@@ -254,7 +254,7 @@ fn entries(dir: &Path) -> io::Result<Vec<PathBuf>> {
 mod tests {
     use super::*;
     use crate::thumbnails::Status;
-    use chat_client::{Client, Login};
+    use chat_client::{Client, Ending, Login};
     use serde_json::json;
     use std::time::Duration;
 
@@ -390,7 +390,7 @@ mod tests {
         }));
         assert!(!saved(&files, 9, 5));
         let started = files.removals(7);
-        files.observe(&Event::LoggedOut("已注销账号".into()));
+        files.observe(&Event::LoggedOut(Ending::Deleted));
         files.save(7, 6, &picture(), started).unwrap();
         assert!(!saved(&files, 7, 6));
     }

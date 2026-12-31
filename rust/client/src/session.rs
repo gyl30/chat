@@ -7,7 +7,7 @@ mod sync_tests;
 mod tests;
 
 use crate::{
-    Command, Draft, Event, Login, OutboxState, Refusal, Upload,
+    Command, Draft, Ending, Event, Login, OutboxState, Progress, Refusal, Upload,
     store::{RoomRejection, Store},
     wire::{self, Error, Reply, Wire},
 };
@@ -22,6 +22,18 @@ use tokio::{
 };
 
 type Result<T> = std::result::Result<T, Error>;
+
+/// 连续失败后每次等待的秒数，之后一直使用最后一档。
+const DELAYS: [u64; 5] = [1, 2, 4, 8, 15];
+
+impl From<Error> for Ending {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::Revoked => Self::Revoked,
+            error => Self::Failed(error.reason()),
+        }
+    }
+}
 
 impl From<rusqlite::Error> for Error {
     fn from(_: rusqlite::Error) -> Self {
@@ -75,17 +87,9 @@ pub async fn run(
     login: Login,
     commands: Receiver<Command>,
     events: &Sender<Event>,
-) -> std::result::Result<(), String> {
-    let store = Store::open(&login.server, &login.username)?;
-    let mut session = Session::new(store, commands, events);
-    match session.run(login).await {
-        Ok(()) => Ok(()),
-        Err(Error::Revoked) => {
-            session.store.forget(false).map_err(|e| e.to_string())?;
-            Err(Error::Revoked.reason())
-        }
-        Err(e) => Err(e.reason()),
-    }
+) -> std::result::Result<(), Ending> {
+    let store = Store::open(&login.server, &login.username).map_err(Ending::Failed)?;
+    Session::new(store, commands, events).run(login).await
 }
 
 /// 只用于登录和退出，期间到达的通知没有意义。
@@ -105,15 +109,24 @@ async fn sign_in(
     secret: String,
     token: Option<String>,
     retrying: bool,
+    events: &Sender<Event>,
 ) -> Result<(Wire, Value)> {
     let resuming = login.password.is_empty();
     if resuming && token.is_none() {
-        return Err(Error::Rejected("未保存登录凭证，请输入密码".into()));
+        return Err(Error::Rejected("没有可恢复的登录，请输入密码".into()));
     }
+    let report = async |step| {
+        events
+            .send(Event::Progress(step))
+            .await
+            .map_err(|_| Error::Disconnected)
+    };
+    report(Progress::Connecting).await?;
     let mut wire = Wire::open(&login.server)
         .await
         .map_err(|e| if retrying { Error::Disconnected } else { e })?;
     let response = if resuming {
+        report(Progress::SigningIn).await?;
         call(
             &mut wire,
             "resume_session",
@@ -122,6 +135,7 @@ async fn sign_in(
         .await?
     } else {
         if login.register {
+            report(Progress::Registering).await?;
             call(
                 &mut wire,
                 "register",
@@ -129,12 +143,10 @@ async fn sign_in(
             )
             .await?;
         }
+        report(Progress::SigningIn).await?;
         call(&mut wire, "authenticate", &json!({"username":login.username,"password":login.password,
             "device_secret":secret,"device_name":std::env::consts::OS,"client_type":"Rust Desktop"})).await?
     };
-    if response["authenticated"] != true {
-        return Err(Error::Rejected("用户名或密码错误".into()));
-    }
     Ok((wire, response))
 }
 
@@ -280,71 +292,116 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    async fn run(&mut self, mut login: Login) -> Result<()> {
+    async fn run(&mut self, mut login: Login) -> std::result::Result<(), Ending> {
         if login.password.is_empty() {
             self.restore().await?;
         }
-        let mut delay = 1;
-        let mut announced = self.user == 0;
+        let mut failures = 0;
         loop {
-            let (secret, token) = self.store.credentials()?;
-            let outcome = {
-                let attempt = sign_in(&login, secret, token, self.user != 0);
-                tokio::pin!(attempt);
-                loop {
-                    tokio::select! {
-                        outcome = &mut attempt => break outcome,
-                        cmd = self.commands.recv(), if self.user != 0 => {
-                            if !self.offline(cmd).await? { return Ok(()) }
-                        }
-                    }
-                }
+            let resuming = self.user != 0;
+            let outcome = match self.attempt(&login).await? {
+                Some(outcome) => outcome,
+                None => return Ok(()),
             };
             match outcome {
                 Ok((mut wire, response)) => {
+                    if response["authenticated"] != true {
+                        return Err(if resuming {
+                            self.store.forget(false).map_err(Error::from)?;
+                            Ending::Expired
+                        } else {
+                            Ending::Failed("用户名或密码错误".into())
+                        });
+                    }
                     login.password.clear();
-                    let known = self.user;
-                    let user = response["user"]
-                        .as_i64()
-                        .filter(|id| *id > 0)
-                        .ok_or(Error::Disconnected)?;
-                    if known != 0 && known != user {
-                        return Err(Error::Revoked);
+                    if self.serve(&mut wire, &response).await? {
+                        return Ok(());
                     }
-                    self.store
-                        .login(user, response["token"].as_str().filter(|s| !s.is_empty()))?;
-                    self.user = user;
-                    self.emit(Event::Online(user)).await?;
-                    if known == 0 && self.load_list()? {
-                        self.emit(self.whole_list(false)).await?;
-                    }
-                    match self.online(&mut wire).await {
-                        Err(Error::Disconnected) => {}
-                        result => return result,
-                    }
-                    self.link = Default::default();
-                    self.outbox().await?;
-                    self.emit(Event::Offline).await?;
-                    announced = true;
-                    delay = 1;
+                    failures = 0;
+                    continue;
                 }
-                Err(Error::Disconnected) if self.user != 0 => {
-                    if !std::mem::replace(&mut announced, true) {
-                        self.emit(Event::Offline).await?;
+                Err(Error::Disconnected) if resuming => {}
+                Err(error) => {
+                    if matches!(error, Error::Revoked) {
+                        self.store.forget(false).map_err(Error::from)?;
                     }
-                }
-                Err(e) => return Err(e),
-            }
-            let wait = time::sleep(Duration::from_secs(delay));
-            tokio::pin!(wait);
-            loop {
-                tokio::select! {
-                    _ = &mut wait => break,
-                    cmd = self.commands.recv() => if !self.offline(cmd).await? { return Ok(()) },
+                    let reason = error.reason();
+                    return Err(if resuming {
+                        Ending::ResumeFailed(reason)
+                    } else {
+                        Ending::Failed(reason)
+                    });
                 }
             }
-            delay = (delay * 2).min(30);
+            let delay = DELAYS[failures.min(DELAYS.len() - 1)];
+            failures += 1;
+            self.emit(Event::Progress(Progress::Waiting(delay))).await?;
+            if !self.wait(Duration::from_secs(delay)).await? {
+                return Ok(());
+            }
         }
+    }
+
+    /// 连接并登录一次。期间用户退出时返回 None。
+    async fn attempt(&mut self, login: &Login) -> Result<Option<Result<(Wire, Value)>>> {
+        let (secret, token) = self.store.credentials()?;
+        let attempt = sign_in(login, secret, token, self.user != 0, self.events);
+        tokio::pin!(attempt);
+        loop {
+            tokio::select! {
+                outcome = &mut attempt => return Ok(Some(outcome)),
+                cmd = self.commands.recv(), if self.user != 0 => {
+                    if !self.offline(cmd).await? { return Ok(None) }
+                }
+            }
+        }
+    }
+
+    /// 倒计时结束或用户要求立即重连时返回 true，用户退出时返回 false。
+    async fn wait(&mut self, delay: Duration) -> Result<bool> {
+        let wait = time::sleep(delay);
+        tokio::pin!(wait);
+        loop {
+            tokio::select! {
+                () = &mut wait => return Ok(true),
+                cmd = self.commands.recv() => match cmd {
+                    Some(Command::Reconnect) => return Ok(true),
+                    cmd => if !self.offline(cmd).await? { return Ok(false) },
+                },
+            }
+        }
+    }
+
+    /// 登录成功后一直运行到断线或会话结束，返回会话是否已经结束。
+    async fn serve(&mut self, wire: &mut Wire, response: &Value) -> Result<bool> {
+        let known = self.user;
+        let user = response["user"]
+            .as_i64()
+            .filter(|id| *id > 0)
+            .ok_or(Error::Disconnected)?;
+        if known != 0 && known != user {
+            self.store.forget(false)?;
+            return Err(Error::Revoked);
+        }
+        self.store
+            .login(user, response["token"].as_str().filter(|s| !s.is_empty()))?;
+        self.user = user;
+        self.emit(Event::Online(user)).await?;
+        if known == 0 && self.load_list()? {
+            self.emit(self.whole_list(false)).await?;
+        }
+        match self.online(wire).await {
+            Err(Error::Disconnected) => {}
+            Err(Error::Revoked) => {
+                self.store.forget(false)?;
+                return Err(Error::Revoked);
+            }
+            result => return result.map(|()| true),
+        }
+        self.link = Default::default();
+        self.outbox().await?;
+        self.emit(Event::Offline).await?;
+        Ok(false)
     }
 
     /// 没有连接时处理界面的命令，返回是否继续运行。
@@ -353,7 +410,10 @@ impl<'a> Session<'a> {
             None => return Ok(false),
             Some(Command::Logout) => {
                 self.store.forget(false)?;
-                return Err(Error::Rejected("本机已退出，服务器未确认撤销登录".into()));
+                let reason = wire::unreachable("Not connected").reason();
+                self.emit(Event::LoggedOut(Ending::Unconfirmed(reason)))
+                    .await?;
+                return Ok(false);
             }
             Some(Command::Retry(_)) => {
                 self.emit(Event::Error("网络断开，恢复连接后再试".into()))
@@ -419,7 +479,9 @@ impl<'a> Session<'a> {
                 let _ = reply.send(Err("网络断开，恢复连接后再试".into()));
                 return Ok(());
             }
-            Command::Call("set_typing", _) | Command::Refresh => return Ok(()),
+            Command::Call("set_typing", _) | Command::Refresh | Command::Reconnect => {
+                return Ok(());
+            }
             Command::Call("get_messages", params) => return self.stored_page(params).await,
             Command::Call(method, _) => {
                 return self
@@ -530,7 +592,7 @@ impl<'a> Session<'a> {
         match method {
             "delete_account" if result["deleted"] == true => {
                 self.store.forget(true)?;
-                self.emit(Event::LoggedOut("已注销账号".into())).await?;
+                self.emit(Event::LoggedOut(Ending::Deleted)).await?;
                 return Ok(None);
             }
             "get_drafts" => {
@@ -622,11 +684,11 @@ impl<'a> Session<'a> {
         match cmd {
             Command::Logout => {
                 self.store.forget(false)?;
-                let status = match call(wire, "logout_session", &json!({})).await {
-                    Ok(_) | Err(Error::Revoked) => "已退出登录",
-                    _ => "本机已退出，服务器未确认撤销登录",
+                let ending = match call(wire, "logout_session", &json!({})).await {
+                    Ok(_) | Err(Error::Revoked) => Ending::Quit,
+                    Err(e) => Ending::Unconfirmed(e.reason()),
                 };
-                self.emit(Event::LoggedOut(status.into())).await?;
+                self.emit(Event::LoggedOut(ending)).await?;
                 return Ok(false);
             }
             Command::Refresh => self.sync(wire).await?,

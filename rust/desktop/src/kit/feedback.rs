@@ -47,6 +47,7 @@ impl App {
         }
         if self.user == 0 {
             self.status = message;
+            self.status_error = error;
             return;
         }
         let base = if error { 4000 } else { 2000 };
