@@ -270,7 +270,7 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
         start = len(gate.messages)
         xdo("mousemove", "--window", win, 100, 184, "click", 3)
         await capture("context")
-        await click((300, 210))
+        await click((150, 208))
         await until(lambda: requested("set_conversation_pinned", direct, start), "右键置顶失败")
 
         async def pinned():

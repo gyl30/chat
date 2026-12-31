@@ -40,6 +40,8 @@ async def check_navigation(writer, room, type_text, xdo, gate, capture):
     for i in range(52):
         row = await writer.ok("send_message", conversation=room, client_id=9200 + i, text=f"findnav {i}")
         messages.append(row["id"])
+        for j in range(60 if i < 3 else 0):
+            await writer.ok("send_message", conversation=room, client_id=9300 + 60 * i + j, text="other")
     messages.reverse()
     await asyncio.sleep(.6)
     start = len(gate.messages)
@@ -50,9 +52,9 @@ async def check_navigation(writer, room, type_text, xdo, gate, capture):
     async def locate(key, index):
         previous = len(calls("get_messages"))
         xdo("key", key)
-        await until(lambda: len(calls("get_messages")) > previous, "未定位消息")
-        actual = calls("get_messages")[-1]
-        assert actual.get("around") == messages[index] and actual["conversation"] == room, actual
+        expected = {"conversation": room, "around": messages[index]}
+        await until(lambda: any(expected.items() <= call.items() for call in calls("get_messages")[previous:]),
+                    "未定位消息")
         await asyncio.sleep(.35)
 
     async def check_boundary(key):

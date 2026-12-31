@@ -59,6 +59,7 @@ impl App {
             )
             .on_press_maybe(enabled.then(|| leave(Action::Show(dialog))))
             .look(kit, Look::Row)
+            .hover_after_move()
         };
         let dark = self.mode() == appearance::Preference::Dark;
         let night = kit.toggle(
@@ -141,7 +142,7 @@ impl App {
             .height(self.header_height() - 1.)
             .padding(margins(sizes.identity_margins))
             .on_press_maybe((self.user > 0).then(|| leave(Action::Show(Dialog::Profile))));
-        let account = account.look(kit, Look::Account);
+        let account = account.look(kit, Look::Account).hover_after_move();
         let Some((height, line)) = drawer.line else {
             return account.into();
         };

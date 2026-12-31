@@ -641,6 +641,8 @@ impl App {
                 | Action::Input(..)
                 | Action::Send
                 | Action::StartCapture
+                | Action::Adjacent(_)
+                | Action::Search(_)
                 | Action::Page(_)
                 | Action::Latest
                 | Action::NextHit(_)

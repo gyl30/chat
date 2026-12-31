@@ -50,6 +50,7 @@ pub struct Press<'a> {
     on_hover: Option<Box<dyn Fn(Option<Spot>) -> Action + 'a>>,
     on_drag: Option<Handler<'a>>,
     on_drop: Option<Action>,
+    after_move: bool,
     width: Length,
     height: Length,
     padding: Padding,
@@ -64,6 +65,7 @@ pub struct Press<'a> {
 #[derive(Default)]
 struct State {
     pressed: Option<Point>,
+    moved: bool,
     focused: bool,
     last_click: Option<Instant>,
     hovered: bool,
@@ -93,6 +95,7 @@ pub(crate) fn press<'a>(content: impl Into<Ui<'a>>) -> Press<'a> {
         on_hover: None,
         on_drag: None,
         on_drop: None,
+        after_move: false,
         width: Length::Shrink,
         height: Length::Shrink,
         padding: Padding::ZERO,
@@ -155,6 +158,12 @@ impl<'a> Press<'a> {
 
     pub(crate) fn on_drag_maybe(mut self, action: Option<Action>) -> Self {
         self.on_drag = action.map(|action| -> Handler<'a> { Box::new(move |_| action.clone()) });
+        self
+    }
+
+    /// 出现在静止的指针下时不算悬停，等指针移动后才高亮。
+    pub(crate) fn hover_after_move(mut self) -> Self {
+        self.after_move = true;
         self
     }
 
@@ -221,7 +230,7 @@ impl<'a> Press<'a> {
             Status::Disabled
         } else if self.opened == Some(layout.bounds()) {
             Status::Hovered
-        } else if !cursor.is_over(layout.bounds()) {
+        } else if !cursor.is_over(layout.bounds()) || (self.after_move && !state.moved) {
             Status::Idle
         } else if state.pressed.is_some() {
             Status::Pressed
@@ -319,6 +328,7 @@ impl Widget<Action, iced::Theme, iced::Renderer> for Press<'_> {
         if matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_))) {
             state.focused = false;
         }
+        state.moved |= matches!(event, Event::Mouse(mouse::Event::CursorMoved { .. }));
         if !shell.is_event_captured() {
             match event {
                 Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
