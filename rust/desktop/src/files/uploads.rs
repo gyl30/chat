@@ -1,6 +1,7 @@
 use super::*;
 use iced::futures::SinkExt;
 use std::collections::VecDeque;
+use tokio::sync::oneshot;
 
 /// 同时进行的上传数量，其余按加入顺序等待。
 const SLOTS: usize = 2;
@@ -34,6 +35,8 @@ pub(crate) struct Prepared {
 
 struct Flight {
     _task: iced::task::Handle,
+    /// 轮到它发出消息时触发，触发之前只上传内容。
+    turn: Option<oneshot::Sender<()>>,
     /// 服务器接受任务之后才有已确认的字节数。
     confirmed: Option<u64>,
 }
@@ -44,6 +47,8 @@ pub(crate) struct Uploads {
     stored: Vec<Upload>,
     waiting: Vec<Upload>,
     queue: VecDeque<i64>,
+    /// 等待或正在上传的附件，按开始的先后排列。暂停或失败后离开，不耽误后面的附件。
+    turns: Vec<i64>,
     flights: HashMap<i64, Flight>,
     notes: HashMap<i64, String>,
     directories: HashMap<i64, Arc<tempfile::TempDir>>,
@@ -80,7 +85,31 @@ impl Uploads {
     }
 
     fn active(&self, id: i64) -> bool {
-        self.flights.contains_key(&id) || self.queue.contains(&id)
+        self.turns.contains(&id)
+    }
+
+    fn enqueue(&mut self, id: i64) {
+        self.queue.push_back(id);
+        self.turns.push(id);
+    }
+
+    /// 上传结束后让出位置，返回之前是否正在上传。
+    fn leave(&mut self, id: i64) -> bool {
+        self.turns.retain(|active| *active != id);
+        self.flights.remove(&id).is_some()
+    }
+
+    /// 每个会话中排在最前的附件可以发出消息。
+    fn pass_turns(&mut self) {
+        let mut rooms = BTreeSet::new();
+        for id in self.turns.clone() {
+            let first = self.room(id).is_none_or(|room| rooms.insert(room));
+            if let Some(flight) = self.flights.get_mut(&id).filter(|_| first)
+                && let Some(turn) = flight.turn.take()
+            {
+                let _ = turn.send(());
+            }
+        }
     }
 
     fn replace(&mut self, stored: Vec<Upload>) {
@@ -104,7 +133,7 @@ impl Uploads {
         if self.get(id).is_none() {
             self.waiting.push(prepared.job);
         }
-        self.queue.push_back(id);
+        self.enqueue(id);
     }
 
     fn remove(&mut self, id: i64) {
@@ -119,12 +148,13 @@ impl Uploads {
     /// 返回任务是否已经开始向服务器上传。
     fn stop(&mut self, id: i64) -> bool {
         self.queue.retain(|queued| *queued != id);
-        self.flights.remove(&id).is_some()
+        self.leave(id)
     }
 
     fn halt(&mut self) {
-        let flights: Vec<i64> = self.flights.drain().map(|(id, _)| id).collect();
-        for id in flights.into_iter().chain(self.queue.drain(..)) {
+        self.flights.clear();
+        self.queue.clear();
+        for id in self.turns.drain(..) {
             self.notes.insert(id, LOST_CONNECTION.into());
         }
     }
@@ -146,7 +176,7 @@ impl Uploads {
                 note: self.notes.get(&job.id).cloned(),
             })
             .collect();
-        rows.sort_by_key(|row| (row.created, row.id));
+        rows.sort_by_key(|row| row.created);
         rows
     }
 
@@ -185,12 +215,16 @@ impl App {
     ) -> Task<Action> {
         Task::perform(
             async move {
-                let (mut prepared, mut errors) = (Vec::new(), Vec::new());
+                let (mut prepared, mut errors) = (Vec::<Prepared>::new(), Vec::new());
                 for source in sources {
                     match Upload::prepare(room, reply, &source.path, source.caption).await {
                         Ok(mut job) => {
                             if source.directory.is_some() {
                                 job.set_temporary();
+                            }
+                            // 同一毫秒内加入的附件也按选择的顺序显示。
+                            if let Some(last) = prepared.last() {
+                                job.created = job.created.max(last.job.created + 1);
                             }
                             prepared.push(Prepared {
                                 job,
@@ -224,7 +258,7 @@ impl App {
                 }
             }
             UploadAction::Sent(id, result) => {
-                if self.files.uploads.flights.remove(&id).is_none() {
+                if !self.files.uploads.leave(id) {
                     return Task::none();
                 }
                 let shown = match result {
@@ -248,7 +282,7 @@ impl App {
                 let uploads = &mut self.files.uploads;
                 if uploads.get(id).is_some() && !uploads.active(id) {
                     uploads.notes.remove(&id);
-                    uploads.queue.push_back(id);
+                    uploads.enqueue(id);
                     return self.start_uploads();
                 }
             }
@@ -321,6 +355,7 @@ impl App {
                 return Some(job);
             }
             let note = self.upload_blocked(job.conversation);
+            self.files.uploads.leave(id);
             self.files.uploads.notes.insert(id, note);
         }
         None
@@ -337,17 +372,21 @@ impl App {
             let transfer = match transfer {
                 Ok(transfer) => transfer,
                 Err(reason) => {
+                    self.files.uploads.leave(id);
                     self.files.uploads.notes.insert(id, reason);
                     continue;
                 }
             };
+            let (turn, ready) = oneshot::channel();
             let events = iced::stream::channel(16, async move |mut events| {
                 let mut updates = events.clone();
-                let result = transfer
-                    .resume(job, |confirmed| {
-                        let _ = updates.try_send(UploadAction::Progress(id, confirmed));
-                    })
-                    .await;
+                let progress = |confirmed| {
+                    let _ = updates.try_send(UploadAction::Progress(id, confirmed));
+                };
+                let ready = async {
+                    let _ = ready.await;
+                };
+                let result = transfer.resume(job, progress, ready).await;
                 let _ = events.send(UploadAction::Sent(id, result)).await;
             });
             let (task, handle) = Task::stream(events)
@@ -357,11 +396,13 @@ impl App {
                 id,
                 Flight {
                     _task: handle.abort_on_drop(),
+                    turn: Some(turn),
                     confirmed: None,
                 },
             );
             tasks.push(task);
         }
+        self.files.uploads.pass_turns();
         Task::batch(tasks)
     }
 
@@ -435,6 +476,66 @@ mod tests {
         }
     }
 
+    /// 开始能够开始的上传，返回各自等待发出消息的信号。
+    fn launch(app: &mut App) -> Vec<(i64, oneshot::Receiver<()>)> {
+        let mut ready = Vec::new();
+        while let Some(job) = app.next_upload() {
+            let (_, handle) = Task::<()>::none().abortable();
+            let (turn, signal) = oneshot::channel();
+            let flight = Flight {
+                _task: handle.abort_on_drop(),
+                turn: Some(turn),
+                confirmed: None,
+            };
+            app.files.uploads.flights.insert(job.id, flight);
+            ready.push((job.id, signal));
+        }
+        app.files.uploads.pass_turns();
+        ready
+    }
+
+    #[tokio::test]
+    async fn attachments_are_sent_in_order_and_a_paused_one_does_not_hold_the_rest() {
+        let mut app = App {
+            connected: true,
+            ..App::default()
+        };
+        app.data.conversations = vec![
+            json!({"kind":"group","id":3}),
+            json!({"kind":"group","id":4}),
+        ];
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let mut ids = Vec::new();
+        for room in [3, 3, 4, 3] {
+            let item = prepared(room, file.path()).await;
+            ids.push(item.job.id);
+            app.files.uploads.insert(item);
+        }
+        let mut flying = launch(&mut app);
+        assert_eq!(flying.len(), 2);
+        assert!(flying[0].1.try_recv().is_ok());
+        assert!(flying[1].1.try_recv().is_err(), "后面的附件先发出了消息");
+
+        // 第一个失败，第二个随即可以发出；另一会话的附件不必等待。
+        let failed = UploadAction::Sent(ids[0], Err("分片上传失败".into()));
+        let _ = app.upload_update(failed);
+        assert!(flying[1].1.try_recv().is_ok());
+        let mut other = launch(&mut app).remove(0);
+        assert_eq!(other.0, ids[2]);
+        assert!(other.1.try_recv().is_ok());
+
+        // 继续上传的附件排到末尾。
+        app.files.uploads.enqueue(ids[0]);
+        assert_eq!(app.files.uploads.turns, [ids[1], ids[2], ids[3], ids[0]]);
+        app.files.uploads.stop(ids[1]);
+        app.files.uploads.stop(ids[2]);
+        let mut flying = launch(&mut app);
+        assert!(flying[0].1.try_recv().is_ok() && flying[1].1.try_recv().is_err());
+        app.files.uploads.stop(ids[3]);
+        app.files.uploads.pass_turns();
+        assert!(flying[1].1.try_recv().is_ok());
+    }
+
     #[tokio::test]
     async fn two_uploads_run_and_blocked_rooms_or_a_lost_connection_pause_them() {
         let mut app = App {
@@ -453,14 +554,7 @@ mod tests {
             ids.push(item.job.id);
             let _ = app.enqueue(0, vec![item], Vec::new());
         }
-        while let Some(job) = app.next_upload() {
-            let (_, handle) = Task::<()>::none().abortable();
-            let flight = Flight {
-                _task: handle.abort_on_drop(),
-                confirmed: None,
-            };
-            app.files.uploads.flights.insert(job.id, flight);
-        }
+        drop(launch(&mut app));
         assert_eq!(app.files.uploads.flights.len(), SLOTS);
         assert_eq!(app.files.uploads.queue, [ids[2]]);
 

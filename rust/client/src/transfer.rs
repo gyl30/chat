@@ -214,6 +214,7 @@ impl Transfer {
         self.resume(
             Upload::prepare(conversation, reply_to, path, None).await?,
             |_| {},
+            std::future::ready(()),
         )
         .await
     }
@@ -271,7 +272,13 @@ impl Transfer {
     }
 
     /// `progress` 在服务器接受任务和确认每个分片后收到已确认的字节数。
-    pub async fn resume(&self, mut job: Upload, progress: impl FnMut(u64)) -> Result<Value> {
+    /// 全部分片确认后等 `turn` 完成再发出消息，让同一会话的附件按加入顺序到达。
+    pub async fn resume(
+        &self,
+        mut job: Upload,
+        progress: impl FnMut(u64),
+        turn: impl Future<Output = ()>,
+    ) -> Result<Value> {
         let mut file = File::open(&job.path).await.map_err(|_| "无法打开原文件")?;
         let meta = file.metadata().await.map_err(|_| "无法读取原文件")?;
         if meta.len() != job.size || meta.modified().ok() != Some(job.modified) {
@@ -307,6 +314,7 @@ impl Transfer {
                 let _ = self.rpc("pause_attachment", json!({"upload":upload})).await;
                 return Err(e);
             }
+            turn.await;
             let mut params = json!({"upload":upload});
             if job.reply_to > 0 {
                 params["reply_to"] = job.reply_to.into()

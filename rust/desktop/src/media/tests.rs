@@ -94,7 +94,10 @@ async fn avatars_and_aac_round_trip() {
         .stage_voice(room, 0, &source, duration, peaks.clone())
         .await
         .unwrap();
-    let message = sender.resume(job, |_| {}).await.unwrap();
+    let message = sender
+        .resume(job, |_| {}, std::future::ready(()))
+        .await
+        .unwrap();
     assert_eq!(
         message["attachment"]["voice"],
         json!({"duration_ms":duration,"waveform":peaks})

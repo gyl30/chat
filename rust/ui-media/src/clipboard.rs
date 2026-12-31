@@ -85,8 +85,25 @@ impl Clip {
             let picture = decode(image).and_then(|image| Picture::stage(image, bounds))?;
             return Ok(Some(Self::Picture(Box::new(picture))));
         }
-        Ok(clipboard.get_text().ok().map(Self::Text))
+        let text = clipboard.get_text().ok();
+        let text = text.or_else(|| (!files.is_empty()).then(|| links(&files)));
+        Ok(text.map(Self::Text))
     }
+}
+
+/// 剪贴板中只有文件地址时粘贴地址，每行一个，中文和空格不编码。
+fn links(files: &[PathBuf]) -> String {
+    let links: Vec<String> = files
+        .iter()
+        .map(|path| {
+            let path = path.to_string_lossy().replace('%', "%25");
+            format!("file://{}", path.replace('#', "%23").replace('?', "%3F"))
+        })
+        .collect();
+    if let [link] = links.as_slice() {
+        return link.clone();
+    }
+    links.iter().map(|link| format!("{link}\n")).collect()
 }
 
 /// 按扩展名判断，与发送时登记的附件类型一致。
@@ -124,6 +141,16 @@ fn decode(image: ImageData<'_>) -> Result<RgbaImage, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copied_files_paste_as_readable_addresses() {
+        let files = ["/文档/a b#1.pdf", "/c%.txt"].map(PathBuf::from);
+        assert_eq!(links(&files[..1]), "file:///文档/a b%231.pdf");
+        assert_eq!(
+            links(&files),
+            "file:///文档/a b%231.pdf\nfile:///c%25.txt\n"
+        );
+    }
 
     #[test]
     fn clipboard_dimensions_must_match_rgba_buffer() {

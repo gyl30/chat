@@ -665,7 +665,7 @@ async fn fail_voice(dir: &std::path::Path) -> i64 {
             let job = transfer
                 .stage_voice(1, 42, &source, 1000, "ff".into())
                 .await?;
-            transfer.resume(job, |_| {}).await
+            transfer.resume(job, |_| {}, std::future::ready(())).await
         };
         let (result, ()) = tokio::join!(upload, server);
         assert!(result.unwrap_err().starts_with("传输中断"));
@@ -721,7 +721,11 @@ async fn failed_voice_survives_restart_and_is_deleted_once_sent() {
                 .await;
         };
         let (result, ()) = tokio::join!(
-            transfer.resume(jobs.remove(0), |bytes| confirmed.push(bytes)),
+            transfer.resume(
+                jobs.remove(0),
+                |bytes| confirmed.push(bytes),
+                std::future::ready(())
+            ),
             server
         );
         assert_eq!(result.unwrap()["id"], 7);

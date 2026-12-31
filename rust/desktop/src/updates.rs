@@ -447,6 +447,7 @@ impl App {
             "message" => return self.incoming(p),
             "message_updated" => {
                 if active {
+                    self.refresh_edit(&p);
                     self.timeline
                         .update_message(p, self.user, &mut self.page_changes);
                 } else {

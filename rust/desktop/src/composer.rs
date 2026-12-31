@@ -168,6 +168,13 @@ impl App {
         }
     }
 
+    /// 输入框为空，也没有回复。
+    pub(super) fn idle_draft(&self) -> bool {
+        self.drafts
+            .get(&self.timeline.id)
+            .is_none_or(|draft| draft.text.is_empty() && draft.reply_to == 0)
+    }
+
     pub fn editor(&self) -> Ui<'_> {
         use appearance::Preference::*;
         let kit = self.kit();
@@ -181,10 +188,7 @@ impl App {
         } else {
             "输入消息…"
         };
-        let plain = self
-            .drafts
-            .get(&self.timeline.id)
-            .is_none_or(|draft| draft.text.is_empty() && draft.reply_to == 0);
+        let plain = self.idle_draft();
         let control_enter = self.control_enter;
         kit.area_frame(
             placeholder,

@@ -108,7 +108,7 @@ async fn desktop_session_and_multipart_upload() {
     {
         let transfer = a.transfer().unwrap();
         tokio::select! {
-            result=transfer.resume(job,|_|{})=>panic!("未报告分片进度：{result:?}"),
+            result=transfer.resume(job,|_|{},std::future::ready(()))=>panic!("未报告分片进度：{result:?}"),
             _=async {
                 loop {
                     if let Event::Uploads(tasks)=stream.next().await.unwrap() && tasks.iter().any(|u|u.id==upload && u.confirmed==16*1024*1024) {break}
@@ -136,7 +136,7 @@ async fn desktop_session_and_multipart_upload() {
     let result = a
         .transfer()
         .unwrap()
-        .resume(job.clone(), |_| {})
+        .resume(job.clone(), |_| {}, std::future::ready(()))
         .await
         .unwrap();
     assert_eq!(result["caption"], "分片测试");
