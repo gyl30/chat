@@ -8,7 +8,7 @@ impl App {
         use chat_ui_media::desktop::WindowAction;
         use iced::window;
         match self.desktop.poll(self.user != 0, &self.media.notices) {
-            Some(WindowAction::Show(token)) => window::oldest().and_then(move |id| {
+            Some(WindowAction::Show(token)) => self.with_window(|id| {
                 window::set_mode(id, window::Mode::Windowed)
                     .chain(window::minimize(id, false))
                     .chain(window::gain_focus(id))

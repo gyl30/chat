@@ -24,34 +24,9 @@ pub fn settings() -> window::Settings {
         max_size: Some(limit),
         decorations: SYSTEM_BAR,
         exit_on_close_request: false,
+        position: window::Position::Centered,
         ..Default::default()
     }
-}
-
-pub fn switch_page(login: bool) -> Task<Action> {
-    window::oldest().and_then(move |id| {
-        let target = if login { login_size() } else { CHAT_SIZE };
-        window::size(id).then(move |size| {
-            window::position(id).then(move |origin| {
-                let mut updates = window::maximize(id, false)
-                    .chain(window::set_max_size(id, None))
-                    .chain(window::set_min_size(
-                        id,
-                        Some(if login { target } else { CHAT_MIN }),
-                    ));
-                if let Some(origin) = origin {
-                    let center = Point::new(
-                        origin.x + (size.width - target.width) / 2.,
-                        origin.y + (size.height - target.height) / 2.,
-                    );
-                    updates = updates.chain(window::move_to(id, center));
-                }
-                updates
-                    .chain(window::resize(id, target))
-                    .chain(window::set_max_size(id, login.then_some(target)))
-            })
-        })
-    })
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -65,15 +40,15 @@ pub enum Control {
 }
 
 impl Control {
-    pub fn perform(self) -> Task<Action> {
-        window::oldest().and_then(move |id| match self {
+    pub fn perform(self, id: window::Id) -> Task<Action> {
+        match self {
             Self::Drag => window::drag(id),
             Self::Resize(direction) => window::drag_resize(id, direction),
             Self::SystemMenu => window::show_system_menu(id),
             Self::Minimize => window::minimize(id, true),
             Self::Maximize => window::toggle_maximize(id),
-            Self::Close => window::close(id),
-        })
+            Self::Close => iced::exit(),
+        }
     }
 }
 
@@ -147,6 +122,38 @@ fn control_face(mode: appearance::Preference, action: &Action) -> (f32, f32, con
 }
 
 impl App {
+    pub fn with_window(&self, run: impl FnOnce(window::Id) -> Task<Action>) -> Task<Action> {
+        self.main_window.map_or_else(Task::none, run)
+    }
+
+    /// 在登录页和聊天页之间切换窗口大小，窗口中心不动。
+    pub fn switch_page(&self) -> Task<Action> {
+        let login = self.user == 0;
+        self.with_window(|id| {
+            let target = if login { login_size() } else { CHAT_SIZE };
+            window::size(id).then(move |size| {
+                window::position(id).then(move |origin| {
+                    let mut updates = window::maximize(id, false)
+                        .chain(window::set_max_size(id, None))
+                        .chain(window::set_min_size(
+                            id,
+                            Some(if login { target } else { CHAT_MIN }),
+                        ));
+                    if let Some(origin) = origin {
+                        let center = Point::new(
+                            origin.x + (size.width - target.width) / 2.,
+                            origin.y + (size.height - target.height) / 2.,
+                        );
+                        updates = updates.chain(window::move_to(id, center));
+                    }
+                    updates
+                        .chain(window::resize(id, target))
+                        .chain(window::set_max_size(id, login.then_some(target)))
+                })
+            })
+        })
+    }
+
     pub fn header<'a>(&self, content: impl Into<Ui<'a>>) -> Ui<'a> {
         use appearance::Preference::*;
         let [start, end] = self.skin().header;

@@ -37,13 +37,11 @@ use std::time::Instant;
 
 fn main() -> iced::Result {
     appearance::allow_upright_italics();
-    iced::application(App::boot, App::update, App::view)
+    iced::daemon(App::boot, App::update, App::window_view)
         .title("Chat")
-        .window(frame::settings())
-        .centered()
         .default_font(appearance::default_font())
-        .theme(App::theme)
-        .scale_factor(|_| UiScale::factor())
+        .theme(|app: &App, _| app.theme())
+        .scale_factor(|_, _| UiScale::factor())
         .subscription(App::subscription)
         .run()
 }
@@ -151,7 +149,7 @@ enum Action {
     ToggleRegistration,
     SelectAccount(String),
     Frame(frame::Control),
-    WindowResized(iced::window::Id, iced::Size),
+    WindowResized(iced::Size),
     Maximized(bool),
     ServerOptions,
     Events(Vec<Event>),
@@ -329,6 +327,8 @@ struct Form {
 #[derive(Default)]
 struct App {
     desktop: chat_ui_media::desktop::Desktop,
+    /// 聊天窗口。截图时另有覆盖各屏幕的窗口。
+    main_window: Option<iced::window::Id>,
     maximized: bool,
     capture: capture::Capture,
     appearance: appearance::Preference,
@@ -414,7 +414,9 @@ fn now() -> i64 {
 
 impl App {
     fn boot() -> (Self, Task<Action>) {
+        let (main_window, opened) = iced::window::open(frame::settings());
         let mut app = Self {
+            main_window: Some(main_window),
             focused: true,
             window: frame::login_size(),
             appearance: appearance::Preference::load(),
@@ -435,7 +437,7 @@ impl App {
             app,
             Task::batch([
                 iced::system::theme().map(Action::SystemTheme),
-                operation::focus(focus),
+                opened.then(move |_| operation::focus(focus)),
             ]),
         )
     }
@@ -443,7 +445,7 @@ impl App {
     fn subscription(&self) -> Subscription<Action> {
         let events = iced::event::listen_with(|event, status, window| {
             use keyboard::key::Named;
-            match event {
+            let action = match event {
                 iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
                     iced::mouse::Button::Left,
                 ))
@@ -457,7 +459,7 @@ impl App {
                     Some(Action::Files(files::FileAction::Drop(path)))
                 }
                 iced::Event::Window(iced::window::Event::Resized(size)) => {
-                    Some(Action::WindowResized(window, size))
+                    Some(Action::WindowResized(size))
                 }
                 iced::Event::Window(iced::window::Event::Focused) => Some(Action::Focus(true)),
                 iced::Event::Window(iced::window::Event::Unfocused) => Some(Action::Focus(false)),
@@ -465,10 +467,9 @@ impl App {
                     Some(Action::Modifiers(modifiers))
                 }
                 iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
-                    if let Some(previous) = sidebar::shortcut(&key, modifiers) {
-                        return Some(Action::Adjacent(previous));
-                    }
+                    let adjacent = sidebar::shortcut(&key, modifiers).map(Action::Adjacent);
                     match key.as_ref() {
+                        _ if adjacent.is_some() => adjacent,
                         keyboard::Key::Named(Named::F10) if modifiers.shift() => {
                             Some(Action::Menu(Menu::Message))
                         }
@@ -518,8 +519,11 @@ impl App {
                     }
                 }
                 _ => None,
-            }
-        });
+            };
+            action.map(|action| (window, action))
+        })
+        .with(self.main_window)
+        .filter_map(|(main, (window, action))| (main == Some(window)).then_some(action));
         let events = Subscription::batch([
             events,
             iced::system::theme_changes().map(Action::SystemTheme),
@@ -619,11 +623,7 @@ impl App {
             self.stop_typing();
         }
         if login != (self.user == 0) {
-            return Task::batch([
-                task,
-                frame::switch_page(self.user == 0),
-                self.window_action(),
-            ]);
+            return Task::batch([task, self.switch_page(), self.window_action()]);
         }
         if paused && self.can_read() && !self.timeline.messages.is_empty() {
             return Task::batch([task, self.timeline.measure(None, false)]);
@@ -699,15 +699,16 @@ impl App {
         self.timeline.menu.dismiss_on(&action);
         match action {
             Action::Frame(frame::Control::Close) if self.desktop.hide_on_close() => {
-                return iced::window::oldest()
-                    .and_then(|id| iced::window::set_mode(id, iced::window::Mode::Hidden));
+                return self
+                    .with_window(|id| iced::window::set_mode(id, iced::window::Mode::Hidden));
             }
-            Action::Frame(control) => return control.perform(),
-            Action::WindowResized(window, size) => {
+            Action::Frame(control) => return self.with_window(|id| control.perform(id)),
+            Action::WindowResized(size) => {
                 self.window = size;
                 self.popup = None;
                 self.floating = None;
-                return iced::window::is_maximized(window).map(Action::Maximized);
+                return self
+                    .with_window(|id| iced::window::is_maximized(id).map(Action::Maximized));
             }
             Action::Maximized(maximized) => self.maximized = maximized,
             Action::ServerOptions => {
