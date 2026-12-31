@@ -12,6 +12,8 @@ use iced::{
 
 /// 最上层弹窗的容器名称，Tab 只在它里面移动。
 pub const TOP: &str = "dialog";
+/// QDialogButtonBox 中按钮的最小宽度。
+const CHOICE_WIDTH: f32 = 73.;
 const PROMPT: &str = "prompt";
 
 /// 危险操作前的确认。
@@ -256,6 +258,14 @@ impl Kit {
         content
             .spacing(f32::from(sizes.spacing))
             .padding(f32::from(sizes.padding))
+    }
+
+    /// 对应 QDialogButtonBox：按钮右对齐并有相同的最小宽度。
+    pub(crate) fn choices<'a>(self, buttons: [super::Press<'a>; 2]) -> Ui<'a> {
+        row![space::horizontal()]
+            .extend(buttons.map(|button| button.width(CHOICE_WIDTH).into()))
+            .spacing(6)
+            .into()
     }
 
     /// 右对齐的按钮行。

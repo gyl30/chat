@@ -88,11 +88,10 @@ impl App {
             })
     }
 
-    fn compose_label<'a>(&self, label: &'a str, enabled: bool) -> iced::widget::Text<'a> {
+    fn compose_label<'a>(&self, label: &'a str) -> iced::widget::Text<'a> {
         use appearance::Preference::*;
         let kit = self.kit();
         let color = match kit.mode {
-            _ if !enabled => kit.colors().text_muted,
             Xp | Platinum | Aqua => kit.colors().toolbar_icon,
             _ => kit.colors().text,
         };
@@ -257,26 +256,26 @@ impl App {
             tools_width += side + gap;
             if draft.mention_all {
                 let label = "@所有人 ×";
-                let width = kit.width(label, Size::Body, kit.semibold_font()) + 4.;
+                let width = kit.width(label, Size::Body, kit.regular_font()) + 14.;
                 let toggle = self
                     .compose_toggle(
-                        self.compose_label(label, true).into(),
+                        self.compose_label(label).font(kit.regular_font()).into(),
                         true,
                         Action::MentionAll,
                     )
-                    .padding([2, 1]);
+                    .padding([4, 7]);
                 tools.push(toggle.into());
                 tools_width += width + gap;
             }
         }
-        let markdown = container(self.compose_label("MD", true))
+        let markdown = container(self.compose_label("MD"))
             .center_x(side)
             .center_y(f32::from(sizes.button_height));
         tools.push(kit.tooltip(
             self.compose_toggle(markdown.into(), draft.markdown, Action::Format),
             "使用 Markdown 格式发送",
         ));
-        tools.push(self.emoji_button(posting != Posting::Blocked));
+        tools.push(self.emoji_button(posting.writable()));
         tools.push(if draft.text.is_empty() && self.files.strips.is_empty(id) {
             self.compose_tool(icon!("mic"), "录制语音", allowed, |_| {
                 Action::Media(media::MediaAction::Record)
@@ -331,7 +330,7 @@ impl App {
             };
             strips = strips.push(
                 "notice",
-                self.compose_strip(kit.text(notice, Size::Body).into(), [4, 12].into()),
+                self.compose_strip(kit.text(notice, Size::Body).into(), [4, 14].into()),
             );
         }
         if let Some(pictures) = self.picture_strip() {

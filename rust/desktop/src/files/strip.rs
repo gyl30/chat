@@ -11,15 +11,23 @@ use iced::{
 pub(crate) struct Picture {
     pub path: PathBuf,
     pub directory: Arc<tempfile::TempDir>,
+    /// 发送后在气泡中显示。
     pub preview: Handle,
+    /// 输入栏上方显示的正方形部分。
+    tile: Handle,
 }
 
 impl From<clipboard::Picture> for Picture {
     fn from(picture: clipboard::Picture) -> Self {
+        let (width, height) = picture.preview.dimensions();
+        let side = width.min(height);
+        let (x, y) = ((width - side) / 2, (height - side) / 2);
+        let tile = ::image::imageops::crop_imm(&picture.preview, x, y, side, side).to_image();
         Self {
             path: picture.path,
             directory: Arc::new(picture.directory),
             preview: handle(picture.preview),
+            tile: handle(tile),
         }
     }
 }
@@ -78,10 +86,10 @@ impl App {
         let button = f32::from(sizes.remove_button);
         let tiles = pictures.iter().enumerate().map(|(index, picture)| {
             let thumbnail = container(
-                image(&picture.preview)
+                image(&picture.tile)
                     .width(side - 2.)
                     .height(side - 2.)
-                    .content_fit(ContentFit::Cover)
+                    .content_fit(ContentFit::Fill)
                     .border_radius(f32::from(radius) - 1.),
             )
             .padding(1)

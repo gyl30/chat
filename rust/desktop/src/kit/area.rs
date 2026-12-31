@@ -328,7 +328,9 @@ impl Kit {
             .placeholder(placeholder)
             .font(self.regular_font())
             .size(self.px(Size::Body))
-            .line_height(LineHeight::Absolute(Pixels(self.line(Size::Body))))
+            .line_height(LineHeight::Absolute(Pixels(Self::wrapped_line(
+                self.px(Size::Body),
+            ))))
             .padding(padding)
             .height(Length::Shrink)
             .min_height(heights[0] - padding.y())

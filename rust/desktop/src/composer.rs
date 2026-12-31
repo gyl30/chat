@@ -172,7 +172,7 @@ impl App {
         use appearance::Preference::*;
         let kit = self.kit();
         let colors = kit.colors();
-        let line = kit.line(kit::Size::Body);
+        let line = kit::Kit::wrapped_line(kit.px(kit::Size::Body));
         let height = f32::from(kit.metrics().compose.field_min_height);
         let vertical = (height - line) / 2.;
         let blocked = self.posting(self.conversation()) == Posting::Blocked;

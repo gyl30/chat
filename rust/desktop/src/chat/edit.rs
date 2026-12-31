@@ -47,6 +47,8 @@ impl App {
 
     pub(crate) fn edit_update(&mut self, action: EditAction) -> Task<Action> {
         match action {
+            // 后面的消息还没有取回时先跳到末尾，避免改到更早的一条。
+            EditAction::Last if self.timeline.has_newer => return self.show_latest(),
             EditAction::Last => {
                 let latest = self
                     .timeline
@@ -69,8 +71,7 @@ impl App {
                     return Task::none();
                 }
                 let original = string(&message["text"]).to_owned();
-                let mut text = Content::with_text(&original);
-                text.perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
+                let text = Content::with_text(&original);
                 self.editing = EditDraft {
                     message: id,
                     text,
@@ -178,7 +179,7 @@ impl App {
             })
         ]
         .push(notice)
-        .push(kit.button_row(vec![save.into(), close.into()]));
+        .push(kit.choices([save, close]));
         kit.dialog(
             "编辑消息",
             kit.metrics().dialog.narrow_width,

@@ -291,10 +291,11 @@ impl App {
                         }
                     )
                 ]
-                .spacing(4)
+                .spacing(3)
                 .align_y(Center),
             )
-            .padding([3, 8])
+            .height(f32::from(kit.metrics().control.button) + 8.)
+            .padding(iced::Padding::new(0.).left(9).right(11))
             .on_press_maybe(action)
             .paint(move |status, focused| kit::Face {
                 background: matches!(status, kit::Status::Hovered | kit::Status::Pressed)
