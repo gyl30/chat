@@ -33,7 +33,7 @@ impl Timeline {
         index
     }
 
-    pub fn update_message(&mut self, mut message: Value, changes: &mut PageChanges) {
+    pub fn update_message(&mut self, mut message: Value, user: i64, changes: &mut PageChanges) {
         let Some(id) = message["id"].as_i64() else {
             return;
         };
@@ -45,7 +45,11 @@ impl Timeline {
             }
         }
         if let Ok(index) = index {
+            let deleted = message["deleted"] == true;
             self.messages[index] = message;
+            if deleted && self.first_unread == Some(id) {
+                self.first_unread = self.next_incoming(id, user);
+            }
         }
     }
 
@@ -117,7 +121,7 @@ impl Timeline {
         if let Some(pos) = restore.filter(|pos| loaded(pos.id)) {
             return self.measure(Some(Aim::At(pos)), false);
         }
-        if let Some(id) = self.anchor.filter(|&id| loaded(id)) {
+        if let Some(id) = self.anchor.take().filter(|&id| loaded(id)) {
             return self.jump(id);
         }
         match self.first_unread.filter(|&id| loaded(id)) {
@@ -146,7 +150,8 @@ mod tests {
             1,
             &changes,
         );
-        assert_eq!(t.anchor, Some(3));
+        assert_eq!(t.anchor, None);
+        assert!(t.scrolled_up);
         assert!(t.has_newer);
         assert_eq!(
             t.messages

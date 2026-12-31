@@ -81,10 +81,17 @@ impl App {
     fn header_avatar(&self, c: &Value, access: Access) -> Ui<'_> {
         let size = self.skin().metrics.chat.title_icon;
         let username = string(&c["username"]);
-        if access == Access::Direct && !username.is_empty() {
-            self.avatar_sized(username, number(&c["user"]), false, size)
+        let username = if username.is_empty() {
+            name(c)
         } else {
+            username
+        };
+        if access == Access::Group {
             self.room_avatar(c, size)
+        } else if access.channel() {
+            self.initial_avatar(username, None, size)
+        } else {
+            self.avatar_sized(username, number(&c["user"]), false, size)
         }
     }
 
@@ -143,7 +150,7 @@ impl App {
         };
         let kit = self.kit();
         let pill = kit::press(container(kit.text(label, Size::Small)).center_y(PILL))
-            .padding([0, 10])
+            .padding([0, 15])
             .on_press_maybe(retry.then_some(Action::Reconnect))
             .paint(move |status, _| {
                 let c = kit.colors();
@@ -178,20 +185,24 @@ impl App {
         let remark = string(&contact["remark"]);
         let author = if remark.is_empty() { name(pin) } else { remark };
         let label = chat_client::pinned_summary(author, string(&pin["text"]));
-        let manager = Access::of(c) == Access::Group && number(&c["speech_role"]) > 0;
+        let manager = self.can_manage_group();
+        let height = f32::from(kit.metrics().control.button);
+        let unpin_height = height + UNPIN_EXTRA;
         let margins = crate::view::margins(kit.metrics().chat.pinned_margins);
         let unpin = manager.then(|| {
             let unpin = Action::Unpin { room, message };
             kit.button(UNPIN, Look::Plain)
-                .height(UNPIN_HEIGHT)
-                .on_press_maybe(self.can_manage_group().then_some(unpin))
+                .height(unpin_height)
+                .padding([0., UNPIN_PADDING])
+                .on_press(unpin)
         });
         let mut width = self.chat_width() - margins.left - margins.right - ACCENT - 20.;
         if manager {
-            width -= kit.width(UNPIN, Size::Body, kit.regular_font()) + 26. + PIN_GAP;
+            width -= kit.width(UNPIN, Size::Body, kit.regular_font())
+                + 2. * (UNPIN_PADDING + 1.)
+                + PIN_GAP;
         }
         let label = kit.elide(&label, Size::Body, kit.regular_font(), width);
-        let height = f32::from(kit.metrics().control.button);
         let ink = if self.connected {
             kit.colors().text_secondary
         } else {
@@ -215,7 +226,7 @@ impl App {
                 .then(|| rgb(kit.colors().canvas_hover).into()),
             ..Face::default()
         });
-        let height = if manager { UNPIN_HEIGHT } else { height };
+        let height = if manager { unpin_height } else { height };
         let bar = row![jump].push(unpin).spacing(PIN_GAP).align_y(Center);
         Some(self.strip(container(bar).padding(margins), height))
     }
@@ -232,8 +243,11 @@ impl App {
 }
 
 const SIDE: f32 = 16.;
-const PILL: f32 = 26.;
+const PILL: f32 = 29.;
 const ACCENT: f32 = 3.;
 const PIN_GAP: f32 = 6.;
-const UNPIN_HEIGHT: f32 = 37.;
+/// 工具按钮在样式的最小高度之外多出的高度。
+const UNPIN_EXTRA: f32 = 5.;
+/// 工具按钮在样式的内边距之外，两侧还各留一个空格。
+const UNPIN_PADDING: f32 = 17.;
 const UNPIN: &str = "取消置顶消息";

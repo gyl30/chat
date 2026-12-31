@@ -256,10 +256,6 @@ impl App {
             }
             Target::Message(room, message) => {
                 self.sidebar.search.current = Some(target);
-                if find(&self.data.conversations, room).is_null() {
-                    self.fail("这条消息所在的会话已不可用");
-                    return Task::none();
-                }
                 self.open(room, Some(message))
             }
         }

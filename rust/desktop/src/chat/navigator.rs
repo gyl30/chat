@@ -4,12 +4,14 @@ use crate::kit::Size;
 use crate::reading::Aim;
 
 impl Timeline {
-    fn next_unread(&self, user: i64) -> Option<i64> {
+    pub(crate) fn next_unread(&self, user: i64) -> Option<i64> {
+        self.next_incoming(self.last_read, user)
+    }
+
+    pub(crate) fn next_incoming(&self, after: i64, user: i64) -> Option<i64> {
         self.messages
             .iter()
-            .find(|m| {
-                number(&m["id"]) > self.last_read && m["from"] != user && m["deleted"] != true
-            })
+            .find(|m| number(&m["id"]) > after && m["from"] != user && m["deleted"] != true)
             .map(|m| number(&m["id"]))
     }
 
@@ -37,6 +39,7 @@ impl App {
         if number(&self.conversation()["unread"]) > 0 {
             match self.timeline.next_unread(self.user) {
                 Some(next) if self.timeline.follows_read() => {
+                    self.timeline.first_unread = Some(next);
                     return self.timeline.measure(Some(Aim::Next(next)), false);
                 }
                 None if !self.timeline.has_newer => {}

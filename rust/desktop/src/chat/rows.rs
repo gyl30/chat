@@ -258,7 +258,7 @@ impl App {
                 row.post(position);
             }
         }
-        Element::new(list::List::new(self.kit(), rows))
+        Element::new(list::List::new(self.kit(), rows, self.popup.is_some()))
     }
 
     fn remark(&self, user: i64) -> Option<&str> {

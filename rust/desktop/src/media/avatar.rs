@@ -49,6 +49,12 @@ pub(super) struct Avatars {
 }
 
 impl Avatars {
+    /// 断线后保留已取得的头像，其余的重新读取。
+    pub fn restart(&mut self) {
+        self.icons.retain(|_, (_, icon)| icon.is_some());
+        self.editing = false;
+    }
+
     /// 换主题后按新的圆角比例重新裁剪。
     pub fn reshape(&mut self, percent: u8) {
         if self.percent == percent {

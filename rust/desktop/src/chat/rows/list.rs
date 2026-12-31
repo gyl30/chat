@@ -35,6 +35,8 @@ const DRAG_DISTANCE: f32 = 10.;
 pub struct List<'a> {
     kit: Kit,
     rows: Vec<(u64, Row<'a>)>,
+    /// 菜单打开时仍突出显示原来指着的消息。
+    held: bool,
 }
 
 #[derive(Default)]
@@ -84,10 +86,11 @@ struct Tip {
 }
 
 impl<'a> List<'a> {
-    pub fn new(kit: Kit, rows: Vec<Row<'a>>) -> Self {
+    pub fn new(kit: Kit, rows: Vec<Row<'a>>, held: bool) -> Self {
         Self {
             kit,
             rows: rows.into_iter().map(|row| (row.signature(), row)).collect(),
+            held,
         }
     }
 
@@ -428,6 +431,9 @@ impl Widget<Action, Theme, Renderer> for List<'_> {
         let bounds = layout.bounds();
         let over = cursor.position().filter(|_| cursor.is_over(*viewport));
         match event {
+            Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft)
+            | Event::Window(window::Event::RedrawRequested(_))
+                if self.held => {}
             Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
                 let found = over.and_then(|at| self.find(state, bounds, at));
                 self.hover(state, shell, found, over);

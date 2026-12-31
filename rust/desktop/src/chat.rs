@@ -22,6 +22,11 @@ use iced::{
 pub(super) use menu::{Bookmark, Subject};
 pub(super) use rows::Event as RowEvent;
 
+/// 没有内容时留一个空位，使后面的控件保持自己的状态。
+fn slot(part: Option<Ui<'_>>) -> Ui<'_> {
+    part.unwrap_or_else(|| iced::widget::space().into())
+}
+
 impl App {
     pub(super) fn can_manage_group(&self) -> bool {
         self.connected
@@ -42,16 +47,18 @@ impl App {
         } else {
             self.chat_header()
         };
-        let body = column![top]
-            .push(self.connection_pill())
-            .push(self.pinned_bar(c))
-            .push(self.status_line())
-            .push(iced::widget::stack![self.feed(access)].push(self.drop_hint()));
-        let body = column![body];
-        container(body.push(self.compose()))
-            .width(Fill)
-            .height(Fill)
-            .into()
+        // 没有内容的位置也留一项，提示条出现或消失时消息列表保持滚动位置。
+        column![
+            top,
+            slot(self.connection_pill()),
+            slot(self.pinned_bar(c)),
+            slot(self.status_line()),
+            iced::widget::stack![self.feed(access)].push(self.drop_hint()),
+            self.compose()
+        ]
+        .width(Fill)
+        .height(Fill)
+        .into()
     }
 
     /// 消息列表，以及叠在上面的提示和返回按钮。

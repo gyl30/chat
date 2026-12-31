@@ -62,6 +62,10 @@ impl App {
         {
             return task;
         }
+        if anchor.is_some() && find(&self.data.conversations, id).is_null() {
+            self.fail("这条消息所在的会话已不可用");
+            return Task::none();
+        }
         let (typing, receipts) = if id == self.timeline.id {
             (
                 std::mem::take(&mut self.timeline.typing),
@@ -264,8 +268,6 @@ impl App {
                             && self.timeline.abandon_position()
                         {
                             self.go_latest();
-                            self.fail("该位置的消息已不可用，已转到最新消息");
-                            return Task::none();
                         }
                     }
                     _ => {}
@@ -366,12 +368,22 @@ impl App {
         }
         let index = self.timeline.reconcile(&mut v, &self.page_changes);
         let mine = v["from"] == self.user;
+        let id = number(&v["id"]);
+        let fresh = id > self.timeline.last_read
+            && (self.timeline.first_unread.is_none()
+                || self.timeline.next_unread(self.user).is_none());
+        let incoming = !mine && v["deleted"] != true;
         match index {
             Ok(i) => {
                 self.timeline.messages[i] = v;
                 return Task::none();
             }
             Err(i) => self.timeline.messages.insert(i, v),
+        }
+        if fresh && !self.timeline.scrolled_up {
+            self.timeline.first_unread = None;
+        } else if fresh && incoming {
+            self.timeline.first_unread = Some(id);
         }
         if self.timeline.scrolled_up && !mine {
             return Task::none();
@@ -410,7 +422,8 @@ impl App {
             "message" => return self.incoming(p),
             "message_updated" => {
                 if active {
-                    self.timeline.update_message(p, &mut self.page_changes);
+                    self.timeline
+                        .update_message(p, self.user, &mut self.page_changes);
                 } else {
                     self.recent.take(number(&p["conversation"]));
                 }
@@ -519,6 +532,13 @@ impl App {
                 self.refresh_posting_access();
             }
             "get_messages" => {
+                if active
+                    && self.timeline.restore.is_none()
+                    && p["around"].is_number()
+                    && !items(&r["messages"]).iter().any(|m| m["id"] == p["around"])
+                {
+                    self.fail("这条消息已被清空");
+                }
                 let task = if active {
                     self.timeline
                         .replace_page(&p, &r, self.user, &self.page_changes)
@@ -609,7 +629,8 @@ impl App {
             "delete_message" | "edit_message" => {
                 if active {
                     self.timeline.selected = 0;
-                    self.timeline.update_message(r, &mut self.page_changes);
+                    self.timeline
+                        .update_message(r, self.user, &mut self.page_changes);
                 }
             }
             "set_message_reaction" => {
@@ -710,7 +731,7 @@ mod tests {
         let _ = app.update_poll(10, &json!({"revision":5,"closed":true}));
         assert_eq!(app.timeline.messages[0]["poll"]["closed"], true);
         assert_eq!(app.timeline.messages[0]["text"], "标题");
-        assert_eq!(app.timeline.anchor, Some(10));
+        assert_eq!(app.timeline.anchor, None);
         assert!(app.timeline.has_newer);
         let _ = app.notification(
             "message_updated",
@@ -839,8 +860,50 @@ mod tests {
         );
         assert_eq!(app.timeline.messages[0]["deleted"], true);
         assert_eq!(app.timeline.messages[1]["reply"]["text"], "");
-        assert_eq!(app.timeline.anchor, Some(10));
+        assert_eq!(app.timeline.anchor, None);
         assert!(app.timeline.has_newer && app.timeline.scrolled_up);
+    }
+
+    #[test]
+    fn unread_boundary_follows_new_and_deleted_messages() {
+        let mut app = App {
+            user: 1,
+            connected: true,
+            ..App::default()
+        };
+        app.timeline.id = 7;
+        app.timeline.last_read = 3;
+        app.timeline.scrolled_up = true;
+        let message = |id, from| json!({"id":id,"conversation":7,"from":from,"revision":1});
+        let _ = app.incoming(message(4, 2));
+        assert_eq!(app.timeline.first_unread, Some(4));
+        let _ = app.incoming(message(5, 2));
+        assert_eq!(app.timeline.first_unread, Some(4));
+        let deleted = json!({"id":4,"conversation":7,"from":2,"revision":2,"deleted":true});
+        let _ = app.notification("message_updated", deleted);
+        assert_eq!(app.timeline.first_unread, Some(5));
+        app.timeline.last_read = 5;
+        app.timeline.scrolled_up = false;
+        let _ = app.incoming(message(6, 2));
+        assert_eq!(app.timeline.first_unread, None);
+    }
+
+    #[test]
+    fn locating_a_missing_message_explains_why() {
+        let mut app = App {
+            connected: true,
+            ..App::default()
+        };
+        let _ = app.open(7, Some(3));
+        assert_eq!(app.timeline.id, 0);
+        app.timeline.id = 7;
+        app.timeline.anchor = Some(3);
+        let _ = app.reply(
+            "get_messages",
+            json!({"conversation":7,"around":3}),
+            json!({"messages":[{"id":9}]}),
+        );
+        assert_eq!(app.status, "这条消息已被清空");
     }
 
     #[test]

@@ -130,7 +130,9 @@ impl Media {
     /// 连接变化后重建会话相关状态，已加载的图片继续使用。
     fn reconnect(&mut self) {
         self.pictures.restart();
+        self.avatars.restart();
         *self = Self {
+            avatars: std::mem::take(&mut self.avatars),
             pictures: std::mem::take(&mut self.pictures),
             files: self.files.take(),
             voices: std::mem::take(&mut self.voices),

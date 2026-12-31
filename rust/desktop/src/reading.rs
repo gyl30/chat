@@ -364,7 +364,11 @@ impl App {
     /// 跳到当前会话中的一条消息，返回 None 表示需要先取它所在的一页。
     pub fn jump_in_place(&mut self, id: i64) -> Option<Task<Action>> {
         let row = find(&self.timeline.messages, id);
-        if row.is_null() || row["deleted"] == true {
+        if row["deleted"] == true {
+            self.close_dialogs();
+            return Some(Task::none());
+        }
+        if row.is_null() {
             if self.connected {
                 return None;
             }
@@ -386,6 +390,7 @@ impl App {
         self.timeline.back.clear();
         self.timeline.restore = None;
         self.timeline.anchor = None;
+        self.timeline.first_unread = None;
         self.timeline.scrolled_up = false;
         self.timeline.latest()
     }
@@ -394,6 +399,7 @@ impl App {
         self.positions.remove(&self.timeline.id);
         self.timeline.back.clear();
         self.timeline.restore = None;
+        self.timeline.first_unread = None;
         self.call("get_messages", json!({"conversation":self.timeline.id}));
     }
 }

@@ -887,7 +887,10 @@ impl App {
             }
             Action::Scrolled => return self.timeline.measure(None, true),
             Action::Measured(metrics) => return self.measured(metrics),
-            Action::JumpBack => return self.navigate(),
+            Action::JumpBack => {
+                let task = self.navigate();
+                return task.chain(operation::focus("compose"));
+            }
             Action::FlashEnded(id) => {
                 if self.timeline.flash == id {
                     self.timeline.flash = 0;
