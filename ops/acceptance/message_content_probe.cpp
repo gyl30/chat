@@ -5,6 +5,7 @@
 #include "client_bridge.hpp"
 #include "download_tasks.hpp"
 #include "message_delegate.hpp"
+#include "message_list_view.hpp"
 #include "message_card.hpp"
 #include <QPainter>
 #include "message_links.hpp"
@@ -26,17 +27,20 @@
 #include <QMouseEvent>
 #include <QTextBrowser>
 #include <QTimer>
+#include <QScrollBar>
+#include <QEventLoop>
 #include <cassert>
 #include <iostream>
 
 static void check_sidebar_status(chat_widget& chat, conversation_data item)
 {
+    chat.close_conversation(item.id);
     item.unread = 120;
     item.pinned = true;
     item.unread_mention = true;
     item.notifications = chat::notification_level::kMuted;
     item.mute_until = QDateTime::currentMSecsSinceEpoch() + 3600000;
-    chat.set_conversations({item});
+    chat.apply_conversations({.user = chat.self_user(), .complete = true, .conversations = {item}});
     auto* list = chat.findChild<QListView*>("conversationList");
     auto index = list->model()->index(0, 0);
     auto description = index.data(Qt::AccessibleTextRole).toString();
@@ -65,7 +69,7 @@ static void check_sidebar_status(chat_widget& chat, conversation_data item)
     item.unread = 0;
     item.unread_mention = false;
     item.marked_unread = true;
-    chat.set_conversations({item});
+    chat.apply_conversations({.user = chat.self_user(), .complete = true, .conversations = {item}});
     description = list->model()->index(0, 0).data(Qt::AccessibleTextRole).toString();
     assert(description.contains("已标记未读") && !description.contains("条未读消息"));
 }
@@ -339,6 +343,89 @@ static void check_code_cards(QFont const& font)
     assert(number == expected.size() && doc.size().width() <= 240);
 }
 
+static void check_multiline_selection(bool markdown)
+{
+    chat_widget chat({});
+    chat.resize(1040, 700);
+    chat.set_user("reader", 1);
+    chat.set_connection_available(true);
+    conversation_data conversation;
+    conversation.id = 7;
+    conversation.username = "target";
+    chat.apply_conversations({.user = 1, .complete = true, .conversations = {conversation}});
+    chat.open_conversation(conversation);
+    message_data item;
+    item.id = 1;
+    item.conversation = 7;
+    item.from = 2;
+    item.timestamp = 1700000000000LL;
+    item.markdown = markdown;
+    const QString first = QStringLiteral("https://example.test/first");
+    const QString third = QStringLiteral("https://example.test/third");
+    item.text = QStringLiteral("long wrapped line ").repeated(640) + QStringLiteral("\n\n");
+    item.text += markdown ? QStringLiteral("[first](%1)\n\n**second**\n\n[third](%2)").arg(first, third)
+                          : first + QStringLiteral("\nsecond\n") + third;
+    chat.set_messages(7, {item}, {}, history_page::kLatest, false, false, {}, true, false);
+    auto& view = *chat.findChild<message_list_view*>("messageList");
+    auto font = view.font();
+    font.setPixelSize(14);
+    view.setFont(font);
+    chat.show();
+    chat.activateWindow();
+    QApplication::processEvents();
+    view.scrollToBottom();
+    QApplication::processEvents();
+    const int scroll = view.verticalScrollBar()->value();
+    assert(scroll > view.height());
+    const auto index = view.model()->index(0, 0);
+    QStyleOptionViewItem option;
+    view.initViewItemOption(&option);
+    option.rect = view.visualRect(index);
+    auto const& sizes = chat_theme::metrics().message;
+    const int x = option.rect.left() + sizes.side_margin + sizes.avatar_skip + sizes.padding_horizontal + 1;
+    auto link_start = [&](QUrl const& url)
+    {
+        QRect link;
+        for (int y = 0; y < view.viewport()->height(); ++y)
+        {
+            if (message_delegate::link_at(option, index, {x, y}) == url)
+            {
+                link |= QRect(x, y, 1, 1);
+            }
+        }
+        assert(!link.isEmpty());
+        return link.center();
+    };
+    auto mouse = [&](QEvent::Type type, QPoint point)
+    {
+        const auto button = type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
+        const auto buttons = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton;
+        QMouseEvent event(type, point, view.viewport()->mapToGlobal(point), button, buttons, Qt::NoModifier);
+        QApplication::sendEvent(view.viewport(), &event);
+    };
+    const auto start = link_start(QUrl(first));
+    const auto end = link_start(QUrl(third));
+    auto* delegate = static_cast<message_delegate*>(view.itemDelegate());
+    for (bool reverse : {false, true})
+    {
+        mouse(QEvent::MouseButtonPress, reverse ? end : start);
+        mouse(QEvent::MouseMove, (start + end) / 2);
+        QEventLoop loop;
+        QTimer::singleShot(QApplication::doubleClickInterval() + 250, &loop, &QEventLoop::quit);
+        loop.exec();
+        assert(view.verticalScrollBar()->value() == scroll);
+        mouse(QEvent::MouseMove, reverse ? start : end);
+        mouse(QEvent::MouseButtonRelease, reverse ? start : end);
+        QKeyEvent copy(QEvent::KeyPress, Qt::Key_C, Qt::ControlModifier);
+        QApplication::sendEvent(&view, &copy);
+        const auto expected = (markdown ? QStringLiteral("first") : first) + QStringLiteral("\nsecond\n");
+        assert(delegate->selected_text(index, view) == expected);
+        assert(QApplication::clipboard()->text() == expected);
+    }
+    mouse(QEvent::MouseButtonDblClick, end);
+    assert(delegate->selected_text(index, view) == (markdown ? QStringLiteral("third") : QStringLiteral("https")));
+}
+
 static void check_message_avatars(QListView& view, message_delegate& delegate)
 {
     int clicks = 0;
@@ -511,6 +598,14 @@ int main(int argc, char** argv)
     QCoreApplication::setOrganizationName("acceptance");
     QCoreApplication::setApplicationName("message-content");
     theme_manager::instance().load_settings();
+    const auto original = app.font();
+    auto large = original;
+    large.setPixelSize(24);
+    app.setFont(large);
+    check_multiline_selection(false);
+    check_multiline_selection(true);
+    app.setFont(original);
+    std::cout << "PASS scrolled plain text and Markdown, delayed cross-line drags in both directions, clipboard and word selection\n";
     chat_widget chat({});
     chat.resize(1040, 700);
     chat.set_user("reader", 1);
@@ -518,7 +613,7 @@ int main(int argc, char** argv)
     conversation_data conversation;
     conversation.id = 12;
     conversation.username = "target";
-    chat.set_conversations({conversation});
+    chat.apply_conversations({.user = chat.self_user(), .complete = true, .conversations = {conversation}});
     chat.open_conversation(conversation);
     message_data item;
     item.id = 45;
@@ -528,7 +623,7 @@ int main(int argc, char** argv)
     item.username = "target";
     QString const long_url = "https://example.test/" + QString(95, 'a');
     item.text = QStringLiteral("看http://例子.测试/猫。\n") + long_url + QStringLiteral("，还有 file:///tmp/f javascript:void(0) data:text/plain,x");
-    chat.set_messages(12, {item}, {}, history_page::kLatest, false, false, {});
+    chat.set_messages(12, {item}, {}, history_page::kLatest, false, false, {}, true, false);
     chat.show();
     app.processEvents();
     chat.activateWindow();

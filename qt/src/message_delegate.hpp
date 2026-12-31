@@ -5,6 +5,7 @@
 #include <QUrl>
 
 class avatar_cache;
+class message_list_view;
 
 class message_delegate final : public QStyledItemDelegate
 {
@@ -17,8 +18,8 @@ class message_delegate final : public QStyledItemDelegate
     QSize sizeHint(QStyleOptionViewItem const& option, QModelIndex const& index) const override;
     bool editorEvent(QEvent* event, QAbstractItemModel* model, QStyleOptionViewItem const& option, QModelIndex const& index) override;
 
-    bool select_text(QAbstractItemView& view, QMouseEvent& event);
-    QString selected_text(QModelIndex const& index, QAbstractItemView const& view) const;
+    bool select_text(message_list_view& view, QMouseEvent& event);
+    QString selected_text(QModelIndex const& index, message_list_view const& view) const;
     void clear_text_selection();
     QModelIndex text_index() const { return text_index_; }
 

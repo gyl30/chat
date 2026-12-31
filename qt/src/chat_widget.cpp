@@ -1080,11 +1080,8 @@ bool chat_widget::eventFilter(QObject* object, QEvent* event)
         auto index = messages_view_->indexAt(point);
         if (index.isValid())
         {
-            QStyleOptionViewItem option;
-            option.initFrom(messages_view_);
-            option.rect = messages_view_->visualRect(index);
             if (!(event->type() == QEvent::MouseButtonRelease && messages_view_->selectionMode() == QAbstractItemView::ExtendedSelection) &&
-                message_delegate::on_separator(option, index, point))
+                message_delegate::on_separator(messages_view_->item_option(index), index, point))
             {
                 return true;
             }

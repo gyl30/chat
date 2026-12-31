@@ -3,7 +3,6 @@
 #include <QDesktopServices>
 #include <QGuiApplication>
 #include <QMenu>
-#include <QStyleOptionViewItem>
 #include <QUrl>
 
 #include <chat/reaction.hpp>
@@ -39,8 +38,6 @@ class chat_widget::message_menu
 
    private:
     bool valid() const;
-    QUrl link_under_cursor(QPersistentModelIndex const& target) const;
-    QString code_under_cursor(QPersistentModelIndex const& target) const;
     void copy_text(QAction* selected) const;
     void add_reply_and_copy();
     void add_reactions();
@@ -105,32 +102,15 @@ chat_widget::message_menu::message_menu(chat_widget& owner, QModelIndex const& i
 {
     owner_.reading_->resume_after_menu(menu_);
     style_menu_icons(menu_, chat_theme::metrics().icon.menu);
-    url_ = link_under_cursor(target_);
-    code_ = code_under_cursor(target_);
+    const auto option = owner_.messages_view_->item_option(target_);
+    url_ = message_delegate::link_at(option, target_, position_);
+    code_ = message_delegate::code_at(option, target_, position_);
 }
 
 bool chat_widget::message_menu::valid() const
 {
     return visit_ == owner_.conversation_visit_ && conversation_ == owner_.active_conversation_ &&
            message_id_ > owner_.history_floor(conversation_) && target_.isValid() && !target_.data(message_model::kDeletedRole).toBool();
-}
-
-QUrl chat_widget::message_menu::link_under_cursor(QPersistentModelIndex const& target) const
-{
-    QStyleOptionViewItem option;
-    option.initFrom(owner_.messages_view_);
-    option.font = owner_.messages_view_->font();
-    option.rect = owner_.messages_view_->visualRect(target);
-    return message_delegate::link_at(option, target, position_);
-}
-
-QString chat_widget::message_menu::code_under_cursor(QPersistentModelIndex const& target) const
-{
-    QStyleOptionViewItem option;
-    option.initFrom(owner_.messages_view_);
-    option.font = owner_.messages_view_->font();
-    option.rect = owner_.messages_view_->visualRect(target);
-    return message_delegate::code_at(option, target, position_);
 }
 
 void chat_widget::message_menu::copy_text(QAction* selected) const
@@ -337,7 +317,7 @@ bool chat_widget::message_menu::handle_content(QAction* selected)
     }
     if (copy_code_ && selected == copy_code_)
     {
-        if (code_under_cursor(target_) == code_)
+        if (message_delegate::code_at(owner_.messages_view_->item_option(target_), target_, position_) == code_)
         {
             QGuiApplication::clipboard()->setText(code_);
         }
@@ -345,7 +325,7 @@ bool chat_widget::message_menu::handle_content(QAction* selected)
     }
     if (selected && (selected == open_link_ || selected == copy_link_))
     {
-        if (link_under_cursor(target_) == url_)
+        if (message_delegate::link_at(owner_.messages_view_->item_option(target_), target_, position_) == url_)
         {
             if (selected == open_link_)
             {

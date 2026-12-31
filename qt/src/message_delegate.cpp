@@ -628,7 +628,7 @@ void message_delegate::clear_text_selection()
     dragging_text_ = false;
 }
 
-bool message_delegate::select_text(QAbstractItemView& view, QMouseEvent& event)
+bool message_delegate::select_text(message_list_view& view, QMouseEvent& event)
 {
     const auto kind = event.type();
     const bool motion = kind == QEvent::MouseMove;
@@ -654,10 +654,7 @@ bool message_delegate::select_text(QAbstractItemView& view, QMouseEvent& event)
     {
         return false;
     }
-    QStyleOptionViewItem option;
-    option.initFrom(&view);
-    option.widget = &view;
-    option.rect = view.visualRect(index);
+    const auto option = view.item_option(index);
     const auto layout = calculate_layout(option, index);
     const int hit = layout.character_at(point - layout.text_origin(option.rect), motion);
     if (hit < 0)
@@ -692,7 +689,7 @@ bool message_delegate::select_text(QAbstractItemView& view, QMouseEvent& event)
     return dragging_text_;
 }
 
-QString message_delegate::selected_text(QModelIndex const& index, QAbstractItemView const& view) const
+QString message_delegate::selected_text(QModelIndex const& index, message_list_view const& view) const
 {
     if (!index.isValid() || index != text_index_ || anchor_ == cursor_ || index.data(message_model::kDeletedRole).toBool())
     {
@@ -706,9 +703,7 @@ QString message_delegate::selected_text(QModelIndex const& index, QAbstractItemV
             index.data(message_model::kAttachmentNameRole).toString().isEmpty() ? message_model::kTextRole : message_model::kCaptionRole;
         return index.data(role).toString().mid(start, length);
     }
-    QStyleOptionViewItem option;
-    option.initFrom(&view);
-    option.rect = view.visualRect(index);
+    const auto option = view.item_option(index);
     const auto layout = calculate_layout(option, index);
     QTextCursor text(layout.markdown());
     text.setPosition(start);
