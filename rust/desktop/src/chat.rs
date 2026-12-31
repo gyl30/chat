@@ -9,6 +9,7 @@ mod readers;
 mod rows;
 mod toolbar;
 mod wallpaper;
+pub(crate) use wallpaper::Backdrop;
 
 use super::*;
 use crate::view::*;
@@ -112,7 +113,7 @@ impl App {
         let content = content.into();
         match pattern {
             Some(pattern) => iced::widget::stack![
-                iced::widget::canvas(wallpaper::Backdrop(pattern))
+                iced::widget::canvas(Backdrop(pattern))
                     .width(Fill)
                     .height(Fill),
                 content

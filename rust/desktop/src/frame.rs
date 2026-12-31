@@ -18,16 +18,26 @@ pub fn login_size() -> Size {
     Size::new(m.login_width.into(), m.login_height.into())
 }
 
+fn application_icon() -> Option<window::Icon> {
+    const SIDE: u32 = 128;
+    let svg = include_bytes!("../../../qt/resources/app/chat.svg");
+    window::icon::from_rgba(chat_theme::icon_pixels(svg, SIDE, None), SIDE, SIDE).ok()
+}
+
 pub fn settings() -> window::Settings {
     let size = login_size();
-    let limit = size * UiScale::factor();
     window::Settings {
         size,
-        min_size: Some(limit),
-        max_size: Some(limit),
+        min_size: Some(size * UiScale::factor()),
         decorations: SYSTEM_BAR,
         exit_on_close_request: false,
         position: window::Position::Centered,
+        icon: application_icon(),
+        #[cfg(target_os = "linux")]
+        platform_specific: window::settings::PlatformSpecific {
+            application_id: chat_ui_media::desktop::APPLICATION.into(),
+            ..Default::default()
+        },
         ..Default::default()
     }
 }
@@ -36,7 +46,6 @@ pub fn settings() -> window::Settings {
 pub enum Control {
     Drag,
     Resize(Direction),
-    SystemMenu,
     Minimize,
     Maximize,
     Close,
@@ -47,7 +56,6 @@ impl Control {
         match self {
             Self::Drag => window::drag(id),
             Self::Resize(direction) => window::drag_resize(id, direction),
-            Self::SystemMenu => window::show_system_menu(id),
             Self::Minimize => window::minimize(id, true),
             Self::Maximize => window::toggle_maximize(id),
             Self::Close => iced::exit(),
@@ -69,24 +77,35 @@ fn edge(direction: Direction, width: Length, height: Length) -> Ui<'static> {
         .into()
 }
 
-fn resize_edges(width: u16) -> Ui<'static> {
+/// 四边的拖动条。四角沿两条边各延长圆角的长度。
+fn resize_edges(width: u16, radius: u16) -> Ui<'static> {
     use Direction::*;
     let w = Length::Fixed(width.into());
+    let long = Length::Fixed((width + radius).into());
+    let rest = Length::Fixed(radius.into());
+    let side = |top, middle, bottom| {
+        column![
+            edge(top, w, rest),
+            edge(middle, w, Fill),
+            edge(bottom, w, rest)
+        ]
+    };
     column![
         row![
-            edge(NorthWest, w, w),
+            edge(NorthWest, long, w),
             edge(North, Fill, w),
-            edge(NorthEast, w, w)
+            edge(NorthEast, long, w)
         ],
         row![
-            edge(West, w, Fill),
+            side(NorthWest, West, SouthWest),
             space::horizontal(),
-            edge(East, w, Fill)
-        ],
+            side(NorthEast, East, SouthEast)
+        ]
+        .height(Fill),
         row![
-            edge(SouthWest, w, w),
+            edge(SouthWest, long, w),
             edge(South, Fill, w),
-            edge(SouthEast, w, w)
+            edge(SouthEast, long, w)
         ]
     ]
     .into()
@@ -97,7 +116,7 @@ impl App {
         self.main_window.map_or_else(Task::none, run)
     }
 
-    /// 在登录页和聊天页之间切换窗口大小，窗口中心不动。
+    /// 在登录页和聊天页之间切换窗口大小，左上角不动，放不下时缩小并移回屏幕内。
     pub fn switch_page(&self) -> Task<Action> {
         let login = self.user == 0;
         self.with_window(|id| {
@@ -110,21 +129,19 @@ impl App {
                     Size::new(m.chat_min_width.into(), m.chat_min_height.into()),
                 )
             };
-            window::size(id).then(move |size| {
+            window::monitor_size(id).then(move |screen| {
                 window::position(id).then(move |origin| {
+                    let target = screen.map_or(target, |screen| fit(target, least, screen));
                     let mut updates = window::maximize(id, false)
-                        .chain(window::set_max_size(id, None))
-                        .chain(window::set_min_size(id, Some(least)));
-                    if let Some(origin) = origin {
-                        let center = Point::new(
-                            origin.x + (size.width - target.width) / 2.,
-                            origin.y + (size.height - target.height) / 2.,
-                        );
-                        updates = updates.chain(window::move_to(id, center));
+                        .chain(window::set_min_size(id, Some(least)))
+                        .chain(window::resize(id, target));
+                    if let Some(origin) = origin
+                        && let Some(screen) = screen
+                        && let Some(moved) = inside(origin, target, screen)
+                    {
+                        updates = updates.chain(window::move_to(id, moved));
                     }
                     updates
-                        .chain(window::resize(id, target))
-                        .chain(window::set_max_size(id, login.then_some(target)))
                 })
             })
         })
@@ -143,6 +160,25 @@ impl App {
             .skip_focus()
             .paint(move |_, _| face)
             .into()
+    }
+
+    /// 窗口的圆角，最大化时恢复直角。
+    #[cfg(target_os = "linux")]
+    pub fn round_window(&self) -> Task<Action> {
+        let radius = f32::from(self.skin().metrics.window.radius);
+        let radius = if self.maximized { 0. } else { radius };
+        let width = self.window.width;
+        self.with_window(|id| {
+            window::run(id, move |handle| {
+                chat_ui_media::desktop::round_window(handle, width, radius);
+            })
+            .discard()
+        })
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn round_window(&self) -> Task<Action> {
+        Task::none()
     }
 
     pub fn frame<'a>(&'a self, body: Ui<'a>) -> Ui<'a> {
@@ -176,8 +212,9 @@ impl App {
                 container::background(bg)
             });
         let mut frame = stack![window];
-        if !SYSTEM_BAR && !login && !self.maximized {
-            frame = frame.push(resize_edges(self.skin().metrics.window.resize_border));
+        if !SYSTEM_BAR && !self.maximized {
+            let sizes = &self.skin().metrics.window;
+            frame = frame.push(resize_edges(sizes.resize_border, sizes.radius));
         }
         if let Some(panel) = self.panel_layer() {
             frame = frame.push(panel);
@@ -196,7 +233,11 @@ impl App {
         let kit = self.kit();
         let m = &kit.metrics().title_bar;
         let button = |cap, icon, hint, action| -> Ui<'static> {
-            let glyph = kit.glyph(icon, m.icon, rgb(kit.colors().title_bar_icon));
+            let color = match cap {
+                Cap::Tool => kit.colors().text_secondary,
+                _ => kit.colors().title_bar_icon,
+            };
+            let glyph = kit.glyph(icon, m.icon, rgb(color));
             let button = kit::press(container(glyph).center(Fill))
                 .width(f32::from(m.button_width))
                 .height(f32::from(m.height))
@@ -216,12 +257,18 @@ impl App {
         let mut left = row![];
         let mut right = row![];
         if login {
-            right = right.push(button(
+            let gear = button(
                 Cap::Tool,
                 icon!("settings"),
                 "服务器设置",
-                Action::ServerOptions,
-            ));
+                account::TOGGLE_SERVER.into(),
+            );
+            let selected = rgb(kit.colors().selected);
+            let open = self.account.server_options;
+            right = right.push(container(gear).style(move |_| container::Style {
+                background: open.then(|| selected.into()),
+                ..container::Style::default()
+            }));
         }
         if !SYSTEM_BAR {
             if m.close_left {
@@ -266,9 +313,10 @@ impl App {
             .push(space::horizontal())
             .push(right)
             .padding(margins(m.margins));
-        let mut drag = mouse_area(container(line).center_y(f32::from(m.height)))
-            .on_press(Action::Frame(Control::Drag))
-            .on_right_press(Action::Frame(Control::SystemMenu));
+        let mut drag = mouse_area(container(line).center_y(f32::from(m.height)));
+        if !self.maximized {
+            drag = drag.on_press(Action::Frame(Control::Drag));
+        }
         if !login {
             drag = drag.on_double_click(Action::Frame(Control::Maximize));
         }
@@ -278,5 +326,52 @@ impl App {
             .skip_focus()
             .paint(move |_, _| face)
             .into()
+    }
+}
+
+/// 超出屏幕的边改为屏幕的九成，但不小于窗口的最小尺寸。
+fn fit(target: Size, least: Size, screen: Size) -> Size {
+    let side = |target: f32, least: f32, screen: f32| {
+        if target > screen {
+            (screen * 0.9).max(least)
+        } else {
+            target
+        }
+    };
+    Size::new(
+        side(target.width, least.width, screen.width),
+        side(target.height, least.height, screen.height),
+    )
+}
+
+/// 窗口超出屏幕右边或下边时应移到的位置。只知道屏幕的大小，因此不处理其他屏幕上的窗口。
+fn inside(origin: Point, size: Size, screen: Size) -> Option<Point> {
+    let on_screen =
+        (0. ..screen.width).contains(&origin.x) && (0. ..screen.height).contains(&origin.y);
+    let moved = Point::new(
+        origin.x.min(screen.width - size.width).max(0.),
+        origin.y.min(screen.height - size.height).max(0.),
+    );
+    (on_screen && moved != origin).then_some(moved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_grown_window_stays_on_its_screen() {
+        let screen = Size::new(1366., 768.);
+        let chat = Size::new(1180., 760.);
+        let least = Size::new(980., 640.);
+        assert_eq!(fit(chat, least, screen), chat);
+        let small = Size::new(1280., 720.);
+        assert_eq!(fit(chat, least, small), Size::new(1180., 648.));
+        assert_eq!(
+            inside(Point::new(500., 120.), chat, screen),
+            Some(Point::new(186., 8.))
+        );
+        assert_eq!(inside(Point::new(20., 4.), chat, screen), None);
+        assert_eq!(inside(Point::new(2000., 100.), chat, screen), None);
     }
 }

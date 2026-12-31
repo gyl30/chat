@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use std::io::Cursor;
 
-const ORIGINAL_LIMIT: u64 = 32 * 1024 * 1024;
+const SIZE_LIMIT: u64 = 1024 * 1024;
 const PIXEL_LIMIT: u64 = 16 * 1024 * 1024;
 
 pub fn thumbnail(data: &[u8], size: u32) -> Result<::image::DynamicImage, String> {
@@ -29,31 +29,30 @@ pub fn thumbnail(data: &[u8], size: u32) -> Result<::image::DynamicImage, String
 }
 
 pub fn prepare(path: &std::path::Path) -> Result<Vec<u8>, String> {
-    use std::io::Read;
-    let f = std::fs::File::open(path).map_err(|_| "无法打开头像文件")?;
-    if !f
-        .metadata()
-        .is_ok_and(|m| m.is_file() && m.len() <= ORIGINAL_LIMIT)
-    {
-        return Err("请选择小于 32 MiB 的图片文件".into());
-    }
-    let mut original = Vec::new();
-    f.take(ORIGINAL_LIMIT + 1)
-        .read_to_end(&mut original)
-        .map_err(|_| "无法读取头像文件")?;
-    if original.len() as u64 > ORIGINAL_LIMIT {
-        return Err("图片文件过大".into());
-    }
+    let original = read(path).ok_or("无法读取图片，头像文件不得超过 1 MiB。")?;
+    let square = thumbnail(&original, 256)
+        .map_err(|_| "请选择完整的 PNG 或 JPEG 图片，最多 1600 万像素。")?;
     let mut png = Cursor::new(Vec::new());
-    thumbnail(&original, 256)?
+    square
         .to_rgba8()
         .write_to(&mut png, ImageFormat::Png)
-        .map_err(|_| "无法生成头像")?;
-    Ok(png.into_inner())
+        .ok()
+        .map(|()| png.into_inner())
+        .filter(|png| png.len() as u64 <= SIZE_LIMIT)
+        .ok_or_else(|| "无法生成 PNG 头像，请尝试其他图片。".into())
+}
+
+fn read(path: &std::path::Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut data = Vec::new();
+    let file = std::fs::File::open(path).ok()?;
+    file.take(SIZE_LIMIT + 1).read_to_end(&mut data).ok()?;
+    (data.len() as u64 <= SIZE_LIMIT).then_some(data)
 }
 
 pub async fn edit(transfer: Arc<Transfer>, target: Avatar) -> Result<Option<i64>, String> {
     let Some(file) = rfd::AsyncFileDialog::new()
+        .set_title("更换头像")
         .add_filter("图片", &["png", "jpg", "jpeg"])
         .pick_file()
         .await

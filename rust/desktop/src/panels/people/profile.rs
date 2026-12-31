@@ -92,6 +92,9 @@ impl App {
 
     /// 资料返回之前先用已有的名称。
     fn known_user(&self, user: i64) -> Value {
+        if user == self.user {
+            return json!({"username":self.account.username,"nickname":self.sidebar.nickname});
+        }
         let requests = &self.data.requests;
         let asked = items(&requests["incoming"])
             .iter()
@@ -122,11 +125,24 @@ impl App {
         let user = self.people.profile.user;
         if method == "profile_changed"
             && params["user"] == user
-            && self.dialogs.contains(&Dialog::User(user))
+            && (self.dialogs.contains(&Dialog::User(user)) || user == self.user)
         {
             return self.load_profile();
         }
         Task::none()
+    }
+
+    /// 自己的资料，返回之前只有名称。
+    pub(crate) fn own_profile(&self) -> &Value {
+        &self.people.profile.data
+    }
+
+    pub(crate) fn reload_own_profile(&mut self) -> Task<Action> {
+        if self.people.profile.user == self.user {
+            self.load_profile()
+        } else {
+            Task::none()
+        }
     }
 
     pub(super) fn profile_update(&mut self, event: Event) -> Task<Action> {
@@ -226,7 +242,9 @@ impl App {
         if !details.is_empty() {
             body = body.push(self.profile_fields(details));
         }
-        if !entries.is_empty() {
+        if relation == Relation::Own {
+            body = body.push(self.own_entries());
+        } else if !entries.is_empty() {
             body = body.push(column(entries).padding(margins(sizes.shared_margins)));
         }
         self.profile_dialog(body)
@@ -321,7 +339,10 @@ impl App {
                 let add = when(Event::Request(user).into());
                 tiles = tiles.push(kit.tile(icon!("user-plus"), "添加好友", false, add));
             }
-            Relation::Own | Relation::Outgoing => return None,
+            Relation::Own => {
+                return Some(self.own_actions(self.people.profile.data["id"].is_i64()));
+            }
+            Relation::Outgoing => return None,
         }
         Some(tiles.into())
     }

@@ -17,11 +17,14 @@ impl App {
     }
 
     fn signed_in(&mut self, user: i64) {
-        if self.user == 0 && self.client.is_some() {
-            self.account.remember();
+        if self.user == 0 {
+            self.account.signed_in();
+            if self.client.is_some() {
+                self.account.remember();
+            }
         }
-        self.account.registration = None;
         self.user = user;
+        self.remove_dialog(&Dialog::Registration);
     }
 
     fn list_changed(&mut self, update: ListUpdate) -> Task<Action> {
@@ -156,15 +159,12 @@ impl App {
         if let Some(opened) = self.show_record(&dialog) {
             return opened;
         }
-        if dialog == Dialog::Settings {
-            self.call("get_user_profile", json!({"user":self.user}));
-            self.call("list_login_sessions", json!({}));
-            self.call("list_blocked_users", json!({}));
-        }
         let opened = if matches!(dialog, Dialog::Prompt(_)) {
             Self::focus_prompt()
+        } else if dialog == Dialog::Registration {
+            Self::focus_registration()
         } else {
-            opened
+            Task::batch([opened, self.open_account(&dialog)])
         };
         self.push_dialog(dialog);
         Task::batch([
@@ -179,6 +179,9 @@ impl App {
             return Task::none();
         }
         self.pop_dialog();
+        if self.user == 0 && self.client.is_none() {
+            self.status.clear();
+        }
         if !self.in_chat() {
             return Task::none();
         }
@@ -255,6 +258,10 @@ impl App {
                 match method {
                     "set_typing" => return Task::none(),
                     "get_message_bookmark" => self.finish_bookmark_query(0, None),
+                    "clear_avatar" if self.dialogs.contains(&Dialog::Profile) => {
+                        self.avatar_updated(reason);
+                        return Task::none();
+                    }
                     "get_messages" => {
                         self.timeline.loading = false;
                         // 先显示的内容仍可继续向前翻页。
@@ -277,14 +284,30 @@ impl App {
             }
             Event::LoggedOut(ending) => {
                 let (status, status_error) = connection::farewell(ending);
+                // 登录或注册失败时，注册弹窗和其中的内容保留。
+                let failed = self.user == 0;
+                if !failed {
+                    self.dialogs.clear();
+                }
                 *self = Self {
-                    account: std::mem::take(&mut self.account),
+                    account: std::mem::take(&mut self.account).signed_out(failed),
+                    dialogs: std::mem::take(&mut self.dialogs),
+                    shade: if failed {
+                        self.shade
+                    } else {
+                        Default::default()
+                    },
+                    zoom: self.zoom,
+                    main_window: self.main_window,
+                    next_scale: self.next_scale,
+                    recent_emoji: std::mem::take(&mut self.recent_emoji),
                     desktop: std::mem::take(&mut self.desktop),
                     focused: self.focused,
                     appearance: self.appearance,
                     background: self.background,
                     control_enter: self.control_enter,
                     reduce_motion: self.reduce_motion,
+                    system_still: self.system_still,
                     system_theme: self.system_theme,
                     window: self.window,
                     status,
@@ -478,9 +501,6 @@ impl App {
                 self.reload_contacts();
                 return self.refresh_voter(number(&p["user"]));
             }
-            "login_sessions_changed" if self.dialog() == Some(&Dialog::Settings) => {
-                self.call("list_login_sessions", json!({}))
-            }
             "message_bookmark_changed" => {
                 if (self.timeline.subject.as_ref()).is_some_and(|s| p["message"] == s.message) {
                     self.query_bookmark();
@@ -590,21 +610,6 @@ impl App {
             }
             "respond_friend_request" | "unblock_user" => self.reload_contacts(),
             "open_direct_conversation" => return self.open(number(&r["conversation"]), None),
-            "get_user_profile" => {
-                if r["id"] == self.user {
-                    self.form.nickname = string(&r["nickname"]).into();
-                    self.form.signature = string(&r["signature"]).into();
-                }
-            }
-            "set_user_profile" => {
-                self.notify("个人资料已保存");
-                self.reload_contacts();
-            }
-            "list_login_sessions" => self.data.devices = items(&r["sessions"]).to_vec(),
-            "revoke_login_session" | "revoke_other_login_sessions" | "change_password" => {
-                self.notify("账号安全设置已更新");
-                self.call("list_login_sessions", json!({}));
-            }
             "send_message" => {
                 if active && self.timeline.anchor.is_some() {
                     self.go_latest();

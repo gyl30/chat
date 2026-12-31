@@ -44,7 +44,7 @@ pub(crate) struct Sidebar {
     /// 已发出但没有收到确认的清空请求，值是清空到哪条消息。
     clears: HashMap<i64, i64>,
     /// 自己的昵称。
-    nickname: String,
+    pub nickname: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -8,7 +8,7 @@ use chat_ui_media::{
 };
 
 use super::*;
-use crate::view::{self, Ui};
+use crate::view::Ui;
 use chat_client::{Transfer, media::Avatar};
 use iced::widget::image::Handle;
 use std::sync::{
@@ -74,6 +74,10 @@ pub(super) struct Media {
 impl Media {
     pub fn reshape_avatars(&mut self, percent: u8) {
         self.avatars.reshape(percent);
+    }
+
+    pub fn notices(&self) -> &notifications::Notices {
+        &self.notices
     }
 
     pub fn recording(&self) -> bool {
@@ -156,7 +160,6 @@ pub(super) enum MediaAction {
     Uploaded(u64, Avatar, Result<Option<i64>, String>),
     Fetched(u64, Avatar, i64, Option<(i64, Option<::image::RgbaImage>)>),
     Loaded(u64, i64, Result<Handle, Status>),
-    ClearPictures,
     Record,
     Stop,
     Submit,
@@ -238,15 +241,6 @@ impl App {
             }
             return Task::none();
         }
-        if let ClearPictures = action {
-            if let Some(files) = &self.media.files {
-                self.fail(match files.clear() {
-                    Ok(()) => "已清除图片缓存",
-                    Err(_) => "无法清除图片缓存",
-                });
-            }
-            return Task::none();
-        }
         if matches!(action, Notifications(_) | Preview(_)) {
             return self.toggle_notice(action);
         }
@@ -264,13 +258,21 @@ impl App {
             }
             Uploaded(s, key, result) if s == id => {
                 self.media.avatars.editing = false;
-                match result {
+                let own = key == Avatar::User(self.user);
+                let (task, error) = match result {
                     Ok(Some(revision)) => {
-                        return self.media.avatars.change(key, revision, true, session);
+                        let task = self.media.avatars.change(key, revision, true, session);
+                        (task, String::new())
                     }
-                    Ok(None) => {}
-                    Err(e) => self.fail(e),
+                    Ok(None) => (Task::none(), String::new()),
+                    Err(e) => (Task::none(), e),
+                };
+                if own {
+                    self.avatar_updated(error);
+                } else if !error.is_empty() {
+                    self.fail(error);
                 }
+                return task;
             }
             Fetched(s, key, revision, picture) if s == id => {
                 self.media.avatars.received(key, revision, picture)

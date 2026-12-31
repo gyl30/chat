@@ -39,19 +39,26 @@ async fn post(proxy: &Proxy<'_>, alert: Alert) -> zbus::Result<(u32, Active)> {
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
-    let hints = HashMap::<&str, zbus::Variant>::new();
+    // 与 Qt 客户端使用同一组参数，桌面环境对两者的显示和分组相同。
+    let hints = HashMap::from([
+        ("urgency", zbus::Variant::from(1u8)),
+        (
+            "desktop-entry",
+            zbus::Variant::from(crate::desktop::APPLICATION),
+        ),
+    ]);
     let reply = proxy
         .call_method(
             "Notify",
             &(
-                "Chat",
+                "chat_qt",
                 0u32,
-                "mail-message-new",
+                "dialog-information",
                 alert.title,
                 body,
                 ["default", "显示 Chat"].as_slice(),
                 hints,
-                -1i32,
+                10_000i32,
             ),
         )
         .await?;

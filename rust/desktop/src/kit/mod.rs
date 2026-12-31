@@ -92,7 +92,7 @@ impl crate::App {
         Kit {
             skin: self.skin(),
             mode: self.mode(),
-            still: self.reduce_motion,
+            still: self.still(),
             faded: self.behind.get(),
         }
     }

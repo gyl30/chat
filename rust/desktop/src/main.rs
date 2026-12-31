@@ -1,3 +1,4 @@
+mod account;
 mod appearance;
 mod batches;
 mod capture;
@@ -10,7 +11,6 @@ mod files;
 mod frame;
 #[allow(dead_code, unused_imports)]
 mod kit;
-mod login;
 mod media;
 mod panels;
 mod preferences;
@@ -24,7 +24,7 @@ mod view;
 
 use chat_client::channel::Access;
 use chat_client::{Client, Command, Draft, Event, Login, Pending};
-use chat_ui_media::scale::UiScale;
+use chat_ui_media::{desktop::prefers_reduced_motion, scale::UiScale};
 use iced::{Element, Subscription, Task, Theme, keyboard, widget::operation};
 use kit::{Confirm, Prompt};
 use serde_json::{Value, json};
@@ -33,9 +33,14 @@ use std::collections::{BTreeSet, HashMap};
 use std::time::Instant;
 
 fn main() -> iced::Result {
+    if let Some((name, value)) = UiScale::window_system_choice() {
+        // SAFETY: 此时还没有启动其他线程。
+        unsafe { std::env::set_var(name, value) };
+    }
     appearance::prepare_fonts();
     iced::daemon(App::boot, App::update, App::window_view)
         .title("Chat")
+        .font(include_bytes!("../assets/mask.ttf"))
         .default_font(appearance::default_font())
         .theme(|app: &App, _| app.theme())
         .scale_factor(|_, _| UiScale::factor())
@@ -48,9 +53,12 @@ fn main() -> iced::Result {
 enum Dialog {
     Settings,
     Profile,
+    EditProfile,
     Sessions,
     Password,
+    DeleteAccount,
     Blocked,
+    Bots,
     Registration,
     Friends,
     AddFriend,
@@ -98,44 +106,26 @@ enum Connection {
     Restored,
 }
 
-#[derive(Clone, Copy, Debug)]
-enum Field {
-    Server,
-    Username,
-    Password,
-    ConfirmPassword,
-    Nickname,
-    Signature,
-    CurrentPassword,
-    NewPassword,
-    RepeatPassword,
-}
-
 #[derive(Clone, Debug)]
 enum Action {
     /// 只读输入框的修改，不做任何事。
     Ignore,
-    Input(Field, String),
     CancelDrag,
-    Connect,
-    ChangePassword,
     Attach(chat::AttachAction),
-    ToggleRegistration,
-    SelectAccount(String),
     Frame(frame::Control),
     WindowResized(iced::Size),
     Maximized(bool),
-    ServerOptions,
     Events(Vec<Event>),
     Appearance(appearance::Preference),
     Background(chat_theme::Background),
     Scale(UiScale),
     ControlEnter(bool),
     ReduceMotion(bool),
+    SystemStill(bool),
     SystemTheme(iced::theme::Mode),
     Media(media::MediaAction),
     People(panels::people::PeopleAction),
-    Logout,
+    Account(account::AccountAction),
     /// 不等倒计时，立即重连。
     Reconnect,
     ConnectionTick,
@@ -157,7 +147,6 @@ enum Action {
         message: i64,
     },
     Call(&'static str, Value),
-    Confirm(&'static str, &'static str, Value),
     Compose(String),
     InsertEmoji(&'static str),
     StartMention(kit::Spot),
@@ -203,16 +192,6 @@ enum Action {
 }
 
 #[derive(Default)]
-struct Account {
-    server_options: bool,
-    server: String,
-    username: String,
-    password: String,
-    recent: Vec<String>,
-    registration: Option<login::Registration>,
-}
-
-#[derive(Default)]
 struct Directory {
     contacts: Value,
     requests: Value,
@@ -223,7 +202,6 @@ struct Directory {
     members: Vec<Value>,
     members_room: i64,
     blocks: Vec<Value>,
-    devices: Vec<Value>,
 }
 
 #[derive(Default)]
@@ -264,15 +242,6 @@ struct Timeline {
 }
 
 #[derive(Default)]
-struct Form {
-    nickname: String,
-    signature: String,
-    current_password: String,
-    new_password: String,
-    repeat_password: String,
-}
-
-#[derive(Default)]
 struct App {
     desktop: chat_ui_media::desktop::Desktop,
     /// 聊天窗口。截图时另有覆盖各屏幕的窗口。
@@ -285,10 +254,12 @@ struct App {
     next_scale: UiScale,
     control_enter: bool,
     reduce_motion: bool,
+    /// 系统设置要求减少动态效果。
+    system_still: bool,
     recent_emoji: emoji::Recent,
     system_theme: iced::theme::Mode,
     media: media::Media,
-    account: Account,
+    account: account::Account,
     client: Option<Client>,
     files: files::Files,
     user: i64,
@@ -312,7 +283,6 @@ struct App {
     status_error: bool,
     data: Directory,
     people: panels::people::People,
-    form: Form,
     timeline: Timeline,
     page_changes: chat_client::PageChanges,
     positions: HashMap<i64, reading::Position>,
@@ -360,24 +330,21 @@ impl App {
             main_window: Some(main_window),
             focused: true,
             window: frame::login_size(),
-            appearance: appearance::Preference::load(),
-            background: preferences::load("background.json").unwrap_or_default(),
+            appearance: preferences::appearance(),
+            background: preferences::background(),
             recent_emoji: emoji::Recent::load(),
             next_scale: UiScale::load(),
-            control_enter: preferences::load("control_enter.json").unwrap_or_default(),
-            reduce_motion: preferences::load("reduce_motion.json").unwrap_or_default(),
+            control_enter: preferences::control_enter(),
+            reduce_motion: preferences::reduce_motion(),
             ..Self::default()
         };
-        app.account = Account::restore(std::env::args().nth(1));
-        let focus = if app.account.username.is_empty() {
-            "username"
-        } else {
-            "password"
-        };
+        app.account = account::Account::restore(std::env::args().nth(1));
+        let focus = account::first_focus(&app.account);
         (
             app,
             Task::batch([
                 iced::system::theme().map(Action::SystemTheme),
+                Task::perform(prefers_reduced_motion(), Action::SystemStill),
                 opened.then(move |_| operation::focus(focus)),
             ]),
         )
@@ -513,8 +480,10 @@ impl App {
                 Command::Call("get_messages", params) => params["conversation"].as_i64(),
                 _ => None,
             };
+            let saving = matches!(cmd, Command::Send(_, Some(_)));
             match c.submit(cmd) {
                 Ok(()) => {
+                    self.account.saving += usize::from(saving);
                     if let Some(room) = page {
                         self.page_changes.begin(room);
                     }
@@ -585,9 +554,7 @@ impl App {
         if !self.dialogs.contains(&Dialog::Preview) {
             self.drop_viewer();
         }
-        if !self.dialogs.contains(&Dialog::Settings) {
-            self.form.clear_passwords();
-        }
+        self.account.forget_secrets(&self.dialogs);
         if in_chat && !self.in_chat() {
             self.stop_typing();
         }
@@ -623,7 +590,6 @@ impl App {
             match action {
                 Action::Edit(_)
                 | Action::Chat(chat::ChatAction::Edit(_))
-                | Action::Input(..)
                 | Action::Send
                 | Action::StartCapture
                 | Action::Adjacent(_)
@@ -640,10 +606,7 @@ impl App {
             }
         }
         match action {
-            Action::Frame(frame::Control::Close) if self.desktop.hide_on_close() => {
-                return self
-                    .with_window(|id| iced::window::set_mode(id, iced::window::Mode::Hidden));
-            }
+            Action::Frame(frame::Control::Close) => return self.close_window(),
             Action::Frame(control) => return self.with_window(|id| control.perform(id)),
             Action::WindowResized(size) => {
                 self.window = size;
@@ -652,14 +615,9 @@ impl App {
                 return self
                     .with_window(|id| iced::window::is_maximized(id).map(Action::Maximized));
             }
-            Action::Maximized(maximized) => self.maximized = maximized,
-            Action::ServerOptions => {
-                self.account.server_options = !self.account.server_options;
-                return operation::focus(if self.account.server_options {
-                    "server"
-                } else {
-                    "username"
-                });
+            Action::Maximized(maximized) => {
+                self.maximized = maximized;
+                return self.round_window();
             }
             Action::Sidebar(SidebarAction::Arrow(up)) if !self.in_chat() => {
                 return self.people_update(panels::people::PeopleAction::Arrow(up));
@@ -690,20 +648,9 @@ impl App {
                 return self.message_menu(subject, self.chat_centre());
             }
             Action::Chat(action) => return self.chat_update(action),
-            Action::Escape if self.user == 0 && self.account.registration.is_some() => {
-                return self.toggle_registration();
-            }
-            Action::ToggleRegistration => return self.toggle_registration(),
-            Action::SelectAccount(username) => return self.select_account(username),
-            Action::Connect if self.client.is_none() => return self.connect(),
-            Action::Connect => {}
-            Action::ChangePassword => self.change_password(),
-            Action::Input(_, _) if self.user == 0 && self.client.is_some() => {}
+            Action::Account(action) => return self.account_update(action),
             Action::Ignore => {}
             Action::People(action) => return self.people_update(action),
-            Action::Input(field, value) => {
-                self.input(field, value);
-            }
             Action::Events(events) => {
                 let mut tasks = Vec::new();
                 for event in events {
@@ -719,6 +666,7 @@ impl App {
                     let seen = event.clone();
                     tasks.push(self.event(event));
                     tasks.push(self.people_event(&seen));
+                    tasks.push(self.account_event(&seen));
                     tasks.push(self.sidebar_event(&seen));
                     self.sync_message_menu();
                     tasks.push(self.record_event(&seen));
@@ -726,6 +674,7 @@ impl App {
                 return Task::batch(tasks);
             }
             Action::SystemTheme(mode) => self.system_theme = mode,
+            Action::SystemStill(still) => self.system_still = still,
             Action::Scale(scale) => match scale.save() {
                 Ok(()) => self.next_scale = scale,
                 Err(error) => self.fail(format!("无法保存界面缩放：{error}")),
@@ -760,10 +709,6 @@ impl App {
             Action::StartCapture => {}
             Action::Capture(action) => return self.capture_update(action),
             Action::Files(action) => return self.files_update(action),
-            Action::Logout => {
-                self.stop_typing();
-                self.submit(Command::Logout);
-            }
             Action::Reconnect => {
                 self.submit(Command::Reconnect);
             }
@@ -828,11 +773,6 @@ impl App {
                 }
             }
             Action::Open(conversation, around) => return self.open(conversation, around),
-            Action::Confirm(label, method, params) => {
-                let text = format!("确认{label}？");
-                let then = Action::Call(method, params);
-                self.push_dialog(Dialog::Confirm(Confirm::new(label, text, label, then)));
-            }
             Action::Escape => {
                 if self.popup.as_mut().is_some_and(kit::Popup::leave) {
                     return Task::none();
@@ -845,6 +785,9 @@ impl App {
                 }
                 if self.records.form.dragging.take().is_some() {
                     return Task::none();
+                }
+                if let Some(home) = self.leave_settings_page() {
+                    return home;
                 }
                 if !self.in_chat() {
                     return self.close_top();
@@ -914,6 +857,10 @@ impl App {
             Action::CopySelection => {}
             Action::NextHit(reverse) => return self.step_hit(reverse),
             Action::Detail if self.in_chat() => return self.open_record(self.timeline.selected),
+            // 与 Qt 相同，确认框的默认按钮是取消。
+            Action::Detail if matches!(self.dialog(), Some(Dialog::Confirm(_))) => {
+                return self.close_top();
+            }
             Action::Detail => {}
             Action::ToggleSelection(mid) => {
                 self.timeline.choose(mid);
@@ -955,26 +902,6 @@ impl App {
             Action::Search(scoped) => return self.find_messages(scoped),
         }
         Task::none()
-    }
-
-    fn input(&mut self, field: Field, value: String) {
-        let target = match field {
-            Field::Username => &mut self.account.username,
-            Field::Password => &mut self.account.password,
-            Field::ConfirmPassword => {
-                let Some(form) = &mut self.account.registration else {
-                    return;
-                };
-                &mut form.confirm
-            }
-            Field::Server => &mut self.account.server,
-            Field::Nickname => &mut self.form.nickname,
-            Field::Signature => &mut self.form.signature,
-            Field::CurrentPassword => &mut self.form.current_password,
-            Field::NewPassword => &mut self.form.new_password,
-            Field::RepeatPassword => &mut self.form.repeat_password,
-        };
-        *target = value;
     }
 
     fn change_draft(&mut self, action: Action) {

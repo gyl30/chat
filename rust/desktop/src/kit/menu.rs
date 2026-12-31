@@ -8,6 +8,7 @@ use iced::{
 
 const CLOSE_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 const GLYPH: u16 = 22;
+const PORTRAIT: u16 = 24;
 /// Qt 在带子菜单的行末画的实心三角。
 const ARROW: &[u8] =
     b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 4 8'><path d='M0 0L4 4L0 8Z'/></svg>";
@@ -32,6 +33,8 @@ impl Shape {
     fn row(&self, entry: &Entry) -> f32 {
         if matches!(entry.kind, Kind::Separator) {
             self.separator
+        } else if entry.portrait {
+            self.line.max(PORTRAIT.into()) + self.padding
         } else if entry.icon.is_some() {
             self.line.max(GLYPH.into()) + self.padding
         } else {
@@ -64,6 +67,8 @@ enum Kind {
 #[derive(Clone, Debug)]
 pub struct Entry {
     icon: Option<Glyph>,
+    /// 用文字的首字头像作图标。
+    portrait: bool,
     label: String,
     danger: bool,
     strong: bool,
@@ -74,6 +79,12 @@ impl Entry {
     #[cfg(test)]
     pub(crate) fn label(&self) -> &str {
         &self.label
+    }
+
+    /// 最近账号一类的菜单项，图标是名称的首字头像。
+    pub(crate) fn portrait(mut self) -> Self {
+        self.portrait = true;
+        self
     }
 
     /// 图标与文字同色。
@@ -89,6 +100,7 @@ impl Entry {
     pub(crate) fn plain(label: impl Into<String>, action: Action) -> Self {
         Self {
             icon: None,
+            portrait: false,
             label: label.into(),
             danger: false,
             strong: false,
@@ -99,6 +111,7 @@ impl Entry {
     pub(crate) fn submenu(label: impl Into<String>, entries: Vec<Entry>) -> Self {
         Self {
             icon: None,
+            portrait: false,
             label: label.into(),
             danger: false,
             strong: false,
@@ -109,6 +122,7 @@ impl Entry {
     pub(crate) fn separator() -> Self {
         Self {
             icon: None,
+            portrait: false,
             label: String::new(),
             danger: false,
             strong: false,
@@ -421,7 +435,9 @@ fn place_nested(
 impl Kit {
     fn menu_shape(self, entries: &[Entry], style: Style) -> Shape {
         let line = self.line(Size::Body);
-        let icons = entries.iter().any(|entry| entry.icon.is_some());
+        let icons = entries
+            .iter()
+            .any(|entry| entry.icon.is_some() || entry.portrait);
         let skin = self.classic();
         if let Style::Combo { current } = style {
             let outer = if skin.is_some() { 1. } else { 0. };
@@ -552,6 +568,7 @@ impl Kit {
             // Qt 在填充高亮的下拉列表里给对勾留出位置，文字随之右移。
             let ticked = lit && combo && lit_face.background.is_some();
             let glyph: Option<Ui<'_>> = match entry.icon {
+                _ if entry.portrait => Some(self.initial(&entry.label, None, PORTRAIT, None)),
                 Some(icon) => Some(self.glyph(icon, GLYPH, rgb(ink)).into()),
                 None if ticked && shape.current == Some(index) => {
                     Some(self.glyph(icon!("check"), 16, text).into())

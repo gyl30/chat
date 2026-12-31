@@ -5,6 +5,10 @@ impl App {
         Access::of(find(&self.data.conversations, id))
     }
 
+    pub(crate) fn can_retry_pending(&self, pending: &Pending) -> bool {
+        pending.failure().is_some() && self.can_post_to(number(&pending.params["conversation"]))
+    }
+
     pub fn permits(&self, action: &Action) -> bool {
         use files::FileAction;
         use media::MediaAction;
@@ -100,6 +104,38 @@ mod tests {
         app.timeline.id = 1;
         app.data.blocks.clear();
         assert!(app.permits(&Action::Send));
+    }
+
+    #[test]
+    fn outbox_actions_follow_connection_delivery_and_room_access() {
+        use chat_client::OutboxState;
+        let mut app = App {
+            user: 1,
+            connected: true,
+            pending: vec![Pending {
+                id: 8,
+                params: json!({"conversation":7,"text":"排队消息"}),
+                state: OutboxState::Sending,
+                created: None,
+            }],
+            ..Default::default()
+        };
+        app.data.conversations = vec![json!({"id":7,"kind":"group"})];
+        assert!(!app.permits(&Action::Retry(8)));
+        assert!(!app.permits(&Action::Remove(8)));
+        app.pending[0].state = OutboxState::Queued;
+        assert!(!app.permits(&Action::Retry(8)));
+        assert!(app.permits(&Action::Remove(8)));
+        app.pending[0].state = OutboxState::Failed("发送失败".into());
+        assert!(app.permits(&Action::Retry(8)));
+        app.connected = false;
+        assert!(!app.permits(&Action::Retry(8)));
+        assert!(app.permits(&Action::Remove(8)));
+        app.connected = true;
+        app.data.conversations[0]["group_muted"] = true.into();
+        assert!(!app.permits(&Action::Retry(8)));
+        app.pending.clear();
+        assert!(!app.permits(&Action::Remove(8)));
     }
 
     #[test]

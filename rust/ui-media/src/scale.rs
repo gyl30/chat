@@ -1,4 +1,4 @@
-use crate::preferences;
+use crate::preferences::{self, qt};
 use std::{fmt, io, sync::OnceLock};
 
 const FILE: &str = "ui-scale.json";
@@ -24,16 +24,30 @@ impl UiScale {
     }
 
     pub fn load() -> Self {
-        Self::from_percent(preferences::load(FILE).unwrap_or_default())
+        let imported = || qt::text("appearance/ui_scale_percent")?.parse().ok();
+        Self::from_percent(
+            preferences::load(FILE).unwrap_or_else(|_| imported().unwrap_or_default()),
+        )
     }
 
     pub fn save(self) -> io::Result<()> {
         preferences::save(FILE, self.0)
     }
 
-    pub fn factor() -> f32 {
+    fn startup() -> Self {
         static STARTUP: OnceLock<UiScale> = OnceLock::new();
-        STARTUP.get_or_init(Self::load).0.max(100) as f32 / 100.
+        *STARTUP.get_or_init(Self::load)
+    }
+
+    pub fn factor() -> f32 {
+        Self::startup().0.max(100) as f32 / 100.
+    }
+
+    /// 自动缩放时与 Qt 相同，X11 上按屏幕的物理尺寸计算。
+    pub fn window_system_choice() -> Option<(&'static str, &'static str)> {
+        const NAME: &str = "WINIT_X11_SCALE_FACTOR";
+        let automatic = Self::startup().0 == 0 && std::env::var_os(NAME).is_none();
+        automatic.then_some((NAME, "randr"))
     }
 }
 

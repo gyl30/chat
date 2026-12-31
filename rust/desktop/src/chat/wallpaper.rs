@@ -7,7 +7,7 @@ use iced::{
     },
 };
 
-pub(super) struct Backdrop(pub chat_theme::Pattern<Handle>);
+pub(crate) struct Backdrop(pub chat_theme::Pattern<Handle>);
 
 impl canvas::Program<Action> for Backdrop {
     type State = ();

@@ -108,6 +108,40 @@ impl Widget<Action, iced::Theme, iced::Renderer> for Dot {
 }
 
 impl Kit {
+    pub(crate) fn avatar_border(self, size: u16) -> iced::Border {
+        let radius = &self.metrics().radius;
+        border::rounded(f32::from(size) * f32::from(radius.avatar_percent) / 100.)
+            .width(f32::from(radius.avatar_frame))
+            .color(rgb(self.colors().avatar_frame))
+    }
+
+    /// 没有图片时的头像：名称的首字，底色由 `key` 决定，没有时由名称决定。
+    pub(crate) fn initial<'a>(
+        self,
+        name: &str,
+        key: Option<i64>,
+        size: u16,
+        letter: Option<f32>,
+    ) -> Ui<'a> {
+        let background = self.skin.avatars[chat_theme::avatar_index(name, key)];
+        let border = self.avatar_border(size);
+        // 列表之外的头像在 Qt 中先画成图标，首字是粗体。
+        let font = if letter.is_some() {
+            self.semibold_font()
+        } else {
+            crate::appearance::font(self.skin, 700)
+        };
+        container(
+            iced::widget::text(chat_theme::initial(name))
+                .size(letter.unwrap_or((f32::from(size) * 9. / 22.).floor()))
+                .color(rgb(self.colors().avatar_text))
+                .font(font),
+        )
+        .center(f32::from(size))
+        .style(move |_| container::background(rgb(background)).border(border))
+        .into()
+    }
+
     /// 图标在左、文字在 60 像素处的整行条目。
     pub(crate) fn entry<'a>(self, line: Line<'a>) -> Press<'a> {
         let c = self.colors();

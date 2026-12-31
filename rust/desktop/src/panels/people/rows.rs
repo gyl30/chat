@@ -7,6 +7,7 @@ use iced::{
 /// 可以用方向键移动的列表。
 pub(crate) struct Rows {
     pub scroll: &'static str,
+    /// 列表上方的搜索框，没有时为空。
     pub search: &'static str,
     pub ids: Vec<String>,
 }
@@ -89,8 +90,16 @@ impl App {
             {
                 Some(self.member_rows())
             }
-            _ => None,
+            _ => self.account_rows(),
         }
+    }
+
+    pub(crate) fn picked_row(&self) -> Option<&str> {
+        self.people.current.as_deref()
+    }
+
+    pub(crate) fn pick_row(&mut self, row: Option<String>) {
+        self.people.current = row;
     }
 
     pub(super) fn move_row(&mut self, up: bool) -> Task<Action> {
@@ -98,6 +107,9 @@ impl App {
             return Task::none();
         };
         let next = step(&rows.ids, self.people.current.as_deref(), up).cloned();
+        if next.is_none() && rows.search.is_empty() {
+            return Task::none();
+        }
         self.people.current.clone_from(&next);
         if self.dialog() == Some(&Dialog::Channels) {
             self.select_current_channel();

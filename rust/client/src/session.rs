@@ -145,9 +145,26 @@ async fn sign_in(
         }
         report(Progress::SigningIn).await?;
         call(&mut wire, "authenticate", &json!({"username":login.username,"password":login.password,
-            "device_secret":secret,"device_name":std::env::consts::OS,"client_type":"Rust Desktop"})).await?
+            "device_secret":secret,"device_name":device_name(),"client_type":format!("{} desktop",std::env::consts::OS)})).await?
     };
     Ok((wire, response))
+}
+
+/// 与 Qt 客户端相同，使用系统的完整名称，最多 32 个字符。
+fn device_name() -> String {
+    let release = ["/etc/os-release", "/usr/lib/os-release"]
+        .iter()
+        .find_map(|path| std::fs::read_to_string(path).ok())
+        .unwrap_or_default();
+    release
+        .lines()
+        .find_map(|line| line.strip_prefix("PRETTY_NAME="))
+        .map(|name| name.trim_matches(['"', '\'']))
+        .filter(|name| !name.is_empty())
+        .unwrap_or(std::env::consts::OS)
+        .chars()
+        .take(32)
+        .collect()
 }
 
 fn changes_list(method: &str) -> bool {

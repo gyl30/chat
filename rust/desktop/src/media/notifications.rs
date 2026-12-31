@@ -1,14 +1,21 @@
 use super::*;
+use crate::kit::icon;
+use chat_ui_media::desktop::{TrayIcon, WindowAction};
+use chat_ui_media::notifications::Conversation;
 pub(super) use chat_ui_media::notifications::Notices;
-use chat_ui_media::notifications::{Conversation, Preferences};
-use iced::widget::checkbox;
-use iced::widget::row;
+
+const TRAY_ICON: u32 = 32;
 
 impl App {
     pub(crate) fn window_action(&mut self) -> Task<Action> {
-        use chat_ui_media::desktop::WindowAction;
         use iced::window;
-        match self.desktop.poll(self.user != 0, &self.media.notices) {
+        let colors = &self.skin().colors;
+        let icon = || TrayIcon {
+            side: TRAY_ICON,
+            pixels: chat_theme::icon_pixels(icon!("chat"), TRAY_ICON, Some(colors.accent)),
+        };
+        let action = self.desktop.poll(self.user != 0, &self.media.notices, icon);
+        match action {
             Some(WindowAction::Show(token)) => self.with_window(|id| {
                 window::set_mode(id, window::Mode::Windowed)
                     .chain(window::minimize(id, false))
@@ -20,34 +27,12 @@ impl App {
                         None => Task::none(),
                     })
             }),
-            Some(WindowAction::Quit) => iced::exit(),
+            Some(WindowAction::Quit) => {
+                let shown = self.with_window(|id| window::set_mode(id, window::Mode::Windowed));
+                shown.chain(self.quit())
+            }
             None => Task::none(),
         }
-    }
-
-    pub(crate) fn notification_tools(&self) -> Ui<'_> {
-        let Preferences { enabled, preview } = self.media.notices.preferences();
-        let mut options = row![
-            checkbox(enabled)
-                .label("桌面通知")
-                .on_toggle(|value| Action::Media(MediaAction::Notifications(value)))
-        ]
-        .spacing(20);
-        if enabled {
-            options = options.push(
-                checkbox(preview)
-                    .label("显示消息预览")
-                    .on_toggle(|value| Action::Media(MediaAction::Preview(value))),
-            );
-        }
-        if chat_ui_media::desktop::TRAY_SUPPORTED {
-            options = options.push(
-                checkbox(self.desktop.close_to_tray())
-                    .label("关闭时收至托盘")
-                    .on_toggle(|value| Action::Media(MediaAction::CloseToTray(value))),
-            );
-        }
-        options.into()
     }
 
     pub(super) fn toggle_notice(&mut self, action: MediaAction) -> Task<Action> {

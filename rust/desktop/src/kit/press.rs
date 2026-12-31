@@ -445,7 +445,10 @@ impl Widget<Action, iced::Theme, iced::Renderer> for Press<'_> {
         let bounds = layout.bounds();
         face.draw(renderer, bounds);
         if let Some((side, paint)) = &self.indicator {
-            let corner = Point::new(bounds.x, bounds.y + ((bounds.height - side) / 2.).floor());
+            let corner = Point::new(
+                bounds.x + self.padding.left,
+                bounds.y + ((bounds.height - side) / 2.).floor(),
+            );
             let mark = Rectangle::new(corner, Extent::new(*side, *side));
             paint(status, state.focused).draw(renderer, mark);
         }

@@ -1,5 +1,5 @@
 use super::{
-    Face, Input, Kit, Look, Size, Ui, icon, press,
+    Face, Input, Kit, Look, Press, Size, Ui, icon, press,
     rim::Rim,
     skin::{Plate, color},
 };
@@ -154,6 +154,26 @@ impl Kit {
         Input(self.rim(self.sized_field(placeholder, value, size, height), false))
     }
 
+    /// 指定高度的单行输入框，用于登录页。
+    pub(crate) fn tall_input<'a>(self, placeholder: &str, value: &str, height: f32) -> Input<'a> {
+        Input(self.rim(
+            self.sized_field(placeholder, value, Size::Title, height),
+            false,
+        ))
+    }
+
+    /// 密码输入框。iced 固定用「•」代替字符，专用字体把它画成 Qt 的大圆点。
+    pub(crate) fn masked<'a>(self, input: Input<'a>, value: &str) -> Input<'a> {
+        input.with(|field| {
+            let field = field.secure(true);
+            if value.is_empty() {
+                field
+            } else {
+                field.font(iced::Font::with_name("Chat Mask"))
+            }
+        })
+    }
+
     /// 文字居中的输入框。与 Qt 相同，获得焦点后不显示占位文字。
     pub(crate) fn centered<'a>(self, input: Input<'a>) -> Input<'a> {
         let style = self.field_style(false);
@@ -271,31 +291,57 @@ impl Kit {
     }
 
     pub(crate) fn checkbox<'a>(self, label: &'a str, on: bool, action: Option<Action>) -> Ui<'a> {
-        self.choice(label, on, action, false)
+        self.choice(label, on, action, false, 8.).into()
+    }
+
+    /// 设置页里占满整行的勾选框。
+    pub(crate) fn check_row<'a>(self, label: &'a str, on: bool, action: Option<Action>) -> Ui<'a> {
+        let radius = self.metrics().radius.medium;
+        self.choice(label, on, action, false, 12.)
+            .width(Fill)
+            .height(43)
+            .padding(Padding::from([(43. - self.line(Size::Body)) / 2., 0.]).left(7))
+            .paint(move |status, _| Face {
+                background: matches!(status, super::Status::Hovered | super::Status::Pressed)
+                    .then(|| rgb(self.colors().subtle).into()),
+                border: border::rounded(radius),
+                ..self.choice_face(status)
+            })
+            .into()
     }
 
     pub(crate) fn radio<'a>(self, label: &'a str, on: bool, action: Option<Action>) -> Ui<'a> {
-        self.choice(label, on, action, true)
+        self.choice(label, on, action, true, 8.).into()
     }
 
-    fn choice<'a>(self, label: &'a str, on: bool, action: Option<Action>, round: bool) -> Ui<'a> {
-        let c = self.colors();
+    fn choice<'a>(
+        self,
+        label: &'a str,
+        on: bool,
+        action: Option<Action>,
+        round: bool,
+        gap: f32,
+    ) -> Press<'a> {
         let side = self.mark_side();
-        press(self.text(label, Size::Body))
+        let label = container(self.text(label, Size::Body)).padding(Padding::ZERO.left(side + gap));
+        press(label)
             .on_press_maybe(action)
-            .padding(Padding::ZERO.left(side + 8.))
             .indicator(side, move |status, focused| {
                 self.mark_face(on, round, status, focused)
             })
-            .paint(move |status, _| Face {
-                text: Some(rgb(if status == super::Status::Disabled {
-                    c.text_muted
-                } else {
-                    c.text
-                })),
-                ..Face::default()
-            })
-            .into()
+            .paint(move |status, _| self.choice_face(status))
+    }
+
+    fn choice_face(self, status: super::Status) -> Face {
+        let c = self.colors();
+        Face {
+            text: Some(rgb(if status == super::Status::Disabled {
+                c.text_muted
+            } else {
+                c.text
+            })),
+            ..Face::default()
+        }
     }
 
     /// 勾选框和单选框图形的边长。

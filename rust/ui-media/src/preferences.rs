@@ -1,3 +1,5 @@
+pub mod qt;
+
 use directories::ProjectDirs;
 use serde::{Serialize, de::DeserializeOwned};
 use std::{fs, io, path::PathBuf};
@@ -60,20 +62,26 @@ pub fn remember_login(username: &str, server: &str) {
     if username.is_empty() {
         return;
     }
-    let mut recent: LoginHistory = load(LOGIN_HISTORY).unwrap_or_default();
+    let mut recent = login_history();
     recent.remember(username, server);
     let _ = save(LOGIN_HISTORY, recent);
 }
 
+fn login_history() -> LoginHistory {
+    load(LOGIN_HISTORY).unwrap_or_else(|_| LoginHistory {
+        accounts: qt::list("login/recent_accounts"),
+        server: qt::text("login/last_server_url"),
+    })
+}
+
 pub fn recent_accounts() -> Vec<String> {
-    let recent: LoginHistory = load(LOGIN_HISTORY).unwrap_or_default();
-    recent.accounts.into_iter().take(5).collect()
+    login_history().accounts.into_iter().take(5).collect()
 }
 
 pub fn default_server() -> String {
-    load::<LoginHistory>(LOGIN_HISTORY)
-        .ok()
-        .and_then(|recent| remembered_server(&recent.server?))
+    login_history()
+        .server
+        .and_then(|server| remembered_server(&server))
         .unwrap_or_else(|| "ws://100.90.77.1:18080/ws".into())
 }
 

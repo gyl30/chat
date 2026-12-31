@@ -253,7 +253,7 @@ proptest! {
     }
 
     #[test]
-    fn registration_uses_byte_limits_and_never_trims_passwords(
+    fn registration_limits_username_bytes_and_never_trims_passwords(
         user in "(a|雨|🐈){1,70}", pass in "( |密|🐈){1,80}", same in any::<bool>()
     ) {
         let mut confirm = pass.clone();
@@ -262,7 +262,7 @@ proptest! {
         }
         prop_assert_eq!(
             validate_registration(&user, &pass, &confirm).is_ok(),
-            user.len() <= 64 && pass.len() <= 72 && same
+            user.len() <= 64 && same
         );
     }
 }

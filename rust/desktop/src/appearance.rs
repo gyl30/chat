@@ -1,14 +1,12 @@
 use super::*;
-use crate::view::{Ui, heading};
 pub use chat_theme::Preference;
 use iced::advanced::graphics::text::{
     cosmic_text::{Fallback, FontSystem, PlatformFallback, fontdb::Database},
     font_system,
 };
 use iced::{
-    Center, Color,
+    Color,
     theme::{Base, Mode, Palette, palette},
-    widget::{pick_list, row, space},
 };
 use unicode_script::Script;
 
@@ -204,31 +202,5 @@ impl App {
                 extended
             },
         )
-    }
-
-    pub fn appearance_tools(&self) -> Ui<'static> {
-        let theme = row![
-            heading("外观主题"),
-            space::horizontal(),
-            pick_list(Preference::ALL, Some(self.appearance), Action::Appearance)
-                .text_size(f32::from(self.skin().metrics.font.body))
-                .padding(8)
-        ]
-        .spacing(6)
-        .align_y(Center);
-        let background = row![
-            heading("聊天背景"),
-            space::horizontal(),
-            pick_list(
-                chat_theme::Background::ALL,
-                Some(self.background),
-                Action::Background
-            )
-            .text_size(f32::from(self.skin().metrics.font.body))
-            .padding(8)
-        ]
-        .spacing(6)
-        .align_y(Center);
-        iced::widget::column![theme, background].spacing(8).into()
     }
 }

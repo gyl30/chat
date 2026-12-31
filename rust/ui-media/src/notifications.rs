@@ -1,5 +1,8 @@
 //! 桌面通知只保留展示所需的信息，预览关闭时不缓存正文或发送者。
-use crate::{desktop::WindowAction, preferences};
+use crate::{
+    desktop::WindowAction,
+    preferences::{self, qt},
+};
 use chat_client::{Event, MessageRevision, conversation_preview, preview_prefix};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -26,9 +29,10 @@ impl Default for Preferences {
         preferences::load(FILE).unwrap_or_else(|err| {
             // 配置文件损坏或无法读取时，不猜测用户是否允许展示内容。
             let first_run = err.kind() == io::ErrorKind::NotFound;
+            let allowed = |key| first_run && qt::flag(key).unwrap_or(true);
             Self {
-                enabled: first_run,
-                preview: first_run,
+                enabled: allowed("notifications/desktop_enabled"),
+                preview: allowed("notifications/show_preview"),
             }
         })
     }
@@ -37,6 +41,7 @@ impl Default for Preferences {
 pub struct Conversation<'a> {
     pub title: &'a str,
     pub group: bool,
+    pub direct: bool,
     pub level: i64,
     pub mute_until: i64,
 }
@@ -46,6 +51,7 @@ impl<'a> From<&'a Value> for Conversation<'a> {
         Self {
             title: name(room),
             group: room["kind"] == "group",
+            direct: room["kind"] == "direct",
             level: room["notification_level"].as_i64().unwrap_or_default(),
             mute_until: room["mute_until"].as_i64().unwrap_or_default(),
         }
@@ -73,12 +79,25 @@ fn name(value: &Value) -> &str {
 
 fn clip(text: &str, limit: usize) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let short = preview_prefix(&line, limit);
-    if short.len() < line.len() {
-        format!("{short}…")
+    preview_prefix(&line, limit).to_owned()
+}
+
+/// 通知正文，附件的说明与会话列表中的不同。
+fn summary(message: &Value) -> String {
+    let file = &message["attachment"];
+    let text = if file["voice"].is_object() {
+        return conversation_preview(message);
+    } else if file.is_object() {
+        let picture = file["media_type"]
+            .as_str()
+            .is_some_and(|kind| kind.starts_with("image/"));
+        let caption = message["caption"].as_str().filter(|text| !text.is_empty());
+        let shown = caption.or(file["filename"].as_str()).unwrap_or_default();
+        format!("{}{shown}", if picture { "图片：" } else { "文件：" })
     } else {
-        line
-    }
+        message["text"].as_str().unwrap_or_default().to_owned()
+    };
+    clip(&text, 120)
 }
 
 struct Pending {
@@ -98,24 +117,19 @@ impl Pending {
             || value["mentions"]
                 .as_array()
                 .is_some_and(|mentions| mentions.iter().any(|m| m["user"] == user));
-        self.preview = preview.then(|| {
-            (
-                clip(name(value), 80),
-                clip(&conversation_preview(value), 120),
-            )
-        });
+        self.preview = preview.then(|| (clip(name(value), 80), summary(value)));
     }
 
     fn content(&self, room: &Conversation<'_>) -> (String, String) {
         let Some((sender, body)) = &self.preview else {
             return ("Chat".into(), "收到新消息".into());
         };
-        let title = if room.group {
-            format!("{} · {sender}", room.title)
+        let title = if room.direct {
+            sender.clone()
         } else {
-            room.title.into()
+            format!("{} · {sender}", clip(room.title, 80))
         };
-        (clip(&title, 80), body.clone())
+        (title, body.clone())
     }
 }
 
@@ -387,6 +401,7 @@ mod tests {
         Conversation {
             title: "工作群",
             group: true,
+            direct: false,
             level,
             mute_until: until,
         }

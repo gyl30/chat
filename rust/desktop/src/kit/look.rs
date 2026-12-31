@@ -330,7 +330,8 @@ impl Kit {
     pub(super) fn button_border(self, look: Look) -> f32 {
         match self.classic().and_then(|skin| look.button(skin)) {
             Some(button) => button.idle.face(0.).border.width,
-            None if look == Look::Danger => 2.,
+            // Qt 的文字按钮没有边框，高度只有文字区。
+            None if look == Look::Link => 0.,
             None => 1.,
         }
     }

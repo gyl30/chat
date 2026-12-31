@@ -4,9 +4,9 @@ pub(super) use chat_ui_media::avatar::edit;
 #[cfg(test)]
 use chat_ui_media::avatar::prepare;
 use chat_ui_media::avatar::thumbnail;
-use iced::widget::{container, image, row, text};
+use iced::widget::{container, image};
 type Picture = ::image::RgbaImage;
-const SIDE: u32 = 96;
+const SIDE: u32 = 208;
 
 struct Icon {
     original: Picture,
@@ -220,10 +220,6 @@ impl App {
         }
     }
 
-    pub(crate) fn avatar(&self, name: &str, id: i64, group: bool) -> Ui<'_> {
-        self.avatar_sized(name, id, group, self.skin().metrics.chat.title_icon)
-    }
-
     pub(crate) fn avatar_sized(&self, name: &str, id: i64, group: bool, size: u16) -> Ui<'_> {
         let picture = if group {
             Avatar::Group(id)
@@ -255,70 +251,17 @@ impl App {
     ) -> Ui<'_> {
         let icon = picture.and_then(|picture| self.media.avatars.icons.get(&picture));
         let Some((_, Some(icon))) = icon else {
-            return self.lettered(name, key, size, letter);
+            return self.kit().initial(name, key, size, letter);
         };
-        let border = self.avatar_border(size);
+        let border = self.kit().avatar_border(size);
         let edge = f32::from(size);
         container(image(icon.shown.clone()).width(edge).height(edge))
             .style(move |_| container::Style::default().border(border))
             .into()
     }
 
-    fn avatar_border(&self, size: u16) -> iced::Border {
-        let skin = self.skin();
-        let radius = &skin.metrics.radius;
-        iced::border::rounded(f32::from(size) * f32::from(radius.avatar_percent) / 100.)
-            .width(f32::from(radius.avatar_frame))
-            .color(view::rgb(skin.colors.avatar_frame))
-    }
-
     pub(crate) fn initial_avatar(&self, name: &str, group: Option<i64>, size: u16) -> Ui<'static> {
-        self.lettered(name, group, size, None)
-    }
-
-    fn lettered(
-        &self,
-        name: &str,
-        key: Option<i64>,
-        size: u16,
-        letter: Option<f32>,
-    ) -> Ui<'static> {
-        let skin = self.skin();
-        let background = skin.avatars[chat_theme::avatar_index(name, key)];
-        let border = self.avatar_border(size);
-        // 列表之外的头像在 Qt 中先画成图标，首字是粗体。
-        let font = if letter.is_some() {
-            self.kit().semibold_font()
-        } else {
-            crate::appearance::font(skin, 700)
-        };
-        container(
-            text(chat_theme::initial(name))
-                .size(letter.unwrap_or((f32::from(size) * 9. / 22.).floor()))
-                .color(view::rgb(skin.colors.avatar_text))
-                .font(font),
-        )
-        .center(f32::from(size))
-        .style(move |_| container::background(view::rgb(background)).border(border))
-        .into()
-    }
-
-    pub(crate) fn avatar_tools(&self) -> Ui<'_> {
-        let image = self.avatar(&self.account.username, self.user, false);
-        if self.media.avatars.editing {
-            return row![image, view::hint("正在更新头像…")]
-                .align_y(iced::Center)
-                .spacing(6)
-                .into();
-        }
-        row![
-            image,
-            view::link("更换头像", Action::Media(MediaAction::Choose(None))),
-            view::danger("清除头像", "clear_avatar", json!({}))
-        ]
-        .align_y(iced::Center)
-        .spacing(6)
-        .into()
+        self.kit().initial(name, group, size, None)
     }
 }
 
@@ -356,6 +299,6 @@ mod tests {
         assert_eq!(result.dimensions(), (256, 256));
         assert!(result.pixels().all(|p| p.0 == [45, 112, 12, 125]));
         assert_eq!(::image::open(&path).unwrap().width(), 512);
-        assert!(thumbnail(b"invalid", 96).is_err());
+        assert!(thumbnail(b"invalid", SIDE).is_err());
     }
 }

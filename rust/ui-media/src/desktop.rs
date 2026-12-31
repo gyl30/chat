@@ -1,8 +1,15 @@
 //! 这里只决定何时显示、隐藏或退出窗口，由界面在自身的事件循环中执行。
-use crate::{notifications::Notices, preferences};
+use crate::{
+    notifications::Notices,
+    preferences::{self, qt},
+};
 
 mod activation;
 pub use activation::ActivationToken;
+#[cfg(target_os = "linux")]
+mod outline;
+#[cfg(target_os = "linux")]
+pub use outline::round_window;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum WindowAction {
@@ -38,17 +45,20 @@ impl Close {
     }
 }
 
-pub const TRAY_SUPPORTED: bool = cfg!(any(
-    target_os = "linux",
-    target_os = "windows",
-    target_os = "macos"
-));
-
 const FILE: &str = "close-to-tray.json";
+/// 桌面环境据此把窗口和通知对应到应用。
+pub const APPLICATION: &str = "io.github.gyl30.Chat";
+
+/// 托盘图标，像素按 RGBA 排列。
+pub struct TrayIcon {
+    pub side: u32,
+    pub pixels: Vec<u8>,
+}
 
 pub struct Desktop {
     close: Close,
     enabled: bool,
+    available: bool,
     #[cfg(target_os = "linux")]
     tray: Option<linux::Tray>,
 }
@@ -57,7 +67,9 @@ impl Default for Desktop {
     fn default() -> Self {
         Self {
             close: Close::default(),
-            enabled: preferences::load(FILE).unwrap_or(false),
+            enabled: preferences::load(FILE)
+                .unwrap_or_else(|_| qt::text("window/close_behavior").as_deref() == Some("tray")),
+            available: false,
             #[cfg(target_os = "linux")]
             tray: None,
         }
@@ -74,6 +86,11 @@ impl Desktop {
         self.close.hide()
     }
 
+    /// 当前桌面是否有可用的系统托盘。
+    pub fn tray_available(&self) -> bool {
+        self.available
+    }
+
     pub fn close_to_tray(&self) -> bool {
         self.enabled
     }
@@ -84,10 +101,16 @@ impl Desktop {
         Ok(())
     }
 
-    pub fn poll(&mut self, logged_in: bool, notices: &Notices) -> Option<WindowAction> {
+    pub fn poll(
+        &mut self,
+        logged_in: bool,
+        notices: &Notices,
+        icon: impl FnOnce() -> TrayIcon,
+    ) -> Option<WindowAction> {
         #[cfg(target_os = "linux")]
         let (available, command) = if logged_in {
-            self.tray.get_or_insert_with(linux::Tray::start).poll()
+            let start = || linux::Tray::start(icon());
+            self.tray.get_or_insert_with(start).poll()
         } else {
             self.tray = None;
             (false, None)
@@ -96,6 +119,7 @@ impl Desktop {
         let (available, command) = native::poll(logged_in);
         #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
         let (available, command) = (false, None);
+        self.available = available;
         let activated = if logged_in {
             notices.take_activation()
         } else {
@@ -127,7 +151,7 @@ mod linux {
         quit: AtomicBool,
     }
 
-    struct Icon(Arc<Signals>);
+    struct Icon(Arc<Signals>, TrayIcon);
 
     impl Drop for Icon {
         fn drop(&mut self) {
@@ -139,8 +163,23 @@ mod linux {
         fn id(&self) -> String {
             "chat".into()
         }
-        fn icon_name(&self) -> String {
-            "mail-message-new".into()
+        fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+            let TrayIcon { side, pixels } = &self.1;
+            let argb = pixels
+                .chunks_exact(4)
+                .flat_map(|p| [p[3], p[0], p[1], p[2]])
+                .collect();
+            vec![ksni::Icon {
+                width: *side as i32,
+                height: *side as i32,
+                data: argb,
+            }]
+        }
+        fn tool_tip(&self) -> ksni::ToolTip {
+            ksni::ToolTip {
+                title: "Chat".into(),
+                ..Default::default()
+            }
         }
         fn title(&self) -> String {
             "Chat".into()
@@ -184,7 +223,7 @@ mod linux {
     }
 
     impl Tray {
-        pub fn start() -> Self {
+        pub fn start(icon: TrayIcon) -> Self {
             let (tx, rx) = oneshot::channel();
             let signals = Arc::new(Signals::default());
             if !cfg!(test)
@@ -195,7 +234,7 @@ mod linux {
                 rt.spawn(async move {
                     // 首次注册成功时 ksni 不触发 tray_available，注册未完成前不可隐藏。
                     state.available.store(true, Ordering::Release);
-                    let icon = Icon(state.clone());
+                    let icon = Icon(state.clone(), icon);
                     let handle = icon.assume_sni_available(true).spawn().await;
                     if let Ok(handle) = handle {
                         state.registered.store(true, Ordering::Release);
@@ -220,6 +259,37 @@ mod linux {
             )
         }
     }
+}
+
+/// 系统是否要求减少动态效果，桌面不支持这一设置时为 false。
+#[cfg(target_os = "linux")]
+pub async fn prefers_reduced_motion() -> bool {
+    async fn read() -> zbus::Result<bool> {
+        let bus = zbus::Connection::session().await?;
+        let reply = bus
+            .call_method(
+                Some("org.freedesktop.portal.Desktop"),
+                "/org/freedesktop/portal/desktop",
+                Some("org.freedesktop.portal.Settings"),
+                "ReadOne",
+                &("org.freedesktop.appearance", "reduced-motion"),
+            )
+            .await?;
+        let value = reply.body().deserialize::<zbus::OwnedVariant>()?;
+        Ok(u32::try_from(value).is_ok_and(|value| value == 1))
+    }
+    let Some(runtime) = runtime() else {
+        return false;
+    };
+    runtime
+        .spawn(read())
+        .await
+        .is_ok_and(|read| read.unwrap_or(false))
+}
+
+#[cfg(not(target_os = "linux"))]
+pub async fn prefers_reduced_motion() -> bool {
+    false
 }
 
 #[cfg(target_os = "linux")]

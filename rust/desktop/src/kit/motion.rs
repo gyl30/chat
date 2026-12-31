@@ -278,9 +278,13 @@ impl Widget<Action, iced::Theme, iced::Renderer> for Animate<'_> {
 }
 
 impl crate::App {
+    pub(super) fn still(&self) -> bool {
+        self.reduce_motion || self.system_still
+    }
+
     /// 用户或系统要求减少动态效果时，所有过渡立即完成。
     pub(crate) fn motion(&self, millis: u64) -> u64 {
-        if self.reduce_motion { 0 } else { millis }
+        if self.still() { 0 } else { millis }
     }
 }
 

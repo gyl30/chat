@@ -4,6 +4,8 @@ mod background;
 pub use avatar::avatar_index;
 pub use background::{Background, Pattern, Wallpaper};
 pub mod conversation;
+mod icon;
+pub use icon::icon_pixels;
 mod preference;
 pub use preference::Preference;
 use serde::Deserialize;

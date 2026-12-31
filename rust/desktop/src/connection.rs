@@ -114,6 +114,9 @@ impl App {
             self.refresh_connection();
             return;
         }
+        if progress == Progress::SigningIn && !self.account.registering() {
+            self.account.forget_password();
+        }
         self.show_status(match progress {
             Progress::Connecting | Progress::Waiting(_) => "正在连接…",
             Progress::Registering => "正在注册…",

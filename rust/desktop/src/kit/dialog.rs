@@ -105,32 +105,66 @@ impl Kit {
 
     /// 弹窗标题栏，拖动标题可以移动窗口。标题和关闭按钮的位置由主题决定。
     pub(crate) fn dialog_title<'a>(self, title: impl Into<String>, back: Option<Action>) -> Ui<'a> {
-        let sizes = self.metrics();
-        let title = title.into();
-        let mut padding = margins(sizes.dialog.title_margins);
-        let mut height = f32::from(sizes.dialog.close_button);
-        let mut leading = None;
-        if let Some(back) = back {
+        if back.is_some() {
+            return self.titled(title, back.map(|back| (back, "返回")), "关闭");
+        }
+        let sizes = &self.metrics().dialog;
+        let height = f32::from(sizes.close_button);
+        self.named(
+            None,
+            title.into(),
+            margins(sizes.title_margins),
+            height,
+            "关闭",
+        )
+    }
+
+    /// 带返回按钮的弹窗和设置首页的标题栏。
+    pub(crate) fn titled<'a>(
+        self,
+        title: impl Into<String>,
+        back: Option<(Action, &'a str)>,
+        close: &'a str,
+    ) -> Ui<'a> {
+        let sizes = &self.metrics().setting;
+        let leading = back.map(|(back, hint)| {
+            let icon = self.metrics().icon.action;
             let button = self.tool(
                 icon!("back"),
-                sizes.setting.header_button,
-                sizes.icon.action,
+                sizes.header_button,
+                icon,
                 Look::Back,
-                "返回",
+                hint,
                 Some(back),
             );
-            let gap = space::horizontal().width(f32::from(sizes.setting.header_spacing));
-            leading = Some(row![button, gap].into());
-            padding = margins(sizes.setting.header_margins);
-            height = f32::from(sizes.setting.header_button);
-        }
+            let gap = space::horizontal().width(f32::from(sizes.header_spacing));
+            row![button, gap].into()
+        });
+        let height = f32::from(sizes.header_button);
+        self.named(
+            leading,
+            title.into(),
+            margins(sizes.header_margins),
+            height,
+            close,
+        )
+    }
+
+    fn named<'a>(
+        self,
+        leading: Option<Ui<'a>>,
+        title: String,
+        padding: Padding,
+        height: f32,
+        close: &'a str,
+    ) -> Ui<'a> {
         let size = if self.classic().is_some() {
             Size::Title
         } else {
             Size::Display
         };
         let label = self.bar_label(title, size);
-        self.title_bar(leading, label, padding, height)
+        self.bar(leading, label, padding, height, close)
     }
 
     /// 标题栏上的文字，字重和颜色由主题决定。
@@ -176,14 +210,25 @@ impl Kit {
         padding: Padding,
         height: f32,
     ) -> Ui<'a> {
+        self.bar(leading, title, padding, height, "关闭")
+    }
+
+    fn bar<'a>(
+        self,
+        leading: Option<Ui<'a>>,
+        title: Ui<'a>,
+        padding: Padding,
+        height: f32,
+        close: &'a str,
+    ) -> Ui<'a> {
         let sizes = self.metrics();
         let mut line = row![].align_y(Center);
         if sizes.title_bar.close_left {
-            line = line.push(self.close_button());
+            line = line.push(self.close_button(close));
         }
         line = line.push(leading).push(title);
         if !sizes.title_bar.close_left {
-            line = line.push(self.close_button());
+            line = line.push(self.close_button(close));
         }
         let line = container(line.padding(padding));
         let bar: Ui<'a> = match self.title_strip() {
@@ -204,13 +249,13 @@ impl Kit {
             .into()
     }
 
-    pub(crate) fn close_button<'a>(self) -> Ui<'a> {
+    pub(crate) fn close_button<'a>(self, hint: &'a str) -> Ui<'a> {
         self.tool(
             icon!("close"),
             self.metrics().dialog.close_button,
             self.metrics().icon.action,
             Look::Close,
-            "关闭",
+            hint,
             Some(Action::Close),
         )
     }
@@ -373,6 +418,14 @@ impl App {
     pub(crate) fn remove_dialog(&mut self, dialog: &Dialog) {
         self.dialogs.retain(|open| open != dialog);
         self.settle_dialogs();
+    }
+
+    /// 关闭指定的弹窗和叠在它上面的弹窗。
+    pub(crate) fn close_from(&mut self, dialog: &Dialog) {
+        if let Some(at) = self.dialogs.iter().position(|open| open == dialog) {
+            self.dialogs.truncate(at);
+            self.settle_dialogs();
+        }
     }
 
     pub(crate) fn close_dialogs(&mut self) {

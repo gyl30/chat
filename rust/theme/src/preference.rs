@@ -26,12 +26,12 @@ impl Preference {
         Self::deserialize(name.into_deserializer())
     }
 
-    pub fn load() -> Self {
+    /// 没有保存过或无法读取时为 None。
+    pub fn load() -> Option<Self> {
         Self::path()
             .and_then(fs::read)
             .ok()
             .and_then(|b| Self::decode(&b).ok())
-            .unwrap_or_default()
     }
 
     pub fn save(self) -> io::Result<()> {
