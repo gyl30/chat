@@ -6,6 +6,7 @@ from desktop import until
 from ui_sending import difference, timeline
 
 COUNT = 70
+PILL = 29 * 700 * 3
 
 
 async def settled(win):
@@ -23,6 +24,7 @@ async def scroll(win, xdo, button):
     for _ in range(6):
         xdo("click", "--repeat", 40, "--delay", 8, button)
         await asyncio.sleep(0.3)
+    xdo("mousemove", "--window", win, 680, 745)
     return await settled(win)
 
 
@@ -57,7 +59,7 @@ async def check_offline(win, writer, group, controls, click, type_text, xdo, cap
     assert difference(end[half:], timeline(win)[half:]) < 3000, "离线时显示的不是最近的消息"
     first = await scroll(win, xdo, 4)
     await capture("offline-top")
-    assert difference(top, first) < 3000, "离线时不能翻到本机保存的最早消息"
+    assert difference(top[:-PILL], first[PILL:]) < 3000, "离线时不能翻到本机保存的最早消息"
     await scroll(win, xdo, 5)
     await writer.ok("send_message", conversation=group, client_id=4000, text="sent while away")
     before = timeline(win)

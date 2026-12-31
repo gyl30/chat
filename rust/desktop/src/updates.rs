@@ -266,6 +266,10 @@ impl App {
                         {
                             self.go_latest();
                         }
+                        if room == Some(self.timeline.id) {
+                            self.timeline.status = reason;
+                        }
+                        return Task::none();
                     }
                     _ => {}
                 }
@@ -377,6 +381,7 @@ impl App {
             }
             Err(i) => self.timeline.messages.insert(i, v),
         }
+        self.timeline.status.clear();
         if fresh && !self.timeline.scrolled_up {
             self.timeline.first_unread = None;
         } else if fresh && incoming {

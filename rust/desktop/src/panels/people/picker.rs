@@ -239,7 +239,7 @@ impl App {
         let kit = self.kit();
         let id = number(&user["id"]);
         let person = Person {
-            avatar: self.avatar_sized(name(user), id, false, AVATAR),
+            avatar: self.list_avatar(name(user), id, AVATAR),
             avatar_size: AVATAR,
             on_avatar: None,
             trailing: Some((

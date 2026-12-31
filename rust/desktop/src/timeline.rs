@@ -69,7 +69,6 @@ impl Timeline {
         changes: &PageChanges,
     ) -> Task<Action> {
         self.loading = false;
-        self.status.clear();
         let opening = std::mem::take(&mut self.opening);
         let older = params["before"].is_number();
         let newer = params["after"].is_number();

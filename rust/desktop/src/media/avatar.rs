@@ -233,6 +233,12 @@ impl App {
         self.portrait(name, Some(picture), group.then_some(id), size, None)
     }
 
+    /// 成员、联系人等列表里的用户头像，首字用中等字重。
+    pub(crate) fn list_avatar(&self, name: &str, id: i64, size: u16) -> Ui<'_> {
+        let letter = if size > 40 { 19. } else { 17. };
+        self.portrait(name, Some(Avatar::User(id)), None, size, Some(letter))
+    }
+
     /// 申请、搜索结果等处的用户头像，底色由用户编号决定。
     pub(crate) fn user_avatar(&self, name: &str, id: i64, size: u16) -> Ui<'_> {
         self.portrait(name, Some(Avatar::User(id)), Some(id), size, None)
@@ -280,11 +286,17 @@ impl App {
         let skin = self.skin();
         let background = skin.avatars[chat_theme::avatar_index(name, key)];
         let border = self.avatar_border(size);
+        // 列表之外的头像在 Qt 中先画成图标，首字是粗体。
+        let font = if letter.is_some() {
+            self.kit().semibold_font()
+        } else {
+            crate::appearance::font(skin, 700)
+        };
         container(
             text(chat_theme::initial(name))
                 .size(letter.unwrap_or((f32::from(size) * 9. / 22.).floor()))
                 .color(view::rgb(skin.colors.avatar_text))
-                .font(self.kit().semibold_font()),
+                .font(font),
         )
         .center(f32::from(size))
         .style(move |_| container::background(view::rgb(background)).border(border))

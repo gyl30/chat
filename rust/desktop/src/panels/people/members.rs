@@ -315,7 +315,7 @@ impl App {
         let online = self.data.presence.is_online(id);
         let colors = kit.colors();
         let person = Person {
-            avatar: self.avatar_sized(name(member), id, false, AVATAR),
+            avatar: self.list_avatar(name(member), id, AVATAR),
             avatar_size: AVATAR,
             on_avatar: Some(Action::Show(Dialog::User(id))),
             name: name(member).to_owned(),

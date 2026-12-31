@@ -4,8 +4,7 @@ use crate::kit::Person;
 use iced::widget::column;
 
 const HEIGHT: f32 = 360.;
-const ROW: u16 = 62;
-const AVATAR: u16 = 48;
+const AVATAR: u16 = 40;
 
 impl App {
     pub(crate) fn can_show_readers(&self, message: &Value) -> bool {
@@ -28,7 +27,7 @@ impl App {
         let rows = self.data.members.iter().filter(read).map(|member| {
             let id = number(&member["id"]);
             kit.person(Person {
-                avatar: self.avatar_sized(string(&member["username"]), id, false, AVATAR),
+                avatar: self.list_avatar(name(member), id, AVATAR),
                 avatar_size: AVATAR,
                 on_avatar: None,
                 name: name(member).into(),
@@ -36,7 +35,7 @@ impl App {
                 about_color: kit.colors().text_secondary,
                 online: false,
                 trailing: None,
-                height: ROW,
+                height: kit.metrics().list.user_row_height,
                 width: width - 2. * padding,
             })
             .into()
@@ -48,9 +47,7 @@ impl App {
             .height(Fill);
         let content = column![
             kit.dialog_title("已读成员", None),
-            container(list)
-                .padding(iced::Padding::from([0., padding]).bottom(padding))
-                .height(Fill)
+            container(list).padding(padding).height(Fill)
         ];
         kit.dialog_box(content, width, HEIGHT)
     }

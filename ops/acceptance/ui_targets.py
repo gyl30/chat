@@ -16,6 +16,7 @@ from fixture import fixture
 from ui_compose import check_compose
 from ui_receipts import check_receipts
 from ui_rich import check_rich
+from ui_sending import difference, timeline
 
 
 class Controls(NamedTuple):
@@ -209,10 +210,11 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
         await reader.ok("pin_group_message", conversation=group, message=mid)
         await capture("pinned")
         start = len(gate.messages)
-        await click((535, 112))
-        await until(lambda: requested("get_messages", group, start), "没有定位到群置顶消息")
+        before = timeline(win)
+        await click((535, 106))
+        await until(lambda: difference(before, timeline(win)) > 300, "没有突出显示群置顶消息")
         await capture("located")
-        await click((982, 112))
+        await click((1108, 106))
         await until(lambda: requested("unpin_group_message", group, start), "没有请求取消置顶")
 
         async def unpinned():

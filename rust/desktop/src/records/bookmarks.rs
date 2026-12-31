@@ -309,7 +309,7 @@ impl App {
         let room = WIDTH - 2. - 2. * MARGIN - 10. - f32::from(AVATAR) - 10. - EDGE;
         let avatar = (!source.is_null()).then(|| {
             let from = number(&source["from"]);
-            self.avatar_sized(string(&source["username"]), from, false, AVATAR)
+            self.list_avatar(string(&source["username"]), from, AVATAR)
         });
         let query = excerpt::simplified(&self.records.bookmarks.query);
         let content = column![

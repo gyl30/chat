@@ -74,7 +74,7 @@ impl App {
         let choosing = self.timeline.choosing();
         let rows = self.timeline.messages.iter().filter(|_| choosing);
         let picker = picker::Picker {
-            content: history.into(),
+            content: history,
             rows: rows
                 .map(|m| number(&m["id"]))
                 .map(|id| (reading::bubble(id), id))

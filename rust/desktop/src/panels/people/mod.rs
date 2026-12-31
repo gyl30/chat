@@ -260,7 +260,7 @@ impl App {
         let id = number(&user["id"]);
         let online = self.data.presence.is_online(id);
         Person {
-            avatar: self.avatar_sized(name(user), id, false, ROW_AVATAR),
+            avatar: self.list_avatar(name(user), id, ROW_AVATAR),
             avatar_size: ROW_AVATAR,
             on_avatar: Some(Action::Show(Dialog::User(id))),
             name: name(user).to_owned(),
