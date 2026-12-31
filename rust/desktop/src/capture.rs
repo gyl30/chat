@@ -20,6 +20,7 @@ use iced::{
 };
 use image::RgbaImage;
 use std::sync::{Arc, Weak};
+use std::time::Duration;
 use surface::{Place, Surface};
 
 const EDITOR: &str = "capture-text";
@@ -113,10 +114,15 @@ impl App {
             saving: false,
             failed: false,
         });
-        self.with_window(|main| {
+        // 先让截图按钮画回松开的样子，截到的图里才不会留下按下的颜色。
+        let grab = || async {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            screen::grab().await
+        };
+        self.with_window(move |main| {
             window::scale_factor(main).then(move |scale| {
                 let ticket = weak.clone();
-                Task::perform(screen::grab(), move |result| {
+                Task::perform(grab(), move |result| {
                     let result = result.map_err(|_| ());
                     Action::Capture(CaptureAction::Ready(ticket, scale, result))
                 })
