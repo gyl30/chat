@@ -40,14 +40,18 @@ pub struct Person<'a> {
     pub about: String,
     pub about_color: Rgb,
     pub online: bool,
-    pub trailing: Option<Ui<'a>>,
+    /// 右侧的内容和它的宽度。
+    pub trailing: Option<(Ui<'a>, f32)>,
     pub height: u16,
     pub width: f32,
 }
 
 const SIDE: f32 = 15.;
-const GAP: f32 = 12.;
+const GAP: f32 = 11.;
+const TRAILING_GAP: f32 = 12.;
 const DOT: f32 = 10.;
+/// 在线圆点超出头像右下角的距离。
+const DOT_EDGE: f32 = 2.;
 
 impl Kit {
     /// 图标在左、文字在 60 像素处的整行条目。
@@ -142,7 +146,8 @@ impl Kit {
             Some(action) => press(person.avatar).skip_focus().on_press(action).into(),
             None => person.avatar,
         };
-        let mut picture = stack![container(avatar).center(size)];
+        let mut picture =
+            stack![container(avatar).padding(Padding::from([DOT_EDGE, 0.]).right(DOT_EDGE))];
         if person.online {
             let dot = container(space::horizontal())
                 .width(DOT)
@@ -151,30 +156,34 @@ impl Kit {
                     container::background(rgb(c.online))
                         .border(border::rounded(DOT / 2.).width(2).color(rgb(c.panel)))
                 });
-            picture = picture.push(container(dot).align_right(size).align_bottom(size));
+            picture = picture.push(container(dot).align_right(Fill).align_bottom(Fill));
         }
         let room = person.width
             - 2. * SIDE
             - size
             - GAP
-            - if person.trailing.is_some() { 40. } else { 0. };
+            - person
+                .trailing
+                .as_ref()
+                .map_or(0., |(_, width)| width + TRAILING_GAP);
         let name_size = if person.avatar_size > 40 {
             Size::Title
         } else {
             Size::Body
         };
         let name = self.elide(&person.name, name_size, self.semibold_font(), room);
-        let mut labels = column![self.semibold(name, name_size)]
-            .spacing(2)
-            .width(Fill);
+        let mut labels = column![self.semibold(name, name_size)].width(Fill);
         if !person.about.is_empty() {
             let about = self.elide(&person.about, Size::Meta, self.regular_font(), room);
             labels = labels.push(self.tinted(about, Size::Meta, person.about_color));
         }
-        let content = row![picture, labels]
-            .push(person.trailing)
-            .spacing(GAP)
-            .align_y(Center);
+        let mut content =
+            row![picture, space::horizontal().width(GAP - DOT_EDGE), labels].align_y(Center);
+        if let Some((trailing, _)) = person.trailing {
+            content = content
+                .push(space::horizontal().width(TRAILING_GAP))
+                .push(trailing);
+        }
         press(container(content).center_y(Fill))
             .width(Fill)
             .height(f32::from(person.height))

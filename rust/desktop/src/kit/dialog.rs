@@ -12,6 +12,7 @@ use iced::{
 
 /// 最上层弹窗的容器名称，Tab 只在它里面移动。
 pub const TOP: &str = "dialog";
+const PROMPT: &str = "prompt";
 
 /// 危险操作前的确认。
 #[derive(Clone, Debug)]
@@ -318,28 +319,65 @@ impl App {
 
     pub(crate) fn prompt_view<'a>(&self, prompt: &'a Prompt) -> Ui<'a> {
         let kit = self.kit();
-        let submit = Action::SubmitPrompt;
-        kit.dialog(
-            prompt.title.as_str(),
-            kit.metrics().dialog.narrow_width,
-            kit.dialog_body(column![
-                kit.text(prompt.label.as_str(), Size::Body),
-                kit.input("", &prompt.value)
-                    .id("prompt")
-                    .on_input(Action::EditPrompt)
-                    .on_submit(submit.clone()),
-                kit.button_row(vec![
-                    kit.button("确定", Look::Plain).on_press(submit).into(),
-                    kit.button("取消", Look::Plain)
-                        .on_press(Action::Close)
-                        .into(),
-                ])
-            ]),
+        let field = kit
+            .input("", &prompt.value)
+            .id(PROMPT)
+            .on_input(Action::EditPrompt)
+            .on_submit(Action::SubmitPrompt);
+        kit.question(
+            &prompt.title,
+            &prompt.label,
+            field,
+            0.,
+            Action::SubmitPrompt,
         )
+    }
+
+    /// 输入框打开后立即可以输入，原有内容处于选中状态。
+    pub(crate) fn focus_prompt() -> Task<Action> {
+        operation::focus(PROMPT).chain(operation::select_all(PROMPT))
     }
 }
 
+/// 以下尺寸来自 Qt 默认样式的输入对话框，不受主题影响。
+const QUESTION_MARGIN: f32 = 8.;
+const QUESTION_SPACING: f32 = 6.;
+const QUESTION_BUTTON: f32 = 74.;
+
 impl Kit {
+    /// 说明、一个输入控件、确定和取消，宽度由内容决定。
+    pub(crate) fn question<'a>(
+        self,
+        title: &'a str,
+        label: &'a str,
+        field: impl Into<Ui<'a>>,
+        field_width: f32,
+        submit: Action,
+    ) -> Ui<'a> {
+        let button = |text, action| {
+            self.button(text, Look::Plain)
+                .width(QUESTION_BUTTON)
+                .on_press(action)
+        };
+        let width = field_width
+            .max(2. * QUESTION_BUTTON + QUESTION_SPACING)
+            .max(self.width(label, Size::Body, self.regular_font()).ceil());
+        let buttons = row![
+            space::horizontal(),
+            button("确定", submit),
+            button("取消", Action::Close)
+        ]
+        .spacing(QUESTION_SPACING);
+        let body = column![self.text(label, Size::Body), field.into(), buttons]
+            .spacing(QUESTION_SPACING)
+            .padding(QUESTION_MARGIN);
+        self.dialog_box(
+            column![self.dialog_title(title, None), body],
+            width + 2. * QUESTION_MARGIN + 2.,
+            Length::Shrink,
+        )
+    }
+
     /// 弹窗开头的圆形图标、说明和提示。
     pub(crate) fn intro<'a>(
         self,

@@ -171,7 +171,7 @@ impl Avatars {
         }
     }
 
-    fn list(&mut self, rows: &[Value], session: &Session) -> Task<Action> {
+    pub(super) fn list(&mut self, rows: &[Value], session: &Session) -> Task<Action> {
         Task::batch(rows.iter().filter_map(|u| {
             let id = number(&u["id"]);
             let key = match string(&u["kind"]) {
@@ -191,14 +191,6 @@ impl Avatars {
 }
 
 impl App {
-    pub(in crate::media) fn target(&self, group: bool) -> Avatar {
-        if group {
-            Avatar::Group(self.timeline.id)
-        } else {
-            Avatar::User(self.user)
-        }
-    }
-
     pub(crate) fn avatar(&self, name: &str, id: i64, group: bool) -> Ui<'_> {
         self.avatar_sized(name, id, group, self.skin().metrics.chat.title_icon)
     }
@@ -261,7 +253,10 @@ impl App {
         }
         row![
             image,
-            view::link("更换头像", Action::Media(MediaAction::Choose(group))),
+            view::link(
+                "更换头像",
+                Action::Media(MediaAction::Choose(group.then_some(self.timeline.id)))
+            ),
             view::danger("清除头像", "clear_avatar", params)
         ]
         .align_y(iced::Center)

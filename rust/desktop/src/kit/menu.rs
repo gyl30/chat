@@ -10,6 +10,7 @@ const ROW: f32 = 36.;
 const SEPARATOR: f32 = 11.;
 const GLYPH: u16 = 22;
 const TEXT_LEFT: f32 = 48.;
+const PLAIN_TEXT_LEFT: f32 = 22.;
 const TEXT_RIGHT: f32 = 34.;
 
 #[derive(Clone, Debug)]
@@ -269,6 +270,15 @@ fn step(entries: &[Entry], from: Option<usize>, down: bool) -> Option<usize> {
         .find(|&index| entries[index].selectable())
 }
 
+/// 只有带图标的菜单才留出图标列。
+fn text_left(entries: &[Entry]) -> f32 {
+    if entries.iter().any(|entry| entry.icon.is_some()) {
+        TEXT_LEFT
+    } else {
+        PLAIN_TEXT_LEFT
+    }
+}
+
 fn height(entries: &[Entry]) -> f32 {
     2. * EDGE + entries.iter().map(Entry::height).sum::<f32>()
 }
@@ -308,7 +318,10 @@ impl Kit {
             .iter()
             .map(|entry| self.width(&entry.label, Size::Body, font))
             .fold(0., f32::max);
-        iced::Size::new(TEXT_LEFT + text.ceil() + TEXT_RIGHT, height(entries))
+        iced::Size::new(
+            text_left(entries) + text.ceil() + TEXT_RIGHT,
+            height(entries),
+        )
     }
 
     fn menu_panel<'a>(
@@ -337,7 +350,7 @@ impl Kit {
             };
             let glyph: Ui<'_> = match entry.icon {
                 Some(icon) => self.glyph(icon, GLYPH, rgb(ink)).into(),
-                None => space::horizontal().width(f32::from(GLYPH)).into(),
+                None => space::horizontal().width(0).into(),
             };
             let label = self.tinted(
                 entry.label.as_str(),
@@ -346,7 +359,8 @@ impl Kit {
             );
             let mut line = row![
                 glyph,
-                space::horizontal().width(TEXT_LEFT - EDGE - f32::from(GLYPH)),
+                space::horizontal()
+                    .width(text_left(entries) - EDGE - entry.icon.map_or(0., |_| f32::from(GLYPH))),
                 label,
                 space::horizontal()
             ]

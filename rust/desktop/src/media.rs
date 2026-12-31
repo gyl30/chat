@@ -88,7 +88,8 @@ pub(super) enum MediaAction {
     Notifications(bool),
     CloseToTray(bool),
     Preview(bool),
-    Choose(bool),
+    /// 选择头像图片，参数是群聊编号，没有时为自己的头像。
+    Choose(Option<i64>),
     Uploaded(u64, Avatar, Result<Option<i64>, String>),
     Fetched(u64, Avatar, i64, Option<(i64, Option<::image::RgbaImage>)>),
     Loaded(u64, i64, Result<Handle, Status>),
@@ -189,7 +190,7 @@ impl App {
         match action {
             Choose(group) if !self.media.avatars.editing => {
                 self.media.avatars.editing = true;
-                let key = self.target(group);
+                let key = group.map_or(Avatar::User(self.user), Avatar::Group);
                 return Task::perform(avatar::edit(session.transfer.clone(), key), move |r| {
                     Action::Media(Uploaded(id, key, r))
                 });
@@ -279,6 +280,14 @@ impl App {
             _ => {}
         }
         Task::none()
+    }
+
+    /// 弹窗直接收到的用户列表不经过事件，需要在这里读取头像。
+    pub(super) fn observe_avatars(&mut self, users: &[Value]) -> Task<Action> {
+        match &self.media.session {
+            Some(session) => self.media.avatars.list(users, session),
+            None => Task::none(),
+        }
     }
 
     pub(super) fn media_tools(&self) -> Ui<'_> {

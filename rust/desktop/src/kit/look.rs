@@ -60,6 +60,18 @@ impl Look {
 }
 
 impl Kit {
+    /// 列表行：当前行只用选中底色表示，不画焦点框。
+    pub(crate) fn list_row(self, selected: bool) -> impl Fn(Status, bool) -> Face {
+        move |status, focused| {
+            let look = if selected || focused {
+                Look::RowSelected
+            } else {
+                Look::Row
+            };
+            self.face(look, status, false)
+        }
+    }
+
     pub(crate) fn face(self, look: Look, status: Status, focused: bool) -> Face {
         let c = self.colors();
         let radius = &self.metrics().radius;

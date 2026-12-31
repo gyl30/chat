@@ -19,6 +19,8 @@ use iced::{
 use std::time::{Duration, Instant};
 
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+/// 与 Qt 的 startDragDistance 相同。
+const DRAG_DISTANCE: f32 = 10.;
 
 /// 触发时控件所在的位置和指针位置，菜单据此决定从哪里弹出。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,6 +47,8 @@ pub struct Press<'a> {
     on_press: Option<Handler<'a>>,
     on_double: Option<Handler<'a>>,
     on_context: Option<Handler<'a>>,
+    on_enter: Option<Handler<'a>>,
+    on_drag: Option<Handler<'a>>,
     width: Length,
     height: Length,
     padding: Padding,
@@ -54,7 +58,7 @@ pub struct Press<'a> {
 
 #[derive(Default)]
 struct State {
-    pressed: bool,
+    pressed: Option<Point>,
     focused: bool,
     last_click: Option<Instant>,
     shown: Option<(Status, bool)>,
@@ -79,6 +83,8 @@ pub(crate) fn press<'a>(content: impl Into<Ui<'a>>) -> Press<'a> {
         on_press: None,
         on_double: None,
         on_context: None,
+        on_enter: None,
+        on_drag: None,
         width: Length::Shrink,
         height: Length::Shrink,
         padding: Padding::ZERO,
@@ -119,6 +125,18 @@ impl<'a> Press<'a> {
         self
     }
 
+    /// 聚焦后按回车时执行，没有时与点按相同。
+    pub(crate) fn on_enter(mut self, action: Action) -> Self {
+        self.on_enter = Some(Box::new(move |_| action.clone()));
+        self
+    }
+
+    /// 按住并移动一段距离后执行一次，之后松开不再算作点按。
+    pub(crate) fn on_drag(mut self, action: Action) -> Self {
+        self.on_drag = Some(Box::new(move |_| action.clone()));
+        self
+    }
+
     pub(crate) fn width(mut self, width: impl Into<Length>) -> Self {
         self.width = width.into();
         self
@@ -154,7 +172,7 @@ impl<'a> Press<'a> {
             Status::Disabled
         } else if !cursor.is_over(layout.bounds()) {
             Status::Idle
-        } else if state.pressed {
+        } else if state.pressed.is_some() {
             Status::Pressed
         } else {
             Status::Hovered
@@ -255,13 +273,13 @@ impl Widget<Action, iced::Theme, iced::Renderer> for Press<'_> {
                 Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
                     if self.on_press.is_some() && cursor.is_over(bounds) =>
                 {
-                    state.pressed = true;
+                    state.pressed = local;
                     shell.capture_event();
                 }
                 Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
-                    if state.pressed =>
+                    if state.pressed.is_some() =>
                 {
-                    state.pressed = false;
+                    state.pressed = None;
                     if cursor.is_over(bounds) {
                         let now = Instant::now();
                         let repeated = state
@@ -277,6 +295,15 @@ impl Widget<Action, iced::Theme, iced::Renderer> for Press<'_> {
                         }
                     }
                     shell.capture_event();
+                }
+                Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                    if let (Some(from), Some(at), Some(drag)) =
+                        (state.pressed, local, &self.on_drag)
+                        && from.distance(at) > DRAG_DISTANCE
+                    {
+                        state.pressed = None;
+                        shell.publish(drag(spot));
+                    }
                 }
                 Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right))
                     if cursor.is_over(bounds) =>
@@ -297,6 +324,9 @@ impl Widget<Action, iced::Theme, iced::Renderer> for Press<'_> {
                         keyboard::Key::Named(Named::ContextMenu) => self.on_context.as_ref(),
                         keyboard::Key::Named(Named::F10) if modifiers.shift() => {
                             self.on_context.as_ref()
+                        }
+                        keyboard::Key::Named(Named::Enter) if self.on_enter.is_some() => {
+                            self.on_enter.as_ref()
                         }
                         _ if chosen => self.on_press.as_ref(),
                         _ => None,
@@ -422,7 +452,7 @@ impl Kit {
             self.text(label, Size::Body)
         };
         let height = f32::from(self.metrics().control.button) + 2. * look.border();
-        press(iced::widget::container(label).center_y(iced::Fill))
+        press(iced::widget::container(label).center(iced::Fill))
             .height(height)
             .padding([0., look.side_padding() + look.border()])
             .look(self, look)
