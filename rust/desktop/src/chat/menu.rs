@@ -1,5 +1,5 @@
 use super::*;
-use iced::widget::{column, mouse_area, opaque, stack};
+use iced::widget::{column, mouse_area, opaque, scrollable, stack};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Menu {

@@ -9,7 +9,7 @@ use crate::view::*;
 pub(super) use edit::EditDraft;
 use iced::{
     Center, Fill,
-    widget::{button, column, container, row, scrollable, space, text},
+    widget::{button, column, container, row, space, text},
 };
 pub(super) use menu::{Bookmark, Menu};
 
@@ -157,7 +157,10 @@ impl App {
         if let Some(tasks) = self.file_tasks(Some(id)) {
             history = history.push(tasks)
         }
-        let messages = scrollable(history)
+        let messages = self
+            .kit()
+            .scroll(history)
+            .overlay()
             .id("messages")
             .width(Fill)
             .height(Fill)

@@ -3,8 +3,8 @@ use crate::{Action, appearance::rgb, view::margins};
 use iced::{
     Center, Color, Fill, Length, Padding, Pixels, Point, Rectangle, Renderer, Theme, border, mouse,
     widget::{
-        TextInput, canvas, column, container, row, scrollable, space, stack, text::LineHeight,
-        text_input, tooltip,
+        TextInput, canvas, column, container, row, space, stack, text::LineHeight, text_input,
+        tooltip,
     },
 };
 
@@ -101,64 +101,6 @@ impl Kit {
         .padding(0)
         .delay(std::time::Duration::from_millis(700))
         .into()
-    }
-
-    /// 纵向滚动区，滚动条细窄且不占内容宽度。
-    pub(crate) fn scroll<'a>(
-        self,
-        content: impl Into<Ui<'a>>,
-    ) -> scrollable::Scrollable<'a, Action> {
-        scrollable(content)
-            .direction(scrollable::Direction::Vertical(
-                scrollable::Scrollbar::new()
-                    .width(8)
-                    .scroller_width(6)
-                    .margin(0),
-            ))
-            .style(self.scroll_style())
-    }
-
-    pub(crate) fn scroll_style(
-        self,
-    ) -> impl Fn(&Theme, scrollable::Status) -> scrollable::Style + 'static {
-        let radius = &self.metrics().radius;
-        move |theme, status| {
-            let active = matches!(
-                status,
-                scrollable::Status::Hovered {
-                    is_vertical_scrollbar_hovered: true,
-                    ..
-                } | scrollable::Status::Dragged {
-                    is_vertical_scrollbar_dragged: true,
-                    ..
-                }
-            );
-            let rail = scrollable::Rail {
-                background: None,
-                border: border::rounded(0),
-                scroller: scrollable::Scroller {
-                    background: Color::from_rgba8(
-                        128,
-                        128,
-                        128,
-                        if active { 170. / 255. } else { 110. / 255. },
-                    )
-                    .into(),
-                    border: border::rounded(if active {
-                        radius.small
-                    } else {
-                        radius.scroll_handle
-                    }),
-                },
-            };
-            scrollable::Style {
-                container: container::Style::default(),
-                vertical_rail: rail,
-                horizontal_rail: rail,
-                gap: None,
-                ..scrollable::default(theme, status)
-            }
-        }
     }
 
     pub(crate) fn divider<'a>(self) -> Ui<'a> {
