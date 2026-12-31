@@ -193,6 +193,23 @@ impl App {
         }
     }
 
+    /// 拖着文件经过窗口时，在消息列表左上角提示。
+    pub(crate) fn drop_hint(&self) -> Option<crate::kit::Ui<'_>> {
+        use iced::widget::container;
+        if !self.files.hovering || !self.in_chat() || !self.can_type() {
+            return None;
+        }
+        let kit = self.kit();
+        let colors = kit.colors();
+        let label = container(kit.text("松开发送文件", kit::Size::Body))
+            .padding(9)
+            .style(move |_| {
+                container::background(rgb(colors.canvas))
+                    .border(iced::border::width(1).color(rgb(colors.border)))
+            });
+        Some(container(label).padding(12).into())
+    }
+
     /// 截图完成后加入待发送的图片。
     pub(crate) fn stage_image(&mut self, image: ::image::RgbaImage) -> Task<Action> {
         let room = self.timeline.id;

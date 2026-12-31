@@ -22,7 +22,6 @@ mod timeline;
 mod updates;
 mod view;
 
-use chat::Menu;
 use chat_client::channel::Access;
 use chat_client::{Client, Command, Draft, Event, Login, Pending};
 use chat_ui_media::scale::UiScale;
@@ -114,7 +113,6 @@ enum Field {
     CurrentPassword,
     NewPassword,
     RepeatPassword,
-    Edit,
 }
 
 #[derive(Clone, Debug)]
@@ -125,9 +123,7 @@ enum Action {
     CancelDrag,
     Connect,
     ChangePassword,
-    EditLast,
-    SaveEdit(i64, Option<chat_client::MessageRevision>),
-    ContinueEdit,
+    Attach(chat::AttachAction),
     ToggleRegistration,
     SelectAccount(String),
     Frame(frame::Control),
@@ -177,7 +173,6 @@ enum Action {
     DoubleClick(i64),
     Context(i64),
     Chat(chat::ChatAction),
-    Menu(Menu),
     Sidebar(SidebarAction),
     Adjacent(bool),
     MentionEveryone,
@@ -267,13 +262,11 @@ struct Timeline {
     has_newer: bool,
     anchor: Option<i64>,
     selected: i64,
-    menu: Menu,
     /// 打开的消息菜单所针对的消息。
     subject: Option<chat::Subject>,
     bookmark: chat::Bookmark,
     receipts: chat_client::Receipts,
     typing: chat_client::Typing,
-    edit: chat::EditDraft,
 }
 
 #[derive(Default)]
@@ -332,6 +325,8 @@ struct App {
     positions: HashMap<i64, reading::Position>,
     recent: chat_client::Recent<Timeline>,
     drafts: HashMap<i64, Draft>,
+    editing: chat::EditDraft,
+    attach: chat::AttachHover,
     editor: iced::widget::text_editor::Content,
     pending: Vec<Pending>,
     unsaved: BTreeSet<i64>,
@@ -579,7 +574,6 @@ impl App {
         let paused = in_chat && !self.can_read();
         let login = self.user == 0;
         let depth = self.dialogs.len();
-        let editing = self.timeline.menu == Menu::Edit;
         let task = self.handle(action);
         if self.user == 0 {
             self.capture.cancel();
@@ -596,8 +590,12 @@ impl App {
         if self.popup.is_none() {
             self.timeline.subject = None;
         }
-        if editing && self.timeline.menu != Menu::Edit {
-            self.timeline.edit = chat::EditDraft::default();
+        if !self
+            .dialogs
+            .iter()
+            .any(|dialog| matches!(dialog, Dialog::EditMessage(_)))
+        {
+            self.editing = chat::EditDraft::default();
         }
         if !self.dialogs.contains(&Dialog::Preview) {
             self.drop_viewer();
@@ -639,7 +637,7 @@ impl App {
         if self.sidebar.drawer_open() {
             match action {
                 Action::Edit(_)
-                | Action::EditLast
+                | Action::Chat(chat::ChatAction::Edit(_))
                 | Action::Input(..)
                 | Action::Send
                 | Action::StartCapture
@@ -647,7 +645,6 @@ impl App {
                 | Action::Latest
                 | Action::NextHit(_)
                 | Action::CopySelection
-                | Action::Menu(_)
                 | Action::Detail
                 | Action::Files(files::FileAction::Paste) => {
                     return Task::none();
@@ -655,7 +652,6 @@ impl App {
                 _ => {}
             }
         }
-        self.timeline.menu.dismiss_on(&action);
         match action {
             Action::Frame(frame::Control::Close) if self.desktop.hide_on_close() => {
                 return self
@@ -695,7 +691,6 @@ impl App {
                     return self.open(next, None).chain(sidebar::reveal(next));
                 }
             }
-            Action::Menu(menu) => return self.toggle_menu(menu),
             Action::Context(mid) => {
                 let subject = chat::Subject {
                     message: if mid == 0 {
@@ -866,13 +861,6 @@ impl App {
                 if self.records.form.dragging.take().is_some() {
                     return Task::none();
                 }
-                if self.timeline.menu == Menu::Edit && self.timeline.edit.confirm.take().is_some() {
-                    return operation::focus("edit-message");
-                }
-                if self.timeline.menu != Menu::Closed {
-                    self.timeline.menu = Menu::Closed;
-                    return Task::none();
-                }
                 if !self.in_chat() {
                     return self.close_top();
                 }
@@ -900,12 +888,7 @@ impl App {
             Action::InsertEmoji(value) => return self.insert_emoji(value),
             Action::StartMention(spot) => return Task::done(self.mention_menu(spot)),
             Action::Mention(name) => return self.insert_mention(&name),
-            Action::EditLast => return self.edit_last_message(),
-            Action::SaveEdit(id, revision) => self.save_edit(id, revision),
-            Action::ContinueEdit => {
-                self.timeline.edit.confirm = None;
-                return operation::focus("edit-message");
-            }
+            Action::Attach(action) => return self.attach_update(action),
             Action::Edit(change) => self.edit(change),
             Action::Compose(_) | Action::Format | Action::MentionAll | Action::Reply(_) => {
                 self.change_draft(action);
@@ -1017,7 +1000,6 @@ impl App {
             Field::CurrentPassword => &mut self.form.current_password,
             Field::NewPassword => &mut self.form.new_password,
             Field::RepeatPassword => &mut self.form.repeat_password,
-            Field::Edit => &mut self.timeline.edit.text,
         };
         *target = value;
     }

@@ -47,6 +47,7 @@ pub struct Press<'a> {
     on_double: Option<Handler<'a>>,
     on_context: Option<Handler<'a>>,
     on_enter: Option<Handler<'a>>,
+    on_hover: Option<Box<dyn Fn(Option<Spot>) -> Action + 'a>>,
     on_drag: Option<Handler<'a>>,
     on_drop: Option<Action>,
     width: Length,
@@ -64,6 +65,7 @@ struct State {
     pressed: Option<Point>,
     focused: bool,
     last_click: Option<Instant>,
+    hovered: bool,
     shown: Option<(Status, bool)>,
 }
 
@@ -87,6 +89,7 @@ pub(crate) fn press<'a>(content: impl Into<Ui<'a>>) -> Press<'a> {
         on_double: None,
         on_context: None,
         on_enter: None,
+        on_hover: None,
         on_drag: None,
         on_drop: None,
         width: Length::Shrink,
@@ -132,6 +135,12 @@ impl<'a> Press<'a> {
     }
 
     /// 聚焦后按回车时执行，没有时与点按相同。
+    /// 指针进入时带有控件位置，离开时为空。
+    pub(crate) fn on_hover(mut self, action: impl Fn(Option<Spot>) -> Action + 'a) -> Self {
+        self.on_hover = Some(Box::new(action));
+        self
+    }
+
     pub(crate) fn on_enter(mut self, action: Action) -> Self {
         self.on_enter = Some(Box::new(move |_| action.clone()));
         self
@@ -382,6 +391,13 @@ impl Widget<Action, iced::Theme, iced::Renderer> for Press<'_> {
                     }
                 }
                 _ => {}
+            }
+        }
+        if let Some(handler) = &self.on_hover {
+            let hovered = self.on_press.is_some() && cursor.is_over(bounds);
+            if state.hovered != hovered {
+                state.hovered = hovered;
+                shell.publish(handler(hovered.then_some(spot)));
             }
         }
         let status = self.status(state, layout, cursor);

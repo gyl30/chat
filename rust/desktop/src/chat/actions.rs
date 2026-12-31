@@ -4,7 +4,7 @@ use crate::kit::{Entry, Size, icon};
 
 #[derive(Clone, Debug)]
 pub(crate) enum ChatAction {
-    Edit(i64),
+    Edit(EditAction),
     Copy(String),
     Pick(Pick),
     /// 询问后撤回所选消息。
@@ -32,10 +32,7 @@ struct Tool {
 impl App {
     pub(crate) fn chat_update(&mut self, action: ChatAction) -> Task<Action> {
         match action {
-            ChatAction::Edit(id) => {
-                self.timeline.selected = id;
-                return self.toggle_menu(Menu::Edit);
-            }
+            ChatAction::Edit(action) => return self.edit_update(action),
             ChatAction::Copy(text) => return iced::clipboard::write(text),
             ChatAction::Pick(Pick::Press(id)) => {
                 self.timeline.press_row(id, self.modifiers.shift());

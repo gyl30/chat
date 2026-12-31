@@ -1,4 +1,5 @@
 mod actions;
+mod attach;
 mod edit;
 mod header;
 mod menu;
@@ -12,12 +13,13 @@ mod wallpaper;
 use super::*;
 use crate::view::*;
 pub(super) use actions::{ChatAction, Pick};
-pub(super) use edit::EditDraft;
+pub(super) use attach::{AttachAction, AttachHover};
+pub(super) use edit::{CLEARED, EditAction, EditDraft};
 use iced::{
     Center, Fill,
     widget::{column, container, row, space},
 };
-pub(super) use menu::{Bookmark, Menu, Subject};
+pub(super) use menu::{Bookmark, Subject};
 pub(super) use rows::Event as RowEvent;
 
 impl App {
@@ -44,11 +46,8 @@ impl App {
             .push(self.connection_pill())
             .push(self.pinned_bar(c))
             .push(self.status_line())
-            .push(self.feed(access));
-        let mut body = column![body];
-        if self.timeline.menu == Menu::Edit {
-            body = body.push(self.timeline.edit.controls(self.timeline.selected));
-        }
+            .push(iced::widget::stack![self.feed(access)].push(self.drop_hint()));
+        let body = column![body];
         container(body.push(self.compose()))
             .width(Fill)
             .height(Fill)

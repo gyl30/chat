@@ -29,15 +29,26 @@ impl App {
         lit: bool,
         action: impl Fn(kit::Spot) -> Action + 'a,
     ) -> Ui<'a> {
+        let button = self.tool_button(icon, color, lit, enabled.then_some(action));
+        self.kit().tooltip(button, hint)
+    }
+
+    fn tool_button<'a>(
+        &self,
+        icon: kit::Glyph,
+        color: chat_theme::Rgb,
+        lit: bool,
+        action: Option<impl Fn(kit::Spot) -> Action + 'a>,
+    ) -> kit::Press<'a> {
         let kit = self.kit();
         let sizes = &kit.metrics().compose;
-        let ink = if enabled {
+        let ink = if action.is_some() {
             color
         } else {
             kit.colors().text_muted
         };
         let glyph = kit.glyph(icon, kit.metrics().icon.toolbar, rgb(ink));
-        let mut button = kit::press(
+        let button = kit::press(
             container(glyph)
                 .center_x(f32::from(sizes.button_width))
                 .center_y(f32::from(sizes.button_height)),
@@ -46,10 +57,10 @@ impl App {
             let status = if lit { Status::Hovered } else { status };
             kit.face(kit::Look::Compose, status, focused)
         });
-        if enabled {
-            button = button.on_press_at(action);
+        match action {
+            Some(action) => button.on_press_at(action),
+            None => button,
         }
-        kit.tooltip(button, hint)
     }
 
     /// 输入栏里可以保持按下的文字按钮。
@@ -217,19 +228,16 @@ impl App {
                 Action::Files(files::FileAction::Pick)
             });
         }
-        self.compose_tool(icon, "附件", enabled, false, |spot| {
-            Popup::below(
-                spot,
-                vec![
-                    kit::Entry::new(
-                        icon!("attach"),
-                        "文件",
-                        Action::Files(files::FileAction::Pick),
-                    ),
-                    kit::Entry::new(icon!("poll"), "投票", Action::Show(Dialog::Poll)),
-                ],
+        let open = |spot| Popup::below(spot, attach::entries());
+        let button = self
+            .tool_button(
+                icon,
+                self.kit().colors().toolbar_icon,
+                false,
+                enabled.then_some(open),
             )
-        })
+            .on_hover(|spot| Action::Attach(AttachAction::Hover(spot)));
+        self.kit().tooltip(button, "附件")
     }
 
     fn input_strip(&self, draft: &Draft, posting: Posting) -> Ui<'_> {
@@ -242,6 +250,7 @@ impl App {
         let gap = f32::from(sizes.input_spacing);
 
         let field = row![self.attach_button(access, allowed), self.editor()]
+            .width(Fill)
             .align_y(Center)
             .spacing(f32::from(sizes.field_spacing));
         let mut tools =

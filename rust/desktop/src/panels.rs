@@ -34,6 +34,7 @@ impl App {
             Dialog::Poll => return self.poll_form(),
             Dialog::Prompt(prompt) => return self.prompt_view(prompt),
             Dialog::Preview => return self.viewer_dialog(),
+            Dialog::EditMessage(_) => return self.edit_dialog(),
             Dialog::Settings => ("个人设置", self.settings()),
             Dialog::Search => ("搜索聊天记录", self.search(false)),
             Dialog::Bookmarks => ("我的收藏", self.search(true)),

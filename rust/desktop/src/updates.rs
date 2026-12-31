@@ -394,7 +394,7 @@ impl App {
         self.records.results = None;
         self.timeline = Timeline::default();
         self.page_changes.clear();
-        self.close_dialogs();
+        self.close_room_dialogs();
     }
 
     pub(super) fn remove_conversation(&mut self, id: i64) {
@@ -440,6 +440,7 @@ impl App {
                     {
                         self.call("get_members", json!({"conversation":self.timeline.id}));
                     } else if p["action"] == "clear" {
+                        self.lose_edit(chat::CLEARED);
                         self.timeline.messages.clear();
                         self.page_changes.clear();
                         self.go_latest();

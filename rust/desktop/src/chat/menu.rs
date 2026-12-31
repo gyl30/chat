@@ -5,13 +5,6 @@ use crate::kit::{Entry, Popup, Spot, icon};
 const REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "😮", "😢", "🎉"];
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Menu {
-    #[default]
-    Closed,
-    Edit,
-}
-
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Bookmark {
     #[default]
     Unavailable,
@@ -29,42 +22,6 @@ pub(crate) struct Subject {
     pub selection: String,
 }
 
-impl Menu {
-    pub(crate) fn dismiss_on(&mut self, action: &Action) {
-        // 切换窗口不是放弃编辑，未保存的修改须保留。
-        if *self == Self::Edit && matches!(action, Action::Focus(false)) {
-            return;
-        }
-        if matches!(
-            action,
-            Action::Search(_)
-                | Action::ToggleSelection(_)
-                | Action::Context(_)
-                | Action::Show(_)
-                | Action::StartCapture
-                | Action::Media(media::MediaAction::Record)
-                | Action::Files(
-                    files::FileAction::Pick
-                        | files::FileAction::Paste
-                        | files::FileAction::Download(_, _)
-                        | files::FileAction::Drop(_)
-                )
-                | Action::Format
-                | Action::MentionAll
-                | Action::Edit(_)
-                | Action::Send
-                | Action::Reply(_)
-                | Action::Copy(_)
-                | Action::Call(_, _)
-                | Action::Unpin { .. }
-                | Action::Confirm(_, _, _)
-                | Action::Focus(false)
-        ) {
-            *self = Self::Closed;
-        }
-    }
-}
-
 /// 去掉开头、结尾和连续的分隔线。
 fn tidy(entries: Vec<Vec<Entry>>) -> Vec<Entry> {
     let mut result = Vec::new();
@@ -78,23 +35,6 @@ fn tidy(entries: Vec<Vec<Entry>>) -> Vec<Entry> {
 }
 
 impl App {
-    pub(crate) fn toggle_menu(&mut self, menu: Menu) -> Task<Action> {
-        if !self.in_chat() || (menu == Menu::Edit && self.timeline.selected == 0) {
-            return Task::none();
-        }
-        self.timeline.menu = if menu == self.timeline.menu {
-            Menu::Closed
-        } else {
-            menu
-        };
-        if self.timeline.menu == Menu::Edit {
-            let message = find(&self.timeline.messages, self.timeline.selected);
-            self.timeline.edit = EditDraft::new(message);
-            return operation::focus("edit-message");
-        }
-        Task::none()
-    }
-
     /// 键盘打开菜单时没有指针位置，菜单出现在聊天区中间。
     pub(crate) fn chat_centre(&self) -> Spot {
         let cursor = iced::Point::new(
@@ -156,6 +96,7 @@ impl App {
 
     /// 消息、权限或连接变化后更新打开的菜单和已读成员，消息已不在时关闭。
     pub(crate) fn sync_message_menu(&mut self) {
+        self.sync_edit();
         if self.viewed_message().is_some_and(|viewed| {
             self.timeline.messages.is_empty()
                 || find(&self.timeline.messages, viewed)["deleted"] == true
@@ -173,7 +114,6 @@ impl App {
         };
         if gone(self.timeline.selected) {
             self.timeline.selected = 0;
-            self.timeline.menu = Menu::Closed;
         }
         if let Some(&Dialog::Readers(id)) = self.dialog()
             && !self.can_show_readers(find(&self.timeline.messages, id))
@@ -214,7 +154,7 @@ impl App {
             first.push(Entry::new(
                 icon!("edit"),
                 "编辑",
-                Action::Chat(ChatAction::Edit(mid)),
+                Action::Chat(ChatAction::Edit(EditAction::Open(mid))),
             ));
         }
         let text = selection::copied_text(m);
@@ -411,17 +351,15 @@ mod tests {
             json!({"id":2,"from":2,"deleted":true}),
             json!({"id":3,"from":1,"content":"message","text":"收到"}),
         ];
-        let _ = app.update(Action::EditLast);
-        assert_eq!(app.timeline.menu, Menu::Edit);
-        assert_eq!(app.timeline.edit.text, "可编辑");
-        let _ = app.update(Action::Escape);
+        let _ = app.update(Action::Chat(ChatAction::Edit(EditAction::Last)));
+        assert_eq!(app.dialog(), Some(&Dialog::EditMessage(1)));
+        assert_eq!(app.editing.text.text(), "可编辑");
         let _ = app.update(Action::Escape);
         app.timeline
             .messages
             .push(json!({"id":4,"from":2,"content":"message","forwarded_user":3}));
-        let _ = app.update(Action::EditLast);
-        assert_eq!(app.timeline.menu, Menu::Closed);
-        assert_eq!(app.timeline.selected, 0);
+        let _ = app.update(Action::Chat(ChatAction::Edit(EditAction::Last)));
+        assert!(app.in_chat());
     }
 
     #[test]

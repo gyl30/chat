@@ -1,50 +1,37 @@
 use super::*;
+use crate::kit::{Look, Size};
 use chat_client::MessageRevision;
+use iced::widget::{
+    column,
+    text_editor::{self, Content},
+};
 
+const REMOVED: &str = "此消息已不在当前可访问的会话中，无法保存。";
+const RETRACTED: &str = "此消息已撤回，无法保存。";
+pub(crate) const CLEARED: &str = "聊天记录已清空，无法保存此消息。";
+
+/// 编辑消息弹窗的内容。
 #[derive(Default)]
 pub(crate) struct EditDraft {
-    pub text: String,
+    message: i64,
+    pub text: Content,
     original: String,
     revision: MessageRevision,
-    pub confirm: Option<MessageRevision>,
+    /// 最近一次保存没有成功的原因。
+    pub notice: &'static str,
+    /// 消息已经不能保存。
+    pub gone: bool,
 }
 
-impl EditDraft {
-    pub(super) fn new(message: &Value) -> Self {
-        let text = string(&message["text"]).to_owned();
-        Self {
-            original: text.clone(),
-            text,
-            revision: MessageRevision::of(message),
-            confirm: None,
-        }
-    }
-
-    pub(super) fn controls(&self, message: i64) -> Ui<'static> {
-        let save = Action::SaveEdit(message, self.confirm);
-        if self.confirm.is_some() {
-            row![
-                hint("此消息已在其他设备上修改。继续保存将覆盖最新内容。"),
-                space::horizontal(),
-                link("返回编辑", Action::ContinueEdit),
-                btn("继续保存", save),
-            ]
-            .spacing(6)
-            .align_y(Center)
-            .into()
-        } else {
-            row![
-                input("修改消息", &self.text, Field::Edit)
-                    .id("edit-message")
-                    .on_submit(save.clone()),
-                btn("保存编辑", save),
-                link("取消", Action::Menu(Menu::Closed)),
-            ]
-            .spacing(6)
-            .align_y(Center)
-            .into()
-        }
-    }
+#[derive(Clone, Debug)]
+pub(crate) enum EditAction {
+    /// 编辑自己最近的一条消息。
+    Last,
+    Open(i64),
+    Change(text_editor::Action),
+    Save,
+    /// 确认覆盖其他设备上的修改。
+    Overwrite,
 }
 
 impl App {
@@ -58,161 +45,243 @@ impl App {
             && number(&m["forwarded_user"]) == 0
     }
 
-    pub(crate) fn edit_last_message(&mut self) -> Task<Action> {
-        if self.timeline.menu != Menu::Closed || !self.timeline.selection.is_empty() {
-            return Task::none();
+    pub(crate) fn edit_update(&mut self, action: EditAction) -> Task<Action> {
+        match action {
+            EditAction::Last => {
+                let latest = self
+                    .timeline
+                    .messages
+                    .iter()
+                    .rev()
+                    .find(|m| m["from"] == self.user && m["deleted"] != true)
+                    .filter(|m| self.editable(m))
+                    .map(|m| number(&m["id"]));
+                if let Some(id) = latest
+                    && self.in_chat()
+                    && self.timeline.selection.is_empty()
+                {
+                    return self.edit_update(EditAction::Open(id));
+                }
+            }
+            EditAction::Open(id) => {
+                let message = find(&self.timeline.messages, id);
+                if !self.editable(message) {
+                    return Task::none();
+                }
+                let original = string(&message["text"]).to_owned();
+                let mut text = Content::with_text(&original);
+                text.perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
+                self.editing = EditDraft {
+                    message: id,
+                    text,
+                    original,
+                    revision: MessageRevision::of(message),
+                    ..EditDraft::default()
+                };
+                self.push_dialog(Dialog::EditMessage(id));
+                return operation::focus("edit-message");
+            }
+            EditAction::Change(change) => self.editing.text.perform(change),
+            EditAction::Save => return self.save_edit(false),
+            EditAction::Overwrite => return self.save_edit(true),
         }
-        let Some(latest) = self
-            .timeline
-            .messages
-            .iter()
-            .rev()
-            .find(|m| m["from"] == self.user && m["deleted"] != true)
-            .filter(|m| self.editable(m))
-        else {
-            return Task::none();
-        };
-        self.timeline.selected = number(&latest["id"]);
-        self.toggle_menu(Menu::Edit)
+        Task::none()
     }
 
-    pub(crate) fn save_edit(&mut self, id: i64, confirmation: Option<MessageRevision>) {
-        if self.timeline.menu != Menu::Edit
-            || self.timeline.selected != id
-            || self.timeline.edit.confirm != confirmation
-        {
-            return;
+    fn save_edit(&mut self, overwrite: bool) -> Task<Action> {
+        if self.editing.gone || self.dialog() != Some(&Dialog::EditMessage(self.editing.message)) {
+            return Task::none();
         }
-        let message = find(&self.timeline.messages, id);
-        if !self.editable(message) {
-            self.fail("当前无法修改这条消息");
-            return;
+        let text = self.editing.text.text();
+        if text == self.editing.original {
+            self.pop_dialog();
+            return Task::none();
         }
-        let edit = &mut self.timeline.edit;
-        let revision = MessageRevision::of(message);
-        if edit.text == edit.original || edit.text == string(&message["text"]) {
-            self.timeline.menu = Menu::Closed;
-            self.timeline.selected = 0;
-        } else if edit.text.is_empty() || edit.text.contains('\0') {
-            self.fail("消息内容不能为空或包含空字符");
-        } else if (edit.revision != revision || edit.original != string(&message["text"]))
-            && edit.confirm != Some(revision)
-        {
-            if edit.confirm.replace(revision).is_some() {
-                self.fail("消息再次更新，请重新确认");
-            }
+        let room = self.timeline.id;
+        self.editing.notice = if !self.may_send(room) {
+            "当前会话不允许编辑消息。"
+        } else if !self.connected {
+            "连接已断开，恢复后可重新保存。"
+        } else if text.is_empty() {
+            "消息内容不能为空。"
         } else {
-            let params = json!({"conversation":self.timeline.id,"message":id,"text":edit.text});
-            if self.submit(Command::Call("edit_message", params)) {
-                self.timeline.menu = Menu::Closed;
-            }
+            ""
+        };
+        if !self.editing.notice.is_empty() {
+            return Task::none();
         }
+        let id = self.editing.message;
+        let message = find(&self.timeline.messages, id);
+        let changed = !message.is_null()
+            && (MessageRevision::of(message) != self.editing.revision
+                || message["text"] != self.editing.original);
+        if changed && !overwrite {
+            let mut confirm = Confirm::new(
+                "确认覆盖消息",
+                "此消息已在其他设备上修改。继续保存将覆盖最新内容。",
+                "继续保存",
+                Action::Chat(ChatAction::Edit(EditAction::Overwrite)),
+            );
+            confirm.cancel = "返回编辑".into();
+            self.push_dialog(Dialog::Confirm(confirm));
+            return Task::none();
+        }
+        let params = json!({"conversation":room,"message":id,"text":text});
+        if self.submit(Command::Call("edit_message", params)) {
+            self.pop_dialog();
+        }
+        Task::none()
+    }
+
+    /// 消息不能再保存时保留弹窗和已经输入的内容，只说明原因。
+    pub(crate) fn lose_edit(&mut self, reason: &'static str) {
+        let dialog = Dialog::EditMessage(self.editing.message);
+        if let Some(index) = self.dialogs.iter().position(|open| *open == dialog) {
+            self.dialogs.truncate(index + 1);
+            self.editing.notice = reason;
+            self.editing.gone = true;
+        }
+    }
+
+    pub(crate) fn sync_edit(&mut self) {
+        if find(&self.timeline.messages, self.editing.message)["deleted"] == true {
+            self.lose_edit(RETRACTED);
+        }
+    }
+
+    /// 会话关闭时其他弹窗随之关闭，正在编辑的内容仍可复制。
+    pub(crate) fn close_room_dialogs(&mut self) {
+        self.lose_edit(REMOVED);
+        let editing = Dialog::EditMessage(self.editing.message);
+        let kept = self.dialogs.contains(&editing);
+        self.close_dialogs();
+        if kept {
+            self.push_dialog(editing);
+        }
+    }
+
+    pub(crate) fn edit_dialog(&self) -> Ui<'_> {
+        let kit = self.kit();
+        let draft = &self.editing;
+        let save = kit
+            .button("保存", Look::Primary)
+            .on_press_maybe((!draft.gone).then_some(Action::Chat(ChatAction::Edit(EditAction::Save))));
+        let close = kit.button("关闭", Look::Plain).on_press(Action::Close);
+        let notice = (!draft.notice.is_empty()).then(|| kit.text(draft.notice, Size::Body));
+        let height = f32::from(kit.metrics().compose.edit_min_height);
+        let body = column![
+            kit.text("消息内容", Size::Body),
+            kit.area("", &draft.text, height, |editor| {
+                editor
+                    .id("edit-message")
+                    .on_action(|change| Action::Chat(ChatAction::Edit(EditAction::Change(change))))
+            })
+        ]
+        .push(notice)
+        .push(kit.button_row(vec![save.into(), close.into()]));
+        kit.dialog(
+            "编辑消息",
+            kit.metrics().dialog.narrow_width,
+            kit.dialog_body(body),
+        )
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use iced::widget::text_editor::{Action as Change, Edit};
+    use tokio::sync::mpsc::Receiver;
 
-    #[test]
-    fn remote_edits_require_confirmation_and_retraction_cancels_it() {
-        let mut app = App {
-            user: 2,
-            connected: true,
-            ..Default::default()
-        };
-        app.timeline.id = 9;
-        app.data.conversations = vec![json!({"id":9,"kind":"group"})];
-        let message = |t, body| json!({"conversation":9,"id":1,"from":2,"content":"message","edited_at":t,"text":body});
-        app.timeline.messages = vec![message(1, "原文")];
-        let _ = app.update(Action::EditLast);
-        let _ = app.update(Action::Input(Field::Edit, "本机编辑".into()));
-        for t in [2, 3] {
-            let _ = app.update(Action::Events(vec![Event::Notification(
-                "message_updated".into(),
-                message(t, "其他设备修改"),
-            )]));
-            let _ = app.update(Action::SaveEdit(1, app.timeline.edit.confirm));
-            assert_eq!(app.timeline.edit.confirm, Some(MessageRevision::Edited(t)));
-            assert_eq!(app.timeline.edit.text, "本机编辑");
-        }
-        let _ = app.update(Action::Escape);
-        assert_eq!(app.timeline.menu, Menu::Edit);
-        assert!(app.timeline.edit.confirm.is_none());
-        let _ = app.update(Action::SaveEdit(1, app.timeline.edit.confirm));
-        let _ = app.update(Action::Events(vec![Event::Notification(
-            "message_updated".into(),
-            json!({"id":1,"conversation":9,"deleted":true}),
-        )]));
-        assert_eq!(app.timeline.menu, Menu::Closed);
-        assert!(app.timeline.edit.text.is_empty());
-    }
-
-    fn editing_with_a_draft() -> App {
+    fn editing() -> (App, Receiver<Command>) {
+        let (sender, commands) = tokio::sync::mpsc::channel(64);
         let mut app = App {
             user: 2,
             connected: true,
             focused: true,
+            client: Some(Client::from_parts(sender, "/dev/null".into())),
             ..Default::default()
         };
-        app.data.conversations = vec![
-            json!({"id":9,"kind":"group"}),
-            json!({"id":10,"kind":"group"}),
-        ];
+        app.data.conversations = vec![json!({"id":9,"kind":"group"})];
         app.timeline.id = 9;
         app.timeline.messages =
-            vec![json!({"conversation":9,"id":1,"from":2,"content":"message","text":"原文"})];
+            vec![json!({"conversation":9,"id":1,"from":2,"content":"message","edited_at":1,"text":"原文"})];
         let _ = app.update(Action::Compose("新消息草稿".into()));
-        let _ = app.update(Action::EditLast);
-        let _ = app.update(Action::Input(Field::Edit, "改完了".into()));
-        app
+        let _ = app.update(Action::Chat(ChatAction::Edit(EditAction::Last)));
+        (app, commands)
+    }
+
+    fn append(app: &mut App, text: &str) {
+        let change = Change::Edit(Edit::Paste(std::sync::Arc::new(text.to_owned())));
+        let _ = app.update(Action::Chat(ChatAction::Edit(EditAction::Change(change))));
+    }
+
+    fn save(app: &mut App) {
+        let _ = app.update(Action::Chat(ChatAction::Edit(EditAction::Save)));
+    }
+
+    fn notify(app: &mut App, kind: &str, value: Value) {
+        let event = Event::Notification(kind.into(), value);
+        let _ = app.update(Action::Events(vec![event]));
+    }
+
+    fn sent(commands: &mut Receiver<Command>) -> Vec<Value> {
+        std::iter::from_fn(|| commands.try_recv().ok())
+            .filter_map(|command| match command {
+                Command::Call("edit_message", params) => Some(params),
+                _ => None,
+            })
+            .collect()
     }
 
     #[test]
-    fn switching_windows_keeps_the_edit_apart_from_the_draft() {
-        let mut app = editing_with_a_draft();
-        let (client, mut commands) = tokio::sync::mpsc::channel(64);
-        app.client = Some(Client::from_parts(client, "/dev/null".into()));
+    fn unchanged_text_closes_and_a_remote_edit_needs_confirmation() {
+        let (mut app, mut commands) = editing();
+        save(&mut app);
+        assert!(app.in_chat() && sent(&mut commands).is_empty());
+
+        let _ = app.update(Action::Chat(ChatAction::Edit(EditAction::Last)));
+        append(&mut app, "改过");
         let _ = app.update(Action::Focus(false));
-        let _ = app.update(Action::FlushDraft);
-        let _ = app.update(Action::Focus(true));
-        assert_eq!(app.timeline.menu, Menu::Edit);
-        assert_eq!(app.timeline.edit.text, "改完了");
-        let _ = app.update(Action::SaveEdit(1, None));
-        let (mut edits, mut drafts) = (Vec::new(), Vec::new());
-        while let Ok(command) = commands.try_recv() {
-            match command {
-                Command::Call("edit_message", params) => edits.push(params),
-                Command::Save(draft) => drafts.push((draft.conversation, draft.text)),
-                _ => {}
-            }
-        }
+        let remote = json!({"conversation":9,"id":1,"from":2,"content":"message","edited_at":2,"text":"其他设备"});
+        notify(&mut app, "message_updated", remote);
+        save(&mut app);
+        assert!(matches!(app.dialog(), Some(Dialog::Confirm(_))));
+        assert!(sent(&mut commands).is_empty());
+        let _ = app.update(Action::Close);
+        assert_eq!(app.dialog(), Some(&Dialog::EditMessage(1)));
+        save(&mut app);
+        let _ = app.update(Action::Accept);
+        assert!(app.in_chat());
         assert_eq!(
-            edits,
-            [json!({"conversation":9,"message":1,"text":"改完了"})]
+            sent(&mut commands),
+            [json!({"conversation":9,"message":1,"text":"原文改过"})]
         );
-        assert_eq!(drafts, [(9, "新消息草稿".to_owned())]);
+        assert_eq!(app.drafts[&9].text, "新消息草稿");
     }
 
     #[test]
-    fn an_edit_kept_across_windows_does_not_follow_to_another_conversation() {
-        let mut app = editing_with_a_draft();
-        let _ = app.update(Action::Focus(false));
-        let _ = app.update(Action::Open(10, None));
-        let _ = app.update(Action::Focus(true));
-        assert_eq!(app.timeline.menu, Menu::Closed);
-        assert!(app.timeline.edit.text.is_empty());
-        assert!(app.editor.text().trim().is_empty());
-        assert!(!app.drafts.contains_key(&10));
-        let _ = app.update(Action::Open(9, None));
-        assert_eq!(app.editor.text().trim(), "新消息草稿");
-    }
-
-    #[test]
-    fn switching_windows_still_closes_the_message_menu() {
-        let mut app = editing_with_a_draft();
-        let _ = app.update(Action::Context(1));
-        let _ = app.update(Action::Focus(false));
-        assert_eq!(app.timeline.menu, Menu::Closed);
+    fn a_lost_message_keeps_the_text_but_cannot_be_saved() {
+        let (mut app, mut commands) = editing();
+        append(&mut app, "改过");
+        app.connected = false;
+        save(&mut app);
+        assert_eq!(app.editing.notice, "连接已断开，恢复后可重新保存。");
+        app.connected = true;
+        notify(
+            &mut app,
+            "message_updated",
+            json!({"id":1,"conversation":9,"deleted":true}),
+        );
+        assert_eq!(app.editing.notice, RETRACTED);
+        save(&mut app);
+        assert_eq!(app.dialog(), Some(&Dialog::EditMessage(1)));
+        assert_eq!(app.editing.text.text(), "原文改过");
+        assert!(sent(&mut commands).is_empty());
+        app.close_timeline();
+        assert_eq!(app.dialog(), Some(&Dialog::EditMessage(1)));
+        assert_eq!(app.editing.notice, REMOVED);
+        let _ = app.update(Action::Close);
+        assert!(app.editing.text.text().is_empty());
     }
 }

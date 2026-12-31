@@ -1,10 +1,12 @@
 use super::{Glyph, Kit, Size, Spot, Ui, icon, press, shade::Shade, skin::color};
+use crate::chat::AttachAction;
 use crate::{Action, App, appearance::rgb};
 use iced::{
     Center, Color, Fill, Point, Rectangle, Task, border,
     widget::{column, container, mouse_area, opaque, pin, responsive, row, space, stack, svg},
 };
 
+const CLOSE_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 const GLYPH: u16 = 22;
 /// Qt 在带子菜单的行末画的实心三角。
 const ARROW: &[u8] =
@@ -154,6 +156,15 @@ pub struct Popup {
     /// 最里层菜单中的高亮。
     focus: Option<usize>,
     style: Style,
+    /// 悬停打开的菜单在指针离开后自动关闭。
+    trail: Option<Trail>,
+}
+
+/// 指针是否还在打开菜单的按钮或菜单上，`turn` 用来作废之前的等待。
+#[derive(Clone, Copy, Debug, Default)]
+struct Trail {
+    turn: u64,
+    leaving: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -174,6 +185,9 @@ pub enum PopupEvent {
     /// 菜单层级和其中的行。
     Hover(usize, usize),
     Choose(usize, usize),
+    /// 指针移到菜单以外的位置，只有悬停打开的菜单会收到。
+    Moved(Point),
+    Expire(u64),
     Close,
 }
 
@@ -206,6 +220,13 @@ impl Popup {
         Self::at(spot.bounds, entries, Style::Right)
     }
 
+    /// 由悬停打开，指针离开按钮和菜单后关闭。
+    pub(crate) fn hovering(spot: Spot, entries: Vec<Entry>) -> Action {
+        let mut popup = Self::new(spot.bounds, entries, Style::Menu);
+        popup.trail = Some(Trail::default());
+        Action::Popup(PopupEvent::Open(popup))
+    }
+
     /// 在输入框下方弹出，与输入框等宽。
     pub(crate) fn wide(spot: Spot, entries: Vec<Entry>) -> Action {
         Self::at(spot.bounds, entries, Style::Wide)
@@ -216,7 +237,11 @@ impl Popup {
     }
 
     fn at(anchor: Rectangle, entries: Vec<Entry>, style: Style) -> Action {
-        Action::Popup(PopupEvent::Open(Self {
+        Action::Popup(PopupEvent::Open(Self::new(anchor, entries, style)))
+    }
+
+    fn new(anchor: Rectangle, entries: Vec<Entry>, style: Style) -> Self {
+        Self {
             anchor,
             entries,
             focus: match style {
@@ -225,7 +250,19 @@ impl Popup {
             },
             path: Vec::new(),
             style,
-        }))
+            trail: None,
+        }
+    }
+
+    /// 指针离开时返回需要等待的编号，回到按钮或菜单上时取消等待。
+    fn track(&mut self, inside: bool) -> Option<u64> {
+        let trail = self.trail.as_mut()?;
+        if trail.leaving == !inside {
+            return None;
+        }
+        trail.leaving = !inside;
+        trail.turn += 1;
+        trail.leaving.then_some(trail.turn)
     }
 
     #[cfg(test)]
@@ -572,7 +609,13 @@ impl Kit {
             blur: f32::from(self.metrics().popup.menu_shadow_blur) / 2.,
             radius: radius.menu.into(),
         };
-        let panel = container(column(rows).padding([shape.outer, 0.]))
+        let rows = column(rows).padding([shape.outer, 0.]);
+        let rows: Ui<'_> = if self.menu_size(&shape, entries).height > size.height {
+            self.scroll(rows).overlay().into()
+        } else {
+            rows.into()
+        };
+        let panel = container(rows)
             .width(size.width)
             .height(size.height)
             .style(move |_| container::background(fill).border(edge));
@@ -594,6 +637,33 @@ impl App {
             PopupEvent::Hover(depth, index) => {
                 if let Some(popup) = &mut self.popup {
                     popup.hover(depth, index);
+                    if popup.trail.is_some() {
+                        popup.track(true);
+                        return self.attach_update(AttachAction::Left);
+                    }
+                }
+                None
+            }
+            PopupEvent::Moved(at) => {
+                let Some(popup) = &mut self.popup else {
+                    return Task::none();
+                };
+                let inside = popup.anchor.contains(at);
+                let waiting = popup.track(inside);
+                if !inside {
+                    let _ = self.attach_update(AttachAction::Left);
+                }
+                return match waiting {
+                    Some(turn) => Task::perform(async { tokio::time::sleep(CLOSE_DELAY).await }, move |()| {
+                        Action::Popup(PopupEvent::Expire(turn))
+                    }),
+                    None => Task::none(),
+                };
+            }
+            PopupEvent::Expire(turn) => {
+                let expired = |trail: Trail| trail.leaving && trail.turn == turn;
+                if self.popup.as_ref().is_some_and(|p| p.trail.is_some_and(expired)) {
+                    self.popup = None;
                 }
                 None
             }
@@ -628,6 +698,7 @@ impl App {
         let layer = responsive(move |window| {
             let shape = kit.menu_shape(&popup.entries, popup.style);
             let mut size = kit.menu_size(&shape, &popup.entries);
+            size.height = size.height.min(window.height);
             let mut anchor = popup.anchor;
             match popup.style {
                 Style::Menu => {}
@@ -649,12 +720,15 @@ impl App {
                 .width(Fill)
                 .height(Fill)
                 .style(move |_| container::background(iced::Color::TRANSPARENT).border(repaint));
+            let backdrop = mouse_area(backdrop)
+                .on_press(close.clone())
+                .on_right_press(close.clone());
             let mut layers = stack![
-                opaque(
-                    mouse_area(backdrop)
-                        .on_press(close.clone())
-                        .on_right_press(close.clone())
-                ),
+                opaque(if popup.trail.is_some() {
+                    backdrop.on_move(|at| Action::Popup(PopupEvent::Moved(at)))
+                } else {
+                    backdrop
+                }),
                 pin(kit.menu_panel(&popup.entries, shape, size, popup.highlight(0), 0))
                     .position(at)
             ];
