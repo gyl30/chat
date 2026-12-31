@@ -180,11 +180,13 @@ impl Kit {
         let bar: Ui<'a> = match self.title_strip() {
             Some(strip) => {
                 let corner = f32::from(sizes.radius.dialog);
-                press(line.height(height + padding.top + padding.bottom))
-                    .width(Fill)
-                    .skip_focus()
-                    .paint(move |_, _| strip.face(corner))
-                    .into()
+                press(line.height(
+                    height.max(self.line(Size::Title).ceil()) + padding.top + padding.bottom,
+                ))
+                .width(Fill)
+                .skip_focus()
+                .paint(move |_, _| strip.face(corner))
+                .into()
             }
             None => line.into(),
         };
@@ -384,7 +386,8 @@ impl App {
         };
         self.behind.set(true);
         for dialog in lower {
-            layers = layers.push(place(self.dialog_view(dialog)));
+            let view = place(self.dialog_view(dialog));
+            layers = layers.push(animate(view, super::Fade::opened(), Effect::Zoom));
         }
         self.behind.set(false);
         if self.shade.visible() {

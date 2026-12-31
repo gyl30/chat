@@ -37,6 +37,15 @@ impl Default for Fade {
 }
 
 impl Fade {
+    /// 已经完全打开。
+    pub(crate) fn opened() -> Self {
+        Self {
+            from: 1.,
+            to: 1.,
+            ..Self::default()
+        }
+    }
+
     /// 从当前值过渡到目标值。时长为 0 时立即完成。
     pub(crate) fn go(&mut self, open: bool, millis: u64) {
         let to = if open { 1. } else { 0. };
@@ -90,6 +99,15 @@ struct Animate<'a> {
     effect: Effect,
 }
 
+/// 居中的内容可能落在半个像素上，边线会变模糊。
+fn snapped(node: &Node) -> Node {
+    let children = node.children().iter().map(|child| {
+        let at = child.bounds().position();
+        child.clone().move_to((at.x.floor(), at.y.floor()))
+    });
+    Node::with_children(node.size(), children.collect())
+}
+
 /// 过渡期间持续重画内容；收起过程中内容不再响应操作。
 pub(crate) fn animate<'a>(content: impl Into<Ui<'a>>, fade: Fade, effect: Effect) -> Ui<'a> {
     Element::new(Animate {
@@ -129,9 +147,15 @@ impl Widget<Action, iced::Theme, iced::Renderer> for Animate<'_> {
     }
 
     fn layout(&mut self, tree: &mut Tree, renderer: &iced::Renderer, limits: &Limits) -> Node {
-        self.content
+        let node = self
+            .content
             .as_widget_mut()
-            .layout(&mut tree.children[0], renderer, limits)
+            .layout(&mut tree.children[0], renderer, limits);
+        if self.effect == Effect::Zoom {
+            snapped(&node)
+        } else {
+            node
+        }
     }
 
     fn operate(
