@@ -1,7 +1,7 @@
 use super::{Kit, Ui, input::hold_keys};
 use crate::{Action, App, Panel, appearance::rgb};
 use iced::{
-    Fill, Point, Rectangle, Size, border,
+    Fill, Point, Rectangle, Size, Task, border,
     widget::{container, mouse_area, opaque, pin, responsive, space, stack},
 };
 
@@ -65,11 +65,12 @@ impl Kit {
 }
 
 impl App {
-    pub(crate) fn panel_update(&mut self, event: PanelEvent) {
+    pub(crate) fn panel_update(&mut self, event: PanelEvent) -> Task<Action> {
         match event {
             PanelEvent::Toggle(panel, anchor) => {
                 let open = self.floating.take().is_none();
                 self.floating = open.then_some(Floating { panel, anchor });
+                return iced::widget::operation::focus("compose");
             }
             PanelEvent::Switch(panel) => {
                 if let Some(floating) = &mut self.floating {
@@ -78,6 +79,13 @@ impl App {
             }
             PanelEvent::Close => self.floating = None,
         }
+        Task::none()
+    }
+
+    /// 打开着的菜单或面板所属的按钮的位置。
+    pub(crate) fn opened(&self) -> Option<Rectangle> {
+        let menu = self.popup.as_ref().map(super::Popup::anchor);
+        menu.or(self.floating.as_ref().map(|open| open.anchor))
     }
 
     pub(crate) fn panel_layer(&self) -> Option<Ui<'_>> {

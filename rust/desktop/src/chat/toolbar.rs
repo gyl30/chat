@@ -7,17 +7,16 @@ use iced::widget::{column, container, row, space};
 const NARROW_FIELD: f32 = 76.;
 
 impl App {
-    /// 输入栏里的图标按钮。`lit` 表示它打开的面板还在，保持悬停时的底色。
+    /// 输入栏里的图标按钮。
     pub(crate) fn compose_tool<'a>(
         &self,
         icon: kit::Glyph,
         hint: &'a str,
         enabled: bool,
-        lit: bool,
         action: impl Fn(kit::Spot) -> Action + 'a,
     ) -> Ui<'a> {
         let color = self.kit().colors().toolbar_icon;
-        self.tinted_tool(icon, color, hint, enabled, lit, action)
+        self.tinted_tool(icon, color, hint, enabled, action)
     }
 
     fn tinted_tool<'a>(
@@ -26,10 +25,9 @@ impl App {
         color: chat_theme::Rgb,
         hint: impl Into<std::borrow::Cow<'a, str>>,
         enabled: bool,
-        lit: bool,
         action: impl Fn(kit::Spot) -> Action + 'a,
     ) -> Ui<'a> {
-        let button = self.tool_button(icon, color, lit, enabled.then_some(action));
+        let button = self.tool_button(icon, color, enabled.then_some(action));
         self.kit().tooltip(button, hint)
     }
 
@@ -37,7 +35,6 @@ impl App {
         &self,
         icon: kit::Glyph,
         color: chat_theme::Rgb,
-        lit: bool,
         action: Option<impl Fn(kit::Spot) -> Action + 'a>,
     ) -> kit::Press<'a> {
         let kit = self.kit();
@@ -53,10 +50,9 @@ impl App {
                 .center_x(f32::from(sizes.button_width))
                 .center_y(f32::from(sizes.button_height)),
         )
-        .paint(move |status, focused| {
-            let status = if lit { Status::Hovered } else { status };
-            kit.face(kit::Look::Compose, status, focused)
-        });
+        .opened(self.opened())
+        .look(kit, kit::Look::Compose)
+        .skip_focus();
         match action {
             Some(action) => button.on_press_at(action),
             None => button,
@@ -68,6 +64,7 @@ impl App {
         let colors = self.kit().colors();
         let radius = self.skin().metrics.radius.medium;
         kit::press(content)
+            .skip_focus()
             .on_press(action)
             .paint(move |status, focused| {
                 let pressed = on || status == Status::Pressed;
@@ -104,8 +101,7 @@ impl App {
 
     fn emoji_button(&self, enabled: bool) -> Ui<'_> {
         let tab = self.recent_emoji.first_tab();
-        let lit = matches!(&self.floating, Some(open) if matches!(open.panel, Panel::Emoji(_)));
-        self.compose_tool(icon!("emoji"), "表情", enabled, lit, move |spot| {
+        self.compose_tool(icon!("emoji"), "表情", enabled, move |spot| {
             Action::Panel(kit::PanelEvent::Toggle(Panel::Emoji(tab), spot.bounds))
         })
     }
@@ -203,7 +199,6 @@ impl App {
                 icon!("close"),
                 "取消录音",
                 true,
-                false,
                 media(media::MediaAction::Stop)
             ),
             self.tinted_tool(
@@ -211,7 +206,6 @@ impl App {
                 colors.accent,
                 "发送语音",
                 true,
-                false,
                 media(media::MediaAction::Submit)
             ),
         ]
@@ -224,7 +218,7 @@ impl App {
     fn attach_button(&self, access: Access, enabled: bool) -> Ui<'_> {
         let icon = icon!("attach");
         if !matches!(access, Access::Group | Access::ChannelOwner) {
-            return self.compose_tool(icon, "选择文件", enabled, false, |_| {
+            return self.compose_tool(icon, "选择文件", enabled, |_| {
                 Action::Files(files::FileAction::Pick)
             });
         }
@@ -233,7 +227,6 @@ impl App {
             .tool_button(
                 icon,
                 self.kit().colors().toolbar_icon,
-                false,
                 enabled.then_some(open),
             )
             .on_hover(|spot| Action::Attach(AttachAction::Hover(spot)));
@@ -253,21 +246,14 @@ impl App {
             .width(Fill)
             .align_y(Center)
             .spacing(f32::from(sizes.field_spacing));
-        let mut tools =
-            vec![
-                self.compose_tool(icon!("screenshot"), "截图", allowed, false, |_| {
-                    Action::StartCapture
-                }),
-            ];
+        let mut tools = vec![
+            self.compose_tool(icon!("screenshot"), "截图", allowed, |_| {
+                Action::StartCapture
+            }),
+        ];
         let mut tools_width = 4. * side + 3. * gap;
         if access == Access::Group {
-            tools.push(self.compose_tool(
-                icon!("at"),
-                "提及成员",
-                allowed,
-                false,
-                Action::StartMention,
-            ));
+            tools.push(self.compose_tool(icon!("at"), "提及成员", allowed, Action::StartMention));
             tools_width += side + gap;
             if draft.mention_all {
                 let label = "@所有人 ×";
@@ -292,7 +278,7 @@ impl App {
         ));
         tools.push(self.emoji_button(posting != Posting::Blocked));
         tools.push(if draft.text.is_empty() && self.files.strips.is_empty(id) {
-            self.compose_tool(icon!("mic"), "录制语音", allowed, false, |_| {
+            self.compose_tool(icon!("mic"), "录制语音", allowed, |_| {
                 Action::Media(media::MediaAction::Record)
             })
         } else {
@@ -306,7 +292,6 @@ impl App {
                 kit.colors().accent,
                 format!("发送消息 ({shortcut})"),
                 posting.writable(),
-                false,
                 |_| Action::Send,
             )
         });

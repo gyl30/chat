@@ -220,6 +220,10 @@ impl Popup {
         Self::at(spot.bounds, entries, Style::Right)
     }
 
+    pub(super) fn anchor(&self) -> Rectangle {
+        self.anchor
+    }
+
     /// 由悬停打开，指针离开按钮和菜单后关闭。
     pub(crate) fn hovering(spot: Spot, entries: Vec<Entry>) -> Action {
         let mut popup = Self::new(spot.bounds, entries, Style::Menu);

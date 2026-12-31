@@ -822,7 +822,7 @@ impl App {
                 return self.popup_update(event);
             }
             Action::PopupKey(key) => return self.popup_key(key),
-            Action::Panel(event) => self.panel_update(event),
+            Action::Panel(event) => return self.panel_update(event),
             Action::Toast(event) => self.toast_update(event),
             Action::Ask(confirm) => self.push_dialog(Dialog::Confirm(confirm)),
             Action::Accept => {
@@ -886,12 +886,17 @@ impl App {
             Action::Call(method, params) => self.call(method, params),
             Action::MentionEveryone => self.mention_everyone(),
             Action::InsertEmoji(value) => return self.insert_emoji(value),
-            Action::StartMention(spot) => return Task::done(self.mention_menu(spot)),
+            Action::StartMention(spot) => {
+                let menu = Task::done(self.mention_menu(spot));
+                return operation::focus("compose").chain(menu);
+            }
             Action::Mention(name) => return self.insert_mention(&name),
             Action::Attach(action) => return self.attach_update(action),
             Action::Edit(change) => self.edit(change),
-            Action::Compose(_) | Action::Format | Action::MentionAll | Action::Reply(_) => {
+            Action::Compose(_) | Action::Reply(_) => self.change_draft(action),
+            Action::Format | Action::MentionAll => {
                 self.change_draft(action);
+                return operation::focus("compose");
             }
             Action::Scrolled => return self.timeline.measure(None, true),
             Action::Measured(metrics) => return self.measured(metrics),

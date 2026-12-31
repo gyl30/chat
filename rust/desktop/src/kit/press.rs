@@ -55,6 +55,7 @@ pub struct Press<'a> {
     padding: Padding,
     focusable: bool,
     passive: bool,
+    opened: Option<Rectangle>,
     paint: Paint<'a>,
     /// 左侧的方形标记，随整个控件的状态变化。内容要自己留出位置。
     indicator: Option<(f32, Paint<'a>)>,
@@ -97,6 +98,7 @@ pub(crate) fn press<'a>(content: impl Into<Ui<'a>>) -> Press<'a> {
         padding: Padding::ZERO,
         focusable: true,
         passive: false,
+        opened: None,
         paint: Box::new(|_, _| Face::default()),
         indicator: None,
     }
@@ -134,13 +136,13 @@ impl<'a> Press<'a> {
         self
     }
 
-    /// 聚焦后按回车时执行，没有时与点按相同。
     /// 指针进入时带有控件位置，离开时为空。
     pub(crate) fn on_hover(mut self, action: impl Fn(Option<Spot>) -> Action + 'a) -> Self {
         self.on_hover = Some(Box::new(action));
         self
     }
 
+    /// 聚焦后按回车时执行，没有时与点按相同。
     pub(crate) fn on_enter(mut self, action: Action) -> Self {
         self.on_enter = Some(Box::new(move |_| action.clone()));
         self
@@ -183,6 +185,12 @@ impl<'a> Press<'a> {
         self
     }
 
+    /// 菜单或面板打开期间，它的按钮保持悬停时的样子。`anchor` 是打开时按钮的位置。
+    pub(crate) fn opened(mut self, anchor: Option<Rectangle>) -> Self {
+        self.opened = anchor;
+        self
+    }
+
     /// 自己不处理点按，只反映指针是否停在上面。
     pub(super) fn passive(mut self) -> Self {
         self.passive = true;
@@ -211,6 +219,8 @@ impl<'a> Press<'a> {
     fn status(&self, state: &State, layout: Layout<'_>, cursor: mouse::Cursor) -> Status {
         if self.on_press.is_none() && !self.passive {
             Status::Disabled
+        } else if self.opened == Some(layout.bounds()) {
+            Status::Hovered
         } else if !cursor.is_over(layout.bounds()) {
             Status::Idle
         } else if state.pressed.is_some() {
