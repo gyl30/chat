@@ -40,8 +40,8 @@ async def check_navigation(writer, room, type_text, xdo, gate, capture):
     for i in range(52):
         row = await writer.ok("send_message", conversation=room, client_id=9200 + i, text=f"findnav {i}")
         messages.append(row["id"])
-        for j in range(60 if i < 3 else 0):
-            await writer.ok("send_message", conversation=room, client_id=9300 + 60 * i + j, text="other")
+        for j in range(150 if i < 3 else 0):
+            await writer.ok("send_message", conversation=room, client_id=9300 + 150 * i + j, text="other")
     messages.reverse()
     await asyncio.sleep(.6)
     start = len(gate.messages)
