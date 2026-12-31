@@ -32,6 +32,7 @@ impl App {
         let (title, body) = match dialog {
             &Dialog::Readers(message) => return self.readers_dialog(message),
             Dialog::Confirm(confirm) => return self.confirm_view(confirm),
+            Dialog::Poll => return self.poll_form(),
             Dialog::Prompt(prompt) => return self.prompt_view(prompt),
             Dialog::Preview => return self.viewer_dialog(),
             Dialog::Channels => ("频道", self.channel_page()),
@@ -48,8 +49,6 @@ impl App {
             Dialog::Search => ("搜索聊天记录", self.search(false)),
             Dialog::Bookmarks => ("我的收藏", self.search(true)),
             Dialog::Forward(messages) => ("转发到", self.forward(messages)),
-            Dialog::Poll => ("发起投票", self.poll()),
-            Dialog::Voters => ("投票人", self.voters()),
             Dialog::Bundle => ("合并聊天记录", self.bundle()),
             _ => ("", column![].into()),
         };

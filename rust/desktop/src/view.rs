@@ -151,7 +151,9 @@ impl App {
             self.sidebar(),
             container(space::horizontal().width(1).height(Fill))
                 .style(|t| container::background(rgb(skin(t).colors.border))),
-            container(self.chat()).width(Fill).height(Fill)
+            container(self.with_results(self.chat()))
+                .width(Fill)
+                .height(Fill)
         ]
         .height(Fill);
         self.with_dialogs(self.with_drawer(window.into()))

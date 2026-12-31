@@ -3,9 +3,10 @@ use crate::{Action, appearance::rgb};
 use iced::{
     Color, Element, Event, Length, Padding, Pixels, Rectangle, Size as Extent, Vector,
     advanced::{
-        Clipboard, InputMethod, Layout, Shell, Widget,
+        Clipboard, InputMethod, Layout, Renderer as _, Shell, Widget,
         layout::{self, Limits},
-        mouse, overlay, renderer,
+        mouse, overlay,
+        renderer::{self, Quad},
         text::highlighter::PlainText,
         widget::{
             Id, Operation, Tree,
@@ -31,6 +32,8 @@ struct Area<'a> {
     /// 光标所在的行和列，变化后把它滚动到可见范围。
     caret: (usize, usize),
     paint: Paint<'a>,
+    /// 平时和聚焦时的下划线颜色，聚焦时加粗。
+    underline: Option<[Color; 2]>,
 }
 
 #[derive(Default)]
@@ -197,6 +200,23 @@ impl Widget<Action, iced::Theme, iced::Renderer> for Area<'_> {
         let bounds = layout.bounds();
         let face = (self.paint)(cursor.is_over(bounds), state.focused);
         face.draw(renderer, bounds);
+        if let Some([idle, focus]) = self.underline {
+            let (height, color) = if state.focused {
+                (2., focus)
+            } else {
+                (1., idle)
+            };
+            let bounds = Rectangle {
+                y: bounds.y + bounds.height - height,
+                height,
+                ..bounds
+            };
+            let line = Quad {
+                bounds,
+                ..Quad::default()
+            };
+            renderer.fill_quad(line, color);
+        }
         self.content.as_widget().draw(
             &tree.children[0],
             renderer,
@@ -272,6 +292,36 @@ impl Kit {
         make: impl FnOnce(Editor<'a>) -> Editor<'a>,
         paint: impl Fn(bool, bool) -> Face + 'a,
     ) -> Ui<'a> {
+        Element::new(self.area_parts(placeholder, content, heights, padding, make, paint))
+    }
+
+    /// 没有外框的多行输入框，`underline` 决定是否画下划线。
+    pub(crate) fn area_line<'a>(
+        self,
+        placeholder: &'a str,
+        content: &'a Content,
+        heights: [f32; 2],
+        padding: Padding,
+        underline: bool,
+        make: impl FnOnce(Editor<'a>) -> Editor<'a>,
+    ) -> Ui<'a> {
+        let c = self.colors();
+        let mut area = self.area_parts(placeholder, content, heights, padding, make, |_, _| {
+            Face::default()
+        });
+        area.underline = underline.then(|| [rgb(c.border_strong).scale_alpha(0.25), rgb(c.accent)]);
+        Element::new(area)
+    }
+
+    fn area_parts<'a>(
+        self,
+        placeholder: &'a str,
+        content: &'a Content,
+        heights: [f32; 2],
+        padding: Padding,
+        make: impl FnOnce(Editor<'a>) -> Editor<'a>,
+        paint: impl Fn(bool, bool) -> Face + 'a,
+    ) -> Area<'a> {
         let c = self.colors();
         let caret = content.cursor().position;
         let editor = iced::widget::text_editor(content)
@@ -294,11 +344,12 @@ impl Kit {
                 selection: self.selection(),
             });
         let content = container(self.scroll(make(editor))).max_height(heights[1]);
-        Element::new(Area {
+        Area {
             content: content.into(),
             caret: (caret.line, caret.column),
             paint: Box::new(paint),
-        })
+            underline: None,
+        }
     }
 }
 

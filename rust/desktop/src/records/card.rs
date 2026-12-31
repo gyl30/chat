@@ -280,22 +280,39 @@ impl App {
         })
     }
 
-    pub(super) fn voted(&mut self, room: i64, message: i64, result: Result<Value, String>) {
+    pub(super) fn voted(
+        &mut self,
+        room: i64,
+        message: i64,
+        result: Result<Value, String>,
+    ) -> Task<Action> {
         self.records.voting.remove(&message);
         if room != self.timeline.id {
-            return;
+            return Task::none();
         }
         if find(&self.timeline.messages, message)["poll"]["multiple"] != true {
             self.timeline.votes.remove(&message);
         }
         match result {
             Ok(reply) => self.update_poll(message, &reply["summary"]),
-            Err(reason) => self.fail(reason),
+            Err(reason) => {
+                self.fail(reason);
+                Task::none()
+            }
         }
     }
 
+    pub(crate) fn update_poll(&mut self, message: i64, summary: &Value) -> Task<Action> {
+        self.page_changes.record_poll(message, summary);
+        let messages = &mut self.timeline.messages;
+        if let Ok(i) = messages.binary_search_by_key(&message, |m| number(&m["id"])) {
+            chat_client::merge::summary(&mut messages[i], summary);
+        }
+        self.render_results(message, summary)
+    }
+
     /// 投票有了结果或消息已撤回后，本地的勾选不再有意义。
-    pub(crate) fn sync_ballots(&mut self) {
+    pub(super) fn sync_ballots(&mut self) {
         let messages = &self.timeline.messages;
         self.timeline.votes.retain(|&id, _| {
             let message = find(messages, id);
@@ -409,13 +426,13 @@ mod tests {
         assert!(app.records.voting.contains(&42));
         let _ = app.choose(42, 1);
         assert_eq!(app.timeline.votes[&42], 2);
-        app.voted(3, 42, Err("投票失败".into()));
+        let _ = app.voted(3, 42, Err("投票失败".into()));
         assert!(app.records.voting.is_empty() && app.timeline.votes.is_empty());
         let menu = app.poll_menu(&app.timeline.messages[0]);
         assert_eq!(menu, PollMenu::default());
         let reply = json!({"summary":{"revision":2,"selection":2,"participants":1,
             "anonymous":false,"options":[]}});
-        app.voted(3, 42, Ok(reply));
+        let _ = app.voted(3, 42, Ok(reply));
         let menu = app.poll_menu(&app.timeline.messages[0]);
         assert_eq!(
             (menu.results, menu.retract, menu.finish),

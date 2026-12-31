@@ -1,12 +1,19 @@
 //! 投票、合并聊天记录、共享内容、收藏和转发。
 pub(super) mod card;
+pub(super) mod form;
+mod locate;
+pub(super) mod results;
 
 use super::*;
+use form::FormAction;
+use results::ResultsAction;
 
 #[derive(Default)]
 pub(super) struct Records {
     /// 正在等待服务器答复的投票消息。
     pub voting: BTreeSet<i64>,
+    pub form: form::PollForm,
+    pub results: Option<results::Results>,
 }
 
 #[derive(Clone, Debug)]
@@ -22,6 +29,8 @@ pub(super) enum RecordAction {
     Voted(i64, i64, Result<Value, String>),
     /// 打开投票结果或合并的聊天记录。
     Open(i64),
+    Form(FormAction),
+    Results(ResultsAction),
 }
 
 impl App {
@@ -42,21 +51,43 @@ impl App {
                 )));
             }
             RecordAction::Close(message) => return self.close_poll(message),
-            RecordAction::Voted(room, message, result) => self.voted(room, message, result),
-            RecordAction::Open(message) => self.open_record(message),
+            RecordAction::Voted(room, message, result) => return self.voted(room, message, result),
+            RecordAction::Open(message) => return self.open_record(message),
+            RecordAction::Form(action) => return self.form_update(action),
+            RecordAction::Results(action) => return self.results_update(action),
         }
         Task::none()
     }
 
-    pub(super) fn open_record(&mut self, message: i64) {
+    pub(super) fn open_record(&mut self, message: i64) -> Task<Action> {
         let room = self.timeline.id;
         match string(&find(&self.timeline.messages, message)["content"]) {
             "bundle" => self.call(
                 "get_forwarded_messages",
                 json!({"conversation":room,"message":message}),
             ),
-            "poll" => self.load_voters(json!({"conversation":room,"message":message,"choice":1})),
+            "poll" => return self.open_results(message),
             _ => {}
         }
+        Task::none()
+    }
+
+    /// 打开本模块的弹窗。
+    pub(super) fn show_record(&mut self, dialog: Dialog) -> Task<Action> {
+        match dialog {
+            Dialog::Poll => self.open_poll_form(),
+            _ => Task::none(),
+        }
+    }
+
+    /// 关闭弹窗前的确认，返回 false 表示暂不关闭。
+    pub(super) fn may_close(&mut self) -> bool {
+        self.dialog() != Some(&Dialog::Poll) || self.may_leave_poll()
+    }
+
+    /// 收到服务器事件后，让记录与当前会话保持一致。
+    pub(super) fn sync_records(&mut self) {
+        self.sync_ballots();
+        self.sync_results();
     }
 }

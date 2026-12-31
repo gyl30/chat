@@ -206,6 +206,14 @@ impl App {
         Some(icon.as_ref()?.shown.clone())
     }
 
+    /// 读取不在联系人和成员列表里的头像，例如投票人。
+    pub(crate) fn load_avatars(&mut self, people: &[Value]) -> Task<Action> {
+        match &self.media.session {
+            Some(session) => self.media.avatars.list(people, session),
+            None => Task::none(),
+        }
+    }
+
     pub(crate) fn avatar(&self, name: &str, id: i64, group: bool) -> Ui<'_> {
         self.avatar_sized(name, id, group, self.skin().metrics.chat.title_icon)
     }

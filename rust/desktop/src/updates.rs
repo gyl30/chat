@@ -90,7 +90,7 @@ impl App {
         self.close_dialogs();
         self.capture.cancel();
         if self.timeline.id != id {
-            self.form.poll = Default::default();
+            self.records.results = None;
         }
         if self.timeline.id != id {
             self.keep_timeline();
@@ -152,6 +152,9 @@ impl App {
             }
         };
         self.media.stop();
+        if matches!(dialog, Dialog::Poll) {
+            return self.show_record(dialog);
+        }
         self.form.members.clear();
         match &dialog {
             Dialog::Channels => self.browse_channels(false),
@@ -199,6 +202,9 @@ impl App {
 
     /// 关闭最上层弹窗；全部关闭后回到输入框。
     pub fn close_top(&mut self) -> Task<Action> {
+        if !self.may_close() {
+            return Task::none();
+        }
         self.pop_dialog();
         if !self.in_chat() {
             return Task::none();
@@ -251,7 +257,6 @@ impl App {
             Event::Offline => {
                 self.timeline.bookmark = chat::Bookmark::Unavailable;
                 self.pending_bookmark_queries = 0;
-                self.voters.loading = false;
                 self.data.presence.clear();
                 self.timeline.typing.clear();
                 self.timeline.loading = false;
@@ -276,7 +281,6 @@ impl App {
                 match method {
                     "set_typing" => return Task::none(),
                     "get_message_bookmark" => self.finish_bookmark_query(0, None),
-                    "get_poll_voters" => self.voters.loading = false,
                     "get_messages" => {
                         self.timeline.loading = false;
                         // 先显示的内容仍可继续向前翻页。
@@ -411,7 +415,7 @@ impl App {
         self.stop_typing();
         self.media.stop();
         self.capture.cancel();
-        self.form.poll = Default::default();
+        self.records.results = None;
         self.timeline = Timeline::default();
         self.page_changes.clear();
         self.close_dialogs();
@@ -442,7 +446,9 @@ impl App {
                     self.recent.take(number(&p["conversation"]));
                 }
             }
-            "poll_updated" if active => self.update_poll(number(&p["message"]), &p["summary"]),
+            "poll_updated" if active => {
+                return self.update_poll(number(&p["message"]), &p["summary"]);
+            }
             "reaction" if active => return self.update_reactions(&p),
             "conversation_view" | "conversation" | "join_request" => {
                 if p["action"] == "clear" {
@@ -483,6 +489,7 @@ impl App {
             }
             "contacts_changed" | "friendship" | "profile_changed" | "blocks_changed" | "avatar" => {
                 self.reload_contacts();
+                return self.refresh_voter(number(&p["user"]));
             }
             "login_sessions_changed" if self.dialog() == Some(&Dialog::Settings) => {
                 self.call("list_login_sessions", json!({}))
@@ -592,20 +599,6 @@ impl App {
                 };
                 self.page_changes.finish_reply(number(&p["conversation"]));
                 return task;
-            }
-            "get_poll_voters" => {
-                if active && self.dialog() == Some(&Dialog::Voters) && self.voters.matches(&p) {
-                    self.voters.loading = false;
-                    if self.voters.refresh {
-                        self.load_voters(self.voters.params.clone());
-                        return Task::none();
-                    }
-                    if p["after"].is_null() {
-                        self.voters.members.clear()
-                    }
-                    self.voters.next = number(&r["next"]);
-                    self.voters.members.extend_from_slice(items(&r["members"]));
-                }
             }
             "set_typing"
             | "get_drafts"
@@ -730,11 +723,6 @@ impl App {
                     self.timeline.update_message(r, &mut self.page_changes);
                 }
             }
-            "get_poll" => {
-                if active {
-                    self.update_poll(number(&p["message"]), &r["summary"]);
-                }
-            }
             "set_message_reaction" => {
                 if active {
                     self.timeline.selected = 0;
@@ -841,19 +829,10 @@ mod tests {
             json!({"messages":[row],"has_newer":true}),
         );
         assert_eq!(app.timeline.messages[0]["poll"]["revision"], 3);
-        let p = json!({"conversation":7,"message":10});
-        let _ = app.reply(
-            "get_poll",
-            p.clone(),
-            json!({"summary":{"revision":4,"selection":2}}),
-        );
+        let _ = app.update_poll(10, &json!({"revision":4,"selection":2}));
         let _ = app.notification("poll_updated", event(7, 2));
         assert_eq!(app.timeline.messages[0]["poll"]["selection"], 2);
-        let _ = app.reply(
-            "get_poll",
-            p,
-            json!({"summary":{"revision":5,"closed":true}}),
-        );
+        let _ = app.update_poll(10, &json!({"revision":5,"closed":true}));
         assert_eq!(app.timeline.messages[0]["poll"]["closed"], true);
         assert_eq!(app.timeline.messages[0]["text"], "标题");
         assert_eq!(app.timeline.anchor, Some(10));
@@ -864,61 +843,6 @@ mod tests {
         );
         let _ = app.notification("poll_updated", event(7, 6));
         assert!(app.timeline.messages[0]["poll"].is_null());
-    }
-
-    #[test]
-    fn voters_keep_unaffected_pages_and_discard_outdated_requests() {
-        let mut app = App::default();
-        app.timeline.id = 7;
-        let summary = |revision, votes| {
-            json!({"revision":revision,"selection":1,"anonymous":false,
-            "participants":3,"options":[{"position":1,"votes":votes}]})
-        };
-        app.timeline.messages = vec![json!({"id":10,"content":"poll","poll":summary(1, 2)})];
-        let params = json!({"conversation":7,"message":10,"choice":1});
-        app.load_voters(params.clone());
-        let _ = app.reply(
-            "get_poll_voters",
-            params.clone(),
-            json!({"members":[{"id":3}],"next":3}),
-        );
-        app.update_poll(10, &summary(2, 2));
-        assert_eq!(app.voters.members.len(), 1);
-        assert_eq!(app.voters.next, 3);
-        app.voters.loading = true;
-        app.update_poll(10, &summary(3, 1));
-        assert!(app.voters.refresh);
-        let mut next = params;
-        next["after"] = 3.into();
-        let _ = app.reply("get_poll_voters", next, json!({"members":[{"id":4}]}));
-        assert!(app.voters.members.is_empty());
-        assert!(!app.voters.refresh);
-        assert_eq!(app.voters.next, 0);
-    }
-
-    #[test]
-    fn voters_ignore_obsolete_choices_and_close_when_results_are_no_longer_visible() {
-        let mut app = App::default();
-        app.timeline.id = 7;
-        app.timeline.messages = vec![json!({"id":10,"content":"poll",
-            "poll":{"revision":1,"selection":1,"anonymous":false,"participants":2}})];
-        let params = |n| json!({"conversation":7,"message":10,"choice":n});
-        app.load_voters(params(1));
-        app.load_voters(params(2));
-        let first = json!({"members":[{"id":3}], "next":3});
-        let _ = app.reply("get_poll_voters", params(1), first.clone());
-        assert!(app.voters.members.is_empty());
-        let _ = app.reply("get_poll_voters", params(2), first);
-        assert_eq!(app.voters.members.len(), 1);
-        let _ = app.notification(
-            "poll_updated",
-            json!({"conversation":7,"message":10,
-            "summary":{"revision":2,"selection":0,"anonymous":false}}),
-        );
-        assert!(app.in_chat());
-        let _ = app.reply("get_poll_voters", params(2), json!({"members":[{"id":4}]}));
-        assert!(app.in_chat());
-        assert!(app.voters.members.is_empty());
     }
 
     #[test]
@@ -1207,41 +1131,5 @@ mod tests {
         assert!(app.in_chat());
         assert_eq!(app.timeline.id, 7);
         assert_eq!(app.hits, [json!({"conversation":7})]);
-    }
-}
-
-#[cfg(test)]
-mod poll_reconnect {
-    use super::*;
-
-    #[test]
-    fn disconnected_poll_waits_for_fresh_posting_permissions() {
-        let mut app = App {
-            user: 1,
-            connected: true,
-            ..App::default()
-        };
-        let group = |muted| listed(json!([{"kind":"group","id":3,"group_muted":muted}]));
-        app.timeline.id = 3;
-        let _ = app.event(group(false));
-        let _ = app.update(Action::Show(Dialog::Poll));
-        let _ = app.update(Action::Input(Field::Question, "几点见？".into()));
-        let _ = app.update(Action::Input(Field::PollOption(0), "九点".into()));
-        let _ = app.update(Action::Input(Field::PollOption(1), "十点".into()));
-        let publish = Action::Post(json!({"conversation":3,"poll_options":["九点","十点"]}));
-        assert!(app.permits(&publish));
-        let _ = app.event(Event::Offline);
-        assert!(!app.permits(&publish));
-        let _ = app.event(Event::Online(1));
-        assert!(!app.permits(&publish));
-        let _ = app.event(group(true));
-        assert!(!app.permits(&publish));
-        let _ = app.event(group(false));
-        assert!(app.permits(&publish));
-        assert_eq!(app.dialog(), Some(&Dialog::Poll));
-        assert_eq!(app.form.poll.question, "几点见？");
-        assert_eq!(app.form.poll.options, ["九点", "十点"]);
-        let _ = app.open(4, None);
-        assert!(app.form.poll.question.is_empty());
     }
 }

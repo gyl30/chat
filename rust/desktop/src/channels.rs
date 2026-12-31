@@ -344,9 +344,6 @@ impl App {
             Action::Call("pin_group_message", p) => {
                 p["conversation"] == room && self.can_manage_group()
             }
-            Action::Post(p) if p["poll_options"].is_array() => {
-                p["conversation"] == room && self.can_publish_poll()
-            }
             Action::Post(p) => self.may_send(number(&p["conversation"])),
             Action::Retry(id) => self
                 .pending

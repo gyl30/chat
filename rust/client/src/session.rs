@@ -7,7 +7,7 @@ mod sync_tests;
 mod tests;
 
 use crate::{
-    Command, Draft, Event, Login, OutboxState, Upload,
+    Command, Draft, Event, Login, OutboxState, Refusal, Upload,
     store::{RoomRejection, Store},
     wire::{self, Error, Reply, Wire},
 };
@@ -39,7 +39,7 @@ enum Waiting {
     Request {
         method: &'static str,
         params: Value,
-        reply: oneshot::Sender<std::result::Result<Value, String>>,
+        reply: oneshot::Sender<std::result::Result<Value, Refusal>>,
     },
     Sync,
     Page(pages::Load),
@@ -545,7 +545,7 @@ impl<'a> Session<'a> {
                 self.read(wire, &params["conversation"], &result["message"])
                     .await?;
             }
-            "finish_attachment" => self.received(wire, &result).await?,
+            "finish_attachment" | "send_message" => self.received(wire, &result).await?,
             "edit_message" | "delete_message" => self.updated(wire, &result).await?,
             "set_message_reaction" | "vote_poll" | "close_poll" | "get_poll" => {
                 if let Some(room) = params["conversation"].as_i64() {
@@ -583,10 +583,11 @@ impl<'a> Session<'a> {
                 params,
                 reply: receiver,
             } => {
+                let code = reply.code;
                 let result = match self.finish_call(wire, method, &params, reply.result).await {
                     Ok(Some(value)) => Ok(value),
                     Ok(None) => return Ok(false),
-                    Err(Error::Rejected(e)) => Err(e),
+                    Err(Error::Rejected(reason)) => Err(Refusal { reason, code }),
                     Err(e) => return Err(e),
                 };
                 let _ = receiver.send(result);
@@ -642,7 +643,7 @@ impl<'a> Session<'a> {
                         );
                     }
                     Err(Error::Rejected(reason)) => {
-                        let _ = reply.send(Err(reason));
+                        let _ = reply.send(Err(Refusal { reason, code: None }));
                     }
                     Err(e) => return Err(e),
                 }

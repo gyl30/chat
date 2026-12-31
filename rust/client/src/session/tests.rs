@@ -210,6 +210,22 @@ async fn independent_outbox_replies_survive_interleaving_and_reconnect() {
         }
         assert!(notified && contacts_reply);
         assert_eq!(replies, [11, 12, 13, 14]);
+        for refused in [true, false] {
+            let (reply, result) = tokio::sync::oneshot::channel();
+            let params = json!({"conversation":4,"client_id":9,"text":"投票"});
+            tx.try_send(Command::Request("send_message", params, reply))
+                .unwrap();
+            let poll = peer.message("投票").await;
+            assert_eq!(poll["params"]["client_id"], 9);
+            if refused {
+                peer.send(json!({"id":poll["id"],"error":{"code":-32015,"message":"Muted"}}))
+                    .await;
+                assert!(result.await.unwrap().unwrap_err().definite());
+            } else {
+                peer.acknowledge(poll, 16).await;
+                assert_eq!(result.await.unwrap().unwrap()["id"], 16);
+            }
+        }
         queue(1, "拒绝");
         queue(1, "同会话后续");
         queue(2, "不受影响");

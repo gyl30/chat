@@ -12,7 +12,6 @@ mod kit;
 mod login;
 mod media;
 mod panels;
-mod poll;
 mod preferences;
 mod reading;
 mod records;
@@ -71,7 +70,6 @@ enum Dialog {
     Forward(Vec<i64>),
     Bundle,
     Poll,
-    Voters,
     Confirm(Confirm),
     Prompt(Prompt),
 }
@@ -113,9 +111,6 @@ enum Field {
     CurrentPassword,
     NewPassword,
     RepeatPassword,
-    Question,
-    Explanation,
-    PollOption(usize),
     Token,
     Edit,
     ChannelQuery,
@@ -201,13 +196,6 @@ enum Action {
     FlashEnded(i64),
     Latest,
     Page(bool),
-    PollMode(poll::Mode),
-    PollNamed,
-    Correct(usize),
-    RemoveOption(usize),
-    SwapOptions(usize, usize),
-    DragOption(usize),
-    MoveOption(usize),
     Send,
     Files(files::FileAction),
     StartCapture,
@@ -306,7 +294,6 @@ struct Form {
     current_password: String,
     new_password: String,
     repeat_password: String,
-    poll: poll::PollForm,
     members: BTreeSet<i64>,
 }
 
@@ -359,7 +346,6 @@ struct App {
     pending: Vec<Pending>,
     unsaved: BTreeSet<i64>,
     hits: Vec<Value>,
-    voters: poll::Voters,
     records: records::Records,
     pending_bookmark_queries: usize,
     bookmarks: Vec<Value>,
@@ -587,7 +573,11 @@ impl App {
             return Task::none();
         }
         Task::perform(result, move |result| {
-            then(result.unwrap_or_else(|_| Err("连接已断开".into())))
+            then(
+                result
+                    .unwrap_or_else(|_| Err("连接已断开".into()))
+                    .map_err(|e| e.reason),
+            )
         })
     }
 
@@ -719,7 +709,7 @@ impl App {
             Action::CancelDrag => {
                 self.cancel_room_drag();
                 self.people.cancel_drag();
-                self.form.poll.dragging = None;
+                self.records.form.dragging = None;
             }
             Action::Adjacent(previous) => {
                 if self.can_read()
@@ -772,8 +762,7 @@ impl App {
                     tasks.push(self.people_event(&seen));
                     tasks.push(self.sidebar_event(&seen));
                     self.sync_message_menu();
-                    self.sync_ballots();
-                    self.sync_voters();
+                    self.sync_records();
                 }
                 return Task::batch(tasks);
             }
@@ -824,7 +813,7 @@ impl App {
                 self.focused = focused;
                 if !focused {
                     self.floating = None;
-                    self.form.poll.dragging = None;
+                    self.records.form.dragging = None;
                     self.cancel_room_drag();
                 }
             }
@@ -921,7 +910,7 @@ impl App {
                 if let Some(task) = self.escape_sidebar() {
                     return task;
                 }
-                if self.form.poll.dragging.take().is_some() {
+                if self.records.form.dragging.take().is_some() {
                     return Task::none();
                 }
                 if self.capture.active() {
@@ -941,6 +930,9 @@ impl App {
                 if !self.in_chat() {
                     return self.close_top();
                 }
+                if self.records.results.take().is_some() {
+                    return operation::focus("compose");
+                }
                 if self.timeline.choosing() {
                     self.timeline.choose(0);
                 } else if self.access(id).writable()
@@ -957,7 +949,6 @@ impl App {
                 self.call("unpin_group_message", json!({"conversation":room}))
             }
             Action::Record(action) => return self.record_update(action),
-            Action::Call("get_poll_voters", params) => self.load_voters(params),
             Action::Call(method, params) => self.call(method, params),
             Action::MentionEveryone => self.mention_everyone(),
             Action::InsertEmoji(value) => return self.insert_emoji(value),
@@ -1004,7 +995,7 @@ impl App {
             }
             Action::NextHit(reverse) => return self.next_hit(reverse),
             Action::LocateHit => return self.locate_hit(),
-            Action::Detail if self.in_chat() => self.open_record(self.timeline.selected),
+            Action::Detail if self.in_chat() => return self.open_record(self.timeline.selected),
             Action::Detail if self.dialog() == Some(&Dialog::Search) => return self.locate_hit(),
             Action::Detail => {}
             Action::ToggleSelection(mid) => {
@@ -1024,17 +1015,9 @@ impl App {
                     return operation::focus("compose");
                 }
             }
-            Action::PollMode(mode) => self.form.poll.mode = mode,
-            Action::PollNamed => self.form.poll.named = !self.form.poll.named,
-            Action::Correct(index) => self.form.poll.correct = Some(index),
-            Action::RemoveOption(index) => self.form.poll.remove(index),
-            Action::SwapOptions(a, b) => self.form.poll.swap(a, b),
-            Action::DragOption(i) => self.form.poll.dragging = Some(i),
-            Action::MoveOption(i) => self.form.poll.drag_to(i),
             Action::Send => return self.send(),
             Action::Post(value) => {
                 if self.submit(Command::Send(value, None)) {
-                    self.form.poll = Default::default();
                     self.close_dialogs();
                     self.timeline.selected = 0;
                     self.timeline.selection.clear();
@@ -1096,9 +1079,6 @@ impl App {
             Field::CurrentPassword => &mut self.form.current_password,
             Field::NewPassword => &mut self.form.new_password,
             Field::RepeatPassword => &mut self.form.repeat_password,
-            Field::Question => &mut self.form.poll.question,
-            Field::Explanation => &mut self.form.poll.explanation,
-            Field::PollOption(i) => return self.form.poll.edit(i, value),
             Field::Token => &mut self.form.token,
             Field::ChannelQuery => &mut self.channels.query,
             Field::KeyName => &mut self.channels.keys.name,

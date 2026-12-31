@@ -134,12 +134,41 @@ pub struct Login {
     pub register: bool,
 }
 
+/// 请求没有成功的原因。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub reason: String,
+    /// 服务器给出的错误码；没有收到答复时为空。
+    pub code: Option<i64>,
+}
+
+impl Refusal {
+    /// 服务器明确没有接受内容或发言，而不是结果未知。
+    pub fn definite(&self) -> bool {
+        matches!(self.code, Some(-32602 | -32015))
+    }
+}
+
+impl From<&str> for Refusal {
+    fn from(reason: &str) -> Self {
+        Self {
+            reason: reason.into(),
+            code: None,
+        }
+    }
+}
+
+/// 由调用方决定消息编号，重试时沿用同一个编号不会重复发送。
+pub fn new_client_id() -> i64 {
+    rand::random_range(1..=i64::MAX)
+}
+
 pub enum Command {
     Call(&'static str, Value),
     Request(
         &'static str,
         Value,
-        tokio::sync::oneshot::Sender<Result<Value, String>>,
+        tokio::sync::oneshot::Sender<Result<Value, Refusal>>,
     ),
     Send(Value, Option<Draft>),
     Save(Draft),

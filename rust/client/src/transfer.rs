@@ -114,7 +114,7 @@ impl Upload {
             .map_or(0, |time| time.as_millis() as i64);
 
         Ok(Self {
-            id: rand::random_range(1..=i64::MAX),
+            id: crate::new_client_id(),
             conversation,
             reply_to,
             path,
@@ -205,7 +205,9 @@ impl Transfer {
             .send(Command::Request(method, p, tx))
             .await
             .map_err(|_| STOPPED)?;
-        rx.await.map_err(|_| STOPPED)?
+        rx.await
+            .map_err(|_| STOPPED)?
+            .map_err(|refusal| refusal.reason)
     }
 
     pub async fn upload(&self, conversation: i64, reply_to: i64, path: &Path) -> Result<Value> {
