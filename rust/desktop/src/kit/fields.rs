@@ -8,7 +8,6 @@ use iced::{
     Center, Color, Fill, Length, Padding, Pixels, Point, Rectangle, Renderer, Theme, border, mouse,
     widget::{
         TextInput, canvas, column, container, row, space, stack, text::LineHeight, text_input,
-        tooltip,
     },
 };
 
@@ -184,40 +183,6 @@ impl Kit {
                 .padding(Padding::ZERO.left(left))
         ]
         .height(height)
-        .into()
-    }
-
-    pub(crate) fn tooltip<'a>(
-        self,
-        content: impl Into<Ui<'a>>,
-        hint: impl Into<std::borrow::Cow<'a, str>>,
-    ) -> Ui<'a> {
-        let hint = hint.into();
-        if hint.is_empty() {
-            return content.into();
-        }
-        let c = self.colors();
-        let radius = self.metrics().radius.medium;
-        let (face, padding) = match self.classic() {
-            Some(skin) => (skin.tooltip.face(0.), [9.5, 12.]),
-            None => (
-                Face {
-                    background: Some(rgb(c.panel).into()),
-                    border: border::rounded(radius).width(1).color(rgb(c.border)),
-                    ..Face::default()
-                },
-                [6., 10.],
-            ),
-        };
-        tooltip(
-            content,
-            container(self.text(hint, Size::Body))
-                .padding(padding)
-                .style(move |_| face.container()),
-            tooltip::Position::FollowCursor,
-        )
-        .padding(0)
-        .delay(std::time::Duration::from_millis(700))
         .into()
     }
 

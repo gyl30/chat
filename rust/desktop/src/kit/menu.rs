@@ -610,7 +610,8 @@ impl Kit {
         let shade = Shade {
             color: rgb(c.shadow).scale_alpha(self.skin.opacity.window_shadow),
             offset: self.metrics().popup.menu_shadow_offset.into(),
-            blur: f32::from(self.metrics().popup.menu_shadow_blur) / 2.,
+            // 与 QGraphicsDropShadowEffect 实际画出的衰减最接近的宽度。
+            blur: f32::from(self.metrics().popup.menu_shadow_blur) * 0.4,
             radius: radius.menu.into(),
         };
         let rows = column(rows).padding([shape.outer, 0.]);

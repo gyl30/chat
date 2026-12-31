@@ -415,21 +415,29 @@ impl App {
 
     pub(crate) fn confirm_view<'a>(&self, confirm: &'a Confirm) -> Ui<'a> {
         let kit = self.kit();
-        kit.dialog(
-            confirm.title.as_str(),
-            kit.metrics().dialog.narrow_width,
-            kit.dialog_body(column![
-                kit.text(confirm.text.as_str(), Size::Body),
-                kit.button_row(vec![
-                    kit.button(confirm.action.as_str(), Look::Danger)
-                        .on_press(Action::Accept)
-                        .into(),
-                    kit.button(confirm.cancel.as_str(), Look::Plain)
-                        .id("cancel")
-                        .on_press(Action::Close)
-                        .into(),
-                ])
-            ]),
+        let padding = f32::from(kit.metrics().dialog.padding);
+        let line = |text| kit.width(text, Size::Body, kit.regular_font()).ceil();
+        let text = line(confirm.text.as_str()).min(CONFIRM_WIDTH - CONFIRM_LEFT - padding);
+        let buttons = row![
+            space::horizontal(),
+            kit.box_button(confirm.action.as_str(), Look::Danger)
+                .on_press(Action::Accept),
+            kit.box_button(confirm.cancel.as_str(), Look::Plain)
+                .id("cancel")
+                .on_press(Action::Close),
+        ]
+        .spacing(BOX_SPACING);
+        let body = column![
+            container(kit.text(confirm.text.as_str(), Size::Body))
+                .padding(Padding::ZERO.left(CONFIRM_LEFT - padding)),
+            buttons
+        ]
+        .spacing(padding)
+        .padding(padding);
+        kit.dialog_box(
+            column![kit.dialog_title(confirm.title.as_str(), None), body],
+            CONFIRM_LEFT + text + padding,
+            Length::Shrink,
         )
     }
 
@@ -455,12 +463,29 @@ impl App {
     }
 }
 
-/// 以下尺寸来自 Qt 默认样式的输入对话框，不受主题影响。
+/// 以下尺寸来自 Qt 默认样式的消息框和输入对话框，不受主题影响。
+const CONFIRM_WIDTH: f32 = 500.;
+const CONFIRM_LEFT: f32 = 51.;
+/// QDialogButtonBox 中按钮的间隔，以及为图标留出的宽度。
+const BOX_SPACING: f32 = 6.;
+const BOX_ICON: f32 = 20.;
 const QUESTION_MARGIN: f32 = 8.;
 const QUESTION_SPACING: f32 = 6.;
 const QUESTION_BUTTON: f32 = 74.;
 
 impl Kit {
+    /// Qt 放在 QDialogButtonBox 里的按钮，比普通按钮宽。
+    pub(crate) fn box_button<'a>(self, label: &'a str, look: Look) -> super::Press<'a> {
+        let font = if self.semibold_look(look) {
+            self.semibold_font()
+        } else {
+            self.regular_font()
+        };
+        let edges = self.button_padding(look) + self.button_border(look);
+        let width = self.width(label, Size::Body, font).ceil() + 2. * edges + BOX_ICON;
+        self.button(label, look).width(width)
+    }
+
     /// 说明、一个输入控件、确定和取消，宽度由内容决定。
     pub(crate) fn question<'a>(
         self,

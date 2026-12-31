@@ -15,6 +15,7 @@ mod scroll;
 mod shade;
 mod skin;
 mod text;
+mod tip;
 
 pub(crate) use dialog::{Confirm, Prompt, unfocus};
 pub(crate) use feedback::{Toast, ToastEvent};

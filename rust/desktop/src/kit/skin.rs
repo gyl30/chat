@@ -771,7 +771,8 @@ static AQUA: Skin = Skin {
             ]),
             AQUA_RED,
         )
-        .ink(0xffffff),
+        .ink(0xffffff)
+        .thick(),
         hovered: plate(
             gloss(&[
                 (0., 0xf9b9b0),
@@ -781,7 +782,8 @@ static AQUA: Skin = Skin {
             ]),
             AQUA_RED,
         )
-        .ink(0xffffff),
+        .ink(0xffffff)
+        .thick(),
         pressed: plate(
             gloss(&[
                 (0., 0xd9857a),
@@ -791,7 +793,8 @@ static AQUA: Skin = Skin {
             ]),
             AQUA_RED,
         )
-        .ink(0xffffff),
+        .ink(0xffffff)
+        .thick(),
         disabled: AQUA_OFF,
     },
     button_radius: 11.,

@@ -204,9 +204,9 @@ impl App {
                 .into()
         };
         let submit = kit
-            .button(if invite { "邀请" } else { "创建群聊" }, Look::Plain)
+            .box_button(if invite { "邀请" } else { "创建群聊" }, Look::Plain)
             .on_press_maybe(self.can_submit().then_some(Event::Submit.into()));
-        let cancel = kit.button("取消", Look::Plain).on_press(Action::Close);
+        let cancel = kit.box_button("取消", Look::Plain).on_press(Action::Close);
         let buttons = row![space::horizontal(), submit, cancel]
             .spacing(6)
             .padding(iced::Padding::from([0., side]).top(16).bottom(side));
