@@ -1,6 +1,5 @@
 //! 侧栏的弹出菜单，以及由菜单发起的分组、清空和草稿操作。
 use super::*;
-use crate::files::FileAction;
 use crate::kit::{Entry, Popup, PopupEvent};
 
 /// 一个菜单所属的对象。
@@ -216,23 +215,16 @@ impl App {
                 actions,
             ));
         }
-        for job in &self.files.uploads {
-            if self.listed(job.conversation) {
+        for room in self.files.uploads.rooms() {
+            if self.listed(room) {
                 continue;
             }
-            let toggle = if self.files.uploading(job.id) {
-                Entry::plain("暂停上传", Action::Files(FileAction::Pause(job.id)))
-                    .enabled(self.connected)
-            } else {
-                Entry::plain("继续上传", Action::Files(FileAction::Resume(job.id)))
-                    .enabled(self.can_post_to(job.conversation))
-            };
-            let cancel = Entry::plain("取消上传", Action::Files(FileAction::Cancel(job.id)))
-                .enabled(self.connected);
-            entries.push(Entry::submenu(
-                format!("会话 #{} · {}", job.conversation, job.filename),
-                vec![toggle, cancel],
-            ));
+            for file in self.outgoing(room) {
+                entries.push(Entry::submenu(
+                    format!("会话 #{room} · {}", file.name),
+                    self.outgoing_menu(&file),
+                ));
+            }
         }
         entries
     }

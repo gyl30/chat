@@ -4,33 +4,44 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Posting {
+    /// 会话不存在或没有加入。
     #[default]
-    ReadOnly,
-    Allowed,
+    Unavailable,
+    Subscriber,
     Blocked,
-    MutedUntil(Instant),
+    GroupMuted,
+    Banned,
+    /// 解除禁言的时刻，以及用于显示的毫秒时间戳。
+    MutedUntil(Instant, i64),
+    Allowed,
 }
 
 impl Posting {
     pub fn writable(self) -> bool {
         match self {
             Self::Allowed => true,
-            Self::Blocked | Self::ReadOnly => false,
-            Self::MutedUntil(end) => end <= Instant::now(),
+            Self::MutedUntil(end, _) => end <= Instant::now(),
+            _ => false,
         }
     }
 
     pub fn for_room(v: &Value) -> Self {
         let access = Access::of(v);
+        if access.channel() && !access.writable() {
+            return Self::Subscriber;
+        }
         if !access.writable() {
-            return Self::ReadOnly;
+            return Self::Unavailable;
         }
         if access != Access::Group || v["speech_role"].as_i64().unwrap_or(0) > 0 {
             return Self::Allowed;
         }
+        if v["group_muted"] == true {
+            return Self::GroupMuted;
+        }
         let until = v["speech_until"].as_i64().unwrap_or(0);
-        if v["group_muted"] == true || until == -1 {
-            return Self::ReadOnly;
+        if until == -1 {
+            return Self::Banned;
         }
         let now = std::time::UNIX_EPOCH
             .elapsed()
@@ -42,6 +53,6 @@ impl Posting {
         }
         Instant::now()
             .checked_add(Duration::from_millis(remaining as u64))
-            .map_or(Self::ReadOnly, Self::MutedUntil)
+            .map_or(Self::Banned, |end| Self::MutedUntil(end, until))
     }
 }

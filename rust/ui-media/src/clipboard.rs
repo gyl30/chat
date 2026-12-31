@@ -1,7 +1,7 @@
 //! 剪贴板只在用户发起复制或粘贴时访问。图片保存在受临时目录管理的私有文件中。
 use arboard::{Clipboard, ImageData};
 use image::{DynamicImage, RgbaImage};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 /// 同一会话可同时预览的粘贴图片和截图数量。
@@ -46,9 +46,14 @@ impl Picture {
     pub fn stage(image: RgbaImage, bounds: (u32, u32)) -> Result<Self, String> {
         let dimensions = image.dimensions();
         check_size(dimensions, image.as_raw().len())?;
-        let directory = tempfile::tempdir().map_err(|_| "无法保存临时图片")?;
-        let path = directory.path().join("聊天图片.png");
-        image.save(&path).map_err(|_| "无法转换为 PNG 图片")?;
+        let directory = tempfile::tempdir().map_err(|_| "无法创建剪贴板图片目录")?;
+        let time = std::time::UNIX_EPOCH
+            .elapsed()
+            .map_or(0, |time| time.as_nanos());
+        let path = directory.path().join(format!("图片-{time}.png"));
+        image
+            .save(&path)
+            .map_err(|_| "剪贴板图片保存失败，请检查磁盘空间和写入权限")?;
         let preview = DynamicImage::ImageRgba8(image)
             .thumbnail(dimensions.0.min(bounds.0), dimensions.1.min(bounds.1))
             .into_rgba8();
@@ -60,13 +65,40 @@ impl Picture {
         })
     }
 
-    pub fn paste(bounds: (u32, u32)) -> Result<Self, String> {
-        let image = Clipboard::new()
-            .map_err(|_| "无法打开剪贴板")?
-            .get_image()
-            .map_err(|_| "剪贴板中没有可用图片")?;
-        Self::stage(decode(image)?, bounds)
+}
+
+/// 剪贴板中可以粘贴到输入框的内容。
+pub enum Clip {
+    /// 从文件管理器复制的图片文件。
+    Files(Vec<PathBuf>),
+    Picture(Box<Picture>),
+    Text(String),
+}
+
+impl Clip {
+    pub fn read(bounds: (u32, u32)) -> Result<Option<Self>, String> {
+        let mut clipboard = Clipboard::new().map_err(|_| "无法打开剪贴板")?;
+        let files = clipboard.get().file_list().unwrap_or_default();
+        if !files.is_empty() && files.iter().all(|path| is_picture(path)) {
+            return Ok(Some(Self::Files(files)));
+        }
+        if let Ok(image) = clipboard.get_image() {
+            let picture = decode(image).and_then(|image| Picture::stage(image, bounds))?;
+            return Ok(Some(Self::Picture(Box::new(picture))));
+        }
+        Ok(clipboard.get_text().ok().map(Self::Text))
     }
+}
+
+/// 按扩展名判断，与发送时登记的附件类型一致。
+pub fn is_picture(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            ["png", "jpg", "jpeg"]
+                .iter()
+                .any(|kind| extension.eq_ignore_ascii_case(kind))
+        })
 }
 
 fn check_size((width, height): (u32, u32), len: usize) -> Result<(), String> {

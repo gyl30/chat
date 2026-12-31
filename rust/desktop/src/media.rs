@@ -10,12 +10,12 @@ use chat_ui_media::{
 use super::*;
 use crate::view::{self, Ui};
 use chat_client::{Transfer, media::Avatar};
-use iced::widget::{image::Handle, row};
+use iced::widget::image::Handle;
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
 };
-use tokio::sync::{Semaphore, oneshot, watch};
+use tokio::sync::{Semaphore, oneshot};
 
 struct Session {
     id: u64,
@@ -31,11 +31,30 @@ enum Sound {
         since: Instant,
         end: oneshot::Sender<()>,
     },
-    Sending,
-    Playing {
-        message: i64,
-        pause: watch::Sender<bool>,
-    },
+    /// 录音已经结束，正在编码。
+    Encoding,
+    Loading(i64),
+    Playing(i64, voice::Player),
+}
+
+/// 已下载的语音，超过上限时先丢弃最早的。
+#[derive(Default)]
+struct VoiceCache(std::collections::VecDeque<(i64, Arc<[u8]>)>);
+
+impl VoiceCache {
+    const LIMIT: usize = 32 * 1024 * 1024;
+
+    fn get(&self, message: i64) -> Option<Arc<[u8]>> {
+        let (_, audio) = self.0.iter().find(|(id, _)| *id == message)?;
+        Some(audio.clone())
+    }
+
+    fn insert(&mut self, message: i64, audio: Arc<[u8]>) {
+        self.0.push_back((message, audio));
+        while self.0.iter().map(|(_, audio)| audio.len()).sum::<usize>() > Self::LIMIT {
+            self.0.pop_front();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -47,6 +66,7 @@ pub(super) struct Media {
     files: Option<PictureFiles>,
     notices: notifications::Notices,
     sound: Sound,
+    voices: VoiceCache,
     task: Option<iced::task::Handle>,
     sequence: u64,
 }
@@ -59,22 +79,63 @@ impl Media {
     pub fn recording(&self) -> bool {
         matches!(self.sound, Sound::Recording { .. })
     }
+
+    /// 正在编码的录音不受影响。
+    pub fn stop(&mut self) {
+        if !matches!(self.sound, Sound::Encoding) {
+            self.finish();
+        }
+    }
+
+    pub fn playing(&self) -> bool {
+        matches!(&self.sound, Sound::Playing(_, player) if player.playing())
+    }
+
+    /// 录音的时长，毫秒。
+    pub fn recorded(&self) -> i64 {
+        match &self.sound {
+            Sound::Recording { since, .. } => {
+                (since.elapsed().as_millis() as i64).min(voice::MAX_DURATION)
+            }
+            _ => 0,
+        }
+    }
+
+    pub fn thumbnail(&self, message: i64) -> Option<&Handle> {
+        self.pictures.get(message)
+    }
+
+    pub fn playback(&self, message: i64) -> crate::files::state::Playback {
+        match &self.sound {
+            Sound::Loading(id) if *id == message => crate::files::state::Playback {
+                loading: true,
+                ..Default::default()
+            },
+            Sound::Playing(id, player) if *id == message => crate::files::state::Playback {
+                loading: false,
+                playing: player.playing(),
+                position: player.position(),
+            },
+            _ => Default::default(),
+        }
+    }
+
+    fn voice_of(&self) -> i64 {
+        match self.sound {
+            Sound::Loading(id) | Sound::Playing(id, _) => id,
+            _ => 0,
+        }
+    }
+
     /// 连接变化后重建会话相关状态，已加载的图片继续使用。
     fn reconnect(&mut self) {
         self.pictures.restart();
         *self = Self {
             pictures: std::mem::take(&mut self.pictures),
             files: self.files.take(),
+            voices: std::mem::take(&mut self.voices),
             ..Self::default()
         };
-    }
-    pub fn sending(&self) -> bool {
-        matches!(self.sound, Sound::Sending)
-    }
-    pub fn stop(&mut self) {
-        if !matches!(self.sound, Sound::Sending) {
-            self.finish();
-        }
     }
     fn finish(&mut self) {
         self.sound = Sound::Idle;
@@ -98,8 +159,13 @@ pub(super) enum MediaAction {
     Record,
     Stop,
     Submit,
+    /// 播放、暂停或继续一条语音。
     Play(i64),
-    Done(u64, u64, Result<Option<Value>, String>),
+    /// 播放期间定时刷新进度。
+    Progress,
+    Recorded(u64, Result<voice::Recording, String>),
+    Staged(u64, Result<chat_client::Upload, String>),
+    Voice(u64, i64, Result<Arc<[u8]>, String>),
 }
 
 impl App {
@@ -131,7 +197,7 @@ impl App {
             Event::LoggedOut(_) => self.media = Media::default(),
             Event::Notification(kind, p) if kind == "message_updated" && p["deleted"] == true => {
                 self.media.pictures.forget(number(&p["id"]));
-                if matches!(self.media.sound, Sound::Playing {message, ..} if p["id"]==message) {
+                if p["id"] == self.media.voice_of() {
                     self.media.stop()
                 }
             }
@@ -216,67 +282,70 @@ impl App {
                 self.media.pictures.forget(message);
                 return self.load_pictures();
             }
-            Play(mid) if matches!(self.media.sound,Sound::Playing {message, ..} if message==mid) => {
-                if let Sound::Playing { pause, .. } = &self.media.sound {
-                    pause.send_modify(|value| *value = !*value);
+            Play(message) if message == self.media.voice_of() => {
+                if let Sound::Playing(_, player) = &self.media.sound {
+                    player.toggle();
                 }
             }
-            Record | Play(_) if matches!(self.media.sound, Sound::Idle | Sound::Playing { .. }) => {
+            Play(message) if !matches!(self.media.sound, Sound::Encoding) => {
                 let transfer = session.transfer.clone();
                 self.media.stop();
-                let seq = self.media.sequence;
+                if let Some(audio) = self.media.voices.get(message) {
+                    self.start_playing(message, audio);
+                    return Task::none();
+                }
+                self.media.sound = Sound::Loading(message);
+                let turn = self.media.sequence;
                 let room = self.timeline.id;
-                let task = if let Play(mid) = action {
-                    let (pause, receiver) = watch::channel(false);
-                    self.media.sound = Sound::Playing {
-                        message: mid,
-                        pause,
-                    };
-                    Task::perform(voice::play(transfer, room, mid, receiver), move |r| {
-                        Action::Media(Done(id, seq, r.map(|_| None)))
-                    })
-                } else {
-                    let (end, stop) = oneshot::channel();
-                    self.media.sound = Sound::Recording {
-                        since: Instant::now(),
-                        end,
-                    };
-                    let reply = self.drafts.get(&room).map_or(0, |d| d.reply_to);
-                    Task::perform(voice::record(transfer, room, reply, stop), move |r| {
-                        Action::Media(Done(id, seq, r.map(Some)))
-                    })
+                return self.sound_task(voice::fetch(transfer, room, message), move |result| {
+                    Voice(turn, message, result.map(Arc::from))
+                });
+            }
+            Voice(turn, message, result) if turn == self.media.sequence => match result {
+                Ok(audio) => {
+                    self.media.voices.insert(message, audio.clone());
+                    self.start_playing(message, audio);
+                }
+                Err(reason) => {
+                    self.media.finish();
+                    self.fail(format!("语音加载失败：{reason}"));
+                }
+            },
+            Progress => {
+                if matches!(&self.media.sound, Sound::Playing(_, player) if player.finished()) {
+                    self.media.finish();
+                }
+            }
+            Record if !matches!(self.media.sound, Sound::Recording { .. } | Sound::Encoding) => {
+                self.media.stop();
+                let (end, stop) = oneshot::channel();
+                self.media.sound = Sound::Recording {
+                    since: Instant::now(),
+                    end,
                 };
-                let (task, handle) = task.abortable();
-                self.media.task = Some(handle.abort_on_drop());
-                return task;
+                let turn = self.media.sequence;
+                return self.sound_task(voice::record(stop), move |result| Recorded(turn, result));
             }
             Submit if self.media.recording() => {
                 if let Sound::Recording { end, .. } =
-                    std::mem::replace(&mut self.media.sound, Sound::Sending)
+                    std::mem::replace(&mut self.media.sound, Sound::Encoding)
                 {
                     let _ = end.send(());
                 }
             }
             Stop => self.media.stop(),
-            Done(s, seq, result) if s == id && seq == self.media.sequence => {
+            Recorded(turn, result) if turn == self.media.sequence => {
+                let transfer = session.transfer.clone();
                 self.media.finish();
                 match result {
-                    Ok(Some(message)) => {
-                        if message["conversation"] == self.timeline.id
-                            && let Some(reply) = message["reply"]["id"].as_i64()
-                            && self
-                                .drafts
-                                .get(&self.timeline.id)
-                                .is_some_and(|draft| draft.reply_to == reply)
-                        {
-                            self.change_draft(Action::Reply(0));
-                        }
-                        return self.incoming(message);
-                    }
-                    Ok(None) => {}
-                    Err(e) => self.fail(e),
+                    Ok(recording) => return self.stage_recording(id, transfer, recording),
+                    Err(reason) => self.fail(reason),
                 }
             }
+            Staged(s, result) if s == id => match result {
+                Ok(job) => return self.queue_voice(job),
+                Err(reason) => self.fail(reason),
+            },
             _ => {}
         }
         Task::none()
@@ -290,46 +359,70 @@ impl App {
         }
     }
 
-    pub(super) fn media_tools(&self) -> Ui<'_> {
-        match &self.media.sound {
-            Sound::Recording { since, .. } => row![
-                view::btn(
-                    format!("发送 {}″", since.elapsed().as_secs().min(600)),
-                    Action::Media(MediaAction::Submit)
-                ),
-                view::link("取消", Action::Media(MediaAction::Stop))
-            ]
-            .into(),
-            Sound::Sending => view::hint("语音发送中…"),
-            _ if self.media.session.is_none()
-                || self
-                    .drafts
-                    .get(&self.timeline.id)
-                    .is_some_and(|d| !d.text.is_empty())
-                || !self.can_type() =>
-            {
-                iced::widget::space::horizontal().width(0).into()
+    fn sound_task<T: Send + 'static>(
+        &mut self,
+        work: impl Future<Output = T> + Send + 'static,
+        then: impl Fn(T) -> MediaAction + Send + 'static,
+    ) -> Task<Action> {
+        let (task, handle) =
+            Task::perform(work, move |result| Action::Media(then(result))).abortable();
+        self.media.task = Some(handle.abort_on_drop());
+        task
+    }
+
+    fn start_playing(&mut self, message: i64, audio: Arc<[u8]>) {
+        match voice::Player::open(audio) {
+            Ok(player) => self.media.sound = Sound::Playing(message, player),
+            Err(reason) => {
+                self.media.finish();
+                self.fail(reason);
             }
-            _ => Icon::Mic.button(
-                "录语音",
-                Action::Media(MediaAction::Record),
-                &self.skin().metrics,
-            ),
         }
+    }
+
+    fn stage_recording(
+        &mut self,
+        session: u64,
+        transfer: Arc<Transfer>,
+        recording: voice::Recording,
+    ) -> Task<Action> {
+        const LIMIT: u64 = 8 * 1024 * 1024;
+        let room = self.timeline.id;
+        if !self.can_post_to(room) {
+            self.timeline.status = match self.posting_reason(room) {
+                Some(reason) => format!("{reason}，暂时无法发送语音"),
+                None => "当前会话暂时无法发送语音".into(),
+            };
+            return Task::none();
+        }
+        if std::fs::metadata(&recording.path).is_ok_and(|meta| meta.len() > LIMIT) {
+            self.fail("语音文件超过 8 MiB，无法发送");
+            return Task::none();
+        }
+        let reply = self.drafts.get(&room).map_or(0, |draft| draft.reply_to);
+        Task::perform(
+            async move {
+                transfer
+                    .stage_voice(
+                        room,
+                        reply,
+                        &recording.path,
+                        recording.duration,
+                        recording.waveform.clone(),
+                    )
+                    .await
+            },
+            move |result| Action::Media(MediaAction::Staged(session, result)),
+        )
     }
 
     pub(super) fn voice(&self, m: &Value) -> Ui<'_> {
         let id = number(&m["id"]);
         let voice = &m["attachment"]["voice"];
         let seconds = (number(&voice["duration_ms"]) / 1000).max(1);
-        let label = match &self.media.sound {
-            Sound::Playing { message, pause } if *message == id => {
-                if *pause.borrow() {
-                    "继续"
-                } else {
-                    "暂停"
-                }
-            }
+        let label = match self.playback(id) {
+            playback if playback.playing => "暂停",
+            playback if playback.loading => "加载中",
             _ => "播放",
         };
         let shape = string(&voice["waveform"])

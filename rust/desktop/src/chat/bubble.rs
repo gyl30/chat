@@ -367,11 +367,6 @@ impl App {
             } else {
                 bubble.into()
             });
-            if m["attachment"].is_object()
-                && let Some(tasks) = self.download_rows(id, None)
-            {
-                content = content.push(tasks);
-            }
             if m["attachment"]["voice"].is_object() {
                 content = content.push(self.voice(m));
             }
@@ -429,6 +424,22 @@ impl App {
     }
 
     /// 与送达后的自己消息占同一位置，确认时画面不会左右跳动。
+    pub(super) fn outgoing_bubble(&self, file: files::state::Outgoing) -> Ui<'_> {
+        let press = self.outgoing_action(&file);
+        let menu = self.outgoing_menu(&file);
+        let kit = self.kit();
+        let detail = file.note.clone().unwrap_or_else(|| file.detail());
+        let body = column![
+            kit.text(file.name, kit::Size::Body),
+            kit.secondary(detail, kit::Size::Meta)
+        ];
+        let bubble = kit::press(body)
+            .padding(10)
+            .on_press_maybe(press)
+            .on_context(move |spot| kit::Popup::at_cursor(spot, menu.clone()));
+        container(bubble).align_right(Fill).into()
+    }
+
     pub(super) fn pending_bubble(&self, pending: &chat_client::Pending) -> Ui<'_> {
         let metrics = &self.skin().metrics.message;
         let font = &self.skin().metrics.font;

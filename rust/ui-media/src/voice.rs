@@ -1,17 +1,18 @@
 mod microphone;
 
 use chat_client::Transfer;
-use serde_json::Value;
-use std::path::Path;
-use std::process::Stdio;
-use std::sync::Arc;
-use std::time::Duration;
-use tokio::{
-    process::Command,
-    sync::{oneshot, watch},
+use std::{
+    io::Cursor,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::Arc,
+    time::Duration,
 };
+use tokio::{process::Command, sync::oneshot};
 
 const SAMPLE_RATE: usize = 16_000;
+/// 录音的最长时长，毫秒。
+pub const MAX_DURATION: i64 = 600_000;
 
 fn ffmpeg() -> Command {
     let mut cmd = Command::new("ffmpeg");
@@ -38,89 +39,116 @@ fn waveform(raw: &[u8]) -> String {
 }
 
 pub async fn encode(raw: &Path, target: &Path) -> Result<(i64, String), String> {
-    let pcm = tokio::fs::read(raw).await.map_err(|_| "无法读取录音")?;
+    let pcm = tokio::fs::read(raw).await.map_err(|_| "录音文件无法解析：无法读取")?;
     let duration = pcm.len() as i64 / 2 * 1000 / SAMPLE_RATE as i64;
     if duration < 1000 {
-        return Err("录音过短，请至少录制一秒".into());
-    }
-    if duration > 600_000 {
-        return Err("录音不能超过十分钟".into());
+        return Err("录音时间太短".into());
     }
     let peaks = waveform(&pcm);
     let status = ffmpeg()
         .args(["-f", "s16le", "-ar", "16000", "-ac", "1", "-i"])
         .arg(raw)
-        .args(["-c:a", "aac", "-b:a", "48k", "-f", "mp4"])
+        .args(["-c:a", "aac", "-b:a", "32k", "-f", "mp4"])
         .arg(target)
         .status()
         .await
-        .map_err(|_| "语音编码需要安装 FFmpeg")?;
+        .map_err(|_| "录音失败：需要安装 FFmpeg")?;
     if !status.success() {
-        return Err("AAC 语音编码失败".into());
+        return Err("录音失败：AAC 编码失败".into());
     }
-    Ok((duration, peaks))
+    Ok((duration.min(MAX_DURATION), peaks))
 }
 
 fn directory() -> Result<tempfile::TempDir, String> {
-    tempfile::tempdir().map_err(|_| "无法创建语音临时目录".into())
+    tempfile::tempdir().map_err(|_| "无法创建录音目录".into())
 }
 
-pub async fn record(
-    transfer: Arc<Transfer>,
-    conversation: i64,
-    reply: i64,
-    stop: oneshot::Receiver<()>,
-) -> Result<Value, String> {
-    let dir = directory()?;
-    let raw = dir.path().join("audio.raw");
-    let file = dir.path().join("voice.m4a");
+/// 录好并编码的语音，文件随它一起删除。
+#[derive(Clone, Debug)]
+pub struct Recording {
+    pub path: PathBuf,
+    pub duration: i64,
+    pub waveform: String,
+    _directory: Arc<tempfile::TempDir>,
+}
+
+/// 录音直到 `stop` 收到信号或达到最长时长。
+pub async fn record(stop: oneshot::Receiver<()>) -> Result<Recording, String> {
+    let directory = directory()?;
+    let raw = directory.path().join("audio.raw");
+    let path = directory.path().join("voice.m4a");
     microphone::capture(&raw, stop).await?;
-    let (duration, peaks) = encode(&raw, &file).await?;
-    transfer
-        .upload_voice(conversation, reply, &file, duration, peaks)
-        .await
+    let (duration, waveform) = encode(&raw, &path).await?;
+    Ok(Recording {
+        path,
+        duration,
+        waveform,
+        _directory: Arc::new(directory),
+    })
 }
 
-pub async fn play(
+pub async fn fetch(
     transfer: Arc<Transfer>,
     conversation: i64,
     message: i64,
-    mut pause: watch::Receiver<bool>,
-) -> Result<(), String> {
+) -> Result<Vec<u8>, String> {
     let dir = directory()?;
     let file = dir.path().join("voice.m4a");
     transfer
         .download_voice(conversation, message, &file)
         .await?;
-    let finished = Arc::new(tokio::sync::Notify::new());
-    let complete = finished.clone();
-    let (_output, player) = tokio::task::spawn_blocking(move || {
+    tokio::fs::read(file)
+        .await
+        .map_err(|_| "无法读取语音文件".into())
+}
+
+/// 正在播放的一条语音。
+pub struct Player {
+    player: rodio::Player,
+    _output: rodio::MixerDeviceSink,
+}
+
+impl Player {
+    /// 打开播放设备会阻塞，应在后台线程调用。
+    pub fn open(audio: Arc<[u8]>) -> Result<Self, String> {
         use rodio::Source;
-        let audio = std::fs::File::open(file).map_err(|_| "无法读取语音文件")?;
-        let decoder = rodio::Decoder::try_from(audio).map_err(|_| "无法解码语音")?;
-        let mut output =
-            rodio::DeviceSinkBuilder::open_default_sink().map_err(|_| "无法打开播放设备")?;
+        let length = audio.len() as u64;
+        let decoder = rodio::Decoder::builder()
+            .with_data(Cursor::new(audio))
+            .with_byte_len(length)
+            .with_seekable(true)
+            .build()
+            .map_err(|_| "语音无法播放：文件格式无效")?;
+        let mut output = rodio::DeviceSinkBuilder::open_default_sink()
+            .map_err(|_| "语音无法播放：无法打开播放设备")?;
         output.log_on_drop(false);
         let player = rodio::Player::connect_new(output.mixer());
-        player.pause();
-        player.append(decoder.take_duration(Duration::from_secs(600)));
-        player.append(rodio::source::EmptyCallback::new(Box::new(move || {
-            complete.notify_one()
-        })));
-        Ok::<_, String>((output, player))
-    })
-    .await
-    .map_err(|_| "语音播放失败")??;
-    loop {
-        if *pause.borrow_and_update() {
-            player.pause();
+        player.append(decoder.take_duration(Duration::from_millis(MAX_DURATION as u64)));
+        Ok(Self {
+            player,
+            _output: output,
+        })
+    }
+
+    pub fn toggle(&self) {
+        if self.playing() {
+            self.player.pause();
         } else {
-            player.play();
+            self.player.play();
         }
-        tokio::select! {
-            _ = finished.notified() => return Ok(()),
-            result = pause.changed() => if result.is_err(){ return Ok(()); }
-        }
+    }
+
+    pub fn playing(&self) -> bool {
+        !self.player.is_paused()
+    }
+
+    pub fn finished(&self) -> bool {
+        self.player.empty()
+    }
+
+    /// 已播放的毫秒数。
+    pub fn position(&self) -> i64 {
+        self.player.get_pos().as_millis() as i64
     }
 }
 

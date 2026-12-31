@@ -1,6 +1,7 @@
 //! 每个登录会话拥有一个下载列表。工作线程只写临时文件，列表接收校验结果后才替换目标文件。
 mod worker;
 
+use crate::size_text;
 use chat_client::{Client, DownloadSource};
 use std::{
     fs, io,
@@ -10,12 +11,17 @@ use std::{
 use worker::Worker;
 
 pub async fn choose_path(name: &str) -> Option<PathBuf> {
+    let folder = directories::UserDirs::new()
+        .and_then(|dirs| dirs.download_dir().map(Path::to_owned))
+        .unwrap_or_default();
     let name = name
         .rsplit(['/', '\\'])
         .next()
         .filter(|n| !matches!(*n, "" | "." | "..") && !n.contains([':', '\0']))
         .unwrap_or("附件");
     rfd::AsyncFileDialog::new()
+        .set_title("保存文件")
+        .set_directory(folder)
         .set_file_name(name)
         .save_file()
         .await
@@ -61,18 +67,16 @@ fn publish(
     file: tempfile::TempPath,
     path: &Path,
     original: Option<&Stamp>,
-) -> Result<Stamp, String> {
+) -> Result<(), String> {
     if target(path)? != path || stamp(path)?.as_ref() != original {
         return Err("保存位置发生变化，请重试".into());
     }
-    let verified = stamp(&file)?.ok_or("未找到下载临时文件")?;
     if original.is_some() {
         file.persist(path)
     } else {
         file.persist_noclobber(path)
     }
-    .map_err(|_| "无法保存到所选位置")?;
-    Ok(verified)
+    .map_err(|_| "无法保存到所选位置".into())
 }
 
 enum State {
@@ -81,34 +85,20 @@ enum State {
         original: Option<Stamp>,
         progress: Option<(u64, u64)>,
     },
-    Overwrite(Stamp),
-    Complete(Stamp),
+    Complete,
     Failed(String),
     Cancelled,
     Replaced,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Action {
-    Cancel,
-    Retry,
-    Replace,
-    Open,
-    Reveal,
-    Dismiss,
-}
-
-impl Action {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Cancel => "取消下载",
-            Self::Retry => "重试下载",
-            Self::Replace => "确认覆盖",
-            Self::Open => "打开文件",
-            Self::Reveal => "打开所在目录",
-            Self::Dismiss => "移除记录",
-        }
-    }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Status {
+    /// 下载授权返回之前没有进度。
+    Running(Option<(u64, u64)>),
+    Complete,
+    Failed(String),
+    Cancelled,
+    Replaced,
 }
 
 pub struct Task {
@@ -119,39 +109,31 @@ pub struct Task {
 }
 
 impl Task {
+    pub fn status(&self) -> Status {
+        match &self.state {
+            State::Running { progress, .. } => Status::Running(*progress),
+            State::Complete => Status::Complete,
+            State::Failed(reason) => Status::Failed(reason.clone()),
+            State::Cancelled => Status::Cancelled,
+            State::Replaced => Status::Replaced,
+        }
+    }
+
     pub fn description(&self) -> String {
         match &self.state {
             State::Running {
-                progress: Some((n, total)),
+                progress: Some((done, total)),
                 ..
-            } => {
-                if n == total {
-                    "正在校验文件".into()
-                } else {
-                    format!("下载中 {}% · {n} / {total} 字节", n * 100 / total)
-                }
-            }
+            } => format!("下载中 · {} / {}", size_text(*done, 2), size_text(*total, 2)),
             State::Running { .. } => "正在申请下载…".into(),
-            State::Overwrite(_) => "文件已存在，是否覆盖？".into(),
-            State::Complete(_) => "已完成".into(),
-            State::Failed(reason) => format!("下载失败 · {reason}"),
+            State::Complete => "已完成".into(),
+            State::Failed(reason) => format!("失败：{reason}"),
             State::Cancelled => "已取消".into(),
-            State::Replaced => "原文件已被替换或移除".into(),
+            State::Replaced => "已被其他下载覆盖".into(),
         }
     }
 
-    pub fn actions(&self) -> &'static [Action] {
-        use Action::*;
-        match self.state {
-            State::Running { .. } => &[Cancel],
-            State::Overwrite(_) => &[Replace, Cancel],
-            State::Complete(_) => &[Open, Reveal, Dismiss],
-            State::Failed(_) | State::Cancelled => &[Retry, Dismiss],
-            State::Replaced => &[Reveal, Dismiss],
-        }
-    }
-
-    fn running(&self) -> bool {
+    pub fn running(&self) -> bool {
         matches!(self.state, State::Running { .. })
     }
 }
@@ -163,32 +145,43 @@ pub struct Downloads {
 }
 
 impl Downloads {
-    pub fn tasks(&self) -> impl Iterator<Item = &Task> {
-        self.tasks.iter().rev()
+    pub fn of(&self, source: DownloadSource) -> impl Iterator<Item = &Task> {
+        self.tasks.iter().filter(move |t| t.source == source)
+    }
+
+    /// 决定附件显示状态的任务：正在下载的优先，否则取最后一个没有被覆盖的。
+    pub fn primary(&self, source: DownloadSource) -> Option<&Task> {
+        self.of(source).find(|t| t.running()).or_else(|| {
+            self.of(source)
+                .filter(|t| !matches!(t.state, State::Replaced))
+                .last()
+        })
+    }
+
+    pub fn summary(&self, source: DownloadSource) -> String {
+        self.of(source)
+            .map(Task::description)
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+
+    pub fn task(&self, id: u64) -> Option<&Task> {
+        self.tasks.iter().find(|t| t.id == id)
     }
 
     pub fn running(&self) -> bool {
         self.tasks.iter().any(Task::running)
     }
 
-    fn check_path(&self, path: &Path) -> Result<(), String> {
-        if self.tasks.iter().any(|t| t.running() && t.path == path) {
-            return Err("已有下载正在使用此保存位置".into());
-        }
-        Ok(())
+    pub fn busy(&self, path: &Path) -> bool {
+        self.tasks.iter().any(|t| t.running() && t.path == path)
     }
 
-    fn start(
-        &self,
-        client: &Client,
-        source: DownloadSource,
-        path: &Path,
-        original: Option<Stamp>,
-    ) -> Result<State, String> {
-        self.check_path(path)?;
-        if self.tasks.iter().filter(|t| t.running()).count() >= 8 {
-            return Err("同时下载的文件过多，请稍后重试".into());
+    fn start(&self, client: &Client, source: DownloadSource, path: &Path) -> Result<State, String> {
+        if self.busy(path) {
+            return Err("已有下载正在使用此保存位置".into());
         }
+        let original = stamp(path)?;
         let worker = Worker::start(client.transfer()?, source, path.to_owned())?;
         Ok(State::Running {
             worker,
@@ -202,9 +195,9 @@ impl Downloads {
         client: &Client,
         source: DownloadSource,
         path: &Path,
-    ) -> Result<(), String> {
+    ) -> Result<u64, String> {
         let path = target(path)?;
-        let state = self.start(client, source, &path, stamp(&path)?)?;
+        let state = self.start(client, source, &path)?;
         self.next += 1;
         self.tasks.push(Task {
             id: self.next,
@@ -212,48 +205,40 @@ impl Downloads {
             source,
             state,
         });
+        Ok(self.next)
+    }
+
+    /// 重新下载到原来的位置，覆盖已有文件前由调用方确认。
+    pub fn retry(&mut self, client: &Client, id: u64) -> Result<(), String> {
+        let Some(i) = self.tasks.iter().position(|t| t.id == id && !t.running()) else {
+            return Ok(());
+        };
+        let state = self.start(client, self.tasks[i].source, &self.tasks[i].path)?;
+        self.tasks[i].state = state;
         Ok(())
     }
 
-    pub fn perform(&mut self, client: &Client, id: u64, action: Action) -> Result<(), String> {
-        let Some(i) = self
-            .tasks
-            .iter()
-            .position(|t| t.id == id && t.actions().contains(&action))
-        else {
-            return Err("下载任务已更新".into());
-        };
-        let task = &self.tasks[i];
-        let path = &task.path;
-        match action {
-            Action::Cancel => self.tasks[i].state = State::Cancelled,
-            Action::Dismiss => {
-                self.tasks.remove(i);
-            }
-            Action::Retry | Action::Replace => {
-                self.check_path(path)?;
-                self.tasks[i].state = match stamp(path)? {
-                    Some(existing) if !matches!(&task.state, State::Overwrite(previous) if *previous == existing) => {
-                        State::Overwrite(existing)
-                    }
-                    original => self.start(client, task.source, path, original)?,
-                };
-            }
-            Action::Open => {
-                self.check_path(path)?;
-                if !matches!(&task.state, State::Complete(saved) if stamp(path)?.as_ref() == Some(saved))
-                {
-                    self.tasks[i].state = State::Replaced;
-                    return Err("原文件已被替换或移除".into());
-                }
-                open::that_detached(path).map_err(|_| "无法打开文件")?;
-            }
-            Action::Reveal => {
-                open::that_detached(path.parent().ok_or("保存位置无效")?)
-                    .map_err(|_| "无法打开所在目录")?;
-            }
+    pub fn cancel(&mut self, id: u64) {
+        if let Some(task) = self.tasks.iter_mut().find(|t| t.id == id && t.running()) {
+            task.state = State::Cancelled;
         }
-        Ok(())
+    }
+
+    pub fn open(&self, id: u64) -> Result<(), String> {
+        match self.task(id) {
+            Some(task) => open::that_detached(&task.path)
+                .map_err(|_| "文件已保存，系统未能打开它".to_owned()),
+            None => Ok(()),
+        }
+    }
+
+    pub fn reveal(&self, id: u64) -> Result<(), String> {
+        match self.task(id).and_then(|task| task.path.parent()) {
+            Some(folder) => {
+                open::that_detached(folder).map_err(|_| "系统未能打开所在目录".to_owned())
+            }
+            None => Ok(()),
+        }
     }
 
     pub fn poll(&mut self) -> bool {
@@ -276,14 +261,14 @@ impl Downloads {
             };
             changed = true;
             match done.and_then(|file| publish(file, &task.path, original.as_ref())) {
-                Ok(saved) => {
-                    task.state = State::Complete(saved);
+                Ok(()) => {
+                    task.state = State::Complete;
                     let id = task.id;
                     let path = task.path.clone();
                     for other in &mut self.tasks {
                         if other.id != id
                             && other.path == path
-                            && matches!(other.state, State::Complete(_))
+                            && matches!(other.state, State::Complete)
                         {
                             other.state = State::Replaced;
                         }

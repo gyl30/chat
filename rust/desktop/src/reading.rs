@@ -195,7 +195,6 @@ impl App {
             && !self.desktop.hidden()
             && self.focused
             && self.in_chat()
-            && self.files.picture.is_none()
             && !self.capture.active()
             && self.timeline.menu == Menu::Closed
             && self.timeline.selected == 0

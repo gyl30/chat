@@ -645,10 +645,13 @@ async fn fail_voice(dir: &std::path::Path) -> i64 {
             peer.send(json!({"id":stop["id"],"result":{"paused":true,"cancelled":true}}))
                 .await;
         };
-        let (result, ()) = tokio::join!(
-            transfer.upload_voice(1, 42, &source, 1000, "ff".into()),
-            server
-        );
+        let upload = async {
+            let job = transfer
+                .stage_voice(1, 42, &source, 1000, "ff".into())
+                .await?;
+            transfer.resume(job, |_| {}).await
+        };
+        let (result, ()) = tokio::join!(upload, server);
         assert!(result.unwrap_err().starts_with("传输中断"));
         peer.logout_after(tx, rx).await;
     })
@@ -679,6 +682,8 @@ async fn failed_voice_survives_restart_and_is_deleted_once_sent() {
         let mut peer = Peer::accept(&listener, "authenticate").await;
         let mut jobs = uploads(&mut rx).await;
         assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].voice(), Some((1000, vec![255])));
+        let mut confirmed = Vec::new();
         let transfer = transfer(&tx, dir.path());
         let storage = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let server = async {
@@ -699,8 +704,12 @@ async fn failed_voice_survives_restart_and_is_deleted_once_sent() {
                 "id":7,"client_id":id,"conversation":1,"attachment":{"size":6}}}))
                 .await;
         };
-        let (result, ()) = tokio::join!(transfer.resume(jobs.remove(0)), server);
+        let (result, ()) = tokio::join!(
+            transfer.resume(jobs.remove(0), |bytes| confirmed.push(bytes)),
+            server
+        );
         assert_eq!(result.unwrap()["id"], 7);
+        assert_eq!(confirmed, [0, 6]);
         while !uploads(&mut rx).await.is_empty() {}
         assert!(recordings(dir.path()).is_empty());
         peer.logout(tx, rx).await;

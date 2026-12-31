@@ -1,5 +1,10 @@
 use super::*;
-use iced::widget::column;
+use crate::kit::{Face, Popup, Size, Status, icon};
+use chat_client::Posting;
+use iced::widget::{column, container, row, space};
+
+/// 输入框还能正常使用的最小宽度，再窄时工具换到第二行。
+const NARROW_FIELD: f32 = 76.;
 
 impl App {
     /// 输入栏里的图标按钮。`lit` 表示它打开的面板还在，保持悬停时的底色。
@@ -11,13 +16,25 @@ impl App {
         lit: bool,
         action: impl Fn(kit::Spot) -> Action + 'a,
     ) -> Ui<'a> {
+        let color = self.kit().colors().toolbar_icon;
+        self.tinted_tool(icon, color, hint, enabled, lit, action)
+    }
+
+    fn tinted_tool<'a>(
+        &self,
+        icon: kit::Glyph,
+        color: chat_theme::Rgb,
+        hint: impl Into<std::borrow::Cow<'a, str>>,
+        enabled: bool,
+        lit: bool,
+        action: impl Fn(kit::Spot) -> Action + 'a,
+    ) -> Ui<'a> {
         let kit = self.kit();
-        let colors = kit.colors();
         let sizes = &kit.metrics().compose;
         let ink = if enabled {
-            colors.toolbar_icon
+            color
         } else {
-            colors.text_muted
+            kit.colors().text_muted
         };
         let glyph = kit.glyph(icon, kit.metrics().icon.toolbar, rgb(ink));
         let mut button = kit::press(
@@ -26,7 +43,7 @@ impl App {
                 .center_y(f32::from(sizes.button_height)),
         )
         .paint(move |status, focused| {
-            let status = if lit { kit::Status::Hovered } else { status };
+            let status = if lit { Status::Hovered } else { status };
             kit.face(kit::Look::Compose, status, focused)
         });
         if enabled {
@@ -35,135 +52,311 @@ impl App {
         kit.tooltip(button, hint)
     }
 
-    fn emoji_button(&self) -> Ui<'_> {
+    /// 输入栏里可以保持按下的文字按钮。
+    fn compose_toggle<'a>(&self, content: Ui<'a>, on: bool, action: Action) -> kit::Press<'a> {
+        let colors = self.kit().colors();
+        let radius = self.skin().metrics.radius.medium;
+        kit::press(content)
+            .on_press(action)
+            .paint(move |status, focused| {
+                let pressed = on || status == Status::Pressed;
+                let background = if pressed {
+                    Some(colors.selected)
+                } else {
+                    (status == Status::Hovered).then_some(colors.subtle)
+                };
+                let edge = if focused {
+                    Some(colors.focus)
+                } else {
+                    pressed.then_some(colors.accent)
+                };
+                Face {
+                    background: background.map(|color| rgb(color).into()),
+                    border: iced::border::rounded(radius)
+                        .width(1)
+                        .color(edge.map_or(iced::Color::TRANSPARENT, rgb)),
+                    ..Face::default()
+                }
+            })
+    }
+
+    fn compose_label<'a>(&self, label: &'a str, enabled: bool) -> iced::widget::Text<'a> {
+        use appearance::Preference::*;
+        let kit = self.kit();
+        let color = match kit.mode {
+            _ if !enabled => kit.colors().text_muted,
+            Xp | Platinum | Aqua => kit.colors().toolbar_icon,
+            _ => kit.colors().text,
+        };
+        kit.semibold(label, Size::Body).color(rgb(color))
+    }
+
+    fn emoji_button(&self, enabled: bool) -> Ui<'_> {
         let tab = self.recent_emoji.first_tab();
         let lit = matches!(&self.floating, Some(open) if matches!(open.panel, Panel::Emoji(_)));
-        self.compose_tool(kit::icon!("emoji"), "表情", true, lit, move |spot| {
+        self.compose_tool(icon!("emoji"), "表情", enabled, lit, move |spot| {
             Action::Panel(kit::PanelEvent::Toggle(Panel::Emoji(tab), spot.bounds))
         })
     }
 
-    pub(super) fn compose(&self, group: bool) -> Ui<'_> {
-        if self.media.recording() {
-            return self.media_tools();
-        }
-        let id = self.timeline.id;
-        let empty = Draft::default();
-        let draft = self.drafts.get(&id).unwrap_or(&empty);
-        let posting = self.posting(self.conversation());
-        if posting == chat_client::Posting::Blocked {
-            return container(hint("已拉黑对方，取消拉黑后可发送消息"))
-                .padding(14)
-                .center_x(Fill)
-                .into();
-        }
-        let mut box_ = iced::widget::keyed::Column::new().spacing(5);
-        if !posting.writable() {
-            box_ = box_.push("muted", hint("当前已被禁言，解除后可发送消息"));
-        }
-        if draft.reply_to != 0 {
-            let m = find(&self.timeline.messages, draft.reply_to);
-            box_ = box_.push(
-                "reply",
-                row![
-                    hint(format!(
-                        "回复　{}　{}",
-                        name(m),
-                        clip(string(&m["text"]), 34)
-                    )),
-                    space::horizontal(),
-                    link("取消回复", Action::Reply(0))
-                ]
-                .align_y(Center),
-            );
-        }
-        if self.files.staging() {
-            box_ = box_.push("preview", self.files.preview(draft));
-            if !self.files.pictures_only() {
-                return container(box_)
-                    .padding(10)
-                    .style(|theme| panel(surface(theme), 14.))
-                    .into();
-            }
-        }
-        if group && let Some(mentions) = self.mentions() {
-            box_ = box_.push("mentions", mentions)
-        }
-        let metrics = &self.skin().metrics;
-        let field = row![
-            Icon::Attach.button("附件和更多操作", Action::Menu(Menu::Compose), metrics),
-            self.editor(),
-        ]
-        .align_y(Center)
-        .spacing(f32::from(metrics.compose.field_spacing));
-        let mut tools = row![Icon::Capture.button("截图", Action::StartCapture, metrics)]
-            .align_y(Center)
-            .spacing(f32::from(metrics.compose.input_spacing));
-        if group {
-            tools = tools.push(if draft.mention_all {
-                link("取消 @全员", Action::MentionAll)
-            } else {
-                Icon::Mention.button("提及成员", Action::StartMention, metrics)
-            });
-        }
-        let enabled = draft.markdown;
-        let markdown = button(
-            container(text("MD").font(BOLD).size(f32::from(metrics.font.small)))
-                .center(f32::from(metrics.compose.button_width)),
-        )
-        .padding(0)
-        .style(move |theme, status| {
-            if enabled {
-                button::primary(theme, status)
-            } else {
-                button::Style {
-                    text_color: rgb(skin(theme).colors.toolbar_icon),
-                    ..button::text(theme, status)
-                }
-            }
-        })
-        .on_press(Action::Format);
-        tools = tools.push(markdown).push(self.emoji_button()).push(
-            if draft.text.is_empty() && !self.files.pictures_only() {
-                self.media_tools()
-            } else {
-                let label = if self.access(id) == Access::ChannelOwner {
-                    "发布"
-                } else {
-                    "发送"
-                };
-                if posting.writable() {
-                    Icon::Send.button(label, Action::Send, metrics)
-                } else {
-                    space::horizontal().width(0).into()
-                }
-            },
-        );
-        let input = row![field, tools]
-            .align_y(Center)
-            .spacing(f32::from(metrics.compose.rows_spacing));
-        let separator = container(space::horizontal()).height(1).style(|theme| {
-            use appearance::Preference::*;
-            container::background(match self.mode() {
-                Xp => iced::Color::WHITE,
-                Aqua => iced::color!(0x8f8f8f),
-                Platinum => iced::color!(0x777777),
-                _ => rgb(skin(theme).colors.border),
-            })
-        });
-        let bar = container(box_.push("editor", input))
-            .padding(margins(metrics.compose.rows_margins))
-            .style(|theme| {
-                if self.mode() == appearance::Preference::Aqua {
+    /// 输入栏和它上方的每一条都有自己的底色和上边框。
+    fn compose_strip<'a>(&self, content: Ui<'a>, padding: iced::Padding) -> Ui<'a> {
+        use appearance::Preference::*;
+        let kit = self.kit();
+        let colors = kit.colors();
+        let line = match kit.mode {
+            Xp => iced::Color::WHITE,
+            Aqua => iced::color!(0x8f8f8f),
+            Platinum => iced::color!(0x777777),
+            _ => rgb(colors.border),
+        };
+        let bar = container(content)
+            .width(Fill)
+            .padding(padding)
+            .style(move |_| {
+                if kit.mode == Aqua {
                     container::background(
                         iced::gradient::Linear::new(iced::Degrees(180.))
                             .add_stop(0., iced::color!(0xe6e6e6))
                             .add_stop(1., iced::color!(0xd2d2d2)),
                     )
                 } else {
-                    container::background(rgb(skin(theme).colors.panel))
+                    container::background(rgb(colors.panel))
                 }
             });
-        column![separator, bar].into()
+        let edge = container(space::horizontal().height(1))
+            .width(Fill)
+            .style(move |_| container::background(line));
+        column![edge, bar].into()
+    }
+
+    fn reply_strip(&self, message: i64) -> Ui<'_> {
+        let kit = self.kit();
+        let colors = kit.colors();
+        let sizes = &kit.metrics().compose;
+        let quoted = find(&self.timeline.messages, message);
+        let label = if quoted.is_null() {
+            "回复一条消息".to_owned()
+        } else {
+            let text = chat_client::conversation_preview(quoted);
+            format!("回复 {}：{text}", name(quoted))
+        };
+        let [left, _, right, _] = sizes.reply_margins.map(f32::from);
+        let room = self.window.width
+            - f32::from(kit.metrics().sidebar.width)
+            - left
+            - right
+            - f32::from(sizes.reply_button)
+            - 19.;
+        let label = kit.elide(&label, Size::Body, kit.regular_font(), room);
+        let preview = kit
+            .secondary(label, Size::Body)
+            .wrapping(iced::widget::text::Wrapping::None)
+            .width(Fill);
+        let bar = container(space::vertical().width(3).height(Fill))
+            .style(move |_| container::background(rgb(colors.accent)));
+        let close = kit.tool(
+            icon!("close"),
+            sizes.reply_button,
+            sizes.reply_icon,
+            kit::Look::Compose,
+            "取消回复 (Esc)",
+            Some(Action::Reply(0)),
+        );
+        let quote = row![bar, container(preview).padding([2, 0])]
+            .spacing(7)
+            .align_y(Center)
+            .height(kit.line(Size::Body) + 4.);
+        self.compose_strip(
+            row![quote, close].align_y(Center).spacing(8).into(),
+            margins(sizes.reply_margins),
+        )
+    }
+
+    fn record_strip(&self) -> Ui<'_> {
+        let kit = self.kit();
+        let colors = kit.colors();
+        let sizes = &kit.metrics().compose;
+        let spacing = f32::from(sizes.field_spacing);
+        let seconds = self.media.recorded() / 1000;
+        let dot = container(space::horizontal().width(10).height(10)).style(move |_| {
+            container::background(rgb(colors.danger)).border(iced::border::rounded(5))
+        });
+        let media = |action: media::MediaAction| move |_| Action::Media(action.clone());
+        let bar = row![
+            space::horizontal().width(spacing * 2.),
+            dot,
+            kit.text(format!("{}:{:02}", seconds / 60, seconds % 60), Size::Body),
+            kit.secondary("正在录音…", Size::Body).width(Fill),
+            self.compose_tool(
+                icon!("close"),
+                "取消录音",
+                true,
+                false,
+                media(media::MediaAction::Stop)
+            ),
+            self.tinted_tool(
+                icon!("send"),
+                colors.accent,
+                "发送语音",
+                true,
+                false,
+                media(media::MediaAction::Submit)
+            ),
+        ]
+        .spacing(spacing)
+        .align_y(Center)
+        .height(f32::from(sizes.field_min_height));
+        self.compose_strip(bar.into(), margins(sizes.rows_margins))
+    }
+
+    fn attach_button(&self, access: Access, enabled: bool) -> Ui<'_> {
+        let icon = icon!("attach");
+        if !matches!(access, Access::Group | Access::ChannelOwner) {
+            return self.compose_tool(icon, "选择文件", enabled, false, |_| {
+                Action::Files(files::FileAction::Pick)
+            });
+        }
+        self.compose_tool(icon, "附件", enabled, false, |spot| {
+            Popup::below(
+                spot,
+                vec![
+                    kit::Entry::new(
+                        icon!("attach"),
+                        "文件",
+                        Action::Files(files::FileAction::Pick),
+                    ),
+                    kit::Entry::new(icon!("poll"), "投票", Action::Show(Dialog::Poll)),
+                ],
+            )
+        })
+    }
+
+    fn input_strip(&self, draft: &Draft, posting: Posting) -> Ui<'_> {
+        let kit = self.kit();
+        let sizes = &kit.metrics().compose;
+        let id = self.timeline.id;
+        let access = self.access(id);
+        let allowed = self.connected && posting.writable();
+        let side = f32::from(sizes.button_width);
+        let gap = f32::from(sizes.input_spacing);
+
+        let field = row![self.attach_button(access, allowed), self.editor()]
+            .align_y(Center)
+            .spacing(f32::from(sizes.field_spacing));
+        let mut tools = vec![self.compose_tool(
+            icon!("screenshot"),
+            "截图",
+            allowed,
+            false,
+            |_| Action::StartCapture,
+        )];
+        let mut tools_width = 4. * side + 3. * gap;
+        if access == Access::Group {
+            tools.push(self.compose_tool(
+                icon!("at"),
+                "提及成员",
+                allowed,
+                false,
+                Action::StartMention,
+            ));
+            tools_width += side + gap;
+            if draft.mention_all {
+                let label = "@所有人 ×";
+                let width = kit.width(label, Size::Body, kit.semibold_font()) + 4.;
+                let toggle = self
+                    .compose_toggle(
+                        self.compose_label(label, true).into(),
+                        true,
+                        Action::MentionAll,
+                    )
+                    .padding([2, 1]);
+                tools.push(toggle.into());
+                tools_width += width + gap;
+            }
+        }
+        let markdown = container(self.compose_label("MD", true))
+            .center_x(side)
+            .center_y(f32::from(sizes.button_height));
+        tools.push(kit.tooltip(
+            self.compose_toggle(markdown.into(), draft.markdown, Action::Format),
+            "使用 Markdown 格式发送",
+        ));
+        tools.push(self.emoji_button(posting != Posting::Blocked));
+        tools.push(
+            if draft.text.is_empty() && self.files.strips.is_empty(id) {
+                self.compose_tool(icon!("mic"), "录制语音", allowed, false, |_| {
+                    Action::Media(media::MediaAction::Record)
+                })
+            } else {
+                let shortcut = if self.control_enter {
+                    "Ctrl+Enter"
+                } else {
+                    "Enter"
+                };
+                self.tinted_tool(
+                    icon!("send"),
+                    kit.colors().accent,
+                    format!("发送消息 ({shortcut})"),
+                    posting.writable(),
+                    false,
+                    |_| Action::Send,
+                )
+            },
+        );
+        let tools = row(tools).align_y(Center).spacing(gap);
+        let [left, _, right, _] = sizes.rows_margins.map(f32::from);
+        let spacing = f32::from(sizes.rows_spacing);
+        let available =
+            self.window.width - f32::from(kit.metrics().sidebar.width) - 1. - left - right;
+        let needed =
+            side + f32::from(sizes.field_spacing) + NARROW_FIELD + spacing + tools_width;
+        let bar: Ui<'_> = if needed > available {
+            column![field, row![space::horizontal(), tools]]
+                .spacing(spacing)
+                .into()
+        } else {
+            row![field, tools].align_y(Center).spacing(spacing).into()
+        };
+        self.compose_strip(bar, margins(sizes.rows_margins))
+    }
+
+    pub(super) fn compose(&self) -> Ui<'_> {
+        let kit = self.kit();
+        let sizes = &kit.metrics().compose;
+        let id = self.timeline.id;
+        let empty = Draft::default();
+        let draft = self.drafts.get(&id).unwrap_or(&empty);
+        let posting = self.posting(self.conversation());
+        // 每一条固定占一个位置，出现或消失时输入框保持焦点。
+        let mut strips = iced::widget::keyed::Column::new();
+        if draft.reply_to != 0 {
+            strips = strips.push("reply", self.reply_strip(draft.reply_to));
+        }
+        if let Some(reason) = self.posting_reason(id) {
+            let notice = if posting == Posting::Blocked {
+                format!(
+                    "{reason}，无法发送消息。可在对方资料页或“设置 › 黑名单”中取消拉黑"
+                )
+            } else {
+                reason
+            };
+            strips = strips.push(
+                "notice",
+                self.compose_strip(kit.text(notice, Size::Body).into(), [4, 12].into()),
+            );
+        }
+        if let Some(pictures) = self.picture_strip() {
+            strips = strips.push(
+                "images",
+                self.compose_strip(pictures, margins(sizes.images_margins)),
+            );
+        }
+        if self.media.recording() {
+            strips = strips.push("record", self.record_strip());
+        } else if posting != Posting::Subscriber {
+            strips = strips.push("input", self.input_strip(draft, posting));
+        }
+        strips.into()
     }
 }

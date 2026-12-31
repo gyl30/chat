@@ -19,6 +19,7 @@ const MAX_SIZE: u64 = 4 * 1024 * 1024 * 1024;
 const PART_SIZE: u64 = 16 * 1024 * 1024;
 /// 与服务端签发的分片地址同时到期。16 MiB 的分片需要约 150 kbit/s 的上行速度。
 const PART_TIMEOUT: Duration = Duration::from_secs(900);
+const UNREADABLE: &str = "文件不存在、不是普通文件或无法读取";
 const STOPPED: &str = "传输中断，请重试";
 type Result<T> = std::result::Result<T, String>;
 
@@ -36,11 +37,14 @@ pub struct Upload {
     pub filename: String,
     pub size: u64,
     pub confirmed: u64,
+    pub reply_to: i64,
+    /// 加入发送列表的时间，毫秒。
+    #[serde(default)]
+    pub created: i64,
+    pub caption: Option<String>,
     path: PathBuf,
     modified: std::time::SystemTime,
     checksum: String,
-    reply_to: i64,
-    caption: Option<String>,
     voice: Option<Value>,
     #[serde(default)]
     pub(crate) temporary: bool,
@@ -54,6 +58,20 @@ impl Upload {
             && (receipt["attachment"]["size"] == self.size
                 || receipt["hidden"] == true
                 || receipt["deleted"] == true)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// 语音的时长（毫秒）和波形。
+    pub fn voice(&self) -> Option<(i64, Vec<u8>)> {
+        let voice = self.voice.as_ref()?;
+        let wave = voice["waveform"].as_str().unwrap_or_default();
+        let peaks = (0..wave.len() / 2)
+            .filter_map(|i| u8::from_str_radix(wave.get(2 * i..2 * i + 2)?, 16).ok())
+            .collect();
+        Some((voice["duration_ms"].as_i64().unwrap_or(0), peaks))
     }
 
     /// 录音没有原文件，应用数据目录中的唯一副本随任务一起删除。
@@ -77,18 +95,23 @@ impl Upload {
             .to_string();
         let path = tokio::fs::canonicalize(path)
             .await
-            .map_err(|_| "无法定位文件")?;
+            .map_err(|_| UNREADABLE)?;
         if path.to_str().is_none() {
             return Err("文件路径不可用".into());
         }
-        let meta = tokio::fs::metadata(&path)
-            .await
-            .map_err(|_| "无法读取文件信息")?;
+        let meta = tokio::fs::metadata(&path).await.map_err(|_| UNREADABLE)?;
+        // 命名管道在打开时会一直等待，先排除非普通文件。
+        if !meta.is_file() || File::open(&path).await.is_err() {
+            return Err(UNREADABLE.into());
+        }
         let size = meta.len();
-        if !meta.is_file() || size > MAX_SIZE {
-            return Err("请选择不超过 4 GiB 的普通文件".into());
+        if size > MAX_SIZE {
+            return Err("文件不能超过 4 GiB".into());
         }
         let modified = meta.modified().map_err(|_| "无法获取文件修改时间")?;
+        let created = std::time::UNIX_EPOCH
+            .elapsed()
+            .map_or(0, |time| time.as_millis() as i64);
 
         Ok(Self {
             id: rand::random_range(1..=i64::MAX),
@@ -98,6 +121,7 @@ impl Upload {
             filename,
             size,
             confirmed: 0,
+            created,
             modified,
             checksum: String::new(),
             caption,
@@ -185,27 +209,29 @@ impl Transfer {
     }
 
     pub async fn upload(&self, conversation: i64, reply_to: i64, path: &Path) -> Result<Value> {
-        self.resume(Upload::prepare(conversation, reply_to, path, None).await?)
-            .await
+        self.resume(
+            Upload::prepare(conversation, reply_to, path, None).await?,
+            |_| {},
+        )
+        .await
     }
 
-    pub async fn upload_voice(
+    /// 登记录音并复制到应用数据目录，返回可交给 `resume` 的任务。
+    pub async fn stage_voice(
         &self,
         conversation: i64,
         reply_to: i64,
         path: &Path,
         duration_ms: i64,
         waveform: String,
-    ) -> Result<Value> {
+    ) -> Result<Upload> {
         let mut job = Upload::prepare(conversation, reply_to, path, None).await?;
         job.voice = Some(json!({"duration_ms":duration_ms,"waveform":waveform}));
         if let Err(e) = self.keep_recording(&mut job).await {
             self.forget(job.id).await;
             return Err(e);
         }
-        self.resume(job)
-            .await
-            .map_err(|e| format!("{e}。录音已保留，可从未完成的上传继续"))
+        Ok(job)
     }
 
     async fn keep_recording(&self, job: &mut Upload) -> Result<()> {
@@ -242,7 +268,8 @@ impl Transfer {
         rx.await.map_err(|_| STOPPED)?
     }
 
-    pub async fn resume(&self, mut job: Upload) -> Result<Value> {
+    /// `progress` 在服务器接受任务和确认每个分片后收到已确认的字节数。
+    pub async fn resume(&self, mut job: Upload, progress: impl FnMut(u64)) -> Result<Value> {
         let mut file = File::open(&job.path).await.map_err(|_| "无法打开原文件")?;
         let meta = file.metadata().await.map_err(|_| "无法读取原文件")?;
         if meta.len() != job.size || meta.modified().ok() != Some(job.modified) {
@@ -274,7 +301,7 @@ impl Transfer {
         let receipt = if first["message"].is_object() {
             first["message"].clone()
         } else {
-            if let Err(e) = self.put_parts(&mut file, first, &mut job).await {
+            if let Err(e) = self.put_parts(&mut file, first, &mut job, progress).await {
                 let _ = self.rpc("pause_attachment", json!({"upload":upload})).await;
                 return Err(e);
             }
@@ -294,7 +321,13 @@ impl Transfer {
         Ok(receipt)
     }
 
-    async fn put_parts(&self, file: &mut File, mut grant: Value, job: &mut Upload) -> Result<()> {
+    async fn put_parts(
+        &self,
+        file: &mut File,
+        mut grant: Value,
+        job: &mut Upload,
+        mut progress: impl FnMut(u64),
+    ) -> Result<()> {
         let upload = job.id;
         let size = job.size;
         let mut offset = grant["offset"]
@@ -314,6 +347,7 @@ impl Transfer {
                 job.confirmed = offset;
                 self.track(job).await?;
             }
+            progress(offset);
             if part.number == 0 {
                 break;
             }

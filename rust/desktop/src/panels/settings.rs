@@ -177,9 +177,6 @@ impl App {
             }
             list = list.push(card(blocked));
         }
-        if let Some(tasks) = self.file_tasks(None) {
-            list = list.push(card(tasks))
-        }
         if !self.pending.is_empty() {
             let mut outbox = column![heading("本地发件箱")].spacing(10);
             for p in &self.pending {

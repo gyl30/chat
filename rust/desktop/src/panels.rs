@@ -33,6 +33,7 @@ impl App {
             Dialog::Link(url) => return self.link_dialog(url),
             Dialog::Confirm(confirm) => return self.confirm_view(confirm),
             Dialog::Prompt(prompt) => return self.prompt_view(prompt),
+            Dialog::Preview => return self.viewer_dialog(),
             Dialog::Channels => ("频道", self.channel_page()),
             Dialog::Settings => ("个人设置", self.settings()),
             Dialog::CreateGroup => ("创建或加入群聊", self.new_group()),
@@ -116,9 +117,6 @@ impl App {
                     ));
                 }
                 entry = entry.push(controls);
-                if let Some(tasks) = self.download_rows(self.bundle_id, pos) {
-                    entry = entry.push(tasks);
-                }
             }
             list = list.push(card(entry));
         }

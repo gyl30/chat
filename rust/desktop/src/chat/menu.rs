@@ -5,7 +5,6 @@ use iced::widget::{column, mouse_area, opaque, scrollable, stack};
 pub(crate) enum Menu {
     #[default]
     Closed,
-    Compose,
     Message,
     Readers,
     Excerpt,
@@ -36,7 +35,7 @@ impl Menu {
                 | Action::Media(media::MediaAction::Record)
                 | Action::Files(
                     files::FileAction::Pick
-                        | files::FileAction::Paste(_)
+                        | files::FileAction::Paste
                         | files::FileAction::Download(_, _)
                         | files::FileAction::Drop(_)
                 )
@@ -148,6 +147,12 @@ impl App {
     }
 
     pub(crate) fn sync_message_menu(&mut self) {
+        if self.viewed_message().is_some_and(|viewed| {
+            self.timeline.messages.is_empty()
+                || find(&self.timeline.messages, viewed)["deleted"] == true
+        }) {
+            self.dialogs.retain(|dialog| *dialog != Dialog::Preview);
+        }
         let mid = self.timeline.selected;
         if mid == 0 {
             return;
@@ -236,7 +241,6 @@ impl App {
         let base = stack![body].width(Fill).height(Fill);
         let valid = !selected.is_null() && selected["deleted"] != true;
         let popup: Ui<'_> = match self.timeline.menu {
-            Menu::Compose if access.writable() => self.compose_menu(access),
             Menu::Excerpt if valid => self.excerpt_menu(),
             Menu::Message if valid => self.message_menu(selected, access),
             Menu::Readers if self.can_show_readers(selected) => self.read_members(),
@@ -281,35 +285,6 @@ impl App {
         ]
         .spacing(6)
         .into()
-    }
-
-    fn compose_menu(&self, access: Access) -> Ui<'_> {
-        let draft = self.drafts.get(&self.timeline.id);
-        let markdown = draft.is_some_and(|d| d.markdown);
-        let mut options = row![
-            link("文件", Action::Files(files::FileAction::Pick)),
-            link("粘贴图片", Action::Files(files::FileAction::Paste(false))),
-            link(
-                if markdown {
-                    "关闭 Markdown"
-                } else {
-                    "Markdown"
-                },
-                Action::Format
-            )
-        ]
-        .spacing(6);
-        if matches!(access, Access::Group | Access::ChannelOwner) {
-            options = options.push(link("发起投票", Action::Show(Dialog::Poll)));
-        }
-        if self.can_mention_all() {
-            let active = draft.is_some_and(|d| d.mention_all);
-            options = options.push(link(
-                if active { "取消 @全员" } else { "@全员" },
-                Action::MentionAll,
-            ));
-        }
-        options.wrap().into()
     }
 
     fn reactions_menu(&self) -> Ui<'static> {

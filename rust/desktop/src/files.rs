@@ -1,557 +1,269 @@
-mod preview;
-mod staging;
-#[allow(dead_code)]
+mod saving;
 pub(crate) mod state;
+pub(crate) mod strip;
+mod uploads;
+mod viewer;
+
 use super::*;
-use crate::view::{Ui, clip, hint, link};
+use crate::appearance::rgb;
 use chat_client::{DownloadSource, Upload};
-use chat_ui_media::downloads::{self, Downloads};
-use iced::{
-    Center,
-    widget::{column, row, space},
+use chat_ui_media::{
+    clipboard::{self, Clip, is_picture},
+    downloads::{self, Downloads},
 };
-use staging::Item;
-use std::{collections::VecDeque, path::PathBuf, sync::Arc};
+use iced::widget::image::Handle;
+use std::{path::PathBuf, sync::Arc};
+
+pub(crate) use saving::DownloadAction;
+pub(crate) use uploads::UploadAction;
+pub(crate) use viewer::ViewerAction;
+
+/// 消息列表中图片的最大尺寸，发送中的图片按它生成缩略图。
+const THUMBNAIL: (u32, u32) = (320, 240);
 
 #[derive(Default)]
 pub(super) struct Files {
-    pub uploads: Vec<Upload>,
     pub downloads: Downloads,
-    pub caption: String,
-    pub picture: Option<iced::widget::image::Handle>,
-    staged: Vec<Item>,
-    parked: HashMap<i64, (Vec<Item>, String)>,
-    temporary: HashMap<i64, Arc<tempfile::TempDir>>,
-    queue: VecDeque<Upload>,
-    picture_drafts: HashMap<i64, Draft>,
-    active: Option<(Operation, iced::task::Handle)>,
+    pub uploads: uploads::Uploads,
+    pub strips: strip::Strips,
+    viewer: Option<viewer::Viewer>,
+    clipboard: clipboard::Owner,
+    paste: Option<PendingPaste>,
+    /// 正拖着文件经过窗口。
+    hovering: bool,
+    dropped: Vec<PathBuf>,
 }
 
-#[derive(PartialEq)]
-struct Paste {
+/// 正在读取剪贴板。期间按下的发送键在读完后生效。
+struct PendingPaste {
     room: i64,
-    edited: i64,
     send: bool,
 }
 
-#[derive(PartialEq)]
-enum Operation {
-    Select,
-    Picture(i64),
-    PastedText(Paste),
-    Upload(i64),
-    Preview(i64),
-    Choose(DownloadSource),
+/// 读取结果中的临时目录和图片不能复制，经由共享指针交回主线程。
+#[derive(Clone)]
+pub(super) struct Pasted(Arc<std::sync::Mutex<Option<Clip>>>);
+
+impl std::fmt::Debug for Pasted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Pasted")
+    }
 }
 
 #[derive(Clone, Debug)]
 pub(super) enum FileAction {
     Pick,
-    Paste(bool),
+    Queue(i64, Vec<PathBuf>),
+    /// 拖入的文件经过窗口或离开。
+    Hover(bool),
     Drop(PathBuf),
-    Staged(i64, bool, Result<Vec<Item>, String>),
-    Discard,
-    ClearQueue,
-    ContinueQueue,
+    /// 一次拖放的全部文件都已收到。
+    Dropped,
+    Paste,
+    Pasted(i64, Result<Pasted, String>),
+    Staged(i64, Result<strip::Picture, String>),
     Unstage(usize),
-    Confirm,
-    Prepared(Option<Draft>, Result<Vec<(Upload, Item)>, String>),
-    Resume(i64),
-    Pause(i64),
-    Cancel(i64),
+    Upload(UploadAction),
+    /// 点按附件：取消、重试或打开下载，否则显示附件详情。
+    Activate(i64, Option<i64>),
     Download(i64, Option<i64>),
+    Saving(DownloadAction),
     Preview(i64, Option<i64>),
-    Previewed(i64, i64, Result<iced::widget::image::Handle, String>),
-    ClosePreview,
-    Abort,
-    Sent(i64, Result<Value, String>),
-    Destination(DownloadSource, Option<PathBuf>),
-    Manage(u64, downloads::Action),
+    Viewer(ViewerAction),
 }
 
-impl Files {
-    pub(super) fn cancelled(&mut self, id: i64) {
-        self.temporary.remove(&id);
-        self.picture_drafts.remove(&id);
-    }
+fn file_name(path: &std::path::Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
 
-    pub(super) fn pasted_text(&mut self, draft: &Draft) {
-        if let Some((operation, _)) = &mut self.active
-            && *operation == Operation::Picture(draft.conversation)
-        {
-            *operation = Operation::PastedText(Paste {
-                room: draft.conversation,
-                edited: draft.edited,
-                send: false,
-            });
-        }
-    }
-
-    pub(super) fn defer_send(&mut self, room: i64, current: Option<&Draft>) -> bool {
-        if let Some((Operation::PastedText(paste), _)) = &mut self.active
-            && paste.room == room
-        {
-            paste.send = current.is_some_and(|draft| draft.edited == paste.edited);
-            return true;
-        }
-        self.active(Operation::Picture(room))
-            || current.is_some_and(|draft| self.picture_drafts.values().any(|d| d == draft))
-    }
-
-    pub(crate) fn busy(&self) -> bool {
-        self.active.is_some()
-    }
-    fn start(&mut self, operation: Operation, task: Task<FileAction>) -> Task<Action> {
-        let (task, handle) = task.abortable();
-        self.active = Some((operation, handle.abort_on_drop()));
-        task.map(Action::Files)
-    }
-
-    pub(super) fn uploading(&self, id: i64) -> bool {
-        self.active(Operation::Upload(id))
-    }
-
-    fn active(&self, op: Operation) -> bool {
-        self.active.as_ref().is_some_and(|(a, _)| a == &op)
-    }
+fn handle(image: ::image::RgbaImage) -> Handle {
+    Handle::from_rgba(image.width(), image.height(), image.into_raw())
 }
 
 impl App {
     pub(super) fn files_update(&mut self, action: FileAction) -> Task<Action> {
-        use FileAction::*;
-        let Some(client) = self.client.as_ref() else {
-            return Task::none();
-        };
-        let conversation = self.timeline.id;
-        let reply = self.drafts.get(&conversation).map_or(0, |d| d.reply_to);
-        if matches!(
-            action,
-            Download(..) | Preview(..) | Pick | Resume(_) | ContinueQueue | Confirm | Drop(_)
-        ) && self.files.active.is_some()
-        {
-            self.notify("已有文件正在传输");
-            return Task::none();
-        }
+        let room = self.timeline.id;
         match action {
-            Pick => {
-                return self.files.start(
-                    Operation::Select,
-                    Task::perform(
-                        async move {
-                            let files = rfd::AsyncFileDialog::new()
-                                .pick_files()
-                                .await
-                                .unwrap_or_default();
-                            Ok(files
-                                .into_iter()
-                                .map(|f| Item::path(f.path().into()))
-                                .collect())
-                        },
-                        move |r| Staged(conversation, false, r),
-                    ),
-                );
-            }
-            Paste(silent) => return self.prepare_picture(silent, staging::clipboard),
-            Drop(path) if self.in_chat() && conversation > 0 && !self.media.recording() => {
-                if let Err(e) = self.files.add(Item::path(path)) {
-                    self.fail(e)
-                }
-            }
-            Drop(_) => {}
-            Staged(id, silent, result) => {
-                let previous = self.files.active.take();
-                if !self.in_chat() || id != conversation {
-                    return Task::none();
-                }
-                match result {
-                    Ok(items) => {
-                        for item in items {
-                            if let Err(e) = self.files.add(item) {
-                                self.fail(e);
-                                break;
-                            }
-                        }
-                    }
-                    Err(e) if !silent => self.fail(e),
-                    Err(_) => {
-                        if let Some((Operation::PastedText(paste), _)) = previous
-                            && paste.send
-                            && paste.room == id
-                            && self
-                                .drafts
-                                .get(&id)
-                                .is_some_and(|d| d.edited == paste.edited)
-                        {
-                            return self.handle(Action::Send);
-                        }
-                    }
-                }
-            }
-            ContinueQueue => return self.send_next(),
-            ClearQueue => {
-                while let Some(job) = self.files.queue.pop_front() {
-                    self.files.cancelled(job.id);
-                }
-            }
-            Discard => self.files.clear_staging(),
-            Unstage(idx) => {
-                if idx < self.files.staged.len() {
-                    self.files.staged.remove(idx);
-                }
-                if !self.files.staging() {
-                    self.files.caption.clear()
-                }
-            }
-            Confirm if !self.can_post_to(conversation) => {
-                self.fail("当前无法发送，请恢复连接或发言权限后重试");
-            }
-            Confirm => {
-                let caption_index = self.files.caption_index();
-                let items = self.files.staged.clone();
-                let draft = self
-                    .drafts
-                    .get(&conversation)
-                    .filter(|d| self.files.pictures_only() && !d.text.trim().is_empty())
-                    .cloned();
-                let mut caption = match draft.as_ref() {
-                    Some(draft) => draft.picture_caption(),
-                    None => match chat_client::attachment_caption(&self.files.caption) {
-                        Ok(value) => value,
-                        Err(error) => {
-                            self.fail(error);
-                            return Task::none();
-                        }
+            FileAction::Pick => {
+                return Task::perform(
+                    rfd::AsyncFileDialog::new()
+                        .set_title("发送文件或图片")
+                        .pick_files(),
+                    move |files| {
+                        let files = files.unwrap_or_default();
+                        Action::Files(FileAction::Queue(
+                            room,
+                            files.iter().map(|file| file.path().into()).collect(),
+                        ))
                     },
-                }
-                .map(str::to_owned);
-                return self.files.start(
-                    Operation::Select,
-                    Task::perform(
-                        async move {
-                            let mut prepared = Vec::new();
-                            for item in items {
-                                let caption = if prepared.len() == caption_index {
-                                    caption.take()
-                                } else {
-                                    None
-                                };
-                                let mut job =
-                                    Upload::prepare(conversation, reply, &item.path, caption)
-                                        .await?;
-                                if item.temporary.is_some() {
-                                    job.set_temporary()
-                                }
-                                prepared.push((job, item));
-                            }
-                            Ok(prepared)
-                        },
-                        move |result| Prepared(draft, result),
-                    ),
                 );
             }
-            Prepared(draft, result) => {
-                self.files.active = None;
-                match result {
-                    Ok(jobs) => {
-                        let Some((last, _)) = jobs.last() else {
-                            return Task::none();
-                        };
-                        if !self.can_post_to(last.conversation) {
-                            self.fail("当前无法发送，已保留暂存附件");
-                            return Task::none();
-                        }
-                        if let Some(draft) = draft {
-                            self.files.picture_drafts.insert(last.id, draft);
-                        }
-                        self.files
-                            .finish_staging(conversation, last.conversation, &jobs);
-                        for (job, item) in jobs {
-                            if let Some(dir) = item.temporary {
-                                self.files.temporary.insert(job.id, dir);
-                            }
-                            self.files.queue.push_back(job);
-                        }
-                        return self.send_next();
-                    }
-                    Err(e) => self.fail(e),
+            FileAction::Queue(target, paths) if target == room && !paths.is_empty() => {
+                return self.send_files(paths);
+            }
+            FileAction::Queue(..) => {}
+            FileAction::Hover(over) => self.files.hovering = over,
+            FileAction::Drop(path) => {
+                self.files.hovering = false;
+                self.files.dropped.push(path);
+                if self.files.dropped.len() == 1 {
+                    return Task::done(Action::Files(FileAction::Dropped));
                 }
             }
-            Resume(id) => {
-                if let Some(job) = self.files.uploads.iter().find(|u| u.id == id).cloned() {
-                    return self.send_file(job);
+            FileAction::Dropped => {
+                let paths = std::mem::take(&mut self.files.dropped);
+                if self.in_chat() && room > 0 && !self.media.recording() {
+                    return self.send_files(paths);
                 }
             }
-            Pause(id) | Cancel(id) => {
-                if self.files.active(Operation::Upload(id)) {
-                    self.files.active = None
-                }
-                if matches!(action, Cancel(_)) {
-                    if self.submit(Command::Call("cancel_attachment", json!({"upload":id}))) {
-                        self.notify("已停止本地上传");
-                    }
-                    if self.files.active.is_none() {
-                        return self.send_next();
-                    }
-                } else {
-                    self.call("pause_attachment", json!({"upload":id}));
-                    self.notify("已暂停上传")
+            FileAction::Paste => return self.read_clipboard(),
+            FileAction::Pasted(target, result) => return self.pasted(target, result),
+            FileAction::Staged(target, result) => {
+                let added = result.and_then(|picture| self.files.strips.add(target, picture));
+                if let Err(reason) = added {
+                    self.timeline.status = reason;
                 }
             }
-            ClosePreview => self.files.picture = None,
-            Preview(mid, item) => return self.load_preview(conversation, mid, item),
-            Previewed(id, mid, result) => {
-                if !self.files.active(Operation::Preview(mid)) {
-                    return Task::none();
-                }
-                self.files.active = None;
-                if id == conversation {
-                    match result {
-                        Ok(handle) => self.files.picture = Some(handle),
-                        Err(e) => self.fail(e),
-                    }
-                }
-            }
-            Download(message, item) => {
-                let source = DownloadSource {
-                    conversation,
-                    message,
-                    item,
-                };
-                let name = if let Some(pos) = item {
-                    self.bundle
-                        .iter()
-                        .find(|v| v["position"] == pos)
-                        .map(|v| string(&v["filename"]))
-                        .unwrap_or_default()
-                } else {
-                    string(&find(&self.timeline.messages, message)["attachment"]["filename"])
-                }
-                .to_owned();
-                return self.files.start(
-                    Operation::Choose(source),
-                    Task::perform(
-                        async move { downloads::choose_path(&name).await },
-                        move |path| Destination(source, path),
-                    ),
-                );
-            }
-            Destination(source, path) => {
-                if self.files.active(Operation::Choose(source)) {
-                    self.files.active = None;
-                    if let Some(path) = path {
-                        let saved = self.files.downloads.save(client, source, &path);
-                        self.fail(saved.err().unwrap_or_default());
-                    }
-                }
-            }
-            Manage(id, action) => {
-                let done = self.files.downloads.perform(client, id, action);
-                self.fail(done.err().unwrap_or_default());
-            }
-            Abort => {
-                if matches!(self.files.active, Some((Operation::Preview(_), _))) {
-                    self.files.active = None;
-                    self.notify("预览已取消")
-                }
-            }
-            Sent(id, result) => {
-                if !self.files.active(Operation::Upload(id)) {
-                    return Task::none();
-                }
-                self.files.active = None;
-                match result {
-                    Ok(message) => {
-                        self.notify("文件已发送");
-                        self.files.temporary.remove(&id);
-                        if let Some(draft) = self.files.picture_drafts.remove(&id) {
-                            self.finish_picture_draft(draft);
-                        }
-                        return Task::batch([self.incoming(message), self.send_next()]);
-                    }
-                    Err(e) => self.fail(e),
-                }
-            }
+            FileAction::Unstage(index) => self.files.strips.remove(room, index),
+            FileAction::Upload(action) => return self.upload_update(action),
+            FileAction::Activate(message, item) => return self.activate_file(message, item),
+            FileAction::Download(message, item) => return self.choose_destination(message, item),
+            FileAction::Saving(action) => return self.saving_update(action),
+            FileAction::Preview(message, item) => return self.open_viewer(message, item),
+            FileAction::Viewer(action) => return self.viewer_update(action),
         }
         Task::none()
     }
 
-    fn next_upload(&self) -> Option<usize> {
-        self.files
-            .queue
-            .iter()
-            .position(|job| self.can_post_to(job.conversation))
-    }
-
-    fn send_next(&mut self) -> Task<Action> {
-        if let Some(job) = self
-            .next_upload()
-            .and_then(|index| self.files.queue.remove(index))
-        {
-            return self.send_file(job);
-        }
-        if !self.files.queue.is_empty() {
-            self.notify("上传队列已暂停，恢复连接或发言权限后可继续");
-        }
-        Task::none()
-    }
-
-    fn send_file(&mut self, job: Upload) -> Task<Action> {
-        let Some(client) = self.client.as_ref() else {
+    fn read_clipboard(&mut self) -> Task<Action> {
+        let room = self.timeline.id;
+        if !self.in_chat() || room == 0 || self.files.paste.is_some() {
             return Task::none();
-        };
-        let transfer = match client.transfer() {
-            Ok(t) => t,
-            Err(e) => {
-                self.fail(e);
-                return Task::none();
-            }
-        };
-        if !self.files.uploads.iter().any(|u| u.id == job.id) {
-            self.files.uploads.push(job.clone())
         }
-        let id = job.id;
-        self.files.start(
-            Operation::Upload(id),
-            Task::perform(async move { transfer.resume(job).await }, move |result| {
-                FileAction::Sent(id, result)
-            }),
+        self.files.paste = Some(PendingPaste { room, send: false });
+        Task::perform(
+            tokio::task::spawn_blocking(|| Clip::read(THUMBNAIL)),
+            move |result| {
+                let result = result
+                    .unwrap_or_else(|_| Err("无法读取剪贴板图片".into()))
+                    .map(|clip| Pasted(Arc::new(std::sync::Mutex::new(clip))));
+                Action::Files(FileAction::Pasted(room, result))
+            },
         )
     }
 
-    pub(super) fn download_rows(&self, message: i64, item: Option<i64>) -> Option<Ui<'static>> {
-        let source = DownloadSource {
-            conversation: self.timeline.id,
-            message,
-            item,
+    fn pasted(&mut self, room: i64, result: Result<Pasted, String>) -> Task<Action> {
+        let send = self.files.paste.take().is_some_and(|paste| paste.send);
+        let clip = match result {
+            Ok(Pasted(clip)) => clip.lock().unwrap_or_else(|e| e.into_inner()).take(),
+            Err(reason) => {
+                self.timeline.status = reason;
+                return Task::none();
+            }
         };
-        let mut rows = column![].spacing(6);
-        let mut any = false;
-        for task in self.files.downloads.tasks().filter(|t| t.source == source) {
-            any = true;
-            rows = rows.push(download_row(task));
+        if room != self.timeline.id || !self.in_chat() {
+            return Task::none();
         }
-        any.then(|| rows.into())
+        let task = match clip {
+            Some(Clip::Text(text)) => {
+                use iced::widget::text_editor::{Action as Change, Edit};
+                self.edit(Change::Edit(Edit::Paste(Arc::new(text))));
+                Task::none()
+            }
+            Some(_) if !self.may_send(room) => {
+                self.timeline.status = "当前会话暂时无法发送图片".into();
+                Task::none()
+            }
+            Some(Clip::Files(paths)) => self.send_files(paths),
+            Some(Clip::Picture(picture)) => {
+                if let Err(reason) = self.files.strips.add(room, (*picture).into()) {
+                    self.timeline.status = reason;
+                }
+                Task::none()
+            }
+            None => Task::none(),
+        };
+        if send {
+            task.chain(Task::done(Action::Send))
+        } else {
+            task
+        }
     }
 
-    pub(super) fn file_tasks(&self, conversation: Option<i64>) -> Option<Ui<'_>> {
-        let mut tasks = column![].spacing(6);
-        let mut any = false;
-        if conversation.is_none() {
-            for task in self.files.downloads.tasks() {
-                tasks = tasks.push(download_row(task));
-                any = true;
-            }
+    /// 截图完成后加入待发送的图片。
+    pub(crate) fn stage_image(&mut self, image: ::image::RgbaImage) -> Task<Action> {
+        let room = self.timeline.id;
+        Task::perform(
+            tokio::task::spawn_blocking(move || {
+                clipboard::Picture::stage(image, THUMBNAIL).map(strip::Picture::from)
+            }),
+            move |result| {
+                let result = result.unwrap_or_else(|_| Err("无法处理图片".into()));
+                Action::Files(FileAction::Staged(room, result))
+            },
+        )
+    }
+
+    /// 发送按钮：图片和文字一起处理。
+    pub(crate) fn send(&mut self) -> Task<Action> {
+        let room = self.timeline.id;
+        if let Some(paste) = &mut self.files.paste
+            && paste.room == room
+        {
+            paste.send = true;
+            return Task::none();
         }
-        if let Some((Operation::Preview(mid), _)) = &self.files.active {
-            tasks = tasks.push(
-                row![
-                    hint(format!("正在预览消息 {mid} 的图片")),
-                    space::horizontal(),
-                    link("取消预览", Action::Files(FileAction::Abort))
-                ]
-                .align_y(Center),
-            );
-            any = true;
+        let draft = self.drafts.get(&room).cloned().unwrap_or_else(|| Draft {
+            conversation: room,
+            ..Draft::default()
+        });
+        if self.files.strips.is_empty(room) {
+            self.send_draft(draft);
+            return Task::none();
         }
-        if !self.files.queue.is_empty() {
-            any = true;
-            let mut actions = row![
-                hint(format!("还有 {} 个文件等待上传", self.files.queue.len())),
-                space::horizontal()
-            ]
-            .align_y(Center);
-            if !self.files.busy() && self.next_upload().is_some() {
-                actions = actions.push(link("继续队列", Action::Files(FileAction::ContinueQueue)));
-            }
-            tasks = tasks
-                .push(actions.push(link("清空等待队列", Action::Files(FileAction::ClearQueue))));
+        if !self.can_post_to(room) {
+            self.timeline.status = "当前会话暂时无法发送图片".into();
+            return Task::none();
         }
-        for job in &self.files.uploads {
-            // 语音由录音按钮发送时不受此处控制，避免同一任务重复上传或中途删除录音。
-            let recording = job.recording().is_some();
-            if conversation.is_some_and(|id| id != job.conversation)
-                || (recording && self.media.sending())
-            {
-                continue;
-            }
-            any = true;
-            let id = job.id;
-            let progress = 100 * job.confirmed / job.size.max(1);
-            let action = if self.files.active(Operation::Upload(id)) {
-                link("暂停", Action::Files(FileAction::Pause(id)))
-            } else {
-                link("继续", Action::Files(FileAction::Resume(id)))
+        let pictures = self.files.strips.take(room);
+        let caption = draft.picture_caption().map(str::to_owned);
+        if caption.is_some() || draft.text.is_empty() {
+            self.clear_sent_draft(&draft);
+            self.unsaved.insert(room);
+        }
+        let last = pictures.len() - 1;
+        let sources = pictures
+            .into_iter()
+            .enumerate()
+            .map(|(index, picture)| uploads::Source {
+                path: picture.path,
+                caption: caption.clone().filter(|_| index == last),
+                directory: Some(picture.directory),
+                thumbnail: Some(picture.preview),
+            })
+            .collect();
+        let task = self.queue_sources(room, draft.reply_to, sources);
+        if caption.is_none() {
+            self.send_draft(draft);
+        }
+        task
+    }
+
+    fn send_files(&mut self, paths: Vec<PathBuf>) -> Task<Action> {
+        let room = self.timeline.id;
+        if !self.can_post_to(room) {
+            self.timeline.status = match self.posting_reason(room) {
+                Some(reason) => format!("{reason}，暂时无法发送文件"),
+                None => "当前会话暂时无法发送文件".into(),
             };
-            tasks = tasks.push(
-                row![
-                    hint(format!("{}　{}%", clip(&job.filename, 28), progress)),
-                    space::horizontal(),
-                    action,
-                    link(
-                        if recording {
-                            "删除录音"
-                        } else {
-                            "取消上传"
-                        },
-                        Action::Files(FileAction::Cancel(id))
-                    )
-                ]
-                .spacing(8)
-                .align_y(Center),
-            );
+            return Task::none();
         }
-        any.then(|| tasks.into())
-    }
-}
-
-fn download_row(task: &downloads::Task) -> Ui<'static> {
-    let mut controls = row![hint(task.description())].spacing(6).align_y(Center);
-    for &action in task.actions() {
-        controls = controls.push(link(
-            action.label(),
-            Action::Files(FileAction::Manage(task.id, action)),
-        ));
-    }
-    column![hint(task.path.display().to_string()), controls.wrap()]
-        .spacing(3)
-        .into()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn permission_lost_between_uploads_keeps_the_next_file_queued() {
-        let mut app = App {
-            connected: true,
-            ..App::default()
-        };
-        app.data
-            .conversations
-            .push(json!({"kind":"group","id":3,"group_muted":true}));
-        let file = tempfile::NamedTempFile::new().unwrap();
-        std::fs::write(file.path(), b"queued").unwrap();
-        let job = Upload::prepare(3, 0, file.path(), None).await.unwrap();
-        let id = job.id;
-        app.files.queue.push_back(job);
-        let _ = app.send_next();
-        assert_eq!(app.files.queue.front().map(|j| j.id), Some(id));
-        assert!(!app.files.busy());
-        assert_eq!(app.next_upload(), None);
-
-        app.data
-            .conversations
-            .push(json!({"kind":"direct","id":4,"user":7}));
-        for room in [4, 4] {
-            app.files
-                .queue
-                .push_back(Upload::prepare(room, 0, file.path(), None).await.unwrap());
-        }
-        assert_eq!(app.next_upload(), Some(1));
-        app.data.conversations[0]["group_muted"] = false.into();
-        assert_eq!(app.next_upload(), Some(0));
-        app.connected = false;
-        assert_eq!(app.next_upload(), None);
+        self.timeline.status.clear();
+        let reply = self.drafts.get(&room).map_or(0, |draft| draft.reply_to);
+        let sources = paths.into_iter().map(uploads::Source::file).collect();
+        self.queue_sources(room, reply, sources)
     }
 }

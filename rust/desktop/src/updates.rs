@@ -38,7 +38,8 @@ impl App {
         if previous.channel() && self.conversation().is_null() {
             self.remove_conversation(self.timeline.id);
         }
-        self.files.retain_staging(&self.data.conversations);
+        self.files.strips.retain(&self.data.conversations);
+        self.review_uploads();
         self.data.permissions_synced = update.settled;
         let readers = Readers::of(self.conversation());
         self.timeline.receipts.set_readers(readers);
@@ -88,11 +89,9 @@ impl App {
         self.media.stop();
         self.close_dialogs();
         self.capture.cancel();
-        self.files.picture = None;
         if self.timeline.id != id {
             self.form.poll = Default::default();
         }
-        self.files.switch_staging(self.timeline.id, id);
         if self.timeline.id != id {
             self.keep_timeline();
         }
@@ -263,6 +262,8 @@ impl App {
                 self.channels.loading = false;
                 self.channels.creating = false;
                 self.connected = false;
+                self.review_uploads();
+                self.dialogs.retain(|dialog| *dialog != Dialog::Preview);
                 self.data.permissions_synced = false;
                 let waiting = |p: &chat_client::Pending| {
                     p.params["conversation"] == self.timeline.id && p.failure().is_none()
@@ -321,7 +322,7 @@ impl App {
                 conversation,
                 result,
             } => return self.show_stored(conversation, &result),
-            Event::Uploads(uploads) => self.files.uploads = uploads,
+            Event::Uploads(uploads) => return self.uploads_changed(uploads),
             Event::Outbox(queue) => {
                 self.pending = queue;
                 let timeline = &self.timeline;
@@ -413,8 +414,6 @@ impl App {
     pub(super) fn close_timeline(&mut self) {
         self.stop_typing();
         self.media.stop();
-        self.files.clear_staging();
-        self.files.picture = None;
         self.capture.cancel();
         self.form.poll = Default::default();
         self.timeline = Timeline::default();
@@ -423,7 +422,7 @@ impl App {
     }
 
     fn remove_conversation(&mut self, id: i64) {
-        self.files.forget_staging(id);
+        self.files.strips.take(id);
         self.unsaved.remove(&id);
         self.positions.remove(&id);
         self.recent.take(id);
@@ -525,8 +524,9 @@ impl App {
     fn refresh_posting_access(&mut self) {
         if self.media.recording() && !self.can_type() {
             self.media.stop();
-            self.fail("当前会话无法发送语音，录音已取消");
+            self.fail("当前会话暂时无法发送语音，录音已取消");
         }
+        self.review_uploads();
         if self.access(self.timeline.id) == Access::Unknown {
             self.timeline.typing.clear();
         } else if !self.can_type() {
@@ -624,8 +624,7 @@ impl App {
             | "rename_conversation_folder"
             | "reorder_conversation_folder"
             | "delete_conversation_folder" => {}
-            "pause_attachment" => {}
-            "cancel_attachment" => self.files.cancelled(number(&p["upload"])),
+            "pause_attachment" | "cancel_attachment" => {}
             "get_members" => {
                 if active {
                     self.timeline.typing.retain_members(items(&r["members"]));

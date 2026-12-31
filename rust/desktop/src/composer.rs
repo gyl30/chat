@@ -1,18 +1,23 @@
 use super::*;
-use crate::view::{Ui, clip, link, rgb, secondary, skin, surface};
-use iced::widget::{
-    row,
-    text_editor::{self, Binding, Content, Edit},
+use crate::kit::{Entry, Face, Popup, Spot, Ui};
+use crate::appearance::rgb;
+use chat_client::Posting;
+use iced::{
+    Padding, border,
+    keyboard::{Modifiers, key::Named},
+    widget::text_editor::{self, Binding, Content, Edit},
 };
 use std::sync::Arc;
 
-fn mention_prefix(line: &str, column: usize) -> Option<&str> {
-    let left = line.get(..column)?;
-    let (before, query) = left.rsplit_once('@')?;
-    if before.ends_with(chat_protocol::mention_word) || query.contains(['@', ' ', '\t', '\n']) {
-        return None;
+/// 输入框最多显示的行数，超过后滚动。
+const LINES: f32 = 6.;
+
+/// 回车是否发送，否则换行。
+fn sends(control_enter: bool, modifiers: Modifiers) -> bool {
+    if modifiers.shift() || modifiers.alt() || modifiers.logo() {
+        return false;
     }
-    Some(query)
+    !control_enter || modifiers.control()
 }
 
 impl App {
@@ -20,13 +25,30 @@ impl App {
         self.can_post_to(self.timeline.id)
     }
 
-    pub(super) fn posting(&self, room: &Value) -> chat_client::Posting {
+    pub(super) fn posting(&self, room: &Value) -> Posting {
         if Access::of(room) == Access::Direct
             && !find(&self.data.blocks, number(&room["user"])).is_null()
         {
-            return chat_client::Posting::Blocked;
+            return Posting::Blocked;
         }
-        chat_client::Posting::for_room(room)
+        Posting::for_room(room)
+    }
+
+    /// 不能发言的原因；会话不存在或可以发言时为空。
+    pub(super) fn posting_reason(&self, id: i64) -> Option<String> {
+        let posting = self.posting(find(&self.data.conversations, id));
+        Some(match posting {
+            Posting::Subscriber => "仅频道所有者可发布消息".into(),
+            Posting::Blocked => "已拉黑对方".into(),
+            Posting::GroupMuted => "群聊已开启全员禁言".into(),
+            Posting::Banned => "你已被永久禁言".into(),
+            Posting::MutedUntil(_, until) if !posting.writable() => {
+                let end = chrono::DateTime::from_timestamp_millis(until)?;
+                let end = end.with_timezone(&chrono::Local);
+                format!("你已被禁言至 {}", end.format("%m-%d %H:%M:%S"))
+            }
+            _ => return None,
+        })
     }
 
     pub(super) fn may_send(&self, id: i64) -> bool {
@@ -49,7 +71,7 @@ impl App {
     }
 
     pub(super) fn send_draft(&mut self, draft: Draft) {
-        if !draft.text.trim().is_empty()
+        if !draft.text.is_empty()
             && self.submit(Command::Send(draft.message(), Some(draft.clone())))
         {
             self.unsaved.remove(&draft.conversation);
@@ -57,22 +79,7 @@ impl App {
         }
     }
 
-    pub(super) fn finish_picture_draft(&mut self, draft: Draft) {
-        let id = draft.conversation;
-        if self.drafts.get(&id) != Some(&draft) {
-            return;
-        }
-        if draft.picture_caption().is_none() {
-            if self.can_post_to(id) {
-                self.send_draft(draft);
-            }
-        } else {
-            self.clear_sent_draft(&draft);
-            self.unsaved.insert(id);
-        }
-    }
-
-    fn clear_sent_draft(&mut self, draft: &Draft) {
+    pub(super) fn clear_sent_draft(&mut self, draft: &Draft) {
         let id = draft.conversation;
         self.drafts.insert(
             id,
@@ -98,51 +105,10 @@ impl App {
 
     pub fn edit(&mut self, change: text_editor::Action) {
         let edited = change.is_edit();
-        let pasted =
-            matches!(&change, text_editor::Action::Edit(Edit::Paste(text)) if !text.is_empty());
         self.editor.perform(change);
         if edited {
             self.change_draft(Action::Compose(self.editor.text()));
-            if pasted && let Some(draft) = self.drafts.get(&self.timeline.id) {
-                self.files.pasted_text(draft);
-            }
         }
-    }
-
-    fn mention_query(&self) -> Option<String> {
-        let cursor = self.editor.cursor().position;
-        let line = self.editor.line(cursor.line)?;
-        mention_prefix(&line.text, cursor.column).map(str::to_owned)
-    }
-
-    pub fn start_mention(&mut self) -> Task<Action> {
-        if self.mention_query().is_none() {
-            let cursor = self.editor.cursor().position;
-            let add_space = self.editor.line(cursor.line).is_some_and(|line| {
-                line.text
-                    .get(..cursor.column)
-                    .is_some_and(|left| left.ends_with(chat_protocol::mention_word))
-            });
-            let prefix = if add_space { " @" } else { "@" };
-            self.edit(text_editor::Action::Edit(Edit::Paste(Arc::new(
-                prefix.into(),
-            ))));
-        }
-        operation::focus("compose")
-    }
-
-    pub fn insert_mention(&mut self, name: String) -> Task<Action> {
-        if let Some(query) = self.mention_query() {
-            let mut cursor = self.editor.cursor();
-            let mut start = cursor.position;
-            start.column -= query.len();
-            cursor.selection = Some(start);
-            self.editor.move_to(cursor);
-            self.edit(text_editor::Action::Edit(Edit::Paste(Arc::new(format!(
-                "{name} "
-            )))));
-        }
-        operation::focus("compose")
     }
 
     pub fn can_mention_all(&self) -> bool {
@@ -150,171 +116,200 @@ impl App {
             && number(&self.conversation()["speech_role"]) > 0
     }
 
-    pub fn mention_everyone(&mut self) -> Task<Action> {
-        if let Some(query) = self.mention_query() {
-            let mut cursor = self.editor.cursor();
-            let mut start = cursor.position;
-            start.column -= query.len() + 1;
-            cursor.selection = Some(start);
-            self.editor.move_to(cursor);
-            self.edit(text_editor::Action::Edit(Edit::Backspace));
-            if !self
-                .drafts
-                .get(&self.timeline.id)
-                .is_some_and(|draft| draft.mention_all)
-            {
-                self.change_draft(Action::MentionAll);
-            }
+    pub fn mention_menu(&self, spot: Spot) -> Action {
+        let mut entries = Vec::new();
+        if self.can_mention_all() {
+            entries.push(Entry::plain("@所有人", Action::MentionEveryone));
         }
-        operation::focus("compose")
-    }
-
-    pub fn mentions(&self) -> Option<Ui<'_>> {
-        let query = self.mention_query()?.to_lowercase();
-        let mut options = row![].spacing(6);
-        let mut any = self.can_mention_all() && "全员".starts_with(&query);
-        if any {
-            options = options.push(link("@全员", Action::MentionEveryone));
-        }
-        for m in self
+        let mut members: Vec<_> = self
             .data
             .members
             .iter()
-            .filter(|m| {
-                m["id"] != self.user
-                    && (name(m).to_lowercase().contains(&query)
-                        || string(&m["username"]).to_lowercase().contains(&query))
-            })
-            .take(4)
+            .filter(|member| member["id"] != self.user)
+            .collect();
+        members.sort_by(|a, b| chat_client::natural_compare(name(a), name(b)));
+        entries.extend(members.into_iter().map(|member| {
+            let username = string(&member["username"]);
+            let label = match name(member) {
+                shown if shown == username => shown.to_owned(),
+                shown => format!("{shown} (@{username})"),
+            };
+            Entry::plain(label, Action::Mention(username.to_owned()))
+        }));
+        Popup::below(spot, entries)
+    }
+
+    pub fn insert_mention(&mut self, username: &str) -> Task<Action> {
+        let cursor = self.editor.cursor();
+        let start = cursor
+            .selection
+            .filter(|end| (end.line, end.column) < (cursor.position.line, cursor.position.column))
+            .unwrap_or(cursor.position);
+        let glued = self.editor.line(start.line).is_some_and(|line| {
+            line.text
+                .get(..start.column)
+                .and_then(|left| left.chars().next_back())
+                .is_some_and(|before| !before.is_whitespace())
+        });
+        let gap = if glued { " " } else { "" };
+        self.edit(text_editor::Action::Edit(Edit::Paste(Arc::new(format!(
+            "{gap}@{username} "
+        )))));
+        operation::focus("compose")
+    }
+
+    pub fn mention_everyone(&mut self) {
+        if !self
+            .drafts
+            .get(&self.timeline.id)
+            .is_some_and(|draft| draft.mention_all)
         {
-            let username = string(&m["username"]);
-            options = options.push(link(
-                format!("@{}", clip(username, 10)),
-                Action::Mention(username.to_owned()),
-            ));
-            any = true;
+            self.change_draft(Action::MentionAll);
         }
-        any.then(|| options.wrap().into())
     }
 
     pub fn editor(&self) -> Ui<'_> {
         use appearance::Preference::*;
-        let mode = self.mode();
-        let metrics = &self.skin().metrics;
-        let height = f32::from(metrics.compose.field_min_height);
-        let font = f32::from(metrics.font.body);
-        let vertical = ((height - font * 1.3) / 2.).max(2.);
-        iced::widget::text_editor(&self.editor)
-            .id("compose")
-            .size(font)
-            .style(move |theme, status| {
-                let colors = &skin(theme).colors;
-                let mut border = match mode {
-                    Xp => iced::border::color(rgb(colors.input_border)).width(1),
-                    Platinum => iced::border::color(iced::color!(0x888888)).width(1),
-                    Aqua => iced::border::rounded(11)
-                        .width(1)
-                        .color(iced::color!(0xa6a6a6)),
-                    _ => iced::Border::default(),
-                };
-                if matches!(status, text_editor::Status::Focused { .. }) {
-                    border.color = rgb(colors.focus);
-                }
-                text_editor::Style {
-                    placeholder: secondary(theme),
-                    background: if mode == Dark {
-                        rgb(colors.panel)
-                    } else {
-                        surface(theme)
+        let kit = self.kit();
+        let colors = kit.colors();
+        let line = kit.line(kit::Size::Body);
+        let height = f32::from(kit.metrics().compose.field_min_height);
+        let vertical = (height - line) / 2.;
+        let blocked = self.posting(self.conversation()) == Posting::Blocked;
+        let placeholder = if blocked {
+            "已拉黑对方"
+        } else {
+            "输入消息…"
+        };
+        let plain = self
+            .drafts
+            .get(&self.timeline.id)
+            .is_none_or(|draft| draft.text.is_empty() && draft.reply_to == 0);
+        let control_enter = self.control_enter;
+        kit.area_frame(
+            placeholder,
+            &self.editor,
+            [height, LINES * line + 2. * vertical],
+            Padding::new(vertical).horizontal(11.),
+            move |editor| {
+                let editor = editor.id("compose").key_binding(move |key| {
+                    if !matches!(key.status, text_editor::Status::Focused { .. }) {
+                        return None;
                     }
-                    .into(),
-                    border,
-                    ..text_editor::default(theme, status)
-                }
-            })
-            .on_action(Action::Edit)
-            .placeholder("输入消息…")
-            .height(iced::Shrink)
-            .min_height(height - 2. * vertical)
-            .max_height(140.)
-            .padding([vertical, 11.])
-            .key_binding(|key| {
-                if matches!(key.status, text_editor::Status::Focused { .. }) {
                     if sidebar::shortcut(&key.key, key.modifiers).is_some() {
                         return None;
                     }
-                    match key.key.as_ref() {
-                        keyboard::Key::Character("v")
-                            if key.modifiers.command() && key.modifiers.shift() =>
-                        {
-                            return Some(Binding::Custom(Action::Files(files::FileAction::Paste(
-                                false,
-                            ))));
+                    if let keyboard::Key::Named(named) = key.key {
+                        match named {
+                            Named::ArrowUp if plain && key.modifiers.is_empty() => {
+                                return Some(Binding::Custom(Action::EditLast));
+                            }
+                            Named::Enter if sends(control_enter, key.modifiers) => {
+                                return Some(Binding::Custom(Action::Send));
+                            }
+                            Named::Enter => return Some(Binding::Enter),
+                            Named::PageUp | Named::PageDown => return None,
+                            _ => {}
                         }
-                        keyboard::Key::Named(keyboard::key::Named::ArrowUp)
-                            if key.modifiers.is_empty()
-                                && self
-                                    .drafts
-                                    .get(&self.timeline.id)
-                                    .is_none_or(|d| d.text.is_empty() && d.reply_to == 0) =>
-                        {
-                            return Some(Binding::Custom(Action::EditLast));
-                        }
-                        keyboard::Key::Named(keyboard::key::Named::Enter)
-                            if key.modifiers == keyboard::Modifiers::CTRL
-                                || (!self.control_enter && key.modifiers.is_empty()) =>
-                        {
-                            return Some(Binding::Custom(Action::Send));
-                        }
-                        keyboard::Key::Named(
-                            keyboard::key::Named::PageUp | keyboard::key::Named::PageDown,
-                        ) => return None,
-                        _ => {}
                     }
+                    match Binding::from_key_press(key) {
+                        Some(Binding::Paste) => {
+                            Some(Binding::Custom(Action::Files(files::FileAction::Paste)))
+                        }
+                        other => other,
+                    }
+                });
+                if blocked {
+                    editor
+                } else {
+                    editor.on_action(Action::Edit)
                 }
-                match Binding::from_key_press(key) {
-                    Some(Binding::Paste) => Some(Binding::Sequence(vec![
-                        Binding::Custom(Action::Files(files::FileAction::Paste(true))),
-                        Binding::Paste,
-                    ])),
-                    other => other,
+            },
+            move |_, focused| {
+                let mut border = match kit.mode {
+                    Xp => border::color(rgb(colors.input_border)).width(1),
+                    Platinum => border::color(iced::color!(0x888888)).width(1),
+                    Aqua => border::rounded(11).width(1).color(iced::color!(0xa6a6a6)),
+                    _ => iced::Border::default(),
+                };
+                if focused {
+                    border.color = rgb(colors.focus);
                 }
-            })
-            .into()
+                let background = if kit.mode == Dark {
+                    colors.panel
+                } else {
+                    colors.surface
+                };
+                Face {
+                    background: Some(rgb(background).into()),
+                    border,
+                    ..Face::default()
+                }
+            },
+        )
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn mention_all_replaces_the_query_and_requires_a_manager() {
+    fn mentions_insert_a_username_and_everyone_requires_a_manager() {
         let mut app = App::default();
         app.timeline.id = 9;
         app.data.conversations = vec![json!({"id":9,"kind":"group","speech_role":0})];
         assert!(!app.permits(&Action::MentionEveryone));
         assert!(!app.permits(&Action::MentionAll));
         app.data.conversations[0]["speech_role"] = 1.into();
-        app.load_editor("开会了 @全");
-        let _ = app.update(Action::MentionEveryone);
-        let draft = &app.drafts[&9];
-        assert!(draft.mention_all);
-        assert_eq!(draft.text, "开会了 ");
-        assert_eq!(app.editor.text(), draft.text);
+        app.load_editor("开会了");
+        let _ = app.update(Action::Mention("bing".into()));
+        assert_eq!(app.drafts[&9].text, "开会了 @bing ");
+        let _ = app.update(Action::Mention("yu".into()));
+        assert_eq!(app.drafts[&9].text, "开会了 @bing @yu ");
+        for _ in 0..2 {
+            let _ = app.update(Action::MentionEveryone);
+            assert!(app.drafts[&9].mention_all);
+        }
         let _ = app.update(Action::MentionAll);
         assert!(!app.drafts[&9].mention_all);
     }
 
     #[test]
-    fn mention_respects_utf8_cursor_and_word_boundaries() {
-        assert_eq!(
-            mention_prefix("你好 @冰 你好", "你好 @冰".len()),
-            Some("冰")
-        );
-        assert_eq!(mention_prefix("a@b", 3), None);
-        assert_eq!(mention_prefix("का@b", "का@b".len()), Some("b"));
-        assert_eq!(mention_prefix("Ⅳ@b", "Ⅳ@b".len()), None);
-        assert_eq!(mention_prefix("@冰", 2), None);
-        assert_eq!(mention_prefix("你好 @", "你好 @".len()), Some(""));
+    fn enter_sends_or_breaks_the_line_like_the_other_client() {
+        use Modifiers as M;
+        for (modifiers, plain, control) in [
+            (M::empty(), true, false),
+            (M::CTRL, true, true),
+            (M::SHIFT, false, false),
+            (M::ALT, false, false),
+            (M::LOGO, false, false),
+            (M::CTRL | M::SHIFT, false, false),
+        ] {
+            assert_eq!(sends(false, modifiers), plain, "{modifiers:?}");
+            assert_eq!(sends(true, modifiers), control, "{modifiers:?}");
+        }
+    }
+
+    #[test]
+    fn the_reason_for_being_silent_is_shown() {
+        let mut app = App::default();
+        app.data.blocks.push(json!({"id":7}));
+        app.data.conversations = vec![
+            json!({"id":1,"kind":"direct","user":7}),
+            json!({"id":2,"kind":"group","group_muted":true}),
+            json!({"id":3,"kind":"group","speech_until":-1}),
+            json!({"id":4,"kind":"channel","speech_role":0}),
+            json!({"id":5,"kind":"group","speech_until":now() - 5}),
+            json!({"id":6,"kind":"group","speech_until":now() + 60_000}),
+        ];
+        let reason = |id| app.posting_reason(id);
+        assert_eq!(reason(1).as_deref(), Some("已拉黑对方"));
+        assert_eq!(reason(2).as_deref(), Some("群聊已开启全员禁言"));
+        assert_eq!(reason(3).as_deref(), Some("你已被永久禁言"));
+        assert_eq!(reason(4).as_deref(), Some("仅频道所有者可发布消息"));
+        assert_eq!(reason(5), None);
+        assert!(reason(6).unwrap().starts_with("你已被禁言至 "));
+        assert_eq!(reason(99), None);
     }
 }

@@ -116,10 +116,11 @@ proptest! {
         let clock = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as i64;
         let until = if permanent { -1 } else { clock + minutes * 60_000 };
         let room = json!({"kind":"group","speech_role":role,"group_muted":muted,"speech_until":until});
-        match (role, muted || permanent, minutes) {
-            (0, true, _) => prop_assert_eq!(Posting::for_room(&room), Posting::ReadOnly),
-            (0, false, 1..) => {
-                let Posting::MutedUntil(end) = Posting::for_room(&room) else {
+        match (role, muted, permanent, minutes) {
+            (0, true, _, _) => prop_assert_eq!(Posting::for_room(&room), Posting::GroupMuted),
+            (0, false, true, _) => prop_assert_eq!(Posting::for_room(&room), Posting::Banned),
+            (0, false, false, 1..) => {
+                let Posting::MutedUntil(end, _) = Posting::for_room(&room) else {
                     return Err(TestCaseError::fail("应按时解除禁言"));
                 };
                 let expected = now + Duration::from_secs(minutes as u64 * 60);

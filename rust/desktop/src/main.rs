@@ -7,7 +7,6 @@ mod composer;
 mod emoji;
 mod files;
 mod frame;
-mod icons;
 #[allow(dead_code, unused_imports)]
 mod kit;
 mod links;
@@ -29,7 +28,6 @@ use chat_client::channel::Access;
 use chat_client::{Client, Command, Draft, Event, Login, Pending};
 use chat_ui_media::scale::UiScale;
 use iced::{Element, Subscription, Task, Theme, keyboard, widget::operation};
-use icons::Icon;
 use kit::{Confirm, Prompt};
 use serde_json::{Value, json};
 use sidebar::{Sidebar, SidebarAction};
@@ -122,7 +120,6 @@ enum Field {
     PollOption(usize),
     Token,
     Edit,
-    Caption,
     ChannelQuery,
     ChannelTitle,
     KeyName,
@@ -181,7 +178,7 @@ enum Action {
     Confirm(&'static str, &'static str, Value),
     Compose(String),
     InsertEmoji(&'static str),
-    StartMention,
+    StartMention(kit::Spot),
     Mention(String),
     Edit(iced::widget::text_editor::Action),
     Format,
@@ -445,6 +442,12 @@ impl App {
                 iced::Event::Window(iced::window::Event::CloseRequested) => {
                     Some(Action::Frame(frame::Control::Close))
                 }
+                iced::Event::Window(iced::window::Event::FileHovered(_)) => {
+                    Some(Action::Files(files::FileAction::Hover(true)))
+                }
+                iced::Event::Window(iced::window::Event::FilesHoveredLeft) => {
+                    Some(Action::Files(files::FileAction::Hover(false)))
+                }
                 iced::Event::Window(iced::window::Event::FileDropped(path)) => {
                     Some(Action::Files(files::FileAction::Drop(path)))
                 }
@@ -500,7 +503,7 @@ impl App {
                         keyboard::Key::Character("v")
                             if modifiers.command() && status == iced::event::Status::Ignored =>
                         {
-                            Some(Action::Files(files::FileAction::Paste(true)))
+                            Some(Action::Files(files::FileAction::Paste))
                         }
                         keyboard::Key::Character("f") if modifiers.command() => {
                             Some(Action::Search(!modifiers.shift()))
@@ -521,6 +524,13 @@ impl App {
             self.mute_expiry(),
             self.toast_expiry(),
         ]);
+        let events = if self.media.playing() {
+            let progress = iced::time::every(std::time::Duration::from_millis(100))
+                .map(|_| Action::Media(media::MediaAction::Progress));
+            Subscription::batch([events, progress])
+        } else {
+            events
+        };
         let events = if self.unsaved.is_empty() {
             events
         } else {
@@ -607,6 +617,9 @@ impl App {
         if editing && self.timeline.menu != Menu::Edit {
             self.timeline.edit = chat::EditDraft::default();
         }
+        if !self.dialogs.contains(&Dialog::Preview) {
+            self.drop_viewer();
+        }
         if !self.dialogs.contains(&Dialog::Settings) {
             self.form.clear_passwords();
         }
@@ -669,7 +682,7 @@ impl App {
                 | Action::CopySelection
                 | Action::Menu(_)
                 | Action::Detail
-                | Action::Files(files::FileAction::Paste(_)) => {
+                | Action::Files(files::FileAction::Paste) => {
                     return Task::none();
                 }
                 _ => {}
@@ -709,7 +722,6 @@ impl App {
             }
             Action::Adjacent(previous) => {
                 if self.can_read()
-                    && (!self.files.staging() || self.files.pictures_only())
                     && !self.media.recording()
                     && let Some(next) = self.adjacent(previous)
                 {
@@ -788,11 +800,7 @@ impl App {
             }
             Action::Media(action) => return self.media_update(action),
             Action::StartCapture if self.in_chat() && id > 0 && !self.media.recording() => {
-                if self.files.busy() {
-                    self.notify("文件传输完成后再截图")
-                } else {
-                    return self.start_capture();
-                }
+                return self.start_capture();
             }
             Action::StartCapture => {}
             Action::Capture(action) => return self.capture_update(action),
@@ -823,7 +831,9 @@ impl App {
                 }
             }
             Action::Tick => {
-                self.files.downloads.poll();
+                if self.files.downloads.poll() {
+                    self.sync_viewer();
+                }
                 self.refresh_sidebar_menu();
                 let now = Instant::now();
                 self.timeline.typing.expire(now);
@@ -907,9 +917,6 @@ impl App {
                 if self.form.poll.dragging.take().is_some() {
                     return Task::none();
                 }
-                if self.files.picture.take().is_some() {
-                    return Task::none();
-                }
                 if self.capture.active() {
                     return self.capture_update(capture::CaptureAction::Cancel);
                 }
@@ -927,9 +934,7 @@ impl App {
                 if !self.in_chat() {
                     return self.close_top();
                 }
-                if self.files.staging() {
-                    self.files.clear_staging();
-                } else if !self.timeline.selection.is_empty() {
+                if !self.timeline.selection.is_empty() {
                     let _ = self.timeline.toggle(0, false);
                 } else if self.timeline.selected != 0 {
                     self.timeline.selected = 0;
@@ -949,10 +954,10 @@ impl App {
             Action::Record(action) => return self.record_update(action),
             Action::Call("get_poll_voters", params) => self.load_voters(params),
             Action::Call(method, params) => self.call(method, params),
-            Action::MentionEveryone => return self.mention_everyone(),
+            Action::MentionEveryone => self.mention_everyone(),
             Action::InsertEmoji(value) => return self.insert_emoji(value),
-            Action::StartMention => return self.start_mention(),
-            Action::Mention(name) => return self.insert_mention(name),
+            Action::StartMention(spot) => return Task::done(self.mention_menu(spot)),
+            Action::Mention(name) => return self.insert_mention(&name),
             Action::EditLast => return self.edit_last_message(),
             Action::SaveEdit(id, revision) => self.save_edit(id, revision),
             Action::ContinueEdit => {
@@ -1025,17 +1030,7 @@ impl App {
             Action::SwapOptions(a, b) => self.form.poll.swap(a, b),
             Action::DragOption(i) => self.form.poll.dragging = Some(i),
             Action::MoveOption(i) => self.form.poll.drag_to(i),
-            Action::Send if self.files.defer_send(id, self.drafts.get(&id)) => {
-                self.notify("正在处理粘贴内容或上传图片");
-            }
-            Action::Send if self.files.pictures_only() => {
-                return self.files_update(files::FileAction::Confirm);
-            }
-            Action::Send => {
-                if let Some(draft) = self.drafts.get(&id).cloned() {
-                    self.send_draft(draft);
-                }
-            }
+            Action::Send => return self.send(),
             Action::Post(value) => {
                 if self.submit(Command::Send(value, None)) {
                     self.form.poll = Default::default();
@@ -1106,7 +1101,6 @@ impl App {
             Field::ChannelQuery => &mut self.channels.query,
             Field::KeyName => &mut self.channels.keys.name,
             Field::ChannelTitle => &mut self.channels.title,
-            Field::Caption => &mut self.files.caption,
             Field::Edit => &mut self.timeline.edit.text,
         };
         *target = value;

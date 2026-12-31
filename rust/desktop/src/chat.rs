@@ -11,7 +11,7 @@ use crate::view::*;
 pub(super) use edit::EditDraft;
 use iced::{
     Center, Fill,
-    widget::{button, column, container, row, space, text},
+    widget::{column, container, row, space, text},
 };
 pub(super) use menu::{Bookmark, Menu};
 
@@ -64,11 +64,7 @@ impl App {
         if !selected.is_null() && selected["deleted"] != true {
             body = body.push(self.actions(selected, access));
         }
-        container(body.push(if access.writable() {
-            self.compose(access == Access::Group)
-        } else {
-            self.read_only()
-        }))
+        container(body.push(self.compose()))
         .width(Fill)
         .height(Fill)
         .into()
@@ -91,8 +87,8 @@ impl App {
             empty = false;
             history = history.push(self.pending_bubble(pending));
         }
-        if let Some(tasks) = self.file_tasks(Some(id)) {
-            history = history.push(tasks)
+        for file in self.outgoing(id) {
+            history = history.push(self.outgoing_bubble(file));
         }
         let list = kit
             .scroll(history)

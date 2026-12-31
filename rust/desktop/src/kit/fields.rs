@@ -176,7 +176,12 @@ impl Kit {
         .into()
     }
 
-    pub(crate) fn tooltip<'a>(self, content: impl Into<Ui<'a>>, hint: &'a str) -> Ui<'a> {
+    pub(crate) fn tooltip<'a>(
+        self,
+        content: impl Into<Ui<'a>>,
+        hint: impl Into<std::borrow::Cow<'a, str>>,
+    ) -> Ui<'a> {
+        let hint = hint.into();
         if hint.is_empty() {
             return content.into();
         }

@@ -147,9 +147,6 @@ impl App {
     }
 
     fn workspace(&self) -> Ui<'_> {
-        if let Some(view) = self.preview_image() {
-            return view;
-        }
         let window = row![
             self.sidebar(),
             container(space::horizontal().width(1).height(Fill))

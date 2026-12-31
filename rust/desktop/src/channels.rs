@@ -328,20 +328,6 @@ impl App {
         .into()
     }
 
-    pub fn read_only(&self) -> Ui<'_> {
-        let id = self.timeline.id;
-        if self.access(id) != Access::Subscriber {
-            return container(hint("此会话仅可浏览历史消息"))
-                .padding(14)
-                .center_x(Fill)
-                .into();
-        }
-        container(hint("已订阅 · 仅频道创建者可以发布消息"))
-            .padding([8, 16])
-            .center_x(Fill)
-            .into()
-    }
-
     pub fn permits(&self, action: &Action) -> bool {
         use files::FileAction;
         use media::MediaAction;
@@ -370,18 +356,17 @@ impl App {
                 .pending
                 .iter()
                 .any(|job| job.id == *id && job.removable()),
-            Action::Files(FileAction::Resume(id)) => self
+            Action::Files(FileAction::Upload(files::UploadAction::Resume(id))) => self
                 .files
                 .uploads
-                .iter()
-                .any(|job| job.id == *id && self.can_post_to(job.conversation)),
-            Action::Files(FileAction::Pick | FileAction::Paste(_) | FileAction::Drop(_)) => {
-                self.may_send(room)
-            }
+                .room(*id)
+                .is_some_and(|room| self.can_post_to(room)),
+            Action::Files(FileAction::Pick) => self.can_post_to(room),
+            Action::Files(FileAction::Paste) => self.access(room).writable(),
             Action::Media(MediaAction::Record | MediaAction::Submit) | Action::StartCapture => {
                 self.can_post_to(room)
             }
-            Action::Files(FileAction::Confirm) | Action::Send => self.may_send(room),
+            Action::Send => self.may_send(room),
             Action::Edit(_)
             | Action::InsertEmoji(_)
             | Action::Compose(_)
@@ -403,7 +388,7 @@ impl App {
                             .get(&room)
                             .is_some_and(|draft| draft.mention_all))
             }
-            Action::StartMention | Action::Mention(_) => self.access(room) == Access::Group,
+            Action::StartMention(_) | Action::Mention(_) => self.access(room) == Access::Group,
             Action::Call("edit_message" | "delete_message" | "set_message_reaction", p) => {
                 self.access(number(&p["conversation"])).writable()
             }
@@ -443,7 +428,7 @@ mod tests {
             app.timeline.id = room;
             assert!(!app.permits(&Action::Send));
             assert!(!app.permits(&Action::Media(MediaAction::Record)));
-            assert!(!app.permits(&Action::Files(FileAction::Confirm)));
+            assert!(!app.permits(&Action::Files(FileAction::Pick)));
             assert!(!app.permits(&Action::Post(json!({"conversation":room,"forward":12}))));
         }
         app.timeline.id = 4;
@@ -471,8 +456,7 @@ mod tests {
             Action::InsertEmoji("😀"),
             Action::Compose("草稿".into()),
             Action::StartCapture,
-            Action::Files(FileAction::Paste(true)),
-            Action::Files(FileAction::Drop("image.png".into())),
+            Action::Files(FileAction::Paste),
             Action::Files(FileAction::Pick),
             Action::Media(MediaAction::Record),
             Action::Show(Dialog::Poll),
@@ -481,7 +465,7 @@ mod tests {
             assert!(!app.permits(&action), "{action:?}");
             let _ = app.update(action);
         }
-        assert!(app.drafts.is_empty() && !app.files.staging());
+        assert!(app.drafts.is_empty() && app.files.strips.is_empty(7));
         assert!(app.in_chat());
         for action in [
             Action::Search(true),
