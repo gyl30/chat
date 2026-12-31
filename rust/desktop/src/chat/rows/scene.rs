@@ -1,6 +1,6 @@
 use crate::{
     appearance::rgb,
-    kit::{Kit, Size},
+    kit::{Kit, LINE, Size},
 };
 use chat_theme::Rgb;
 use iced::{
@@ -13,11 +13,35 @@ use iced::{
         },
         image::{self, Handle, Renderer as _},
         renderer::Quad,
-        text::{Alignment, LineHeight, Paragraph as _, Renderer as _, Shaping, Text, Wrapping},
+        text::{
+            Alignment, LineHeight, Paragraph as _, Renderer as _, Shaping, Span, Text, Wrapping,
+        },
     },
     alignment::Vertical,
     border::{self, Radius},
 };
+use unicode_segmentation::UnicodeSegmentation;
+
+/// Qt 把彩色表情的宽度缩到字号，文字渲染器则保留字体自己的宽度。
+const EMOJI_SCALE: f32 = 0.88;
+
+/// 把文字分成普通部分和缩小的表情。
+pub fn with_emoji(content: &str, size: f32) -> impl Iterator<Item = Span<'static, String>> {
+    let emoji = |part: &str| {
+        part.contains('\u{fe0f}') || part.starts_with(|c| ('\u{1f000}'..='\u{1faff}').contains(&c))
+    };
+    let mut parts: Vec<(bool, String)> = Vec::new();
+    for part in content.graphemes(true) {
+        match parts.last_mut() {
+            Some((kind, text)) if *kind == emoji(part) => text.push_str(part),
+            _ => parts.push((emoji(part), part.into())),
+        }
+    }
+    parts.into_iter().map(move |(small, text)| Span {
+        size: small.then_some((size * EMOJI_SCALE).into()),
+        ..Span::new(text)
+    })
+}
 
 pub fn paragraph(
     content: &str,
@@ -26,8 +50,9 @@ pub fn paragraph(
     font: iced::Font,
     width: Option<f32>,
 ) -> Paragraph {
-    Paragraph::with_text(Text {
-        content,
+    let spans: Vec<_> = with_emoji(content, size).collect();
+    Paragraph::with_spans(Text {
+        content: spans.as_slice(),
         bounds: iced::Size::new(width.unwrap_or(f32::INFINITY), f32::INFINITY),
         size: size.into(),
         line_height: LineHeight::Absolute(line.into()),
@@ -41,6 +66,16 @@ pub fn paragraph(
             Wrapping::None
         },
     })
+}
+
+/// 行高取整后基线不在整数位置，字会偏低一个像素。返回需要上移的距离。
+/// 等宽字体的行高另行计算，不在此列。
+pub fn lift(paragraph: &Paragraph) -> f32 {
+    let size = paragraph.size().0;
+    let line = paragraph.buffer().metrics().line_height;
+    let ascent = size * 1.16;
+    let extra = (line - size * LINE) / 2. + ascent - ascent.round();
+    if extra.abs() < 1. { extra } else { 0. }
 }
 
 /// 用线条画出的图形，或填充的形状。
@@ -191,6 +226,7 @@ impl Scene {
     }
 
     pub fn paragraph(&mut self, paragraph: Paragraph, at: Point, color: Color) {
+        let at = at - Vector::new(0., lift(&paragraph));
         self.labels.push(Label {
             paragraph,
             at,
@@ -266,7 +302,7 @@ impl Scene {
         let size = paragraph.min_bounds();
         let at = Point::new(
             (area.center_x() - size.width / 2.).round(),
-            area.y + ((area.height - size.height) / 2.).round(),
+            area.y + ((area.height - size.height) / 2.).floor(),
         );
         self.paragraph(paragraph, at, color);
     }
@@ -350,7 +386,7 @@ impl Style {
         paragraph(
             content,
             self.kit.px(self.size),
-            self.height(),
+            Kit::wrapped_line(self.kit.px(self.size)),
             self.font(),
             Some(width),
         )
@@ -362,7 +398,6 @@ impl Style {
 
     /// 省略中间，保留文件名的开头和扩展名。
     pub fn elided_middle(self, content: &str, width: f32) -> Paragraph {
-        use unicode_segmentation::UnicodeSegmentation;
         let whole = self.line(content);
         if whole.min_width() <= width {
             return whole;

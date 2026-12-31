@@ -385,10 +385,11 @@ impl App {
         for upload in self.outgoing(room) {
             let message = json!({"from":self.user, "timestamp":upload.created,
                 "content":"message", "reply":quote(upload.reply_to),
+                "caption":upload.caption,
                 "attachment":{"filename":upload.name, "size":upload.size}});
             let mut row = self.blank_row(Target::Upload(upload.id), Cow::Owned(message));
             row.receipt = Some(match &upload.phase {
-                Phase::Failed(reason) => Receipt::Failed(reason.clone()),
+                Phase::Paused { .. } => Receipt::Failed(upload.note.unwrap_or_default()),
                 _ => Receipt::Waiting,
             });
             row.picture = upload.picture.map(|picture| (Some(picture), ""));
@@ -458,6 +459,9 @@ impl App {
             Part::Link(url) => Action::Link(url),
             Part::CopyCode(code) => return iced::clipboard::write(code),
             Part::Picture => Action::Files(files::FileAction::Preview(id, None)),
+            Part::Transfer if self.download_phase(id, None) == Phase::Idle => {
+                Action::Files(files::FileAction::Download(id, None))
+            }
             Part::Transfer => Action::Files(files::FileAction::Activate(id, None)),
             Part::Voice => Action::Media(media::MediaAction::Play(id)),
             Part::Reaction(emoji) => {

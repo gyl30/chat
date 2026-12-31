@@ -1,5 +1,5 @@
 //! 可以选择的消息正文：普通文字，或由多个段落组成的 Markdown。
-use super::scene::{Scene, Shape, area, tint};
+use super::scene::{self, Scene, Shape, area, tint};
 use crate::{
     appearance,
     kit::{Kit, Size},
@@ -25,7 +25,9 @@ type Spans = Vec<Span<'static, String>>;
 
 const INDENT: f32 = 22.;
 const CODE_PADDING: f32 = 7.;
-const CODE_MARGIN: f32 = 4.;
+/// 代码块上下的外边距，包括 Qt 文档在代码块前后留下的空段落。
+const CODE_MARGIN: f32 = 8.;
+const CODE_LINE: f32 = 1.164;
 
 struct Piece {
     paragraph: Paragraph,
@@ -66,12 +68,18 @@ struct Frame {
     bottom: f32,
 }
 
-fn shape(spans: &[Span<'static, String>], size: f32, font: Font, width: f32) -> Paragraph {
+fn shape(
+    spans: &[Span<'static, String>],
+    size: f32,
+    line: f32,
+    font: Font,
+    width: f32,
+) -> Paragraph {
     Paragraph::with_spans(Text {
         content: spans,
         bounds: iced::Size::new(width, f32::INFINITY),
         size: size.into(),
-        line_height: LineHeight::Absolute((size * 1.448).round().into()),
+        line_height: LineHeight::Absolute(line.into()),
         font,
         align_x: Alignment::Default,
         align_y: Vertical::Top,
@@ -99,7 +107,7 @@ impl Writer {
     fn spans(&self, runs: &[Run], quoted: bool, block: bool) -> Spans {
         let c = self.kit.colors();
         runs.iter()
-            .map(|run| {
+            .flat_map(|run| {
                 let style = run.style;
                 let mut font = if style.code {
                     Font::MONOSPACE
@@ -118,7 +126,7 @@ impl Writer {
                 } else {
                     Some(c.text_secondary)
                 };
-                let mut span = Span::new(run.text.clone())
+                let mut span = Span::new("")
                     .font(font)
                     .color_maybe(color.map(appearance::rgb))
                     .underline(run.link.is_some())
@@ -127,14 +135,20 @@ impl Writer {
                 if style.code && !block {
                     span = span.background(appearance::rgb(c.subtle));
                 }
-                span
+                scene::with_emoji(&run.text, self.kit.px(Size::Body))
+                    .map(move |part| Span {
+                        size: part.size,
+                        text: part.text,
+                        ..span.clone()
+                    })
+                    .collect::<Vec<_>>()
             })
             .collect()
     }
 
     /// 写入一段文字，返回它的高度。
-    fn write(&mut self, spans: Spans, at: Point, width: f32, size: f32) -> f32 {
-        let paragraph = shape(&spans, size, self.kit.regular_font(), width);
+    fn write(&mut self, spans: Spans, at: Point, width: f32, size: f32, line: f32) -> f32 {
+        let paragraph = shape(&spans, size, line, self.kit.regular_font(), width);
         let height = paragraph.min_height();
         self.body.width = self.body.width.max(at.x + paragraph.min_width().ceil());
         let color = appearance::rgb(self.kit.colors().text);
@@ -149,7 +163,7 @@ impl Writer {
 
     fn marker(&mut self, marker: Marker, left: f32, top: f32) {
         let color = appearance::rgb(self.kit.colors().text);
-        let line = self.kit.line(Size::Body);
+        let line = Kit::wrapped_line(self.kit.px(Size::Body));
         let gap = self
             .kit
             .width(" ", Size::Body, self.kit.regular_font())
@@ -194,6 +208,7 @@ impl Writer {
             return 0.;
         }
         let size = self.kit.px(Size::Body);
+        let tall = Kit::wrapped_line(size);
         let cells: Vec<Vec<Spans>> = rows
             .iter()
             .map(|row| {
@@ -205,7 +220,7 @@ impl Writer {
         let mut widths = vec![4.0_f32; columns];
         for row in &cells {
             for (cell, widest) in row.iter().zip(&mut widths) {
-                let natural = shape(cell, size, self.kit.regular_font(), f32::INFINITY);
+                let natural = shape(cell, size, tall, self.kit.regular_font(), f32::INFINITY);
                 *widest = widest.max(natural.min_width().ceil());
             }
         }
@@ -224,7 +239,8 @@ impl Writer {
             let mut x = left + border;
             let mut tallest = 0.0_f32;
             for (cell, &wide) in row.into_iter().zip(&widths) {
-                tallest = tallest.max(self.write(cell, Point::new(x + 1., y + 5.), wide, size));
+                tallest =
+                    tallest.max(self.write(cell, Point::new(x + 1., y + 5.), wide, size, tall));
                 x += wide + 2. + SPACING;
             }
             let mut x = left + border;
@@ -247,6 +263,7 @@ impl Writer {
         let c = self.kit.colors();
         let quote_indent = f32::from(self.kit.metrics().message.quote_indent);
         let size = self.kit.px(Size::Body);
+        let tall = Kit::wrapped_line(size);
         let mut y = 0.;
         let mut previous = 0.;
         let mut frames = Vec::new();
@@ -281,7 +298,14 @@ impl Writer {
                         _ => 1.,
                     };
                     let spans = self.spans(&block.runs, quoted, false);
-                    y += self.write(spans, Point::new(left, y), room, size * scale);
+                    let size = size * scale;
+                    y += self.write(
+                        spans,
+                        Point::new(left, y),
+                        room,
+                        size,
+                        Kit::wrapped_line(size),
+                    );
                     if !quoted && let Some(piece) = self.body.pieces.last() {
                         self.body.end = Some((left + last_line(&piece.paragraph), y));
                     }
@@ -301,11 +325,12 @@ impl Writer {
                             .color(appearance::rgb(c.link))
                             .underline(true),
                     );
-                    let mut below = inner.y + self.write(header, inner, room, size) + 4.;
+                    let mut below = inner.y + self.write(header, inner, room, size, tall) + 4.;
                     self.body.width += CODE_PADDING;
                     let header = self.body.pieces.len() - 1;
                     let spans = self.spans(&block.runs, false, true);
-                    below += self.write(spans, Point::new(inner.x, below), room, size);
+                    let line = (size * CODE_LINE).ceil();
+                    below += self.write(spans, Point::new(inner.x, below), room, size, line);
                     self.body.width = self.body.width.max(
                         inner.x
                             + self.body.pieces[header + 1].paragraph.min_width().ceil()
@@ -327,7 +352,7 @@ impl Writer {
                     let line = area(left, y + 9., room, 1.) + (self.origin - Point::ORIGIN);
                     self.scene.face(line, 0., tint(c.border_strong, 1.));
                     self.body.width = width;
-                    y += self.kit.line(Size::Body);
+                    y += tall;
                 }
                 Kind::Table(rows) => y += self.table(rows, left, y, room, quoted),
             }
@@ -346,6 +371,14 @@ impl Writer {
             previous = below;
         }
         self.body.height = if blocks.is_empty() { 0. } else { y + previous };
+        if let Some(Block {
+            kind: Kind::Code { .. },
+            ..
+        }) = blocks.last()
+        {
+            self.body.height += 2.;
+            self.body.end = Some((0., self.body.height));
+        }
         self.body.width = self.body.width.min(width);
         let offset = self.origin - Point::ORIGIN;
         for (depth, top, bottom) in guides {
@@ -437,11 +470,14 @@ impl Body {
         };
         if runs.is_empty() {
             // 没有说明文字的图片仍占一行，时间写在这一行。
-            writer.body.height = kit.line(Size::Body);
+            writer.body.height = Kit::wrapped_line(kit.px(Size::Body));
             writer.body.end = Some((0., writer.body.height));
         } else {
             let spans = writer.spans(runs, false, false);
-            let height = writer.write(spans, Point::ORIGIN, width, kit.px(Size::Body));
+            let height = {
+                let size = kit.px(Size::Body);
+                writer.write(spans, Point::ORIGIN, width, size, Kit::wrapped_line(size))
+            };
             writer.body.height = height;
             writer.body.end = Some((last_line(&writer.body.pieces[0].paragraph), height));
         }
@@ -588,6 +624,7 @@ impl Body {
                 shape(
                     &spans,
                     piece.paragraph.size().0,
+                    piece.paragraph.buffer().metrics().line_height,
                     kit.regular_font(),
                     bounds.width,
                 )
@@ -635,7 +672,12 @@ impl Body {
                         },
                         fill,
                     );
-                    renderer.fill_paragraph(inverse, at, fill, visible);
+                    renderer.fill_paragraph(
+                        inverse,
+                        at - Vector::new(0., scene::lift(inverse)),
+                        fill,
+                        visible,
+                    );
                 });
             }
         }

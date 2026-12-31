@@ -27,7 +27,7 @@ pub(crate) use press::{Press, Spot, Status, press};
 pub(crate) use rim::Input;
 pub(crate) use rows::{Line, Person, presence_dot};
 pub(crate) use scroll::{Place, Scroll};
-pub(crate) use text::Size;
+pub(crate) use text::{LINE, Size};
 
 use crate::appearance::rgb;
 use iced::{

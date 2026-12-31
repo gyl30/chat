@@ -18,7 +18,7 @@ pub enum Size {
 }
 
 /// Qt 按字体的上伸部和下伸部决定行高，Noto Sans CJK 为 1.448 倍字号。
-const LINE: f32 = 1.448;
+pub(crate) const LINE: f32 = 1.448;
 
 impl Kit {
     pub(crate) fn px(self, size: Size) -> f32 {
@@ -35,6 +35,11 @@ impl Kit {
 
     pub(crate) fn line(self, size: Size) -> f32 {
         (self.px(size) * LINE).round()
+    }
+
+    /// 自动换行的正文每行向上取整，与 QTextLayout 一致。
+    pub(crate) fn wrapped_line(px: f32) -> f32 {
+        (px * LINE).ceil()
     }
 
     pub(crate) fn regular_font(self) -> iced::Font {

@@ -1,7 +1,7 @@
 use super::{FileAction, UploadAction};
 use crate::{Action, App, kit::Entry};
 use chat_client::DownloadSource;
-use chat_ui_media::{downloads::Status, size_text};
+use chat_ui_media::downloads::Status;
 use iced::widget::image::Handle;
 
 /// 一个附件的传输进度，由消息气泡画成圆环和文字。
@@ -36,25 +36,8 @@ pub struct Outgoing {
     pub voice: Option<(i64, Vec<u8>)>,
     pub reply_to: i64,
     pub phase: Phase,
-    /// 暂停的原因，显示在状态文字下方。
+    /// 暂停的原因，指针停在气泡上时显示。
     pub note: Option<String>,
-}
-
-impl Outgoing {
-    /// 文件名下方的状态文字。
-    pub fn detail(&self) -> String {
-        let size = size_text(self.size, 1);
-        match self.phase {
-            Phase::Running { done, total } => {
-                format!("{} / {}", size_text(done, 1), size_text(total, 1))
-            }
-            Phase::Paused { done, total } if done > 0 => {
-                format!("已暂停 · {} / {}", size_text(done, 1), size_text(total, 1))
-            }
-            Phase::Paused { .. } => format!("已暂停 · {size}"),
-            _ => format!("正在校验文件… · {size}"),
-        }
-    }
 }
 
 /// 语音消息的播放状态，`position` 的单位是毫秒。

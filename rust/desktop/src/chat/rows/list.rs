@@ -464,6 +464,11 @@ impl Widget<Action, Theme, Renderer> for List<'_> {
                 }
             }
             Event::Window(window::Event::RedrawRequested(now)) => {
+                // 滚动时指针没有移动，指着的消息却变了。
+                let found = over.and_then(|at| self.find(state, bounds, at));
+                if state.hovered != found.as_ref().map(|f| (f.index, f.part.clone())) {
+                    self.hover(state, shell, found, None);
+                }
                 if let Some(tip) = &mut state.tip
                     && tip.label.is_none()
                 {
