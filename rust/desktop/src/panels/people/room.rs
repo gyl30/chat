@@ -2,6 +2,7 @@ use super::{join::format_token, *};
 use iced::widget::{column, text_editor};
 
 pub(super) const SCROLL: &str = "room-overview";
+const BACK_GAP: f32 = 6.;
 const BODY_INSET: f32 = 44.;
 const PIN_LENGTH: usize = 200;
 
@@ -332,14 +333,15 @@ impl App {
             ),
         };
         let back = back.map(|page| {
-            kit.tool(
+            let button = kit.tool(
                 icon!("back"),
                 sizes.group.header_button,
                 sizes.icon.action,
                 Look::Back,
                 "返回群资料",
                 Some(Event::Show(page).into()),
-            )
+            );
+            row![button, space::horizontal().width(BACK_GAP)].into()
         });
         let title = container(title)
             .width(Fill)

@@ -426,7 +426,12 @@ impl App {
                 return self.update_poll(number(&p["message"]), &p["summary"]);
             }
             "reaction" if active => return self.update_reactions(&p),
-            "conversation_view" | "conversation" | "join_request" => {
+            "join_request" if p["user"] == self.user => match string(&p["state"]) {
+                "accepted" => self.notify("入群申请已通过"),
+                "rejected" => self.notify("入群申请被拒绝"),
+                _ => {}
+            },
+            "conversation_view" | "conversation" => {
                 if p["action"] == "clear" {
                     self.recent.take(number(&p["conversation"]));
                 }

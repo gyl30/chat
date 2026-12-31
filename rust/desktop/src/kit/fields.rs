@@ -154,6 +154,20 @@ impl Kit {
         Input(self.rim(self.sized_field(placeholder, value, size, height), false))
     }
 
+    /// 文字居中的输入框。与 Qt 相同，获得焦点后不显示占位文字。
+    pub(crate) fn centered<'a>(self, input: Input<'a>) -> Input<'a> {
+        let style = self.field_style(false);
+        input.with(|input| {
+            input.align_x(Center).style(move |theme, status| {
+                let mut look = style(theme, status);
+                if matches!(status, text_input::Status::Focused { .. }) {
+                    look.placeholder = Color::TRANSPARENT;
+                }
+                look
+            })
+        })
+    }
+
     /// 只读的单行内容，可以选择和复制。
     pub(crate) fn read_only<'a>(self, placeholder: &str, value: &str) -> Input<'a> {
         self.input(placeholder, value).on_input(|_| Action::Ignore)

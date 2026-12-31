@@ -129,9 +129,8 @@ impl App {
         let sizes = &kit.metrics().dialog;
         let side = f32::from(sizes.padding);
         let mut field = kit
-            .input_sized("粘贴或输入邀请码", &state.text, Size::Large)
-            .id(TOKEN)
-            .with(|input| input.align_x(Center));
+            .centered(kit.input_sized("粘贴或输入邀请码", &state.text, Size::Large))
+            .id(TOKEN);
         if !state.pending {
             field = field
                 .on_input(|text| Event::Input(text).into())

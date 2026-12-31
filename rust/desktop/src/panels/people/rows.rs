@@ -116,7 +116,16 @@ impl App {
     pub(super) fn list_row<'a>(&self, row: Press<'a>, id: String, first: bool) -> Press<'a> {
         let current = self.people.current.as_ref();
         let selected = current == Some(&id);
-        let row = row.paint(self.kit().list_row(selected));
+        let panel = rgb(self.skin().colors.panel);
+        let paint = self.kit().list_row(selected);
+        let row = row.paint(move |status, focused| {
+            let mut face = paint(status, focused);
+            face.text = Some(match face.background {
+                Some(iced::Background::Color(fill)) => fill,
+                _ => panel,
+            });
+            face
+        });
         let row = if selected || (first && current.is_none()) {
             row
         } else {

@@ -123,10 +123,7 @@ impl App {
             ..Channels::default()
         };
         if focus == 0 {
-            return Ok(Task::batch([
-                self.load_channels(false),
-                operation::focus(SEARCH),
-            ]));
+            return Ok(self.load_channels(false));
         }
         let room = find(&self.data.conversations, focus);
         let owner = self.access(focus) == chat_client::channel::Access::ChannelOwner;
@@ -223,7 +220,12 @@ impl App {
             Event::Query(query) => state.query = query,
             Event::Search => return self.load_channels(false),
             Event::More => return self.load_channels(true),
-            Event::Loaded(turn, result) => state.receive(turn, result),
+            Event::Loaded(turn, result) => {
+                state.receive(turn, result);
+                if let Some(channel) = state.current() {
+                    return operation::focus(row_id(channel));
+                }
+            }
             Event::Select(index) => {
                 state.selected = index;
                 state.status.clear();
@@ -322,10 +324,13 @@ impl App {
         let state = &self.people.channels;
         let sizes = &kit.metrics().dialog;
         let browsing = state.focus == 0;
-        let mut body = column![kit.text(
-            "只有频道所有者可以发布消息。订阅后可查看全部历史。",
-            Size::Body
-        )]
+        let mut body = column![
+            container(kit.text(
+                "只有频道所有者可以发布消息。订阅后可查看全部历史。",
+                Size::Body
+            ))
+            .padding(iced::Padding::ZERO.top(2).bottom(1))
+        ]
         .spacing(f32::from(sizes.spacing))
         .padding(MARGIN)
         .height(Fill);
@@ -338,7 +343,7 @@ impl App {
             .enumerate()
             .map(|(index, channel)| self.channel_row(index, channel));
         body = body
-            .push(kit.scroll(column(rows)).id(LIST).width(Fill).height(Fill))
+            .push(container(kit.scroll(column(rows)).id(LIST).width(Fill).height(Fill)).padding(1))
             .push(kit.text(state.status.as_str(), Size::Body))
             .push(self.channel_buttons());
         let (title, height) = if browsing {
@@ -387,7 +392,7 @@ impl App {
         let c = kit.colors();
         let radius = kit.metrics().radius.medium;
         let selected = index == state.selected;
-        let width = f32::from(kit.metrics().dialog.narrow_width) + 100. - 2. * MARGIN - 26.;
+        let width = f32::from(kit.metrics().dialog.narrow_width) + 100. - 2. * MARGIN - 32.;
         let label = self.describe_channel(channel);
         let lines: Vec<_> = label
             .lines()
@@ -395,7 +400,7 @@ impl App {
             .collect();
         let row = press(kit.text(lines.join("\n"), Size::Body))
             .width(Fill)
-            .padding([10, 12])
+            .padding([11, 15])
             .on_press(Event::Select(index).into())
             .on_double(Event::Activate(index).into())
             .on_enter(Event::Activate(index).into())

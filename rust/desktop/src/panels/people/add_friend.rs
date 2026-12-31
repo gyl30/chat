@@ -129,11 +129,12 @@ impl App {
                 }
             },
         );
+        let side = f32::from(kit.metrics().dialog.padding);
         let intro = |icon: Glyph, text: String, hint: &'static str, error| {
             let gap =
                 iced::Padding::ZERO.bottom(f32::from(kit.metrics().profile.add_contact_margins[3]));
             container(kit.intro(icon, text, hint, error))
-                .padding(gap)
+                .padding(gap.horizontal(side))
                 .center_y(Fill)
                 .into()
         };
@@ -175,7 +176,10 @@ impl App {
         kit.list_dialog(
             "添加好友",
             self.list_height(),
-            column![self.list_search(search), content],
+            column![
+                container(search).padding(iced::Padding::from([0., side]).top(4).bottom(8)),
+                content
+            ],
             Vec::new(),
         )
     }
