@@ -388,11 +388,14 @@ impl App {
         } else {
             kit.empty_state(glass, "未找到相关结果", "试试其他关键词", Vec::new())
         };
-        column![]
+        let panel = rgb(kit.colors().panel);
+        let content = column![]
             .push(search.scope.map(|scope| self.scope_bar(scope)))
             .push(self.list_area(container(body).width(Fill).height(Fill)))
             .push(footer)
-            .padding(margins(kit.metrics().sidebar.search_margins))
+            .padding(margins(kit.metrics().sidebar.search_margins));
+        container(content)
+            .style(move |_| container::background(panel))
             .into()
     }
 

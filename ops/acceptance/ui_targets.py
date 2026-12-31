@@ -403,7 +403,7 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
     xdo("key", "ctrl+a")
     await type_text("A")
     await capture("filtered")
-    await click(controls.group)
+    xdo("key", "Return")
     await until(lambda: requested("get_messages", direct, start), "搜索首行没有匹配到私聊")
     await click(search)
     xdo("key", "ctrl+a", "BackSpace")

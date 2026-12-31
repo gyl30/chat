@@ -130,10 +130,6 @@ fn allow_upright_italics(db: &mut Database) {
     }
 }
 
-pub fn semibold(font: &'static chat_theme::Font) -> iced::Font {
-    pick(font, 600)
-}
-
 pub fn rgb(value: chat_theme::Rgb) -> Color {
     let [r, g, b] = value.channels();
     Color::from_rgb8(r, g, b)

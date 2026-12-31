@@ -73,11 +73,10 @@ async def check_navigation(writer, room, type_text, xdo, gate, capture):
     for _ in range(5):
         xdo("key", "--delay", 145, *(["Down"] * 10))
     await capture("selected")
-    await locate("Return", 49)
-    xdo("key", "F3")
-    await until(lambda: len(calls("search_all_messages")) >= 2, "F3 未加载下一页")
+    await until(lambda: len(calls("search_all_messages")) >= 2, "滚动到末尾未加载下一页")
     assert calls("search_all_messages")[-1].get("before") == messages[49]
     await asyncio.sleep(.5)
+    await locate("Return", 49)
     await locate("F3", 50)
     await locate("shift+F3", 49)
     await locate("F3", 50)
@@ -88,7 +87,7 @@ async def check_navigation(writer, room, type_text, xdo, gate, capture):
 async def check_posting(writer, reader, direct, controls, click, type_text, xdo, capture, gate, requested):
     await click((150, controls.directory[1]))
     await type_text("A")
-    await click(controls.group)
+    xdo("key", "Return")
     await until(lambda: requested("get_messages", direct), "未进入私聊")
     await click(controls.composer)
     await type_text("draft")
