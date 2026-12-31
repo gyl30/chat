@@ -1,0 +1,115 @@
+# Chat 频道发布 API
+
+脚本、CI 和 AI Agent 可以通过 HTTP POST 向频道发送文字、Markdown、图片或文件。消息以频道所有者的身份发布，订阅者在聊天客户端接收。C++ 和 Rust 服务端使用同一接口。
+
+## 确认频道和发布权限
+
+1. 在能访问服务的 Tailscale 设备上执行请求。当前内网服务地址是 `http://100.90.77.1:18080`。可先运行 `curl --noproxy '*' -fsS http://100.90.77.1:18080/health` 检查连通性，这不会发送消息。
+2. 频道可以重名。按公开标识搜索，核对所有者并复制发布地址。例如 alice 的「开发资讯」是 `@channel_3`，对应 `POST /api/v1/channels/3/messages`。路径只填数字 ID。
+3. 只有频道所有者能管理密钥。iOS 打开频道右上角 ⓘ →「发布 API」，Qt 或 Rust Iced 桌面端在频道列表选择自己的频道 →「发布 API」。创建并保存密钥，完整密钥只显示一次。
+
+**自动化程序和 AI Agent 只向用户授权的目标发布。** 频道标识可以分享，发布密钥必须保密。为每个程序单独创建密钥，每频道最多 32 个。通过密钥管理器注入，避免写入仓库、命令历史、日志或聊天消息。密钥泄露时在「发布 API」撤销并更换。
+
+## 用 Bash 和 curl 发布
+
+以下示例使用 Bash 和 curl 7.76 或更高版本。在同一个终端执行初始化，按提示输入频道数字 ID 和发布密钥。自动化任务可预先设置 `CHAT_CHANNEL_ID` 和 `CHAT_PUBLISH_TOKEN`，跳过两个 `read` 命令。
+
+```bash
+set +x
+read -rp '频道数字 ID: ' CHAT_CHANNEL_ID
+read -rsp '发布密钥: ' CHAT_PUBLISH_TOKEN
+printf '\n'
+
+chat_publish() {
+    local LC_ALL=C event_id=${1:-}
+    if [[ ! $event_id =~ ^[[:graph:]]{1,128}$ ]]; then
+        echo '请指定 1 到 128 个可见 ASCII 字符作为事件 ID' >&2
+        return 2
+    fi
+    shift
+    if [[ ! ${CHAT_CHANNEL_ID:-} =~ ^[1-9][0-9]*$ || -z ${CHAT_PUBLISH_TOKEN:-} ]]; then
+        echo '请检查频道数字 ID 和发布密钥' >&2
+        return 2
+    fi
+    printf 'Authorization: Bearer %s\n' "$CHAT_PUBLISH_TOKEN" |
+        curl --disable --noproxy '*' --silent --show-error --fail-with-body \
+            --connect-timeout 5 --header @- --header "Idempotency-Key: $event_id" \
+            "$@" "http://100.90.77.1:18080/api/v1/channels/$CHAT_CHANNEL_ID/messages"
+}
+```
+
+**下列每条命令都会实际发布消息。** 按需选择一条，把第一个参数换成自己的事件 ID。新消息用新 ID，同一条消息重试时保留原 ID。
+
+### 纯文字
+
+```bash
+chat_publish build-824-status -H 'Content-Type: text/plain' \
+    --data-raw '桌面客户端构建完成。'
+```
+
+### Markdown 和回复
+
+把 `102` 换成本频道要回复的消息 ID。独立消息省略 `reply_to`，普通文字省略 `markdown`。程序生成动态内容时使用 JSON 序列化器处理引号和换行。
+
+```bash
+chat_publish build-824-details -H 'Content-Type: application/json' \
+    --data-raw '{"text":"**测试完成**\n所有用例通过。","markdown":true,"reply_to":102}'
+```
+
+### 图片和文件
+
+每次请求只发一个附件。替换为可读取的本地文件路径，curl 会自动生成 `multipart/form-data` 请求头和分隔符。说明和回复均可省略。
+
+```bash
+chat_publish build-824-preview -F 'image=@screenshot.png' \
+    --form-string 'caption=新版界面预览'
+```
+
+```bash
+chat_publish build-824-report -F 'file=@report.pdf' \
+    --form-string 'caption=测试报告' --form-string 'reply_to=102'
+```
+
+使用完毕可运行 `unset CHAT_PUBLISH_TOKEN`。函数通过标准输入传递认证头，调用时请用参数或文件提供消息内容。
+
+## 接口约定
+
+其他语言使用 `POST /api/v1/channels/{channel_id}/messages`，请求头必须携带 `Authorization: Bearer <发布密钥>`。请求体按下表选择一种格式，不要额外传入频道、发送者或其他未列出的字段。
+
+| Content-Type | 必填内容 | 可选字段 |
+| --- | --- | --- |
+| `text/plain` | UTF-8 文字原文 | 无 |
+| `application/json` | `text` 字符串 | `markdown` 布尔值（默认 `false`），`reply_to` 正整数 |
+| `multipart/form-data` | `image`（PNG、JPEG）或 `file`（任意文件），带文件名和二进制内容 | `caption` 文字说明，`reply_to` 十进制消息 ID |
+
+- 文字和 JSON 的整个请求体上限为 64 KiB，最终消息还要容纳发送者和引用等信息。长内容建议作为文件发送。文字和说明不能全为空白或包含 NUL。
+- 附件最大 4 GiB，文件名最长 255 个 UTF-8 字节，不能包含路径分隔符或控制字符。说明最多 1024 个 Unicode 码点。附件发布依赖服务端对象存储。
+- `reply_to` 必须指向同一频道中所有者可见且未删除的消息。成功响应中的 `message_id` 可供后续回复。
+
+## 确认结果和安全重试
+
+成功返回 HTTP 200。检查 `ok` 为 `true`、`channel_id` 与目标一致，并记录 `message_id`。以下示例表示消息 102 已发布到频道 3。
+
+```json
+{"ok":true,"channel_id":3,"message_id":102}
+```
+
+建议自动化调用始终发送 `Idempotency-Key` 请求头。值为 1 到 128 个不含空格的可打印 ASCII 字符，可用任务编号加消息用途。每条消息在首次请求前保存该值。
+
+- 同一发布密钥、同一事件 ID、相同内容会返回原消息 ID。服务重启或使用同一数据库切换 C++ 和 Rust 服务端后仍可去重。
+- 重试时保持正文、格式、回复目标、文件名、文件内容和说明不变。更换发布密钥或省略幂等头后，服务端无法按原请求去重。
+- 网络超时不代表发布失败。使用原密钥和原事件 ID 有限次退避重试。若首次请求未带幂等头，先在频道核对结果。
+
+失败通常返回形如 `{"ok":false,"error":"invalid_publish_key"}` 的 JSON。按 HTTP 状态码处理，具体错误字符串可能因服务端实现而异。
+
+| HTTP | 处理方式 |
+| --- | --- |
+| 400 | 检查字段、编码、空白内容、回复目标及幂等头。 |
+| 401 | 检查密钥是否完整、已撤销或属于其他频道。 |
+| 404 / 405 | 核对发布地址、数字频道 ID 和 POST 方法。 |
+| 409 | 同一事件 ID 已用于不同内容。核对原消息，确认要另发一条后再分配新 ID。 |
+| 413 / 415 | 缩小请求体，检查 Content-Type 和图片实际格式。其他图片格式可用 `file` 发送。 |
+| 429 | 每个发布密钥在 60 秒内最多发布 60 条新消息，服务端并发繁忙也会返回此状态。降低并发，等待后重试。 |
+| 408 / 5xx | 检查网络、服务端和存储状态。对暂时性故障按上述规则重试。 |
+
+接口回归用例见 [频道发布验收测试](ops/acceptance/channel_post.py)。
