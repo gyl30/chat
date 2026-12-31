@@ -49,6 +49,7 @@ pub struct Press<'a> {
     on_context: Option<Handler<'a>>,
     on_enter: Option<Handler<'a>>,
     on_drag: Option<Handler<'a>>,
+    on_drop: Option<Action>,
     width: Length,
     height: Length,
     padding: Padding,
@@ -85,6 +86,7 @@ pub(crate) fn press<'a>(content: impl Into<Ui<'a>>) -> Press<'a> {
         on_context: None,
         on_enter: None,
         on_drag: None,
+        on_drop: None,
         width: Length::Shrink,
         height: Length::Shrink,
         padding: Padding::ZERO,
@@ -132,8 +134,18 @@ impl<'a> Press<'a> {
     }
 
     /// 按住并移动一段距离后执行一次，之后松开不再算作点按。
-    pub(crate) fn on_drag(mut self, action: Action) -> Self {
-        self.on_drag = Some(Box::new(move |_| action.clone()));
+    pub(crate) fn on_drag(self, action: Action) -> Self {
+        self.on_drag_maybe(Some(action))
+    }
+
+    pub(crate) fn on_drag_maybe(mut self, action: Option<Action>) -> Self {
+        self.on_drag = action.map(|action| -> Handler<'a> { Box::new(move |_| action.clone()) });
+        self
+    }
+
+    /// 在别处按下、拖到这里松开时执行。
+    pub(crate) fn on_drop(mut self, action: Option<Action>) -> Self {
+        self.on_drop = action;
         self
     }
 
@@ -275,6 +287,13 @@ impl Widget<Action, iced::Theme, iced::Renderer> for Press<'_> {
                 {
                     state.pressed = local;
                     shell.capture_event();
+                }
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                    if state.pressed.is_none() && cursor.is_over(bounds) =>
+                {
+                    if let Some(action) = &self.on_drop {
+                        shell.publish(action.clone());
+                    }
                 }
                 Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
                     if state.pressed.is_some() =>

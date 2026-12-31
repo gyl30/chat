@@ -1,10 +1,10 @@
 use super::{Effect, Kit, Look, Size, Ui, animate, icon};
 use crate::{Action, App, Dialog, appearance::rgb, view::margins};
 use iced::{
-    Center, Fill, Length, Padding, Shadow, Task, Vector,
+    Center, Fill, Length, Padding, Rectangle, Shadow, Task, Vector,
     advanced::widget::{
-        Id, operate,
-        operation::{focusable, scope},
+        Id, Operation, operate,
+        operation::{Focusable, focusable, scope, then},
     },
     border,
     widget::{Column, column, container, mouse_area, opaque, operation, row, space, stack},
@@ -200,15 +200,54 @@ impl Kit {
     }
 }
 
-impl App {
-    /// 打开弹窗时，Tab 只在最上层弹窗内移动。
-    pub(crate) fn move_focus(&self, backwards: bool) -> Task<Action> {
-        match (self.in_chat(), backwards) {
-            (true, true) => operation::focus_previous(),
-            (true, false) => operation::focus_next(),
-            (false, true) => operate(scope(Id::new(TOP), focusable::focus_previous())),
-            (false, false) => operate(scope(Id::new(TOP), focusable::focus_next())),
+/// 把焦点移到第几个控件。
+struct FocusAt {
+    target: usize,
+    seen: usize,
+}
+
+impl Operation<Action> for FocusAt {
+    fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation<Action>)) {
+        visit(self);
+    }
+
+    fn focusable(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn Focusable) {
+        if self.seen == self.target {
+            state.focus();
+        } else {
+            state.unfocus();
         }
+        self.seen += 1;
+    }
+}
+
+fn next(count: focusable::Count) -> FocusAt {
+    let target = count.focused.map_or(0, |at| (at + 1) % count.total.max(1));
+    FocusAt { target, seen: 0 }
+}
+
+fn previous(count: focusable::Count) -> FocusAt {
+    let from = count.focused.filter(|&at| at > 0).unwrap_or(count.total);
+    FocusAt {
+        target: from.saturating_sub(1),
+        seen: 0,
+    }
+}
+
+impl App {
+    /// 打开弹窗或抽屉时，Tab 只在最上层弹窗内移动。
+    pub(crate) fn move_focus(&self, backwards: bool) -> Task<Action> {
+        let area = if !self.in_chat() {
+            TOP
+        } else if self.sidebar.drawer_open() {
+            crate::sidebar::DRAWER
+        } else if backwards {
+            return operation::focus_previous();
+        } else {
+            return operation::focus_next();
+        };
+        let step = if backwards { previous } else { next };
+        operate(scope(Id::new(area), then(focusable::count(), step)))
     }
 
     /// Qt 列表弹窗的高度：窗口高度的五分之四，限制在主题给定的范围内。

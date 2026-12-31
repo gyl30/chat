@@ -2,7 +2,14 @@ use super::{Entry, Glyph, Kit, Look, Popup, Press, Size, Ui, icon, press};
 use crate::{Action, appearance::rgb};
 use chat_theme::Rgb;
 use iced::{
-    Center, Fill, Padding, border,
+    Background, Center, Color, Element, Fill, Length, Padding, Rectangle,
+    advanced::{
+        Layout, Renderer as _, Widget,
+        layout::{Limits, Node},
+        mouse, renderer,
+        widget::Tree,
+    },
+    border,
     widget::{column, container, row, space, stack},
 };
 
@@ -52,6 +59,46 @@ const TRAILING_GAP: f32 = 12.;
 const DOT: f32 = 10.;
 /// 在线圆点超出头像右下角的距离。
 const DOT_EDGE: f32 = 2.;
+
+struct Dot {
+    color: Color,
+    side: f32,
+}
+
+/// 在线圆点。描边与所在行的底色相同，行通过 `Face::text` 传入底色。
+pub(crate) fn presence_dot<'a>(color: Color, side: f32) -> Ui<'a> {
+    Element::new(Dot { color, side })
+}
+
+impl Widget<Action, iced::Theme, iced::Renderer> for Dot {
+    fn size(&self) -> iced::Size<Length> {
+        iced::Size::new(self.side.into(), self.side.into())
+    }
+
+    fn layout(&mut self, _: &mut Tree, _: &iced::Renderer, _: &Limits) -> Node {
+        Node::new(iced::Size::new(self.side, self.side))
+    }
+
+    fn draw(
+        &self,
+        _: &Tree,
+        renderer: &mut iced::Renderer,
+        _: &iced::Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        _: mouse::Cursor,
+        _: &Rectangle,
+    ) {
+        let quad = renderer::Quad {
+            bounds: layout.bounds(),
+            border: border::rounded(self.side / 2.)
+                .width(2)
+                .color(style.text_color),
+            ..renderer::Quad::default()
+        };
+        renderer.fill_quad(quad, self.color);
+    }
+}
 
 impl Kit {
     /// 图标在左、文字在 60 像素处的整行条目。
@@ -149,13 +196,7 @@ impl Kit {
         let mut picture =
             stack![container(avatar).padding(Padding::from([DOT_EDGE, 0.]).right(DOT_EDGE))];
         if person.online {
-            let dot = container(space::horizontal())
-                .width(DOT)
-                .height(DOT)
-                .style(move |_| {
-                    container::background(rgb(c.online))
-                        .border(border::rounded(DOT / 2.).width(2).color(rgb(c.panel)))
-                });
+            let dot = presence_dot(rgb(c.online), DOT);
             picture = picture.push(container(dot).align_right(Fill).align_bottom(Fill));
         }
         let room = person.width
@@ -172,7 +213,7 @@ impl Kit {
             Size::Body
         };
         let name = self.elide(&person.name, name_size, self.semibold_font(), room);
-        let mut labels = column![self.semibold(name, name_size)].width(Fill);
+        let mut labels = column![self.semibold(name, name_size).color(rgb(c.text))].width(Fill);
         if !person.about.is_empty() {
             let about = self.elide(&person.about, Size::Meta, self.regular_font(), room);
             labels = labels.push(self.tinted(about, Size::Meta, person.about_color));
@@ -188,7 +229,14 @@ impl Kit {
             .width(Fill)
             .height(f32::from(person.height))
             .padding(Padding::from([0., SIDE]))
-            .look(self, Look::Row)
+            .paint(move |status, focused| {
+                let mut face = self.face(Look::Row, status, focused);
+                face.text = Some(match face.background {
+                    Some(Background::Color(fill)) => fill,
+                    _ => rgb(c.panel),
+                });
+                face
+            })
     }
 
     /// 下拉框。`options` 是按显示顺序排列的选项，当前项显示在框内。

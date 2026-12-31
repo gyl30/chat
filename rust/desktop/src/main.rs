@@ -32,7 +32,7 @@ use iced::{Element, Subscription, Task, Theme, keyboard, widget::operation};
 use icons::Icon;
 use kit::{Confirm, Prompt};
 use serde_json::{Value, json};
-use sidebar::SidebarMenu;
+use sidebar::{Sidebar, SidebarAction};
 use std::collections::{BTreeSet, HashMap};
 use std::time::Instant;
 
@@ -106,7 +106,6 @@ enum Field {
     Username,
     Password,
     ConfirmPassword,
-    Filter,
     Search,
     StartDate,
     EndDate,
@@ -122,7 +121,6 @@ enum Field {
     Explanation,
     PollOption(usize),
     Token,
-    Folder,
     Edit,
     Caption,
     ChannelQuery,
@@ -133,12 +131,6 @@ enum Field {
 #[derive(Clone, Debug)]
 enum Action {
     Input(Field, String),
-    Quick(sidebar::QuickAction),
-    DragRoom(i64),
-    DropRoom {
-        target: Option<i64>,
-        folder: i64,
-    },
     CancelDrag,
     Connect,
     ChangePassword,
@@ -199,10 +191,7 @@ enum Action {
     DoubleClick(i64),
     Context(i64),
     Menu(Menu),
-    Sidebar(SidebarMenu),
-    ToggleFolder(i64),
-    RoomContext(i64),
-    MuteFor(i64, u8),
+    Sidebar(SidebarAction),
     Adjacent(bool),
     MentionEveryone,
     ToggleSelection(i64),
@@ -312,11 +301,9 @@ struct Timeline {
 
 #[derive(Default)]
 struct Form {
-    filter: String,
     search: String,
     title: String,
     token: String,
-    folder: String,
     notice: String,
     about: String,
     nickname: String,
@@ -359,11 +346,7 @@ struct App {
     popup: Option<kit::Popup>,
     floating: Option<kit::Floating>,
     toast: kit::Toast,
-    sidebar_menu: SidebarMenu,
-    quick: sidebar::QuickSearch,
-    quick_scope: Option<i64>,
-    drag_room: Option<i64>,
-    collapsed_folders: BTreeSet<i64>,
+    sidebar: Sidebar,
     /// 登录页上的状态文字。
     status: String,
     data: Directory,
@@ -481,7 +464,7 @@ impl App {
                         keyboard::Key::Named(direction @ (Named::ArrowUp | Named::ArrowDown))
                             if modifiers.is_empty() =>
                         {
-                            Some(Action::Quick(sidebar::QuickAction::Arrow(
+                            Some(Action::Sidebar(SidebarAction::Arrow(
                                 direction == Named::ArrowUp,
                             )))
                         }
@@ -660,7 +643,7 @@ impl App {
         if (self.popup.is_some() || self.floating.is_some())
             && matches!(
                 action,
-                Action::Quick(sidebar::QuickAction::Arrow(_))
+                Action::Sidebar(SidebarAction::Arrow(_))
                     | Action::Adjacent(_)
                     | Action::Tab(_)
                     | Action::Page(_)
@@ -671,25 +654,13 @@ impl App {
         {
             return Task::none();
         }
-        if self.sidebar_menu != SidebarMenu::Closed {
+        if self.sidebar.drawer_open() {
             match action {
-                Action::Escape => {
-                    self.sidebar_menu = SidebarMenu::Closed;
-                    return Task::none();
-                }
-                Action::Show(_)
-                | Action::Open(..)
-                | Action::Search(_)
-                | Action::Call(..)
-                | Action::MuteFor(..)
-                | Action::Focus(false)
-                | Action::Logout => self.sidebar_menu = SidebarMenu::Closed,
                 Action::Edit(_)
                 | Action::EditLast
                 | Action::Input(..)
                 | Action::Send
                 | Action::StartCapture
-                | Action::Tab(_)
                 | Action::Page(_)
                 | Action::Latest
                 | Action::NextHit(_)
@@ -725,21 +696,15 @@ impl App {
                     "username"
                 });
             }
-            Action::Sidebar(menu) => {
-                self.timeline.menu = Menu::Closed;
-                self.sidebar_menu = menu;
-                self.sync_sidebar_menu();
+            Action::Sidebar(SidebarAction::Arrow(up)) if self.moves_rows() => {
+                return self.people_update(panels::people::PeopleAction::Arrow(up));
             }
-            Action::DragRoom(id) => self.drag_room = Some(id),
-            Action::DropRoom { target, folder } => return self.drop_room(target, folder),
+            Action::Sidebar(action) => return self.sidebar_update(action),
             Action::CancelDrag => {
-                self.drag_room = None;
+                self.cancel_room_drag();
                 self.people.cancel_drag();
                 self.form.poll.dragging = None;
             }
-            Action::ToggleFolder(folder) => self.toggle_folder(folder),
-            Action::RoomContext(room) => return sidebar::context_menu(room),
-            Action::MuteFor(room, hours) => self.mute_for(room, hours),
             Action::Adjacent(previous) => {
                 if self.can_read()
                     && (!self.files.staging() || self.files.pictures_only())
@@ -765,23 +730,14 @@ impl App {
             Action::Connect => {}
             Action::ChangePassword => self.change_password(),
             Action::Input(_, _) if self.user == 0 && self.client.is_some() => {}
-            Action::Quick(sidebar::QuickAction::Arrow(up)) if self.moves_rows() => {
-                return self.people_update(panels::people::PeopleAction::Arrow(up));
-            }
-            Action::Quick(action) => return self.quick_update(action),
             Action::People(action) => return self.people_update(action),
             Action::Input(field, value) => {
                 self.input(field, value);
-                if matches!(field, Field::Filter) {
-                    return self.restart_quick();
-                }
                 if self.dialog() == Some(&Dialog::Search) {
                     self.search.current = None
                 }
             }
             Action::Events(events) => {
-                let scope = self.quick_scope;
-                let mut refresh = false;
                 let mut tasks = Vec::new();
                 for event in events {
                     if let Event::Restored(user) | Event::Online(user) = &event
@@ -789,18 +745,14 @@ impl App {
                     {
                         self.restore_folders(*user);
                     }
-                    refresh |= self.quick.invalidated(self.quick_scope, &event);
                     tasks.push(self.media_event(&event));
-                    let people = event.clone();
+                    let seen = event.clone();
                     tasks.push(self.event(event));
-                    tasks.push(self.people_event(&people));
-                    self.sync_sidebar_menu();
+                    tasks.push(self.people_event(&seen));
+                    tasks.push(self.sidebar_event(&seen));
                     self.sync_message_menu();
                     self.sync_ballots();
                     self.sync_voters();
-                }
-                if refresh || scope != self.quick_scope {
-                    tasks.push(self.restart_quick());
                 }
                 return Task::batch(tasks);
             }
@@ -856,7 +808,7 @@ impl App {
                 if !focused {
                     self.floating = None;
                     self.form.poll.dragging = None;
-                    self.drag_room = None;
+                    self.cancel_room_drag();
                 }
             }
             Action::FlushDraft => {
@@ -870,6 +822,7 @@ impl App {
             }
             Action::Tick => {
                 self.files.downloads.poll();
+                self.refresh_sidebar_menu();
                 let now = Instant::now();
                 self.timeline.typing.expire(now);
                 let command = self.timeline.typing.idle(now);
@@ -878,7 +831,10 @@ impl App {
             }
             Action::Show(dialog) => return self.show(dialog),
             Action::Close => return self.close_top(),
-            Action::Popup(event) => return self.popup_update(event),
+            Action::Popup(event) => {
+                self.popup_changed(&event);
+                return self.popup_update(event);
+            }
             Action::PopupKey(key) => return self.popup_key(key),
             Action::Panel(event) => self.panel_update(event),
             Action::Toast(event) => self.toast_update(event),
@@ -943,7 +899,10 @@ impl App {
                 if self.popup.take().is_some() || self.floating.take().is_some() {
                     return Task::none();
                 }
-                if self.drag_room.take().is_some() || self.form.poll.dragging.take().is_some() {
+                if let Some(task) = self.escape_sidebar() {
+                    return task;
+                }
+                if self.form.poll.dragging.take().is_some() {
                     return Task::none();
                 }
                 if self.files.picture.take().is_some() {
@@ -965,13 +924,6 @@ impl App {
                 }
                 if !self.in_chat() {
                     return self.close_top();
-                }
-                if !self.form.filter.is_empty() {
-                    self.form.filter.clear();
-                    return self.restart_quick();
-                }
-                if self.quick_scope.is_some() {
-                    return self.quick_update(sidebar::QuickAction::ClearScope);
                 }
                 if self.files.staging() {
                     self.files.clear_staging();
@@ -1036,7 +988,7 @@ impl App {
             }
             Action::CopySelection => {}
             Action::NextHit(reverse) if self.dialog() != Some(&Dialog::Search) => {
-                return self.step_quick(reverse, true);
+                return self.step_hit(reverse);
             }
             Action::NextHit(reverse) => return self.next_hit(reverse),
             Action::LocateHit => return self.locate_hit(),
@@ -1117,27 +1069,7 @@ impl App {
                 self.notify("已复制");
                 return iced::clipboard::write(value);
             }
-            Action::Search(true) if self.user > 0 => {
-                self.quick_scope = (id > 0).then_some(id);
-                self.form.filter.clear();
-                return Task::batch([self.restart_quick(), operation::focus("quick-search")]);
-            }
-            Action::Search(false) if self.user > 0 => {
-                self.media.stop();
-                self.form.search = self.form.filter.clone();
-                self.call("message_search_scopes", json!({}));
-                self.search = panels::search::Search::new(self.quick_scope);
-                if let Some(scope) = self.quick_scope
-                    && self.access(scope).has_members()
-                {
-                    self.call("get_members", json!({"conversation":scope}));
-                }
-                self.hits.clear();
-                self.next_search = None;
-                self.push_dialog(Dialog::Search);
-                return operation::focus("search");
-            }
-            Action::Search(_) => {}
+            Action::Search(scoped) => return self.find_messages(scoped),
             Action::Refine(filter) => self.refine(filter),
         }
         Task::none()
@@ -1154,7 +1086,6 @@ impl App {
                 &mut form.confirm
             }
             Field::Server => &mut self.account.server,
-            Field::Filter => &mut self.form.filter,
             Field::Search => &mut self.form.search,
             Field::StartDate => &mut self.search.since,
             Field::EndDate => &mut self.search.until,
@@ -1170,7 +1101,6 @@ impl App {
             Field::Explanation => &mut self.form.poll.explanation,
             Field::PollOption(i) => return self.form.poll.edit(i, value),
             Field::Token => &mut self.form.token,
-            Field::Folder => &mut self.form.folder,
             Field::ChannelQuery => &mut self.channels.query,
             Field::KeyName => &mut self.channels.keys.name,
             Field::ChannelTitle => &mut self.channels.title,

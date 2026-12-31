@@ -5,6 +5,7 @@ use iced::{
     Pixels,
     widget::text::{self, LineHeight, Text},
 };
+use std::{cell::RefCell, collections::HashMap};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Size {
@@ -95,6 +96,31 @@ impl Kit {
 
     /// 单行放不下时在末尾省略，宽度按像素计算，与 Qt 的 elidedText 一致。
     pub(crate) fn elide(self, value: &str, size: Size, font: iced::Font, width: f32) -> String {
+        // 列表每次重画都会对每一行求同样的结果。
+        type Key = (String, u32, u32, iced::Font);
+        thread_local! {
+            static SEEN: RefCell<HashMap<Key, String>> = RefCell::default();
+        }
+        let key = (
+            value.to_owned(),
+            self.px(size).to_bits(),
+            width.to_bits(),
+            font,
+        );
+        if let Some(known) = SEEN.with_borrow(|seen| seen.get(&key).cloned()) {
+            return known;
+        }
+        let shown = self.elided(value, size, font, width);
+        SEEN.with_borrow_mut(|seen| {
+            if seen.len() >= 4096 {
+                seen.clear();
+            }
+            seen.insert(key, shown.clone());
+        });
+        shown
+    }
+
+    fn elided(self, value: &str, size: Size, font: iced::Font, width: f32) -> String {
         use unicode_segmentation::UnicodeSegmentation;
         let value = value.replace(['\n', '\r', '\t'], " ");
         if self.width(&value, size, font) <= width {

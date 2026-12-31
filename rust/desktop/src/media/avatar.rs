@@ -205,13 +205,31 @@ impl App {
     }
 
     pub(crate) fn avatar_sized(&self, name: &str, id: i64, group: bool, size: u16) -> Ui<'_> {
-        let key = if group {
+        let picture = if group {
             Avatar::Group(id)
         } else {
             Avatar::User(id)
         };
-        let Some((_, Some(icon))) = self.media.avatars.icons.get(&key) else {
-            return self.initial_avatar(name, group.then_some(id), size);
+        self.portrait(name, Some(picture), group.then_some(id), size, None)
+    }
+
+    /// 申请、搜索结果等处的用户头像，底色由用户编号决定。
+    pub(crate) fn user_avatar(&self, name: &str, id: i64, size: u16) -> Ui<'_> {
+        self.portrait(name, Some(Avatar::User(id)), Some(id), size, None)
+    }
+
+    /// 没有图片时显示首字，底色由 `key` 决定，没有编号时由名称决定。
+    pub(crate) fn portrait(
+        &self,
+        name: &str,
+        picture: Option<Avatar>,
+        key: Option<i64>,
+        size: u16,
+        letter: Option<f32>,
+    ) -> Ui<'_> {
+        let icon = picture.and_then(|picture| self.media.avatars.icons.get(&picture));
+        let Some((_, Some(icon))) = icon else {
+            return self.lettered(name, key, size, letter);
         };
         let border = self.avatar_border(size);
         let edge = f32::from(size);
@@ -229,12 +247,22 @@ impl App {
     }
 
     pub(crate) fn initial_avatar(&self, name: &str, group: Option<i64>, size: u16) -> Ui<'static> {
+        self.lettered(name, group, size, None)
+    }
+
+    fn lettered(
+        &self,
+        name: &str,
+        key: Option<i64>,
+        size: u16,
+        letter: Option<f32>,
+    ) -> Ui<'static> {
         let skin = self.skin();
-        let background = skin.avatars[chat_theme::avatar_index(name, group)];
+        let background = skin.avatars[chat_theme::avatar_index(name, key)];
         let border = self.avatar_border(size);
         container(
             text(chat_theme::initial(name))
-                .size((f32::from(size) * 9. / 22.).floor())
+                .size(letter.unwrap_or((f32::from(size) * 9. / 22.).floor()))
                 .color(view::rgb(skin.colors.avatar_text))
                 .font(appearance::semibold(&skin.metrics.font)),
         )

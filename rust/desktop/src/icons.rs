@@ -3,8 +3,6 @@ use crate::{Action, Theme};
 use iced::widget::{button, container, svg, text, tooltip};
 
 pub enum Icon {
-    Menu,
-    Add,
     Attach,
     Capture,
     Mic,
@@ -20,8 +18,6 @@ impl Icon {
         metrics: &chat_theme::Metrics,
     ) -> Ui<'static> {
         let bytes: &[u8] = match self {
-            Self::Menu => include_bytes!("../../../qt/resources/icons/menu.svg"),
-            Self::Add => include_bytes!("../../../qt/resources/icons/plus.svg"),
             Self::Attach => include_bytes!("../../../qt/resources/icons/attach.svg"),
             Self::Capture => include_bytes!("../../../qt/resources/icons/screenshot.svg"),
             Self::Mic => include_bytes!("../../../qt/resources/icons/mic.svg"),
@@ -30,8 +26,6 @@ impl Icon {
         };
 
         let size = match self {
-            Self::Menu => metrics.sidebar.menu_button,
-            Self::Add => metrics.sidebar.add_button,
             _ => metrics
                 .compose
                 .button_width
@@ -44,7 +38,6 @@ impl Icon {
             .style(move |theme: &Theme, _| svg::Style {
                 color: Some(rgb(match self {
                     Self::Send => skin(theme).colors.link,
-                    Self::Menu | Self::Add => skin(theme).colors.navigation_icon,
                     _ => skin(theme).colors.toolbar_icon,
                 })),
             });

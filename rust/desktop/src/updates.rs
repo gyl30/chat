@@ -72,6 +72,7 @@ impl App {
             Default::default()
         };
         self.remember();
+        self.sidebar.follow_open_room();
         let mut back = Vec::new();
         if id == self.timeline.id && anchor.is_some() {
             back = std::mem::take(&mut self.timeline.back);
@@ -422,12 +423,8 @@ impl App {
     }
 
     fn remove_conversation(&mut self, id: i64) {
-        if self.quick_scope == Some(id) {
-            self.quick_scope = None;
-        }
         self.files.forget_staging(id);
         self.unsaved.remove(&id);
-        self.drafts.remove(&id);
         self.positions.remove(&id);
         self.recent.take(id);
         self.data.conversations.retain(|c| c["id"] != id);
@@ -615,7 +612,18 @@ impl App {
                     self.voters.members.extend_from_slice(items(&r["members"]));
                 }
             }
-            "set_typing" | "get_drafts" | "mark_read" => {}
+            "set_typing"
+            | "get_drafts"
+            | "mark_read"
+            | "set_conversation_pinned"
+            | "set_notification_level"
+            | "set_unread_mark"
+            | "mark_conversations_read"
+            | "move_conversation_to_folder"
+            | "create_conversation_folder"
+            | "rename_conversation_folder"
+            | "reorder_conversation_folder"
+            | "delete_conversation_folder" => {}
             "pause_attachment" => {}
             "cancel_attachment" => self.files.cancelled(number(&p["upload"])),
             "get_members" => {
@@ -1198,7 +1206,7 @@ mod tests {
         assert!(app.unsaved.contains(&7));
         let _ = app.notification("conversation", json!({"conversation":7,"removed":true}));
         assert!(!app.unsaved.contains(&7));
-        assert!(!app.drafts.contains_key(&7));
+        assert_eq!(app.drafts[&7].text, "准备发布");
     }
 
     #[test]

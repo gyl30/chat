@@ -26,10 +26,22 @@ pub struct Entry {
     icon: Option<Glyph>,
     label: String,
     danger: bool,
+    strong: bool,
     kind: Kind,
 }
 
 impl Entry {
+    #[cfg(test)]
+    pub(crate) fn label(&self) -> &str {
+        &self.label
+    }
+
+    /// 图标与文字同色。
+    pub(crate) fn strong(mut self) -> Self {
+        self.strong = true;
+        self
+    }
+
     pub(crate) fn new(icon: Glyph, label: impl Into<String>, action: Action) -> Self {
         Self::plain(label, action).icon(icon)
     }
@@ -39,6 +51,7 @@ impl Entry {
             icon: None,
             label: label.into(),
             danger: false,
+            strong: false,
             kind: Kind::Choose(Some(Box::new(action))),
         }
     }
@@ -48,6 +61,7 @@ impl Entry {
             icon: None,
             label: label.into(),
             danger: false,
+            strong: false,
             kind: Kind::Open(entries),
         }
     }
@@ -57,6 +71,7 @@ impl Entry {
             icon: None,
             label: String::new(),
             danger: false,
+            strong: false,
             kind: Kind::Separator,
         }
     }
@@ -104,9 +119,10 @@ impl Entry {
 pub struct Popup {
     anchor: Rectangle,
     entries: Vec<Entry>,
+    /// 逐层展开的子菜单，每一项是它在上一层中的序号。
+    path: Vec<usize>,
+    /// 最里层菜单中的高亮。
     focus: Option<usize>,
-    /// 已展开子菜单中的高亮，外层为 None 表示没有展开。
-    nested: Option<Option<usize>>,
     style: Style,
 }
 
@@ -123,8 +139,9 @@ enum Style {
 #[derive(Clone, Debug)]
 pub enum PopupEvent {
     Open(Popup),
-    Hover(bool, usize),
-    Choose(bool, usize),
+    /// 菜单层级和其中的行。
+    Hover(usize, usize),
+    Choose(usize, usize),
     Close,
 }
 
@@ -169,7 +186,7 @@ impl Popup {
                 Style::Combo { current } => Some(current),
                 _ => None,
             },
-            nested: None,
+            path: Vec::new(),
             style,
         }))
     }
@@ -177,42 +194,56 @@ impl Popup {
     /// 菜单打开期间替换内容，例如收藏状态查询返回之后。
     pub(crate) fn replace(&mut self, entries: Vec<Entry>) {
         if entries.len() != self.entries.len() {
+            self.path.clear();
             self.focus = None;
-            self.nested = None;
         }
         self.entries = entries;
-    }
-
-    fn submenu(&self) -> Option<&[Entry]> {
-        self.nested?;
-        match &self.entries.get(self.focus?)?.kind {
-            Kind::Open(entries) => Some(entries),
-            _ => None,
+        while self.level(self.path.len()).is_none() {
+            self.path.pop();
+            self.focus = None;
         }
     }
 
-    fn hover(&mut self, nested: bool, index: usize) {
-        if nested {
-            self.nested = Some(Some(index));
-        } else if self.focus != Some(index) || self.nested.is_none() {
-            self.focus = Some(index);
-            let opens = matches!(self.entries.get(index), Some(Entry { kind: Kind::Open(e), .. }) if !e.is_empty());
-            self.nested = opens.then_some(None);
+    fn level(&self, depth: usize) -> Option<&[Entry]> {
+        let mut entries = self.entries.as_slice();
+        for &index in self.path.get(..depth)? {
+            entries = match &entries.get(index)?.kind {
+                Kind::Open(inner) => inner,
+                _ => return None,
+            };
+        }
+        Some(entries)
+    }
+
+    fn innermost(&self) -> &[Entry] {
+        self.level(self.path.len()).unwrap_or_default()
+    }
+
+    fn highlight(&self, depth: usize) -> Option<usize> {
+        self.path.get(depth).copied().or(self.focus)
+    }
+
+    fn hover(&mut self, depth: usize, index: usize) {
+        if self.path.get(depth) == Some(&index) {
+            self.path.truncate(depth + 1);
+            self.focus = None;
+            return;
+        }
+        self.path.truncate(depth);
+        self.focus = Some(index);
+        if matches!(self.innermost().get(index), Some(Entry { kind: Kind::Open(e), .. }) if !e.is_empty())
+        {
+            self.path.push(index);
+            self.focus = None;
         }
     }
 
     /// 返回被选中的动作；选中带子菜单的行只会展开它。
-    fn choose(&mut self, nested: bool, index: usize) -> Option<Action> {
-        let entries = if nested {
-            self.submenu()?
-        } else {
-            &self.entries
-        };
-        match &entries.get(index)?.kind {
+    fn choose(&mut self, depth: usize, index: usize) -> Option<Action> {
+        match &self.level(depth)?.get(index)?.kind {
             Kind::Choose(action) => action.as_deref().cloned(),
             Kind::Open(_) => {
-                self.focus = Some(index);
-                self.nested = Some(self.nested.flatten());
+                self.hover(depth, index);
                 None
             }
             Kind::Separator => None,
@@ -220,35 +251,28 @@ impl Popup {
     }
 
     fn key(&mut self, key: Key) -> Option<Action> {
-        let inside = self.nested.flatten().is_some();
         match key {
             Key::Up | Key::Down => {
-                if inside {
-                    let next = step(self.submenu()?, self.nested.flatten(), key == Key::Down);
-                    self.nested = Some(next);
-                } else {
-                    self.focus = step(&self.entries, self.focus, key == Key::Down);
-                    self.nested = None;
+                if self.focus.is_none() {
+                    self.focus = self.path.pop();
                 }
+                self.focus = step(self.innermost(), self.focus, key == Key::Down);
             }
             Key::Left => {
-                if inside {
-                    self.nested = None;
+                if let Some(parent) = self.path.pop() {
+                    self.focus = Some(parent);
                 }
             }
             Key::Right | Key::Enter => {
-                if inside {
-                    if key == Key::Enter {
-                        return self.choose(true, self.nested.flatten()?);
-                    }
+                let Some(focus) = self.focus else {
+                    self.focus = step(self.innermost(), None, true);
                     return None;
-                }
-                let focus = self.focus?;
-                if matches!(self.entries.get(focus)?.kind, Kind::Open(_)) {
-                    self.nested = Some(None);
-                    self.nested = Some(step(self.submenu()?, None, true));
+                };
+                if matches!(self.innermost().get(focus)?.kind, Kind::Open(_)) {
+                    self.path.push(focus);
+                    self.focus = step(self.innermost(), None, true);
                 } else if key == Key::Enter {
-                    return self.choose(false, focus);
+                    return self.choose(self.path.len(), focus);
                 }
             }
         }
@@ -329,7 +353,7 @@ impl Kit {
         entries: &'a [Entry],
         size: iced::Size,
         focus: Option<usize>,
-        nested: bool,
+        depth: usize,
     ) -> Ui<'a> {
         let c = self.colors();
         let radius = &self.metrics().radius;
@@ -345,8 +369,10 @@ impl Kit {
                 c.text_muted
             } else if entry.danger {
                 c.danger
+            } else if entry.strong {
+                c.text
             } else {
-                c.navigation_icon
+                c.text_secondary
             };
             let glyph: Ui<'_> = match entry.icon {
                 Some(icon) => self.glyph(icon, GLYPH, rgb(ink)).into(),
@@ -374,13 +400,13 @@ impl Kit {
                 .width(Fill)
                 .height(ROW)
                 .skip_focus()
-                .on_press_maybe(enabled.then_some(Action::Popup(PopupEvent::Choose(nested, index))))
+                .on_press_maybe(enabled.then_some(Action::Popup(PopupEvent::Choose(depth, index))))
                 .paint(move |_, _| super::Face {
                     background: lit.then_some(rgb(c.selected).into()),
                     border: border::rounded(radius.small),
                     ..super::Face::default()
                 });
-            container(mouse_area(item).on_enter(Action::Popup(PopupEvent::Hover(nested, index))))
+            container(mouse_area(item).on_enter(Action::Popup(PopupEvent::Hover(depth, index))))
                 .padding([0., EDGE])
                 .into()
         });
@@ -417,16 +443,16 @@ impl App {
                 self.popup = None;
                 None
             }
-            PopupEvent::Hover(nested, index) => {
+            PopupEvent::Hover(depth, index) => {
                 if let Some(popup) = &mut self.popup {
-                    popup.hover(nested, index);
+                    popup.hover(depth, index);
                 }
                 None
             }
-            PopupEvent::Choose(nested, index) => self
+            PopupEvent::Choose(depth, index) => self
                 .popup
                 .as_mut()
-                .and_then(|popup| popup.choose(nested, index)),
+                .and_then(|popup| popup.choose(depth, index)),
         };
         self.run_choice(chosen)
     }
@@ -471,20 +497,20 @@ impl App {
                         .on_press(close.clone())
                         .on_right_press(close.clone())
                 ),
-                pin(kit.menu_panel(&popup.entries, size, popup.focus, false)).position(at)
+                pin(kit.menu_panel(&popup.entries, size, popup.highlight(0), 0)).position(at)
             ];
-            if let (Some(entries), Some(index)) = (popup.submenu(), popup.focus) {
-                let nested = kit.menu_size(entries);
-                let top = at.y
-                    + EDGE
-                    + popup.entries[..index]
-                        .iter()
-                        .map(Entry::height)
-                        .sum::<f32>();
-                let at = place_nested(Rectangle::new(at, size), top, nested, window);
-                let focus = popup.nested.flatten();
-                layers =
-                    layers.push(pin(kit.menu_panel(entries, nested, focus, true)).position(at));
+            let mut parent = Rectangle::new(at, size);
+            for (depth, &index) in popup.path.iter().enumerate() {
+                let (Some(outer), Some(entries)) = (popup.level(depth), popup.level(depth + 1))
+                else {
+                    break;
+                };
+                let top = parent.y + EDGE + outer[..index].iter().map(Entry::height).sum::<f32>();
+                let size = kit.menu_size(entries);
+                let at = place_nested(parent, top, size, window);
+                let panel = kit.menu_panel(entries, size, popup.highlight(depth + 1), depth + 1);
+                layers = layers.push(pin(panel).position(at));
+                parent = Rectangle::new(at, size);
             }
             layers.into()
         });
@@ -526,10 +552,28 @@ mod tests {
         assert_eq!(menu.focus, Some(0));
         menu.key(Key::Up);
         assert!(menu.key(Key::Enter).is_none());
-        assert_eq!(menu.nested, Some(Some(0)));
+        assert_eq!((menu.path.as_slice(), menu.focus), (&[3][..], Some(0)));
         assert!(matches!(menu.key(Key::Enter), Some(Action::Send)));
         menu.key(Key::Left);
-        assert_eq!(menu.nested, None);
+        assert_eq!((menu.path.len(), menu.focus), (0, Some(3)));
+    }
+
+    #[test]
+    fn submenus_open_at_any_depth() {
+        let inner = Entry::submenu("二", vec![Entry::plain("三", Action::Send)]);
+        let mut menu = popup(vec![
+            Entry::submenu("一", vec![inner]),
+            Entry::plain("四", Action::Tick),
+        ]);
+        menu.hover(0, 0);
+        menu.hover(1, 0);
+        menu.hover(2, 0);
+        assert_eq!(menu.path, [0, 0]);
+        assert!(matches!(menu.choose(2, 0), Some(Action::Send)));
+        menu.hover(1, 0);
+        assert_eq!((menu.path.as_slice(), menu.focus), (&[0, 0][..], None));
+        menu.hover(0, 1);
+        assert_eq!((menu.path.len(), menu.focus), (0, Some(1)));
     }
 
     #[test]

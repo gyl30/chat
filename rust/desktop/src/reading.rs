@@ -197,7 +197,6 @@ impl App {
             && self.in_chat()
             && self.files.picture.is_none()
             && !self.capture.active()
-            && self.sidebar_menu == SidebarMenu::Closed
             && self.timeline.menu == Menu::Closed
             && self.timeline.selected == 0
             && self.timeline.selection.is_empty()

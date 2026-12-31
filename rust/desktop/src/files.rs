@@ -107,6 +107,10 @@ impl Files {
         task.map(Action::Files)
     }
 
+    pub(super) fn uploading(&self, id: i64) -> bool {
+        self.active(Operation::Upload(id))
+    }
+
     fn active(&self, op: Operation) -> bool {
         self.active.as_ref().is_some_and(|(a, _)| a == &op)
     }

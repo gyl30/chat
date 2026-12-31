@@ -157,6 +157,6 @@ impl App {
             container(self.chat()).width(Fill).height(Fill)
         ]
         .height(Fill);
-        self.with_dialogs(self.with_sidebar_menu(window.into()))
+        self.with_dialogs(self.with_drawer(window.into()))
     }
 }

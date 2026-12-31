@@ -104,70 +104,11 @@ impl App {
             .align_y(Center),
         ]
         .spacing(10);
-        let mut folders = column![
-            row![
-                heading("会话分组"),
-                space::horizontal(),
-                rpc(
-                    "移出分组",
-                    "move_conversation_to_folder",
-                    json!({"folder":0,"conversation":id})
-                )
-            ]
-            .align_y(Center),
-            row![
-                input("分组名称", &self.form.folder, Field::Folder),
-                rpc(
-                    "新建分组",
-                    "create_conversation_folder",
-                    json!({"name":self.form.folder})
-                )
-            ]
-            .align_y(Center)
-            .spacing(10)
-        ]
-        .spacing(10);
-        for folder in &self.data.folders {
-            let fid = &folder["id"];
-            folders = folders.push(
-                row![
-                    text(string(&folder["name"])),
-                    space::horizontal(),
-                    rpc(
-                        "移入",
-                        "move_conversation_to_folder",
-                        json!({"folder":fid,"conversation":id})
-                    ),
-                    rpc(
-                        "上移",
-                        "reorder_conversation_folder",
-                        json!({"folder":fid,"up":true})
-                    ),
-                    rpc(
-                        "下移",
-                        "reorder_conversation_folder",
-                        json!({"folder":fid,"up":false})
-                    ),
-                    rpc(
-                        "重命名",
-                        "rename_conversation_folder",
-                        json!({"folder":fid,"name":self.form.folder})
-                    ),
-                    danger(
-                        "删除分组",
-                        "delete_conversation_folder",
-                        json!({"folder":fid})
-                    )
-                ]
-                .spacing(4)
-                .align_y(Center),
-            );
-        }
         let mut list = column![].spacing(15);
         if Access::of(c).channel() {
             list = list.push(card(self.channel_details()));
         }
-        list = list.push(card(prefs)).push(card(folders));
+        list = list.push(card(prefs));
         if group {
             list = list.push(self.group_details());
         }

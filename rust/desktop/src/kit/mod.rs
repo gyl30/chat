@@ -15,13 +15,13 @@ mod text;
 
 pub(crate) use dialog::{Confirm, Prompt, unfocus};
 pub(crate) use feedback::{Toast, ToastEvent};
-pub(crate) use input::{capture_keys, track};
+pub(crate) use input::{capture_keys, key_area, track, watch_field};
 pub(crate) use look::{Face, Look};
 pub(crate) use menu::{Entry, Key, Popup, PopupEvent};
 pub(crate) use motion::{Effect, FAST, Fade, SLOW, STANDARD, animate};
 pub(crate) use panel::{Floating, PanelEvent, Side};
 pub(crate) use press::{Press, Spot, Status, press};
-pub(crate) use rows::{Line, Person};
+pub(crate) use rows::{Line, Person, presence_dot};
 pub(crate) use scroll::{Place, Scroll};
 pub(crate) use text::Size;
 
