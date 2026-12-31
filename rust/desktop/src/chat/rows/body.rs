@@ -612,6 +612,7 @@ impl Body {
         origin: Point,
         clip: Rectangle,
         block: usize,
+        label: &Paragraph,
     ) {
         let Some((link, _)) = self.copies.get(block) else {
             return;
@@ -621,7 +622,6 @@ impl Body {
             return;
         };
         let c = kit.colors();
-        let label = scene::Style::new(kit, Size::Body).line("已复制");
         let size = label.min_bounds();
         let at = Point::new(
             bounds.center_x() - size.width / 2.,
@@ -633,7 +633,7 @@ impl Body {
                 ..Default::default()
             };
             renderer.fill_quad(quad, appearance::rgb(c.subtle));
-            renderer.fill_paragraph(&label, at, appearance::rgb(c.online), clip);
+            renderer.fill_paragraph(label, at, appearance::rgb(c.online), clip);
         });
     }
 

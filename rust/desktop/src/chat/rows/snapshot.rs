@@ -1,12 +1,12 @@
 //! 合并记录中的一段正文，可以选择文字、打开链接和复制代码。
 use super::{
     body::{Body, Position},
-    scene::Scene,
+    scene::{Scene, Style},
 };
 use crate::{
     Action,
     appearance::rgb,
-    kit::{Kit, Spot, input::window_offset},
+    kit::{Kit, Size as Font, Spot, input::window_offset},
     view::Ui,
 };
 use chat_ui_media::rich_text;
@@ -51,6 +51,8 @@ struct Snapshot<'a> {
 #[derive(Default)]
 struct State {
     built: Option<(Key, Scene, Body)>,
+    /// 盖在“复制”上的提示。
+    copied: Option<Paragraph>,
     selection: Option<Selection>,
     last_click: Option<mouse::Click>,
 }
@@ -194,6 +196,7 @@ impl Widget<Action, Theme, Renderer> for Snapshot<'_> {
                 Body::plain(self.kit, scene, Point::ORIGIN, &runs, width)
             };
             state.selection = None;
+            state.copied = Some(Style::new(self.kit, Font::Body).line("已复制"));
             state.built = Some((key, scene, body));
         }
         Node::new(Size::new(width, state.body().height + 2.))
@@ -323,8 +326,15 @@ impl Widget<Action, Theme, Renderer> for Snapshot<'_> {
             return;
         };
         scene.draw(renderer, bounds, visible);
-        for block in &self.copied {
-            body.draw_copied(self.kit, renderer, bounds.position(), visible, *block);
+        for (block, label) in self.copied.iter().zip(state.copied.iter().cycle()) {
+            body.draw_copied(
+                self.kit,
+                renderer,
+                bounds.position(),
+                visible,
+                *block,
+                label,
+            );
         }
         if let Some(selection) = &state.selection
             && let Some(range) = selection.range()

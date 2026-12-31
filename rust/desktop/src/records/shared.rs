@@ -10,16 +10,13 @@ use crate::{
     view::Ui,
     *,
 };
+use ::image::{RgbaImage, imageops};
 use chat_client::DownloadSource;
 use chat_ui_media::{rich_text, size_text, thumbnails};
 use chrono::{DateTime, Local, NaiveDate};
 use iced::{
-    ContentFit, Fill, Padding, Rectangle, border,
-    widget::{
-        column, container,
-        image::{self, Handle},
-        row, stack,
-    },
+    Fill, Padding, border,
+    widget::{column, container, image, image::Handle, row, stack},
 };
 
 const LIST: &str = "shared";
@@ -28,6 +25,8 @@ const LINK_ROW: f32 = 72.;
 const DAY: f32 = 38.;
 /// 图片区右侧为滚动条留出的宽度。
 const GUTTER: f32 = 14.;
+/// 缩略图的边长，适合高分屏。
+const TILE: u32 = 256;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Category {
@@ -106,6 +105,7 @@ pub(crate) struct Shared {
     /// 读取第一页期间收到的新消息。
     arrivals: Vec<Value>,
     above: f32,
+    tiles: HashMap<i64, Handle>,
 }
 
 #[derive(Clone, Debug)]
@@ -286,7 +286,7 @@ impl Shared {
 }
 
 /// 缩略图周围是透明的空白，取出图片中央的正方形。
-fn square(handle: &Handle) -> Option<Rectangle<u32>> {
+fn square(handle: &Handle) -> Option<Handle> {
     let Handle::Rgba {
         width,
         height,
@@ -297,16 +297,16 @@ fn square(handle: &Handle) -> Option<Rectangle<u32>> {
         return None;
     };
     let (width, height) = (*width, *height);
-    let clear = |x: u32, y: u32| pixels[((y * width + x) * 4 + 3) as usize] == 0;
+    let picture = RgbaImage::from_raw(width, height, pixels.to_vec())?;
+    let clear = |x: u32, y: u32| picture.get_pixel(x, y)[3] == 0;
     let left = (0..width / 2).take_while(|&x| clear(x, height / 2)).count() as u32;
     let top = (0..height / 2).take_while(|&y| clear(width / 2, y)).count() as u32;
     let side = (width - 2 * left).min(height - 2 * top);
-    Some(Rectangle {
-        x: (width - side) / 2,
-        y: (height - side) / 2,
-        width: side,
-        height: side,
-    })
+    let (x, y) = ((width - side) / 2, (height - side) / 2);
+    let centre = imageops::crop_imm(&picture, x, y, side, side);
+    let shown = side.min(TILE);
+    let tile = imageops::thumbnail(&*centre, shown, shown);
+    Some(Handle::from_rgba(shown, shown, tile.into_raw()))
 }
 
 impl App {
@@ -375,7 +375,7 @@ impl App {
     }
 
     /// 图片页中看得见的图片，和它们所在的会话。
-    pub(crate) fn shared_pictures(&self) -> Option<(i64, Vec<i64>)> {
+    pub(crate) fn shared_pictures(&mut self) -> Option<(i64, Vec<i64>)> {
         let state = &self.records.shared;
         let open = |dialog: &Dialog| matches!(dialog, Dialog::Shared(..));
         if state.category != Category::Images || !self.dialogs.iter().any(open) {
@@ -384,10 +384,20 @@ impl App {
         let mut shown = state.visible(self.shared_width() - GUTTER, HEIGHT);
         shown.retain(|&message| {
             state.message(message).is_some_and(|(_, row)| {
-                thumbnails::picture(row) == Some(thumbnails::Status::Loading)
+                !state.tiles.contains_key(&message)
+                    && thumbnails::picture(row) == Some(thumbnails::Status::Loading)
             })
         });
-        Some((state.room, shown))
+        let room = state.room;
+        shown.retain(|&message| {
+            let tile = self.thumbnail(message).as_ref().and_then(square);
+            let missing = tile.is_none();
+            if let Some(tile) = tile {
+                self.records.shared.tiles.insert(message, tile);
+            }
+            missing
+        });
+        Some((room, shown))
     }
 
     fn shared_width(&self) -> f32 {
@@ -641,14 +651,8 @@ impl App {
         let c = kit.colors();
         let id = id(message);
         let inner = side - 4.;
-        let picture = self.thumbnail(id);
-        let shown: Ui<'_> = match picture.as_ref().and_then(square) {
-            Some(area) => image::Image::new(picture.unwrap_or_else(|| unreachable!()))
-                .crop(area)
-                .content_fit(ContentFit::Cover)
-                .width(inner)
-                .height(inner)
-                .into(),
+        let shown: Ui<'_> = match self.records.shared.tiles.get(&id) {
+            Some(tile) => image(tile.clone()).width(inner).height(inner).into(),
             None => container(kit.glyph(icon!("image"), 24, rgb(c.text_muted)))
                 .center(inner)
                 .style(move |_| container::background(rgb(c.subtle)))
@@ -776,7 +780,11 @@ mod tests {
                 pixels[(y * 8 + x) * 4 + 3] = 255;
             }
         }
-        let area = square(&Handle::from_rgba(8, 4, pixels)).unwrap();
-        assert_eq!((area.x, area.y, area.width, area.height), (3, 1, 2, 2));
+        let tile = square(&Handle::from_rgba(8, 4, pixels)).unwrap();
+        let Handle::Rgba { width, pixels, .. } = tile else {
+            panic!("应为像素图片");
+        };
+        assert_eq!(width, 2);
+        assert!(pixels.chunks(4).all(|pixel| pixel[3] == 255));
     }
 }

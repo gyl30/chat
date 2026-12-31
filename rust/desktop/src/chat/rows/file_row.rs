@@ -16,10 +16,14 @@ use iced::{
         Layout, Widget,
         layout::{Limits, Node},
         mouse, renderer,
-        widget::Tree,
+        widget::{Tree, tree},
     },
     widget::{container, stack},
 };
+
+/// 渲染器只保留文字的弱引用，画好的内容要一直留在控件状态里。
+#[derive(Default)]
+struct State(Scene);
 
 struct FileRow {
     kit: Kit,
@@ -53,18 +57,37 @@ pub(crate) fn file_row(
 }
 
 impl Widget<Action, Theme, Renderer> for FileRow {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<State>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(State::default())
+    }
+
     fn size(&self) -> Size<Length> {
         Size::new(Length::Fill, Length::Shrink)
     }
 
-    fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &Limits) -> Node {
+    fn layout(&mut self, tree: &mut Tree, _: &Renderer, limits: &Limits) -> Node {
         let height = f32::from(self.kit.metrics().list.file_row_height);
-        Node::new(Size::new(limits.max().width, height))
+        let width = limits.max().width;
+        let mut scene = Scene::default();
+        attachment::row(
+            self.kit,
+            &mut scene,
+            area(0., 0., width, height),
+            (&self.name, &self.about),
+            &self.phase,
+            (!self.picture).then(|| attachment::symbol(&self.phase, false)),
+        );
+        tree.state.downcast_mut::<State>().0 = scene;
+        Node::new(Size::new(width, height))
     }
 
     fn draw(
         &self,
-        _: &Tree,
+        tree: &Tree,
         renderer: &mut Renderer,
         _: &Theme,
         _: &renderer::Style,
@@ -73,20 +96,9 @@ impl Widget<Action, Theme, Renderer> for FileRow {
         viewport: &Rectangle,
     ) {
         let bounds = layout.bounds();
-        let Some(visible) = bounds.intersection(viewport) else {
-            return;
-        };
-        let mut scene = Scene::default();
-        let row = area(0., 0., bounds.width, bounds.height);
-        let mark = (!self.picture).then(|| attachment::symbol(&self.phase, false));
-        attachment::row(
-            self.kit,
-            &mut scene,
-            row,
-            (&self.name, &self.about),
-            &self.phase,
-            mark,
-        );
-        scene.draw(renderer, bounds, visible);
+        if let Some(visible) = bounds.intersection(viewport) {
+            let State(scene) = tree.state.downcast_ref();
+            scene.draw(renderer, bounds, visible);
+        }
     }
 }
