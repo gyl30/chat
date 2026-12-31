@@ -47,7 +47,7 @@ impl App {
             } else {
                 Look::Item
             };
-            let key = glyph(icon, metrics.font.large, f32::from(sizes.tab_height), look)
+            let key = glyph(icon, metrics.font.meta, f32::from(sizes.tab_height), look)
                 .on_press(Action::Panel(PanelEvent::Switch(Panel::Emoji(target))));
             kit.tooltip(key, label)
         };
@@ -77,12 +77,12 @@ impl App {
         let [left, top, right, bottom] = sizes.margins.map(f32::from);
         let spacing = f32::from(sizes.spacing);
         let size = iced::Size::new(
-            left + span(COLUMNS) + right,
-            top + f32::from(sizes.tab_height) + spacing + span(ROWS) + bottom,
+            left + span(COLUMNS) + right + 2.,
+            top + f32::from(sizes.tab_height) + spacing + span(ROWS) + bottom + 2.,
         );
         let content = column![tabs, grid]
             .spacing(spacing)
-            .padding(view::margins(sizes.margins));
+            .padding(view::margins(sizes.margins.map(|margin| margin + 1)));
         (kit.panel_box(content, size), size, Side::Above(6.))
     }
 }

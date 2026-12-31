@@ -5,6 +5,7 @@ use crate::{
     kit::{Kit, Size},
 };
 use chat_ui_media::size_text;
+use iced::widget::image::Handle;
 use iced::{Point, Rectangle, widget::canvas::Path};
 
 const BUTTON: f32 = 42.;
@@ -229,14 +230,18 @@ pub fn picture(
     kit: Kit,
     scene: &mut Scene,
     frame: Rectangle,
-    handle: Option<iced::widget::image::Handle>,
+    handle: Option<Handle>,
     status: &str,
 ) {
     let c = kit.colors();
     scene.face(frame, 8., rgb(c.subtle));
     if let Some(handle) = handle {
-        let wide = frame.width.min(320.);
-        let tall = frame.height.min(wide * 0.75);
+        let ratio = match handle {
+            Handle::Rgba { width, height, .. } if height > 0 => width as f32 / height as f32,
+            _ => 4. / 3.,
+        };
+        let wide = frame.width.min(320.).min(frame.height * ratio);
+        let tall = wide / ratio;
         let at = Point::new(
             frame.x + ((frame.width - wide) / 2.).round(),
             frame.y + ((frame.height - tall) / 2.).round(),

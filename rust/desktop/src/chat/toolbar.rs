@@ -68,10 +68,9 @@ impl App {
             .on_press(action)
             .paint(move |status, focused| {
                 let pressed = on || status == Status::Pressed;
-                let background = if pressed {
-                    Some(colors.selected)
-                } else {
-                    (status == Status::Hovered).then_some(colors.subtle)
+                let background = match status {
+                    Status::Hovered => Some(colors.subtle),
+                    _ => pressed.then_some(colors.selected),
                 };
                 let edge = if focused {
                     Some(colors.focus)

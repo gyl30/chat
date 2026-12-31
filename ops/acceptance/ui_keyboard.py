@@ -20,7 +20,7 @@ async def check_keyboard(writer, group, controls, click, type_text, xdo, capture
     await capture("edit-last")
     xdo("key", "ctrl+a")
     await type_text("edited")
-    xdo("key", "Return")
+    xdo("key", "Tab", "Return")
     await until(lambda: calls("edit_message"), "没有发出编辑请求")
     await capture("edited")
     edited = (await messages())[-1]
@@ -53,7 +53,7 @@ async def check_reply(win, writer, group, controls, click, type_text, xdo, captu
     first = (await writer.ok("get_messages", conversation=group))["messages"][0]
 
     async def select(stage):
-        xdo("mousemove", "--window", win, 436, 188, "click", "--repeat", "2", "--delay", "90", "1")
+        xdo("mousemove", "--window", win, 700, 188, "click", "--repeat", "2", "--delay", "90", "1")
         await capture(stage)
 
     await click(controls.composer)

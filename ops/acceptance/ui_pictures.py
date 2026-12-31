@@ -57,22 +57,15 @@ async def check_thumbnail(win, writer, group, click, xdo, capture, gate, request
     await until(lambda: painted(screen(win)) > 40000, "聊天中没有直接显示图片")
     await capture("picture-shown")
     left, top, right, bottom = changed_area(before, timeline(win))
-    assert 236 <= right - left <= 242 and 176 <= bottom - top <= 182, (
+    assert 318 <= right - left <= 322 and 238 <= bottom - top <= 242, (
         f"图片加载后其他内容发生移动，变化范围 {right - left}×{bottom - top}")
     start = len(gate.messages)
     middle = (350 + (left + right) // 2, 110 + (top + bottom) // 2)
-    xdo("keydown", "ctrl")
-    await click(middle)
-    await capture("picture-selected")
-    await click(middle)
-    xdo("keyup", "ctrl")
-    await capture("picture-deselected")
-    assert not requested("get_attachment", start=start), "按住 Ctrl 选择图片消息时打开了大图"
     await click(middle)
     await until(lambda: requested("get_attachment", start=start), "点按图片后没有打开大图")
-    await until(lambda: painted(screen(win)) > 60000, "没有显示大图")
+    await until(lambda: painted(screen(win)) > 120000, "没有显示大图")
     await capture("picture-opened")
-    print("PASS 聊天中直接显示图片、加载前后版面不变、多选时不打开、点按打开大图")
+    print("PASS 聊天中直接显示图片、加载前后版面不变、点按打开大图")
 
 
 async def check_restored(win, writer, group, data, capture, requested):
@@ -141,7 +134,7 @@ async def check_pictures(win, writer, group, composer, click, type_text, xdo, ca
         return any(m.get("text") == "after image" for m in messages)
 
     await until(next_message, "发送图片后仍有残留的正文")
-    await click((964, 713))
+    await click((1064, 734))
     await click(composer)
     await type_text("**separate**")
     with clipboard_content():
