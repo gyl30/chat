@@ -20,7 +20,7 @@ use crate::kit::{
 };
 use chat_client::natural_compare;
 use iced::widget::mouse_area;
-use rows::Rows;
+pub(crate) use rows::Rows;
 
 const ROW_AVATAR: u16 = 40;
 
@@ -31,7 +31,7 @@ pub(crate) struct People {
     /// 每次打开弹窗或发起查询时递增，用来丢弃迟到的结果。
     turn: u64,
     /// 列表中的当前行，值为行控件的 id。
-    current: Option<String>,
+    pub(crate) current: Option<String>,
     friends: friends::Friends,
     add_friend: add_friend::AddFriend,
     profile: profile::Profile,

@@ -69,7 +69,6 @@ enum Dialog {
     Readers(i64),
     EditMessage(i64),
     Preview,
-    Search,
     Shared(i64),
     Bookmarks,
     Forward(Vec<i64>),
@@ -105,9 +104,6 @@ enum Field {
     Username,
     Password,
     ConfirmPassword,
-    Search,
-    StartDate,
-    EndDate,
     Nickname,
     Signature,
     CurrentPassword,
@@ -182,7 +178,6 @@ enum Action {
     CopySelection,
     NextHit(bool),
     Detail,
-    LocateHit,
     Measured(reading::Metrics),
     JumpBack,
     FlashEnded(i64),
@@ -192,17 +187,14 @@ enum Action {
     Files(files::FileAction),
     StartCapture,
     Capture(capture::CaptureAction),
-    Post(Value),
     Record(records::RecordAction),
     Retry(i64),
     Remove(i64),
-    Copy(String),
     /// 消息列表中的点按、双击和右键。
     Row(chat::RowEvent),
     Link(String),
     LinkOpened(bool),
     Search(bool),
-    Refine(panels::search::Filter),
     Focus(bool),
     Tab(bool),
     Tick,
@@ -271,7 +263,6 @@ struct Timeline {
 
 #[derive(Default)]
 struct Form {
-    search: String,
     nickname: String,
     signature: String,
     current_password: String,
@@ -330,15 +321,10 @@ struct App {
     editor: iced::widget::text_editor::Content,
     pending: Vec<Pending>,
     unsaved: BTreeSet<i64>,
-    hits: Vec<Value>,
     records: records::Records,
     pending_bookmark_queries: usize,
-    bookmarks: Vec<Value>,
     bundle: Vec<Value>,
     bundle_id: i64,
-    next_search: Option<i64>,
-    next_bookmark: Option<i64>,
-    search: panels::search::Search,
     next_bundle: Option<Value>,
 }
 
@@ -718,9 +704,6 @@ impl App {
             Action::People(action) => return self.people_update(action),
             Action::Input(field, value) => {
                 self.input(field, value);
-                if self.dialog() == Some(&Dialog::Search) {
-                    self.search.current = None
-                }
             }
             Action::Events(events) => {
                 let mut tasks = Vec::new();
@@ -739,7 +722,7 @@ impl App {
                     tasks.push(self.people_event(&seen));
                     tasks.push(self.sidebar_event(&seen));
                     self.sync_message_menu();
-                    self.sync_records();
+                    tasks.push(self.record_event(&seen));
                 }
                 return Task::batch(tasks);
             }
@@ -926,13 +909,8 @@ impl App {
                 return iced::clipboard::write(self.timeline.selected_text());
             }
             Action::CopySelection => {}
-            Action::NextHit(reverse) if self.dialog() != Some(&Dialog::Search) => {
-                return self.step_hit(reverse);
-            }
-            Action::NextHit(reverse) => return self.next_hit(reverse),
-            Action::LocateHit => return self.locate_hit(),
+            Action::NextHit(reverse) => return self.step_hit(reverse),
             Action::Detail if self.in_chat() => return self.open_record(self.timeline.selected),
-            Action::Detail if self.dialog() == Some(&Dialog::Search) => return self.locate_hit(),
             Action::Detail => {}
             Action::ToggleSelection(mid) => {
                 self.timeline.choose(mid);
@@ -952,13 +930,6 @@ impl App {
                 }
             }
             Action::Send => return self.send(),
-            Action::Post(value) => {
-                if self.submit(Command::Send(value, None)) {
-                    self.close_dialogs();
-                    self.timeline.selected = 0;
-                    self.timeline.selection.clear();
-                }
-            }
             Action::Retry(mid) => {
                 self.submit(Command::Retry(mid));
             }
@@ -978,12 +949,7 @@ impl App {
                     self.fail("无法打开浏览器，可复制链接手动访问")
                 }
             }
-            Action::Copy(value) => {
-                self.notify("已复制");
-                return iced::clipboard::write(value);
-            }
             Action::Search(scoped) => return self.find_messages(scoped),
-            Action::Refine(filter) => self.refine(filter),
         }
         Task::none()
     }
@@ -999,9 +965,6 @@ impl App {
                 &mut form.confirm
             }
             Field::Server => &mut self.account.server,
-            Field::Search => &mut self.form.search,
-            Field::StartDate => &mut self.search.since,
-            Field::EndDate => &mut self.search.until,
             Field::Nickname => &mut self.form.nickname,
             Field::Signature => &mut self.form.signature,
             Field::CurrentPassword => &mut self.form.current_password,

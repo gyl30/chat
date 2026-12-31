@@ -5,7 +5,7 @@ use iced::{
 };
 
 /// 可以用方向键移动的列表。
-pub(super) struct Rows {
+pub(crate) struct Rows {
     pub scroll: &'static str,
     pub search: &'static str,
     pub ids: Vec<String>,
@@ -80,6 +80,8 @@ impl App {
             Dialog::Groups => Some(self.group_rows()),
             Dialog::CreateGroup | Dialog::Invite(_) => Some(self.picker_rows()),
             Dialog::Channels => Some(self.channel_rows()),
+            Dialog::Bookmarks => Some(self.bookmark_rows()),
+            Dialog::Forward(_) => Some(self.forward_rows()),
             Dialog::Room(room)
                 if *room == self.people.room.id
                     && self.people.room.page == super::room::Page::Overview =>
@@ -113,7 +115,7 @@ impl App {
     }
 
     /// 给列表行加上 id 和当前行外观。Tab 只停在当前行，没有当前行时停在第一行。
-    pub(super) fn list_row<'a>(&self, row: Press<'a>, id: String, first: bool) -> Press<'a> {
+    pub(crate) fn list_row<'a>(&self, row: Press<'a>, id: String, first: bool) -> Press<'a> {
         let current = self.people.current.as_ref();
         let selected = current == Some(&id);
         let panel = rgb(self.skin().colors.panel);

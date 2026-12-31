@@ -435,8 +435,9 @@ impl App {
                 .padding(Padding::ZERO.left(12))
                 .into();
         };
+        let query = excerpt::simplified(&self.sidebar.search.query);
         let directory = |title: &str, avatar: Ui<'a>| -> (Ui<'a>, f32) {
-            let text = self.excerpt(title, width - TEXT_LEFT - LEFT);
+            let text = kit.excerpt(title, &query, width - TEXT_LEFT - LEFT);
             let text = container(text).padding(Padding::ZERO.bottom(2));
             let line = row![avatar, text]
                 .spacing(TEXT_LEFT - LEFT - f32::from(AVATAR) - 1.)
@@ -497,6 +498,7 @@ impl App {
             title => title,
         };
         let room = width - TEXT_LEFT - 12.;
+        let query = excerpt::simplified(&self.sidebar.search.query);
         let time = excerpt::time(number(&hit["timestamp"]));
         let time_width = kit.width(&time, Size::Small, kit.regular_font()).ceil();
         let title = kit.elide(
@@ -515,7 +517,7 @@ impl App {
         let labels = column![
             container(top).center_y(19),
             space::vertical().height(2),
-            self.excerpt(string(&hit["snippet"]), room)
+            kit.excerpt(string(&hit["snippet"]), &query, room)
         ]
         .width(room);
         row![
@@ -526,33 +528,6 @@ impl App {
         .spacing(TEXT_LEFT - LEFT - f32::from(AVATAR))
         .padding(Padding::ZERO.left(LEFT))
         .into()
-    }
-
-    /// 单行摘要，匹配的文字用链接色加下划线。
-    fn excerpt(&self, text: &str, room: f32) -> Ui<'static> {
-        use iced::widget::{rich_text, span, text::LineHeight, text::Wrapping};
-        let kit = self.kit();
-        let c = kit.colors();
-        let font = kit.regular_font();
-        let query = excerpt::simplified(&self.sidebar.search.query);
-        let text = excerpt::near_match(excerpt::simplified(text), &query, room, |part| {
-            kit.width(part, Size::Body, font)
-        });
-        let shown = kit.elide(&text, Size::Body, font, room);
-        let spans: Vec<iced::widget::text::Span<'static, ()>> = excerpt::pieces(&shown, &query)
-            .into_iter()
-            .map(|(part, matched)| {
-                span(part)
-                    .color(rgb(if matched { c.link } else { c.text }))
-                    .underline(matched)
-            })
-            .collect();
-        rich_text(spans)
-            .font(font)
-            .size(kit.px(Size::Body))
-            .line_height(LineHeight::Absolute(kit.line(Size::Body).into()))
-            .wrapping(Wrapping::None)
-            .into()
     }
 }
 

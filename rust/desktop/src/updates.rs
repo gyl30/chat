@@ -149,18 +149,14 @@ impl App {
             }
         };
         self.media.stop();
-        if matches!(dialog, Dialog::Poll) {
-            return self.show_record(dialog);
+        if let Some(opened) = self.show_record(&dialog) {
+            return opened;
         }
         match &dialog {
             Dialog::Settings => {
                 self.call("get_user_profile", json!({"user":self.user}));
                 self.call("list_login_sessions", json!({}));
                 self.call("list_blocked_users", json!({}));
-            }
-            Dialog::Bookmarks => {
-                self.form.search.clear();
-                self.call("list_message_bookmarks", json!({}));
             }
             _ => {}
         }
@@ -403,9 +399,6 @@ impl App {
         self.positions.remove(&id);
         self.recent.take(id);
         self.data.conversations.retain(|c| c["id"] != id);
-        self.hits.retain(|m| m["conversation"] != id);
-        self.bookmarks
-            .retain(|entry| entry["source"]["conversation"] != id);
         if self.timeline.id == id {
             self.close_timeline();
         }
@@ -476,9 +469,6 @@ impl App {
             "message_bookmark_changed" => {
                 if (self.timeline.subject.as_ref()).is_some_and(|s| p["message"] == s.message) {
                     self.query_bookmark();
-                }
-                if self.dialog() == Some(&Dialog::Bookmarks) {
-                    self.reload_bookmarks();
                 }
             }
             "draft_changed" => {
@@ -556,30 +546,10 @@ impl App {
                     self.timeline.typing.retain_members(items(&r["members"]));
                     self.timeline.receipts.replace_members(items(&r["members"]));
                 }
-                if (active && self.dialog() != Some(&Dialog::Search))
-                    || (self.dialog() == Some(&Dialog::Search)
-                        && self.search.scope == p["conversation"].as_i64())
-                {
+                if active {
                     self.data.members_room = number(&p["conversation"]);
                     self.data.members = items(&r["members"]).to_vec()
                 }
-            }
-            "message_search_scopes" => self.search.scopes = items(&r).to_vec(),
-            "search_all_messages" => {
-                self.search.previous = p.clone();
-                if p["before"].is_null() {
-                    self.hits.clear();
-                }
-                self.hits.extend_from_slice(items(&r["messages"]));
-                self.next_search = r["next_before"].as_i64()
-            }
-            "list_message_bookmarks" => {
-                self.search.previous_saved = p.clone();
-                if p["before"].is_null() {
-                    self.bookmarks.clear();
-                }
-                self.bookmarks.extend_from_slice(items(&r["bookmarks"]));
-                self.next_bookmark = r["next_before"].as_i64()
             }
             "get_forwarded_messages" if active => {
                 let first = p["after"].is_null();
@@ -611,9 +581,6 @@ impl App {
                 } else {
                     "已取消收藏"
                 });
-                if self.dialog() == Some(&Dialog::Bookmarks) {
-                    self.reload_bookmarks();
-                }
             }
             "respond_friend_request" | "unblock_user" => self.reload_contacts(),
             "open_direct_conversation" => return self.open(number(&r["conversation"]), None),
@@ -966,8 +933,6 @@ mod tests {
         app.timeline
             .messages
             .push(json!({"id":9,"text":"公告内容"}));
-        app.hits.push(json!({"conversation":7}));
-        app.hits.push(json!({"conversation":8}));
         app
     }
 
@@ -991,7 +956,6 @@ mod tests {
         assert_eq!(app.access(6), Access::Direct);
         assert_eq!(app.timeline.id, 0);
         assert!(app.timeline.messages.is_empty());
-        assert_eq!(app.hits, [json!({"conversation":8})]);
     }
 
     #[test]

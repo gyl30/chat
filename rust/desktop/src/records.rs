@@ -1,12 +1,21 @@
 //! 投票、合并聊天记录、共享内容、收藏和转发。
+pub(super) mod bookmarks;
 pub(super) mod card;
 pub(super) mod form;
+pub(super) mod forward;
 mod locate;
 pub(super) mod results;
 
 use super::*;
+use crate::view::Ui;
+use bookmarks::BookmarkAction;
 use form::FormAction;
+use forward::ForwardAction;
 use results::ResultsAction;
+
+/// Qt 布局的默认留白和间距。
+const MARGIN: f32 = 9.;
+const GAP: f32 = 6.;
 
 #[derive(Default)]
 pub(super) struct Records {
@@ -14,6 +23,8 @@ pub(super) struct Records {
     pub voting: BTreeSet<i64>,
     pub form: form::PollForm,
     pub results: Option<results::Results>,
+    pub bookmarks: bookmarks::Bookmarks,
+    pub forward: forward::Forward,
 }
 
 #[derive(Clone, Debug)]
@@ -31,6 +42,8 @@ pub(super) enum RecordAction {
     Open(i64),
     Form(FormAction),
     Results(ResultsAction),
+    Bookmarks(BookmarkAction),
+    Forward(ForwardAction),
 }
 
 impl App {
@@ -55,6 +68,8 @@ impl App {
             RecordAction::Open(message) => return self.open_record(message),
             RecordAction::Form(action) => return self.form_update(action),
             RecordAction::Results(action) => return self.results_update(action),
+            RecordAction::Bookmarks(action) => return self.bookmarks_update(action),
+            RecordAction::Forward(action) => return self.forward_update(action),
         }
         Task::none()
     }
@@ -72,12 +87,23 @@ impl App {
         Task::none()
     }
 
-    /// 打开本模块的弹窗。
-    pub(super) fn show_record(&mut self, dialog: Dialog) -> Task<Action> {
-        match dialog {
+    /// 打开本模块的弹窗，其他弹窗返回 None。
+    pub(super) fn show_record(&mut self, dialog: &Dialog) -> Option<Task<Action>> {
+        Some(match dialog {
             Dialog::Poll => self.open_poll_form(),
-            _ => Task::none(),
-        }
+            Dialog::Bookmarks => self.open_bookmarks(),
+            Dialog::Forward(messages) => self.open_forward(messages.clone()),
+            _ => return None,
+        })
+    }
+
+    pub(super) fn record_view(&self, dialog: &Dialog) -> Option<Ui<'_>> {
+        Some(match dialog {
+            Dialog::Poll => self.poll_form(),
+            Dialog::Bookmarks => self.bookmarks_view(),
+            Dialog::Forward(_) => self.forward_view(),
+            _ => return None,
+        })
     }
 
     /// 关闭弹窗前的确认，返回 false 表示暂不关闭。
@@ -85,9 +111,19 @@ impl App {
         self.dialog() != Some(&Dialog::Poll) || self.may_leave_poll()
     }
 
-    /// 收到服务器事件后，让记录与当前会话保持一致。
-    pub(super) fn sync_records(&mut self) {
+    /// 收到服务器事件后更新打开着的记录。
+    pub(super) fn record_event(&mut self, event: &Event) -> Task<Action> {
         self.sync_ballots();
         self.sync_results();
+        match event {
+            Event::Notification(method, params) => self.bookmarks_changed(method, params),
+            Event::Offline => {
+                if self.dialogs.contains(&Dialog::Bookmarks) {
+                    self.remove_dialog(&Dialog::Bookmarks);
+                }
+                Task::none()
+            }
+            _ => Task::none(),
+        }
     }
 }

@@ -21,7 +21,6 @@ impl App {
             Action::Call("pin_group_message", p) => {
                 p["conversation"] == room && self.can_manage_group()
             }
-            Action::Post(p) => self.may_send(number(&p["conversation"])),
             Action::Retry(id) => self
                 .pending
                 .iter()
@@ -95,7 +94,6 @@ mod tests {
             assert!(!app.permits(&Action::Send));
             assert!(!app.permits(&Action::Media(MediaAction::Record)));
             assert!(!app.permits(&Action::Files(FileAction::Pick)));
-            assert!(!app.permits(&Action::Post(json!({"conversation":room,"forward":12}))));
         }
         app.timeline.id = 4;
         assert!(app.permits(&Action::Send));
@@ -126,7 +124,6 @@ mod tests {
             Action::Files(FileAction::Pick),
             Action::Media(MediaAction::Record),
             Action::Show(Dialog::Poll),
-            Action::Post(json!({"conversation":7,"forward":12})),
         ] {
             assert!(!app.permits(&action), "{action:?}");
             let _ = app.update(action);
@@ -135,11 +132,8 @@ mod tests {
         assert!(app.in_chat());
         for action in [
             Action::Search(true),
-            Action::Copy("公告".into()),
             Action::Files(FileAction::Download(41, None)),
             Action::Media(MediaAction::Play(41)),
-            Action::Post(json!({"conversation":9,"forward":41})),
-            Action::Post(json!({"conversation":8,"forward":41})),
             Action::Record(records::RecordAction::Choose(20, 1)),
         ] {
             assert!(app.permits(&action), "{action:?}")

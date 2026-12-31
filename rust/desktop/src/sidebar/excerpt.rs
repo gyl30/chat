@@ -1,5 +1,11 @@
 //! 搜索结果中的摘要：定位、截取和标出匹配文字。
+use crate::{
+    appearance::rgb,
+    kit::{Kit, Size},
+    view::Ui,
+};
 use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime};
+use iced::widget::{column, rich_text, span, text};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// 逐字符转小写，字符数不变，因此位置可以直接用于原文。
@@ -27,7 +33,7 @@ fn boundaries(text: &str) -> Vec<usize> {
     starts
 }
 
-pub(super) fn simplified(text: &str) -> String {
+pub(crate) fn simplified(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -57,12 +63,7 @@ pub(super) fn around_match(body: &str, query: &str) -> Option<String> {
 }
 
 /// 匹配处离开头太远时从它前面几个字开始显示。`width` 返回文字的显示宽度。
-pub(super) fn near_match(
-    text: String,
-    query: &str,
-    room: f32,
-    width: impl Fn(&str) -> f32,
-) -> String {
+fn near_match(text: String, query: &str, room: f32, width: impl Fn(&str) -> f32) -> String {
     const KEEP: usize = 8;
     let Some(found) = find(&lower(&text), &lower(query)).filter(|&at| at > 0) else {
         return text;
@@ -79,7 +80,7 @@ pub(super) fn near_match(
 }
 
 /// 把文字切成匹配和不匹配的片段。
-pub(super) fn pieces(text: &str, query: &str) -> Vec<(String, bool)> {
+fn pieces(text: &str, query: &str) -> Vec<(String, bool)> {
     let original: Vec<char> = text.chars().collect();
     let (text, needle) = (lower(text), lower(query));
     let mut pieces = Vec::new();
@@ -98,13 +99,81 @@ pub(super) fn pieces(text: &str, query: &str) -> Vec<(String, bool)> {
     pieces
 }
 
-pub(super) fn time(millis: i64) -> String {
+pub(crate) fn time(millis: i64) -> String {
     DateTime::from_timestamp_millis(millis).map_or_else(String::new, |time| {
         label(
             time.with_timezone(&Local).naive_local(),
             Local::now().date_naive(),
         )
     })
+}
+
+/// 第一行能放下的长度，在单词之间断开，单词太长时从中间断开。
+fn first_line(text: &str, fits: impl Fn(&str) -> bool) -> usize {
+    let mut last = 0;
+    for (end, _) in text
+        .split_word_bound_indices()
+        .skip(1)
+        .chain([(text.len(), "")])
+    {
+        if !fits(text[..end].trim_end()) {
+            break;
+        }
+        last = end;
+    }
+    if last > 0 {
+        return last;
+    }
+    let ends = text
+        .grapheme_indices(true)
+        .map(|(at, part)| at + part.len());
+    ends.take_while(|&end| fits(&text[..end]))
+        .last()
+        .unwrap_or(text.len())
+}
+
+impl Kit {
+    /// 单行摘要，匹配的文字用链接色加下划线。
+    pub(crate) fn excerpt(self, value: &str, query: &str, room: f32) -> Ui<'static> {
+        self.marked(&self.near(value, query, room), query, room)
+    }
+
+    /// 最多两行的摘要，第二行放不下时省略。
+    pub(crate) fn excerpt_lines(self, value: &str, query: &str, room: f32) -> Ui<'static> {
+        let value = self.near(value, query, room);
+        let font = self.regular_font();
+        let count = first_line(&value, |part| self.width(part, Size::Body, font) <= room);
+        let (first, rest) = value.split_at(count);
+        column![self.marked(first.trim(), query, room)]
+            .push((!rest.is_empty()).then(|| self.marked(rest.trim(), query, room)))
+            .into()
+    }
+
+    fn near(self, value: &str, query: &str, room: f32) -> String {
+        near_match(simplified(value), query, room, |part| {
+            self.width(part, Size::Body, self.regular_font())
+        })
+    }
+
+    fn marked(self, value: &str, query: &str, room: f32) -> Ui<'static> {
+        let c = self.colors();
+        let font = self.regular_font();
+        let shown = self.elide(value, Size::Body, font, room);
+        let spans: Vec<text::Span<'static, ()>> = pieces(&shown, query)
+            .into_iter()
+            .map(|(part, matched)| {
+                span(part)
+                    .color(rgb(if matched { c.link } else { c.text }))
+                    .underline(matched)
+            })
+            .collect();
+        rich_text(spans)
+            .font(font)
+            .size(self.px(Size::Body))
+            .line_height(text::LineHeight::Absolute(self.line(Size::Body).into()))
+            .wrapping(text::Wrapping::None)
+            .into()
+    }
 }
 
 fn label(time: NaiveDateTime, today: NaiveDate) -> String {

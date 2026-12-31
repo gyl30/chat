@@ -1,7 +1,7 @@
 //! 侧栏：标题栏、主菜单、申请、会话列表和搜索。
 use chat_ui_media::preferences::folder_file;
 mod drawer;
-mod excerpt;
+pub(crate) mod excerpt;
 mod list;
 mod menus;
 mod requests;

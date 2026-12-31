@@ -23,9 +23,6 @@ pub fn margins([left, top, right, bottom]: [u16; 4]) -> Padding {
 pub fn surface(theme: &Theme) -> Color {
     rgb(skin(theme).colors.surface)
 }
-pub fn active_bg(theme: &Theme) -> Color {
-    rgb(skin(theme).colors.selected)
-}
 
 pub fn panel(color: Color, radius: f32) -> container::Style {
     container::background(color).border(border::rounded(radius))
