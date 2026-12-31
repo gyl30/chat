@@ -229,6 +229,7 @@ impl App {
     /// 打开弹窗。同一个弹窗不会叠加两次。
     pub(crate) fn push_dialog(&mut self, dialog: Dialog) {
         self.popup = None;
+        self.floating = None;
         if self.dialog() != Some(&dialog) {
             self.dialogs.push(dialog);
         }

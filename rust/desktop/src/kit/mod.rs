@@ -1,4 +1,5 @@
 //! 与 Qt 客户端外观一致的公共控件。颜色和尺寸都来自共用的主题文件。
+mod area;
 mod dialog;
 mod feedback;
 mod fields;
@@ -6,6 +7,7 @@ mod input;
 mod look;
 mod menu;
 mod motion;
+mod panel;
 mod press;
 mod rows;
 mod text;
@@ -16,6 +18,7 @@ pub(crate) use input::{capture_keys, track};
 pub(crate) use look::{Face, Look};
 pub(crate) use menu::{Entry, Key, Popup, PopupEvent};
 pub(crate) use motion::{Effect, FAST, Fade, SLOW, STANDARD, animate};
+pub(crate) use panel::{Floating, PanelEvent, Side};
 pub(crate) use press::{Press, Spot, Status, press};
 pub(crate) use rows::{Line, Person};
 pub(crate) use text::Size;

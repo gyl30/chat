@@ -81,6 +81,12 @@ enum Dialog {
     Prompt(Prompt),
 }
 
+/// 贴着按钮弹出的面板。
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Panel {
+    Emoji(emoji::Tab),
+}
+
 /// 与服务器的连接进度，聊天标题下方的提示据此显示。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Connection {
@@ -164,6 +170,7 @@ enum Action {
     Close,
     Popup(kit::PopupEvent),
     PopupKey(kit::Key),
+    Panel(kit::PanelEvent),
     Toast(kit::ToastEvent),
     Ask(Confirm),
     /// 确认框中的操作按钮：先关闭确认框，再执行。
@@ -346,6 +353,7 @@ struct App {
     shade: kit::Fade,
     zoom: kit::Fade,
     popup: Option<kit::Popup>,
+    floating: Option<kit::Floating>,
     toast: kit::Toast,
     sidebar_menu: SidebarMenu,
     quick: sidebar::QuickSearch,
@@ -643,7 +651,7 @@ impl App {
         {
             return Task::none();
         }
-        if self.popup.is_some()
+        if (self.popup.is_some() || self.floating.is_some())
             && matches!(
                 action,
                 Action::Quick(sidebar::QuickAction::Arrow(_))
@@ -698,6 +706,7 @@ impl App {
             Action::WindowResized(window, size) => {
                 self.window = size;
                 self.popup = None;
+                self.floating = None;
                 return iced::window::is_maximized(window).map(Action::Maximized);
             }
             Action::Maximized(maximized) => self.maximized = maximized,
@@ -830,6 +839,7 @@ impl App {
             Action::Focus(focused) => {
                 self.focused = focused;
                 if !focused {
+                    self.floating = None;
                     self.form.poll.dragging = None;
                     self.drag_room = None;
                 }
@@ -855,6 +865,7 @@ impl App {
             Action::Close => return self.close_top(),
             Action::Popup(event) => return self.popup_update(event),
             Action::PopupKey(key) => return self.popup_key(key),
+            Action::Panel(event) => self.panel_update(event),
             Action::Toast(event) => self.toast_update(event),
             Action::Ask(confirm) => self.push_dialog(Dialog::Confirm(confirm)),
             Action::Accept => {
@@ -914,7 +925,7 @@ impl App {
                 self.push_dialog(Dialog::Confirm(Confirm::new(label, text, verb, then)));
             }
             Action::Escape => {
-                if self.popup.take().is_some() {
+                if self.popup.take().is_some() || self.floating.take().is_some() {
                     return Task::none();
                 }
                 if self.drag_room.take().is_some() || self.form.poll.dragging.take().is_some() {

@@ -2,6 +2,47 @@ use super::*;
 use iced::widget::column;
 
 impl App {
+    /// 输入栏里的图标按钮。`lit` 表示它打开的面板还在，保持悬停时的底色。
+    pub(crate) fn compose_tool<'a>(
+        &self,
+        icon: kit::Glyph,
+        hint: &'a str,
+        enabled: bool,
+        lit: bool,
+        action: impl Fn(kit::Spot) -> Action + 'a,
+    ) -> Ui<'a> {
+        let kit = self.kit();
+        let colors = kit.colors();
+        let sizes = &kit.metrics().compose;
+        let ink = if enabled {
+            colors.toolbar_icon
+        } else {
+            colors.text_muted
+        };
+        let glyph = kit.glyph(icon, kit.metrics().icon.toolbar, rgb(ink));
+        let mut button = kit::press(
+            container(glyph)
+                .center_x(f32::from(sizes.button_width))
+                .center_y(f32::from(sizes.button_height)),
+        )
+        .paint(move |status, focused| {
+            let status = if lit { kit::Status::Hovered } else { status };
+            kit.face(kit::Look::Compose, status, focused)
+        });
+        if enabled {
+            button = button.on_press_at(action);
+        }
+        kit.tooltip(button, hint)
+    }
+
+    fn emoji_button(&self) -> Ui<'_> {
+        let tab = self.recent_emoji.first_tab();
+        let lit = matches!(&self.floating, Some(open) if matches!(open.panel, Panel::Emoji(_)));
+        self.compose_tool(kit::icon!("emoji"), "表情", true, lit, move |spot| {
+            Action::Panel(kit::PanelEvent::Toggle(Panel::Emoji(tab), spot.bounds))
+        })
+    }
+
     pub(super) fn compose(&self, group: bool) -> Ui<'_> {
         if self.media.recording() {
             return self.media_tools();
@@ -82,18 +123,8 @@ impl App {
             }
         })
         .on_press(Action::Format);
-        tools = tools
-            .push(markdown)
-            .push(Icon::Emoji.button(
-                "表情",
-                Action::Menu(if matches!(self.timeline.menu, Menu::Emoji(_)) {
-                    Menu::Closed
-                } else {
-                    Menu::Emoji(self.recent_emoji.first_tab())
-                }),
-                metrics,
-            ))
-            .push(if draft.text.is_empty() && !self.files.pictures_only() {
+        tools = tools.push(markdown).push(self.emoji_button()).push(
+            if draft.text.is_empty() && !self.files.pictures_only() {
                 self.media_tools()
             } else {
                 let label = if self.access(id) == Access::ChannelOwner {
@@ -106,7 +137,8 @@ impl App {
                 } else {
                     space::horizontal().width(0).into()
                 }
-            });
+            },
+        );
         let input = row![field, tools]
             .align_y(Center)
             .spacing(f32::from(metrics.compose.rows_spacing));

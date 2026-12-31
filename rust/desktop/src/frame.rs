@@ -203,6 +203,9 @@ impl App {
         if !SYSTEM_BAR && !login && !self.maximized {
             frame = frame.push(resize_edges(self.skin().metrics.window.resize_border));
         }
+        if let Some(panel) = self.panel_layer() {
+            frame = frame.push(panel);
+        }
         if let Some(menu) = self.popup_layer() {
             frame = frame.push(menu);
         }

@@ -6,7 +6,6 @@ pub(crate) enum Menu {
     #[default]
     Closed,
     Compose,
-    Emoji(emoji::Tab),
     Message,
     Readers,
     Excerpt,
@@ -237,7 +236,6 @@ impl App {
         let base = stack![body].width(Fill).height(Fill);
         let valid = !selected.is_null() && selected["deleted"] != true;
         let popup: Ui<'_> = match self.timeline.menu {
-            Menu::Emoji(tab) if access.writable() => self.emoji_picker(tab),
             Menu::Compose if access.writable() => self.compose_menu(access),
             Menu::Excerpt if valid => self.excerpt_menu(),
             Menu::Message if valid => self.message_menu(selected, access),
@@ -249,13 +247,8 @@ impl App {
         let backdrop = mouse_area(iced::widget::Space::new().width(Fill).height(Fill))
             .on_press(dismiss.clone())
             .on_right_press(dismiss);
-        let picker = matches!(self.timeline.menu, Menu::Emoji(_));
         let popup = container(popup)
-            .padding(if picker {
-                margins(self.skin().metrics.emoji.margins)
-            } else {
-                iced::Padding::new(10.)
-            })
+            .padding(10)
             .style(|theme| container::Style {
                 border: iced::border::rounded(12)
                     .width(1)
@@ -267,15 +260,7 @@ impl App {
                 },
                 ..panel(surface(theme), 12.)
             });
-        let mut overlay = container(opaque(popup)).align_bottom(Fill);
-        if picker {
-            let compose = &self.skin().metrics.compose;
-            overlay = overlay
-                .align_right(Fill)
-                .padding(iced::Padding::ZERO.right(f32::from(
-                    compose.button_width + compose.input_spacing + compose.rows_margins[2],
-                )));
-        }
+        let overlay = container(opaque(popup)).align_bottom(Fill);
         base.push(backdrop).push(overlay).into()
     }
 

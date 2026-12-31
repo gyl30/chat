@@ -19,6 +19,12 @@ fn card<'a>(content: impl Into<Ui<'a>>) -> Ui<'a> {
 }
 
 impl App {
+    pub fn panel_view(&self, panel: &Panel) -> (Ui<'_>, iced::Size, crate::kit::Side) {
+        match *panel {
+            Panel::Emoji(tab) => self.emoji_panel(tab),
+        }
+    }
+
     pub fn dialog_view<'a>(&'a self, dialog: &'a Dialog) -> Ui<'a> {
         let (title, body) = match dialog {
             Dialog::Link(url) => return self.link_dialog(url),

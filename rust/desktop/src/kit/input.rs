@@ -26,6 +26,7 @@ pub(crate) fn window_offset(local: Point) -> Vector {
 enum Role {
     Track,
     Keys,
+    Hold,
 }
 
 struct Intercept<'a> {
@@ -46,6 +47,14 @@ pub(crate) fn capture_keys<'a>(content: impl Into<Ui<'a>>) -> Ui<'a> {
     Element::new(Intercept {
         content: content.into(),
         role: Role::Keys,
+    })
+}
+
+/// 面板打开期间按键先交给面板里的控件，剩下的不再传给下层。
+pub(crate) fn hold_keys<'a>(content: impl Into<Ui<'a>>) -> Ui<'a> {
+    Element::new(Intercept {
+        content: content.into(),
+        role: Role::Hold,
     })
 }
 
@@ -93,7 +102,9 @@ impl Widget<Action, iced::Theme, iced::Renderer> for Intercept<'_> {
     ) {
         if self.role == Role::Track {
             CURSOR.set(cursor.position());
-        } else if let Event::Keyboard(event) = event {
+        } else if self.role == Role::Keys
+            && let Event::Keyboard(event) = event
+        {
             if let keyboard::Event::KeyPressed { key, .. } = event {
                 let key = match key.as_ref() {
                     keyboard::Key::Named(Named::ArrowUp) => Some(Key::Up),
@@ -120,6 +131,9 @@ impl Widget<Action, iced::Theme, iced::Renderer> for Intercept<'_> {
             shell,
             viewport,
         );
+        if self.role == Role::Hold && matches!(event, Event::Keyboard(_)) {
+            shell.capture_event();
+        }
     }
 
     fn draw(
