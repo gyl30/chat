@@ -216,7 +216,9 @@ pub(crate) fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResul
             user: Id(peer),
             title,
             members,
-        } if title.is_empty() && members.is_empty() => open_direct(ctx, peer),
+        } if title.is_empty() && members.is_empty() => {
+            open_direct(ctx, peer).map(|id| json!({"conversation":id}))
+        }
         CreateGroup {
             title,
             members,
@@ -225,7 +227,10 @@ pub(crate) fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResul
         SetTyping {
             conversation: Id(c),
             typing,
-        } => typing_event(ctx, c, typing),
+        } => typing_event(ctx, c, typing).map_err(|error| match error {
+            Error::Rpc(..) => Error::Rpc(-32006, "Communication not allowed"),
+            _ => error,
+        }),
         CreateGroupInvite {
             conversation: Id(c),
         } => access::create_invite(ctx, c),
@@ -362,7 +367,7 @@ pub(crate) fn sync(ctx: &View<'_>, _: &str, p: &Value) -> RpcResult {
     serde_json::from_str(&changes).map_err(|_| Error::Server)
 }
 
-fn open_direct(ctx: &mut Context<'_>, peer: i64) -> RpcResult {
+pub(crate) fn open_direct(ctx: &mut Context<'_>, peer: i64) -> Result<i64, Error> {
     let db = ctx.db;
     let user = ctx.user;
     if db
@@ -394,7 +399,7 @@ fn open_direct(ctx: &mut Context<'_>, peer: i64) -> RpcResult {
         VALUES(?1,?2),(?1,?3) ON CONFLICT DO NOTHING",
         [id, user, peer],
     )?;
-    Ok(json!({"conversation":id}))
+    Ok(id)
 }
 
 fn members(ctx: &View<'_>, c: i64) -> RpcResult {
@@ -484,11 +489,8 @@ pub(crate) fn can_send(ctx: &View<'_>, conversation: i64) -> Result<(), Error> {
     Ok(())
 }
 
-fn typing_event(ctx: &mut Context<'_>, c: i64, typing: bool) -> RpcResult {
-    can_send(ctx, c).map_err(|error| match error {
-        Error::Rpc(..) => Error::Rpc(-32006, "Communication not allowed"),
-        _ => error,
-    })?;
+pub(crate) fn typing_event(ctx: &mut Context<'_>, c: i64, typing: bool) -> RpcResult {
+    can_send(ctx, c)?;
     let event = json!({"conversation":c,"user":ctx.user,"username":ctx.username,"typing":typing});
     let mut members = ctx.members(c)?;
     members.retain(|&member| member != ctx.user && ctx.online(member));

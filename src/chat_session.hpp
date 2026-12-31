@@ -155,6 +155,7 @@ class chat_session
     boost::capy::task<simdjson::error_code> handle_contact_settings(json_rpc_request& request, std::string& response);
     boost::capy::task<simdjson::error_code> handle_get_contacts(json_rpc_request& request, std::string& response);
 
+    boost::capy::task<simdjson::error_code> handle_bots(json_rpc_request& request, std::string& response);
     boost::capy::task<simdjson::error_code> handle_publish_keys(json_rpc_request& request, std::string& response);
     boost::capy::task<simdjson::error_code> handle_create_channel(json_rpc_request& request, std::string& response);
     boost::capy::task<simdjson::error_code> handle_list_channels(json_rpc_request& request, std::string& response);

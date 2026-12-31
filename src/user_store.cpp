@@ -46,6 +46,7 @@ std::expected<std::optional<account_credentials>, sqlite_error> find_account(sql
         R"SQL(
         SELECT u.id,u.username,u.password_hash,u.avatar_revision,a.user_id IS NOT NULL,u.nickname
         FROM users u LEFT JOIN user_avatars a ON a.user_id=u.id WHERE u.username=?1 AND u.deleted_at IS NULL
+          AND NOT EXISTS(SELECT 1 FROM bots WHERE user_id=u.id)
     )SQL",
         [](sqlite_statement const& row)
         {
@@ -65,6 +66,7 @@ std::expected<std::vector<chat::user>, sqlite_error> search_accounts(sqlite_data
         R"SQL(
         SELECT u.id,u.username,u.avatar_revision,a.user_id IS NOT NULL,u.nickname
         FROM users u LEFT JOIN user_avatars a ON a.user_id=u.id WHERE u.id<>?1 AND u.deleted_at IS NULL
+          AND NOT EXISTS(SELECT 1 FROM bots WHERE user_id=u.id)
           AND (instr(chat_lower(u.username),chat_lower(?2))=1 OR instr(chat_lower(u.nickname),chat_lower(?2))>0)
         ORDER BY (u.username=?2) DESC,u.username COLLATE chat_natural,u.id LIMIT 20
     )SQL",
@@ -85,7 +87,8 @@ std::expected<std::optional<avatar_chunk>, sqlite_error> read_avatar_chunk(
     auto constexpr kChunkSize = static_cast<std::int64_t>(chat::kAvatarChunkSize);
     auto source = group ? R"SQL(FROM conversations u JOIN conversation_members m ON m.conversation_id=u.id AND m.user_id=?5
             LEFT JOIN group_avatars a ON a.conversation_id=u.id WHERE u.kind='group' AND u.id=?1)SQL"
-                        : "FROM users u LEFT JOIN user_avatars a ON a.user_id=u.id WHERE u.id=?1";
+                        : "FROM users u LEFT JOIN user_avatars a ON a.user_id=u.id WHERE u.id=?1 "
+                          "AND NOT EXISTS(SELECT 1 FROM bots WHERE user_id=?1 AND owner_id<>?5)";
     auto sql = std::string(R"SQL(SELECT u.avatar_revision,a.size IS NOT NULL,a.size,a.media_type,
             CASE WHEN u.avatar_revision=?2 AND ?3<a.size THEN substr(a.data,?3+1,?4) END )SQL") +
                source + " AND (u.avatar_revision<>?2 OR ?3<=coalesce(a.size,0))";
@@ -108,8 +111,7 @@ std::expected<std::optional<avatar_chunk>, sqlite_error> read_avatar_chunk(
         result.has_more = result.size - result.offset > kChunkSize;
         return result;
     };
-    return group ? query_row(db, sql, read, group, revision, offset, kChunkSize, viewer)
-                 : query_row(db, sql, read, target_user, revision, offset, kChunkSize);
+    return query_row(db, sql, read, group ? group : target_user, revision, offset, kChunkSize, viewer);
 }
 
 std::expected<std::optional<avatar_change>, sqlite_error> write_avatar(
@@ -217,7 +219,8 @@ std::expected<std::optional<chat::user_profile>, sqlite_error> read_user_profile
                 EXISTS(SELECT 1 FROM contacts WHERE owner_id=?2 AND contact_id=?1) OR
                 EXISTS(SELECT 1 FROM conversation_members own JOIN conversation_members peer USING(conversation_id)
                 JOIN conversations c ON c.id=own.conversation_id WHERE own.user_id=?2 AND peer.user_id=?1 AND c.kind='group')
-                THEN signature ELSE '' END FROM users WHERE id=?1)SQL",
+                THEN signature ELSE '' END FROM users WHERE id=?1
+                AND NOT EXISTS(SELECT 1 FROM bots WHERE user_id=?1 AND owner_id<>?2))SQL",
         [](sqlite_statement const& row)
         {
             return chat::user_profile{

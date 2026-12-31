@@ -50,6 +50,7 @@ enum Page {
     Chat,
     Contacts,
     Channels,
+    Bots,
     Person(i64),
     NewGroup,
     Search,
@@ -92,6 +93,8 @@ enum Field {
     ChannelQuery,
     ChannelTitle,
     KeyName,
+    BotName,
+    BotDescription,
 }
 
 #[derive(Clone, Debug)]
@@ -124,8 +127,12 @@ enum Action {
     Show(Page),
     Browse(bool),
     CreateChannel,
+    CreateBot,
     ManageKeys(i64),
     CopyPublishKey,
+    CopyBotToken,
+    BotReceive(bool),
+    BotUpload(bool),
     ToggleCreate,
     Open(i64, Option<i64>),
     Unpin { room: i64, message: i64 },
@@ -301,6 +308,7 @@ struct App {
     confirm: Option<(&'static str, &'static str, Value)>,
     data: Directory,
     channels: channels::Channels,
+    bots: panels::Bots,
     form: Form,
     timeline: Timeline,
     page_changes: chat_client::PageChanges,
@@ -518,6 +526,9 @@ impl App {
         let settings = self.page == Page::Settings;
         let editing = self.timeline.menu == Menu::Edit;
         let task = self.handle(action);
+        if self.page != Page::Bots {
+            self.bots = Default::default();
+        }
         if self.page != Page::Channels {
             self.channels.keys = Default::default();
         }
@@ -777,6 +788,14 @@ impl App {
                     self.call("list_publish_keys", json!({"conversation":channel}));
                 }
             }
+            Action::BotReceive(value) => self.bots.receive = value,
+            Action::BotUpload(value) => self.bots.upload = value,
+            Action::CopyBotToken => {
+                if let Some(secret) = self.bots.secret.take() {
+                    self.info = "机器人密钥已复制，请妥善保存".into();
+                    return iced::clipboard::write(secret);
+                }
+            }
             Action::CopyPublishKey => {
                 if let Some(secret) = self.channels.keys.secret.take() {
                     self.info = "发布密钥已复制，请妥善保存".into();
@@ -859,6 +878,10 @@ impl App {
             Action::ToggleVote(message, position) => self.toggle_vote(message, position),
             Action::Call("vote_poll", params) => self.submit_vote(params),
             Action::Call("get_poll_voters", params) => self.load_voters(params),
+            Action::CreateBot => self.create_bot(),
+            Action::Call(method @ ("rotate_bot_token" | "revoke_bot_token"), params) => {
+                self.manage_bot(method, params);
+            }
             Action::Call(method, params) => {
                 self.confirm = None;
                 self.info.clear();
@@ -1040,6 +1063,8 @@ impl App {
             Field::Token => &mut self.form.token,
             Field::Folder => &mut self.form.folder,
             Field::ChannelQuery => &mut self.channels.query,
+            Field::BotName => &mut self.bots.name,
+            Field::BotDescription => &mut self.bots.description,
             Field::KeyName => &mut self.channels.keys.name,
             Field::ChannelTitle => &mut self.channels.title,
             Field::Caption => &mut self.files.caption,

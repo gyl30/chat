@@ -1166,6 +1166,27 @@ void client::create_channel(std::string title, result_handler<std::int64_t> hand
     impl_->call("create_channel", make_params("title", std::move(title)), "conversation", std::move(handler));
 }
 
+void client::list_bots(result_handler<std::vector<bot_info>> handler)
+{
+    impl_->call("list_bots", {}, "bots", std::move(handler));
+}
+
+void client::create_bot(std::string name, std::string description, bool receive, bool upload, result_handler<bot_credentials> handler)
+{
+    auto params = make_params("name", std::move(name), "description", std::move(description), "can_receive", receive, "can_upload", upload);
+    impl_->call("create_bot", std::move(params), std::move(handler));
+}
+
+void client::rotate_bot_token(std::int64_t bot, result_handler<bot_credentials> handler)
+{
+    impl_->call("rotate_bot_token", make_params("bot_id", bot), std::move(handler));
+}
+
+void client::revoke_bot_token(std::int64_t bot, result_handler<bool> handler)
+{
+    impl_->call("revoke_bot_token", make_params("bot_id", bot), "changed", std::move(handler));
+}
+
 void client::list_publish_keys(std::int64_t conversation, result_handler<publish_keys> handler)
 {
     impl_->call("list_publish_keys", make_params("conversation", conversation), std::move(handler));

@@ -218,3 +218,75 @@ fn subscriptions_grant_history_but_never_group_or_publication_rights() {
         ));
     });
 }
+
+#[test]
+fn bots_are_private_contacts_with_owner_managed_tokens() {
+    with_group(|s, group| {
+        let request = json!({"name":"构建助手","description":"发布进度","can_upload":false});
+        let created = call(s, 1, "create_bot", request.clone()).unwrap();
+        let bot = &created["bot"];
+        let id = bot["id"].as_i64().unwrap();
+        let manage = json!({"bot_id":id});
+        assert_eq!(bot["name"], "构建助手");
+        assert_eq!(bot["description"], "发布进度");
+        assert_eq!(bot["can_receive"], true);
+        assert_eq!(bot["can_upload"], false);
+        assert_eq!(bot["active"], true);
+        assert_eq!(
+            call(s, 1, "list_bots", json!({})).unwrap(),
+            json!({"bots":[bot]})
+        );
+        assert_eq!(
+            call(s, 2, "list_bots", json!({})).unwrap(),
+            json!({"bots":[]})
+        );
+        assert_eq!(
+            call(s, 2, "search_users", json!({"query":"构建"})).unwrap(),
+            json!({"users":[]})
+        );
+        for method in ["rotate_bot_token", "revoke_bot_token"] {
+            assert!(call(s, 2, method, manage.clone()).is_err());
+        }
+        for method in [
+            "send_friend_request",
+            "get_user_profile",
+            "block_user",
+            "open_direct_conversation",
+        ] {
+            assert!(call(s, 2, method, json!({"user":id})).is_err(), "{method}");
+        }
+        let avatar = json!({"user":id,"revision":0,"offset":0});
+        assert!(call(s, 1, "get_avatar", avatar.clone()).is_ok());
+        assert!(call(s, 2, "get_avatar", avatar).is_err());
+        assert!(call(s, 1, "remove_contact", json!({"user":id})).is_err());
+        assert!(
+            call(
+                s,
+                1,
+                "invite_group_members",
+                json!({"conversation":group,"members":[id]})
+            )
+            .is_err()
+        );
+        assert_eq!(
+            call(s, 1, "open_direct_conversation", json!({"user":id})).unwrap()["conversation"],
+            bot["conversation"]
+        );
+        assert_eq!(
+            call(s, 1, "revoke_bot_token", manage.clone()).unwrap()["changed"],
+            true
+        );
+        assert_eq!(
+            call(s, 1, "revoke_bot_token", manage.clone()).unwrap()["changed"],
+            false
+        );
+        assert_eq!(
+            call(s, 1, "list_bots", json!({})).unwrap()["bots"][0]["active"],
+            false
+        );
+        let rotated = call(s, 1, "rotate_bot_token", manage).unwrap();
+        assert_eq!(rotated["bot"], *bot);
+        assert_ne!(created["token"], rotated["token"]);
+        assert_ne!(call(s, 1, "create_bot", request).unwrap()["bot"]["id"], id);
+    });
+}

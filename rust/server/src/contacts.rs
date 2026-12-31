@@ -70,8 +70,9 @@ pub fn read(ctx: &View<'_>, method: &str, p: &Value) -> RpcResult {
 
 fn profile(ctx: &View<'_>, id: i64) -> RpcResult {
     let can_view = audience(ctx.db, ctx.user)?.contains(&id);
-    ctx.db.query_row("SELECT username,nickname,CASE WHEN ? THEN signature ELSE '' END FROM users WHERE id=?",
-        params![can_view,id],|r|Ok(json!({"id":id,"username":r.get::<_,String>(0)?,"nickname":r.get::<_,String>(1)?,"signature":r.get::<_,String>(2)?})))
+    ctx.db.query_row("SELECT username,nickname,CASE WHEN ? THEN signature ELSE '' END FROM users WHERE id=?2
+        AND NOT EXISTS(SELECT 1 FROM bots WHERE user_id=?2 AND owner_id<>?3)",
+        params![can_view,id,ctx.user],|r|Ok(json!({"id":id,"username":r.get::<_,String>(0)?,"nickname":r.get::<_,String>(1)?,"signature":r.get::<_,String>(2)?})))
         .optional()?.ok_or(Error::Rpc(-32006,"User unavailable"))
 }
 
@@ -165,7 +166,8 @@ fn list(ctx: &View<'_>) -> RpcResult {
 
 fn users(ctx: &View<'_>, query: Option<String>) -> RpcResult {
     let (sql, args) = if query.is_some() {
-        ("SELECT id FROM users WHERE id<>?1 AND deleted_at IS NULL AND (instr(chat_lower(username),chat_lower(?2))=1
+        ("SELECT id FROM users WHERE id<>?1 AND deleted_at IS NULL
+         AND NOT EXISTS(SELECT 1 FROM bots WHERE user_id=users.id) AND (instr(chat_lower(username),chat_lower(?2))=1
          OR instr(chat_lower(nickname),chat_lower(?2))>0) ORDER BY (username=?2) DESC,username COLLATE chat_natural,id LIMIT 20", params![ctx.user, query])
     } else {
         (
@@ -204,6 +206,13 @@ fn notify_pair(ctx: &mut Context<'_>, peer: i64) {
 }
 
 fn block(ctx: &mut Context<'_>, peer: i64, blocked: bool) -> RpcResult {
+    if ctx
+        .db
+        .prepare_cached("SELECT 1 FROM bots WHERE user_id=? AND owner_id<>?")?
+        .exists([peer, ctx.user])?
+    {
+        return Err(MISSING);
+    }
     let target = user(ctx.db, peer)?;
     let pair = [ctx.user, peer];
     let changed = if blocked {
@@ -255,7 +264,8 @@ fn friendship(ctx: &mut Context<'_>, peer: i64, action: Action) -> RpcResult {
     let pair = [u, peer];
     let deleted = db
         .query_row(
-            "SELECT deleted_at IS NOT NULL FROM users WHERE id=?",
+            "SELECT deleted_at IS NOT NULL FROM users WHERE id=?1
+             AND NOT EXISTS(SELECT 1 FROM bots WHERE user_id=?1)",
             [peer],
             |r| r.get::<_, bool>(0),
         )

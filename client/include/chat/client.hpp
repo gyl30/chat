@@ -178,6 +178,10 @@ class client
     void set_typing(std::int64_t conversation, bool typing, result_handler<bool> handler);
 
     void create_channel(std::string title, result_handler<std::int64_t> handler);
+    void list_bots(result_handler<std::vector<bot_info>> handler);
+    void create_bot(std::string name, std::string description, bool receive, bool upload, result_handler<bot_credentials> handler);
+    void rotate_bot_token(std::int64_t bot, result_handler<bot_credentials> handler);
+    void revoke_bot_token(std::int64_t bot, result_handler<bool> handler);
     void list_publish_keys(std::int64_t conversation, result_handler<publish_keys> handler);
     void create_publish_key(std::int64_t conversation, std::string name, result_handler<std::string> handler);
     void revoke_publish_key(std::int64_t conversation, std::int64_t key, result_handler<bool> handler);

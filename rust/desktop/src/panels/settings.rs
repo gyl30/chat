@@ -54,6 +54,7 @@ impl App {
             row![
                 heading(format!("个人资料　@{}", self.account.username)),
                 space::horizontal(),
+                link("机器人", Action::Show(Page::Bots)),
                 link("退出登录", Action::Logout)
             ]
             .align_y(Center),

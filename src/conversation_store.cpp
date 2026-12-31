@@ -9,9 +9,11 @@
 
 namespace
 {
-std::expected<bool, sqlite_error> all_contacts(sqlite_database& db, std::int64_t actor, std::span<std::int64_t const> people)
+std::expected<bool, sqlite_error> all_contacts(sqlite_database& db, std::int64_t actor, std::span<std::int64_t const> people, bool group)
 {
-    auto statement = db.prepare("SELECT 1 FROM contacts WHERE owner_id=?1 AND contact_id=?2");
+    auto statement = db.prepare(group ? "SELECT 1 FROM contacts WHERE owner_id=?1 AND contact_id=?2 "
+                                        "AND NOT EXISTS(SELECT 1 FROM bots WHERE user_id=?2)"
+                                      : "SELECT 1 FROM contacts WHERE owner_id=?1 AND contact_id=?2");
     if (!statement)
     {
         return std::unexpected(std::move(statement.error()));
@@ -75,7 +77,7 @@ std::expected<std::variant<std::int64_t, direct_rejection>, sqlite_error> open_d
     {
         return direct_rejection::kAccountDeleted;
     }
-    auto allowed = all_contacts(db, user, std::span(&peer, 1));
+    auto allowed = all_contacts(db, user, std::span(&peer, 1), false);
     if (!allowed)
     {
         return std::unexpected(std::move(allowed.error()));
@@ -136,7 +138,7 @@ std::expected<std::variant<std::int64_t, group_member_rejection>, sqlite_error> 
     {
         return std::unexpected(std::move(transaction.error()));
     }
-    auto allowed = all_contacts(db, owner, members);
+    auto allowed = all_contacts(db, owner, members, true);
     if (!allowed)
     {
         return std::unexpected(std::move(allowed.error()));
@@ -446,7 +448,7 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> invite_g
             return group_member_rejection::kAccountDeleted;
         }
     }
-    auto allowed = all_contacts(db, actor, invitees);
+    auto allowed = all_contacts(db, actor, invitees, true);
     if (!allowed)
     {
         return std::unexpected(std::move(allowed.error()));

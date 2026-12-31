@@ -1,4 +1,6 @@
 pub(crate) mod body;
+pub(crate) mod bot_api;
+pub(crate) mod bots;
 pub(crate) mod keys;
 
 use crate::{Context, Database, Error, RpcResult, attachments, messages, now};
@@ -23,7 +25,7 @@ const UNAUTHORIZED: Failure = Failure(StatusCode::UNAUTHORIZED, "invalid_publish
 const CONFLICT: Error = Error::Rpc(-32009, "Idempotency conflict");
 const LIMITED: Error = Error::Rpc(-32009, "Publish rate exceeded");
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Failure(StatusCode, &'static str);
 
 impl IntoResponse for Failure {
@@ -42,7 +44,10 @@ impl From<Error> for Failure {
         match e {
             CONFLICT => Self(StatusCode::CONFLICT, "idempotency_conflict"),
             LIMITED => BUSY,
-            Error::Invalid => Self(StatusCode::BAD_REQUEST, "invalid_message"),
+            Error::Invalid | Error::Rpc(-32007, _) => {
+                Self(StatusCode::BAD_REQUEST, "invalid_message")
+            }
+            Error::Rpc(-32020 | -32021, _) => bot_api::FORBIDDEN,
             Error::Rpc(-32009 | -32006, _) => UNAUTHORIZED,
             _ => Self(StatusCode::SERVICE_UNAVAILABLE, "publish_failed"),
         }
@@ -107,7 +112,7 @@ impl Publication {
                  ON own.conversation_id=m.conversation_id AND own.user_id=?
                  WHERE m.id=? AND m.conversation_id=? AND m.id>own.visible_after AND NOT m.deleted",
                 )?
-                .exists([ctx.user, id, self.who.channel])?;
+                .exists([ctx.user, id, self.who.conversation])?;
             if !visible {
                 return Err(Error::Invalid);
             }
@@ -147,27 +152,46 @@ pub(crate) async fn post(
     let who = db
         .read(move |db| Publisher::lookup(db, channel, &digest))
         .await?;
-    let _slot = REQUESTS.try_acquire().map_err(|_| BUSY)?;
+    let id = send(db, who, req, SendKind::Channel).await?;
+    Ok(Json(
+        json!({"ok":true,"channel_id":channel,"message_id":id}),
+    ))
+}
+
+fn idempotency_key(headers: &HeaderMap) -> Result<Option<&str>, Failure> {
     let invalid = Failure(StatusCode::BAD_REQUEST, "invalid_idempotency_key");
-    let mut keys = req.headers().get_all("idempotency-key").iter();
-    let request_id = keys
-        .next()
-        .map(|v| {
-            let s = v.to_str().map_err(|_| invalid)?;
-            if s.is_empty() || s.len() > 128 || !s.bytes().all(|b| b.is_ascii_graphic()) {
-                return Err(invalid);
-            }
-            Ok(s.to_owned())
-        })
-        .transpose()?;
-    if keys.next().is_some() {
+    let mut keys = headers.get_all("idempotency-key").iter();
+    let Some(key) = keys.next() else {
+        return Ok(None);
+    };
+    let id = key.to_str().map_err(|_| invalid)?;
+    if keys.next().is_some()
+        || id.is_empty()
+        || id.len() > 128
+        || !id.bytes().all(|b| b.is_ascii_graphic())
+    {
         return Err(invalid);
     }
-    let upload = req.headers().get(header::CONTENT_TYPE).is_some_and(|v| {
-        v.as_bytes()
-            .get(..9)
-            .is_some_and(|s| s.eq_ignore_ascii_case(b"multipart"))
-    });
+    Ok(Some(id))
+}
+
+enum SendKind {
+    Channel,
+    Message,
+    Photo,
+    Document,
+}
+
+async fn send(db: Database, who: Publisher, req: Request, kind: SendKind) -> Result<i64, Failure> {
+    let conversation = who.conversation;
+    let _slot = REQUESTS.try_acquire().map_err(|_| BUSY)?;
+    let request_id = idempotency_key(req.headers())?.map(str::to_owned);
+    let upload = body::mime(&req).eq_ignore_ascii_case("multipart/form-data");
+    if !matches!(kind, SendKind::Channel)
+        && upload != matches!(kind, SendKind::Photo | SendKind::Document)
+    {
+        return Err(body::UNSUPPORTED);
+    }
     let file_slot = if upload {
         Some(UPLOADS.try_acquire().map_err(|_| BUSY)?)
     } else {
@@ -181,10 +205,22 @@ pub(crate) async fn post(
     .map_err(|_| Failure(StatusCode::REQUEST_TIMEOUT, "timeout"))??;
     let fingerprint = content.fingerprint();
     let client_id = rand::random_range(1..=i64::MAX);
-    let reply_to = match &content {
-        Content::Text(t) => t.reply_to,
-        Content::Attachment(a) => a.reply_to,
+    let reply_to = match (kind, &content) {
+        (SendKind::Message | SendKind::Channel, Content::Text(t)) => t.reply_to,
+        (SendKind::Channel, Content::Attachment(a)) => a.reply_to,
+        (SendKind::Photo, Content::Attachment(a)) if a.media_type.starts_with("image/") => {
+            a.reply_to
+        }
+        (SendKind::Document, Content::Attachment(a))
+            if a.media_type == "application/octet-stream" =>
+        {
+            a.reply_to
+        }
+        _ => return Err(body::UNSUPPORTED),
     };
+    if reply_to.is_some_and(|id| id <= 0) {
+        return Err(Error::Invalid.into());
+    }
     let publish = Publication {
         who,
         client_id,
@@ -195,7 +231,7 @@ pub(crate) async fn post(
     let id = match content {
         Content::Text(t) => {
             let params = json!({
-                "conversation": channel, "client_id": client_id, "text": t.text,
+                "conversation": conversation, "client_id": client_id, "text": t.text,
                 "reply_to": t.reply_to, "markdown": t.markdown
             });
             db.run(move |state| {
@@ -222,7 +258,5 @@ pub(crate) async fn post(
             }
         }
     };
-    Ok(Json(
-        json!({"ok":true,"channel_id":channel,"message_id":id}),
-    ))
+    Ok(id)
 }

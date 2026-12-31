@@ -1,0 +1,310 @@
+use axum::{
+    Json, Router,
+    body::Bytes,
+    http::{HeaderMap, StatusCode, Uri},
+};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    process::Stdio,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{io::AsyncWriteExt, net::TcpListener, process::Command, time::timeout};
+
+struct Calls {
+    url: String,
+    log: Arc<Mutex<Vec<(String, String, String)>>>,
+}
+
+impl Calls {
+    async fn start(messages: Vec<&'static str>, fail_once: bool) -> Self {
+        let log = Arc::new(Mutex::new(vec![]));
+        let records = log.clone();
+        let messages = Arc::new(messages);
+        let fail = Arc::new(std::sync::atomic::AtomicBool::new(fail_once));
+        let router = Router::new().fallback(move |uri: Uri, headers: HeaderMap, body: Bytes| {
+            let records = records.clone();
+            let messages = messages.clone();
+            let fail = fail.clone();
+            async move {
+                assert_eq!(headers["authorization"], "Bearer TEST_ONLY");
+                let key = headers
+                    .get("idempotency-key")
+                    .map(|h| h.to_str().unwrap())
+                    .unwrap_or("");
+                records.lock().unwrap().push((
+                    uri.to_string(),
+                    key.to_owned(),
+                    String::from_utf8_lossy(&body).to_string(),
+                ));
+                let route = uri.path().strip_prefix("/api/v1/bot/").unwrap();
+                let data = match route {
+                    "getMe" => json!({"ok":true,"bot":{"id":1,"conversation":2}}),
+                    "getUpdates" => {
+                        let offset = uri
+                            .query()
+                            .unwrap()
+                            .strip_prefix("offset=")
+                            .unwrap()
+                            .split('&')
+                            .next()
+                            .unwrap()
+                            .parse::<usize>()
+                            .unwrap();
+                        let updates: Vec<_> = messages
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, t)| {
+                                let id = 10 + i;
+                                (id >= offset)
+                                    .then(|| json!({"update_id":id,"message":{"id":id,"text":t}}))
+                            })
+                            .collect();
+                        json!({"ok":true,"updates":updates})
+                    }
+                    "sendMessage" if fail.swap(false, std::sync::atomic::Ordering::SeqCst) => {
+                        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"ok":false})));
+                    }
+                    "sendMessage" | "sendPhoto" | "sendDocument" | "editMessage" => {
+                        json!({"ok":true,"message_id":21,"conversation":2})
+                    }
+                    _ => panic!("unexpected request {route}"),
+                };
+                (StatusCode::OK, Json(data))
+            }
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        Self { url, log }
+    }
+
+    async fn run(&self, args: &[&str], input: &str, ok: bool) -> Vec<Value> {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_chat-bot"))
+            .args(args)
+            .env("CHAT_BOT_URL", &self.url)
+            .env("CHAT_BOT_TOKEN", "TEST_ONLY")
+            .kill_on_drop(true)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .await
+            .unwrap();
+        let output = timeout(Duration::from_secs(12), child.wait_with_output())
+            .await
+            .unwrap()
+            .unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(!stderr.contains("TEST_ONLY") && !stdout.contains("TEST_ONLY"));
+        assert_eq!(output.status.success(), ok, "{stderr}");
+        stdout
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn hook_sends_only_requested_summary_and_updates_progress() {
+    let calls = Calls::start(vec![], false).await;
+    let event =
+        json!({"stage":"构建","summary":"**成功**","event_id":"build-21","unrelated":"PRIVATE"});
+    let receipt = calls.run(&["hook"], &event.to_string(), true).await;
+    assert_eq!(receipt[0]["message_id"], 21);
+    let mut edited = event;
+    edited["message_id"] = json!(21);
+    calls.run(&["hook"], &edited.to_string(), true).await;
+    calls.run(&["hook"],r#"{"hook_event_name":"Stop","session_id":"x","last_assistant_message":"完成","transcript_path":"PRIVATE"}"#,true).await;
+    let records = calls.log.lock().unwrap();
+    assert_eq!(records[0].1, "build-21");
+    assert_eq!(
+        serde_json::from_str::<Value>(&records[0].2).unwrap(),
+        json!({"text":"**构建**\n\n**成功**","markdown":true})
+    );
+    assert!(records[1].0.ends_with("/editMessage"));
+    assert!(records[2].2.contains("完成"));
+    assert!(records.iter().all(|(_, _, text)| !text.contains("PRIVATE")));
+}
+
+#[tokio::test]
+async fn mcp_lists_and_runs_tools_and_limits_file_access() {
+    let calls = Calls::start(vec![], false).await;
+    let directory = tempfile::tempdir().unwrap();
+    let files = directory.path().join("attachments");
+    fs::create_dir(&files).unwrap();
+    fs::write(files.join("result.txt"), "GOOD").unwrap();
+    fs::write(directory.path().join("private"), "PRIVATE").unwrap();
+    let lines = r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":1,"method":"tools/list"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"chat_send_message","arguments":{"text":"完成","key":"mcp-key"}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"chat_send_file","arguments":{"path":"../private"}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"chat_send_file","arguments":{"path":"result.txt"}}}
+"#;
+    let replies = calls
+        .run(
+            &["mcp", "--attachments-dir", files.to_str().unwrap()],
+            lines,
+            true,
+        )
+        .await;
+    assert_eq!(replies.len(), 5);
+    assert_eq!(replies[0]["result"]["protocolVersion"], "2025-06-18");
+    assert!(
+        replies[1]["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == "chat_send_file")
+    );
+    assert!(
+        replies[2]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("message_id")
+    );
+    assert_eq!(replies[3]["result"]["isError"], true);
+    let denied = calls
+        .run(&["mcp"], lines.lines().last().unwrap(), true)
+        .await;
+    assert_eq!(denied[0]["error"]["code"], -32602);
+    let records = calls.log.lock().unwrap();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].1, "mcp-key");
+    assert!(records[1].2.contains("GOOD") && !records[1].2.contains("PRIVATE"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn bridge_retries_the_reply_without_rerunning_agents_and_resumes_local_threads() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let test_agent = dir.path().join("test-agent");
+    fs::write(
+        &test_agent,
+        r#"#!/bin/sh
+set -eu
+[ -z "${CHAT_BOT_TOKEN:-}" ]
+echo "$CHAT_SESSION:$CHAT_UPDATE_ID:$*" >> calls
+if [ "$CHAT_SESSION" = demo ]; then cat; exit; fi
+cat >/dev/null
+echo '{"type":"thread.started","thread_id":"abcd-1234"}'
+echo '{"type":"item.completed","item":{"type":"command_execution","text":"debug"}}'
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"完成"}}'
+echo '{"type":"turn.completed"}'
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&test_agent, fs::Permissions::from_mode(0o700)).unwrap();
+    let config = dir.path().join("bridge.json");
+    fs::write(
+        &config,
+        json!({
+            "state":dir.path().join("state.json"),"offset":0,"default":"demo",
+            "sessions":{
+                "demo":{"program":test_agent,"cwd":dir.path()},
+                "code":{"adapter":"codex","program":test_agent,"cwd":dir.path()}
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let calls = Calls::start(vec!["中文 $(echo text)", "@code 继续", "@code 复查"], true).await;
+    let args = ["bridge", config.to_str().unwrap(), "--once"];
+    calls.run(&args, "", false).await;
+    calls.run(&args, "", true).await;
+    calls.run(&args, "", true).await;
+    let steps = fs::read_to_string(dir.path().join("calls")).unwrap();
+    assert_eq!(steps.lines().count(), 3);
+    assert!(
+        steps.contains("demo:10:")
+            && steps.contains("code:12:exec --sandbox read-only --json resume abcd-1234 -")
+    );
+    let records = calls.log.lock().unwrap();
+    let sent: Vec<_> = records
+        .iter()
+        .filter(|(url, _, _)| url.ends_with("sendMessage"))
+        .collect();
+    assert_eq!(sent.len(), 4);
+    assert_eq!(sent[0], sent[1]);
+    assert_eq!(sent[0].1, "bridge-10");
+    assert!(sent[0].2.contains("中文 $(echo text)"));
+    assert!(sent[3].2.contains("完成") && !sent[3].2.contains("debug"));
+    assert!(records.last().unwrap().0.contains("offset=13&"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn bridge_skips_history_and_does_not_accept_another_bot_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("bridge.json");
+    let state = dir.path().join("state.json");
+    fs::write(
+        &config,
+        json!({
+            "state":state, "default":"demo", "sessions":{"demo":{"program":"/bin/cat"}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let args = ["bridge", config.to_str().unwrap(), "--once"];
+    let calls = Calls::start(vec!["旧指令"], false).await;
+    calls.run(&args, "", true).await;
+    let records = calls.log.lock().unwrap().clone();
+    assert!(
+        records
+            .iter()
+            .all(|(url, _, _)| !url.ends_with("sendMessage"))
+    );
+    assert!(records.last().unwrap().0.contains("offset=11&"));
+    let different = Calls::start(vec!["其他服务"], false).await;
+    different.run(&args, "", false).await;
+    assert_eq!(different.log.lock().unwrap().len(), 1);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn bridge_does_not_execute_a_second_time_after_interruption() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("bridge.json");
+    let state = dir.path().join("state.json");
+    fs::write(&config, json!({
+        "offset":0, "state":state, "default":"task",
+        "sessions":{"task":{"program":"/bin/sh","cwd":dir.path(),"args":["-c","cat >/dev/null; echo started >> count; sleep 1; echo finished"]}}
+    }).to_string()).unwrap();
+    let calls = Calls::start(vec!["一次任务"], false).await;
+    let args = ["bridge", config.to_str().unwrap(), "--once"];
+    let mut child = Command::new(env!("CARGO_BIN_EXE_chat-bot"))
+        .args(args)
+        .env("CHAT_BOT_URL", &calls.url)
+        .env("CHAT_BOT_TOKEN", "TEST_ONLY")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let count = dir.path().join("count");
+    timeout(Duration::from_secs(5), async {
+        while !count.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    child.kill().await.unwrap();
+    calls.run(&args, "", true).await;
+    assert_eq!(fs::read_to_string(count).unwrap(), "started\n");
+    let records = calls.log.lock().unwrap();
+    let sent = records
+        .iter()
+        .find(|(url, _, _)| url.ends_with("sendMessage"))
+        .unwrap();
+    assert!(sent.2.contains("结果未知"));
+}

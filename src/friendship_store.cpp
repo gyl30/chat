@@ -40,6 +40,7 @@ std::expected<std::variant<friendship_change, friendship_rejection>, sqlite_erro
                    (SELECT id FROM conversations WHERE kind='direct' AND direct_user_low=min(?1,?2)
                                                                     AND direct_user_high=max(?1,?2)),u.nickname
             FROM users u WHERE u.id=?2 AND EXISTS(SELECT 1 FROM users WHERE id=?1)
+              AND NOT EXISTS(SELECT 1 FROM bots WHERE user_id=?2)
         )SQL",
         [caller](sqlite_statement const& row)
         {

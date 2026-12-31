@@ -38,7 +38,7 @@ pub(crate) fn manager(ctx: &View<'_>, group: i64) -> Result<(), Error> {
 
 fn check_contacts(ctx: &View<'_>, members: &[i64], creating: bool) -> Result<(), Error> {
     let mut contacts = ctx.db.prepare_cached(
-        "SELECT EXISTS(SELECT 1 FROM contacts WHERE owner_id=?1 AND contact_id=?2),
+        "SELECT EXISTS(SELECT 1 FROM contacts WHERE owner_id=?1 AND contact_id=?2 AND NOT EXISTS(SELECT 1 FROM bots WHERE user_id=?2)),
             EXISTS(SELECT 1 FROM users WHERE id=?2 AND deleted_at IS NOT NULL)",
     )?;
     let mut all_contacts = true;

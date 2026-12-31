@@ -96,11 +96,18 @@ pub async fn serve(options: Options, db: Database) -> Result<(), Box<dyn std::er
             };
             let app = if let Some(slot) = slot {
                 let publisher = db.clone();
+                let bots = db.clone();
                 Router::new()
                     .route(
                         "/api/v1/channels/{channel}/messages",
                         axum::routing::post(move |path, req| {
                             crate::publishing::post(publisher, path, req)
+                        }),
+                    )
+                    .route(
+                        "/api/v1/bot/{method}",
+                        axum::routing::any(move |path, req| {
+                            crate::publishing::bot_api::request(bots, path, req)
                         }),
                     )
                     .route(

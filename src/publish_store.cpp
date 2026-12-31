@@ -1,5 +1,8 @@
 #include <sqlite3.h>
 #include "publish_store.hpp"
+#include <chat/typing.hpp>
+#include "bot_store.hpp"
+#include "message_changes.hpp"
 #include "login_session_store.hpp"
 #include "message_store.hpp"
 #include "timestamp.hpp"
@@ -47,20 +50,37 @@ std::expected<key_result, sqlite_error> manage_publish_keys(sqlite_database& db,
 
 post_outcome check_publication(sqlite_database& db, channel_post& post)
 {
-    auto key = query_row(
-        db,
-        "SELECT k.id,k.owner FROM channel_publish_keys k JOIN conversations c ON c.id=k.conversation "
-        "JOIN users u ON u.id=k.owner WHERE c.kind='channel' AND c.owner_id=k.owner AND u.deleted_at IS NULL AND c.id=? AND k.digest=?",
-        [](sqlite_statement const& r) { return std::pair{r.column_int64(0), r.column_int64(1)}; }, post.conversation, post.digest);
-    if (!key)
-        return std::unexpected(key.error());
-    if (!*key)
-        return post_result{401};
-    post.key_id = (**key).first;
-    post.sender = (**key).second;
-    if (post.fingerprint.empty())
-        return post_result{};
-    if (!post.request_id.empty())
+    std::optional<bot_identity> identity;
+    if (post.target == publish_target::kChannel)
+    {
+        auto key = query_row(
+            db,
+            "SELECT k.id,k.owner FROM channel_publish_keys k JOIN conversations c ON c.id=k.conversation "
+            "JOIN users u ON u.id=k.owner WHERE c.kind='channel' AND c.owner_id=k.owner AND u.deleted_at IS NULL AND c.id=? AND k.digest=?",
+            [](sqlite_statement const& r) { return std::pair{r.column_int64(0), r.column_int64(1)}; }, post.conversation, post.digest);
+        if (!key)
+            return std::unexpected(key.error());
+        if (!*key)
+            return post_result{401};
+        post.key_id = (**key).first;
+        post.sender = (**key).second;
+    }
+    else
+    {
+        auto found = lookup_bot(db, post.digest);
+        if (!found)
+            return std::unexpected(found.error());
+        if (!*found)
+            return post_result{401};
+        identity = std::move(*found);
+        auto const& bot = identity->bot;
+        if (!bot.can_upload && (post.target == publish_target::kPhoto || post.target == publish_target::kDocument))
+            return post_result{403};
+        post.key_id = identity->key_id;
+        post.sender = bot.id;
+        post.conversation = bot.conversation;
+    }
+    if (!post.fingerprint.empty() && !post.request_id.empty())
     {
         auto found = query_row(
             db, "SELECT message_id,fingerprint FROM channel_publications WHERE key_id=? AND request_id=?",
@@ -71,6 +91,25 @@ post_outcome check_publication(sqlite_database& db, channel_post& post)
         if (*found)
             return (**found).second == post.fingerprint ? post_result{200, (**found).first} : post_result{409};
     }
+    if (identity && (post.typing || post.edit_id || !post.fingerprint.empty()))
+    {
+        auto allowed = can_send_to_conversation(db, post.conversation, post.sender);
+        if (!allowed)
+            return std::unexpected(allowed.error());
+        if (*allowed != send_access::kAllowed)
+            return post_result{403};
+        if (post.typing)
+        {
+            post_result event{200};
+            chat::typing_event typing{post.conversation, post.sender, identity->username, *post.typing};
+            if (json_rpc_notification("typing", typing).get(event.notification.json))
+                return post_result{503};
+            event.audience.emplace_back(identity->owner, false);
+            return event;
+        }
+    }
+    if (post.fingerprint.empty())
+        return post_result{};
     auto limited = row_exists(db, "SELECT 1 FROM channel_publications WHERE key_id=? AND created_at>? LIMIT 1 OFFSET 59", post.key_id,
                               epoch_milliseconds() - 60000);
     if (!limited)
@@ -100,6 +139,25 @@ post_outcome save_publication(sqlite_database& db, channel_post& post, multipart
     auto preflight = check_publication(db, post);
     if (!preflight || preflight->status)
         return preflight;
+    if (post.target == publish_target::kEdit)
+    {
+        auto change = change_message_body(db, post.sender, post.conversation, post.edit_id, post.text, post.edit_markdown);
+        if (!change)
+            return std::unexpected(change.error());
+        auto const* saved = std::get_if<changed_message>(&*change);
+        if (!saved)
+            return post_result{400};
+        post_result result{200, post.edit_id};
+        if (result.notification.serialize("message_updated", make_message_payload(saved->message)) || result.notification.json.size() > 65536)
+            return post_result{400};
+        auto audience = read_conversation_audience(db, post.conversation, 0, result.id, result.notification.quote.id);
+        if (!audience)
+            return std::unexpected(audience.error());
+        result.audience = std::move(*audience);
+        if (auto error = transaction->commit(); error)
+            return std::unexpected(error);
+        return result;
+    }
     message_to_write input{post.sender, post.conversation, post.client_id, post.text, post.reply_to};
     input.markdown = post.markdown;
     if (upload)

@@ -1,3 +1,5 @@
+mod bots;
+pub(super) use bots::Bots;
 mod contacts;
 mod group;
 pub(super) mod search;
@@ -21,6 +23,7 @@ fn card<'a>(content: impl Into<Ui<'a>>) -> Ui<'a> {
 impl App {
     pub fn panels(&self) -> Ui<'_> {
         let (title, body) = match self.page {
+            Page::Bots => ("机器人", self.bot_page()),
             Page::Channels => ("频道", self.channel_page()),
             Page::Contacts => ("联系人", self.contacts()),
             Page::Person(user) => ("好友资料", self.person(user)),

@@ -32,8 +32,22 @@ using key_result = std::variant<publish_key_list, publish_key_created, bool, std
 std::expected<key_result, sqlite_error> manage_publish_keys(sqlite_database& db, std::int64_t user, std::int64_t channel,
                                                             std::string const& name, std::int64_t revoke);
 
+enum class publish_target
+{
+    kChannel,
+    kMessage,
+    kPhoto,
+    kDocument,
+    kEdit,
+    kTyping
+};
+
 struct channel_post
 {
+    publish_target target = publish_target::kChannel;
+    std::int64_t edit_id = 0;
+    std::optional<bool> edit_markdown;
+    std::optional<bool> typing;
     std::int64_t conversation = 0, sender = 0, key_id = 0, client_id = 0;
     std::string digest, request_id, fingerprint, text;
     std::optional<std::int64_t> reply_to;

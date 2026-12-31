@@ -14,6 +14,12 @@ enum Action {
     RevokePublishKey { conversation: i64, key_id: i64 },
 }
 
+pub(super) fn token() -> (String, String) {
+    let token = format!("chat_pub_{}", hex::encode(rand::random::<[u8; 32]>()));
+    let digest = hex::encode(Sha256::digest(token.as_bytes()));
+    (token, digest)
+}
+
 pub(crate) fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResult {
     let action: Action = serde_json::from_value(json!({(method):p}))?;
     let conversation = match &action {
@@ -42,8 +48,7 @@ pub(crate) fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResul
             {
                 return Err(Error::Invalid);
             }
-            let token = format!("chat_pub_{}", hex::encode(rand::random::<[u8; 32]>()));
-            let digest = hex::encode(Sha256::digest(token.as_bytes()));
+            let (token, digest) = token();
             let created_at = now();
             let inserted = db.execute(
                 "INSERT INTO channel_publish_keys(conversation,owner,name,digest,created_at)
@@ -88,7 +93,7 @@ pub(crate) fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResul
 #[derive(Clone)]
 pub(crate) struct Publisher {
     pub key: i64,
-    pub channel: i64,
+    pub conversation: i64,
     pub user: i64,
     pub username: String,
 }
@@ -104,7 +109,7 @@ impl Publisher {
         .query_row(params![channel, digest], |r| {
             Ok(Self {
                 key: r.get(0)?,
-                channel,
+                conversation: channel,
                 user: r.get(1)?,
                 username: r.get(2)?,
             })
@@ -116,11 +121,15 @@ impl Publisher {
         let active = db
             .prepare_cached(
                 "SELECT 1 FROM channel_publish_keys k
-             JOIN conversations c ON c.id=k.conversation AND c.kind='channel' AND c.owner_id=k.owner
+             JOIN conversations c ON c.id=k.conversation
              JOIN users u ON u.id=k.owner AND u.deleted_at IS NULL
-             WHERE k.id=? AND k.conversation=? AND k.owner=?",
+             WHERE k.id=? AND k.conversation=? AND k.owner=? AND (
+                 (c.kind='channel' AND c.owner_id=k.owner)
+                 OR (c.kind='direct' AND EXISTS(
+                    SELECT 1 FROM bots b JOIN users o ON o.id=b.owner_id AND o.deleted_at IS NULL
+                    WHERE b.user_id=k.owner AND b.conversation_id=k.conversation)))",
             )?
-            .exists([self.key, self.channel, self.user])?;
+            .exists([self.key, self.conversation, self.user])?;
         if active { Ok(()) } else { Err(DENIED) }
     }
 }

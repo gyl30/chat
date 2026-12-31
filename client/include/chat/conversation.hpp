@@ -59,6 +59,23 @@ struct channel_info
     std::string owner_username{};
 };
 
+struct bot_info
+{
+    std::int64_t id;
+    std::int64_t conversation;
+    std::string name;
+    std::string description;
+    bool can_receive;
+    bool can_upload;
+    bool active;
+};
+
+struct bot_credentials
+{
+    bot_info bot;
+    std::string token;
+};
+
 struct publish_key
 {
     std::int64_t key_id;

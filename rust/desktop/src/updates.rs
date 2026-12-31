@@ -138,6 +138,11 @@ impl App {
         self.form.members.clear();
         match page {
             Page::Channels => self.browse_channels(false),
+            Page::Bots => {
+                self.bots.receive = true;
+                self.bots.upload = true;
+                self.call("list_bots", json!({}));
+            }
             Page::Contacts => {
                 self.form.search.clear();
                 self.data.users.clear();
@@ -241,6 +246,7 @@ impl App {
                 self.timeline.opening = false;
                 self.page_changes = Default::default();
                 self.channels.loading = false;
+                self.bots.busy = false;
                 self.channels.creating = false;
                 self.connected = false;
                 self.data.permissions_synced = false;
@@ -271,6 +277,9 @@ impl App {
                     }
                     "list_channels" => self.channels.loading = false,
                     "create_channel" => self.channels.creating = false,
+                    "create_bot" | "rotate_bot_token" | "revoke_bot_token" => {
+                        self.bots.busy = false
+                    }
                     _ => {}
                 }
                 self.info = reason;
@@ -519,6 +528,11 @@ impl App {
         let active = p["conversation"] == self.timeline.id;
         match method {
             "list_channels" => self.receive_channels(&p, r),
+            "list_bots" | "create_bot" | "rotate_bot_token" | "revoke_bot_token"
+                if self.page == Page::Bots =>
+            {
+                self.receive_bots(method, r);
+            }
             "list_publish_keys" | "create_publish_key" | "revoke_publish_key"
                 if self.page == Page::Channels
                     && p["conversation"] == self.channels.keys.channel =>

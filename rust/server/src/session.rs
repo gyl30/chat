@@ -498,6 +498,10 @@ pub fn route(method: &str) -> Result<Handler, Error> {
         "create_publish_key" | "list_publish_keys" | "revoke_publish_key" => {
             Write(crate::publishing::keys::handle)
         }
+        "list_bots" => Read(crate::publishing::bots::list),
+        "create_bot" | "rotate_bot_token" | "revoke_bot_token" => {
+            Write(crate::publishing::bots::handle)
+        }
         "list_channels" => Read(conversations::channels::list),
         "create_channel" | "subscribe_channel" | "unsubscribe_channel" | "delete_channel" => {
             Write(conversations::channels::handle)
@@ -673,6 +677,64 @@ mod tests {
             })
             .await
         }
+    }
+
+    #[tokio::test]
+    async fn bot_poll_checks_revoke_again_before_returning_new_owner_messages() {
+        use axum::{
+            body::Body,
+            extract::{Path, Request},
+            http::StatusCode,
+            response::IntoResponse,
+        };
+        let server = server().await;
+        let db = &server.db;
+        let created = db
+            .run(|s| call(s, 1, "create_bot", &json!({"name":"测试"})))
+            .await
+            .unwrap();
+        let bot = created["bot"]["id"].as_i64().unwrap();
+        let conversation = created["bot"]["conversation"].as_i64().unwrap();
+        let poll = |query: &str| {
+            let req = Request::get(format!("/api/v1/bot/getUpdates?{query}"))
+                .header(
+                    "Authorization",
+                    format!("Bearer {}", created["token"].as_str().unwrap()),
+                )
+                .body(Body::empty())
+                .unwrap();
+            crate::publishing::bot_api::request(db.clone(), Path("getUpdates".to_owned()), req)
+        };
+        for query in ["timeout=31", "offset=-1", "offset=1&offset=2"] {
+            assert_eq!(
+                poll(query).await.into_response().status(),
+                StatusCode::BAD_REQUEST
+            );
+        }
+        assert_eq!(
+            poll("offset=0").await.unwrap().0,
+            json!({"ok":true,"updates":[]})
+        );
+        let mut pending = std::pin::pin!(poll("timeout=5"));
+        tokio::select! {
+            result = &mut pending => panic!("empty poll returned early: {result:?}"),
+            _ = tokio::time::sleep(std::time::Duration::from_millis(100)) => {}
+        }
+        db.run(move |s| {
+            call(s, 1, "rotate_bot_token", &json!({"bot_id":bot}))?;
+            call(
+                s,
+                1,
+                "send_message",
+                &json!({"conversation":conversation,"text":"新消息","client_id":1}),
+            )
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            pending.await.into_response().status(),
+            StatusCode::UNAUTHORIZED
+        );
     }
 
     type Work = Box<dyn FnOnce(&mut Context<'_>) -> RpcResult + Send>;
