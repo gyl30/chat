@@ -33,7 +33,7 @@ pub enum RoomMenu {
     Move,
 }
 
-fn muted(room: &Value, now: i64) -> bool {
+pub fn muted(room: &Value, now: i64) -> bool {
     let until = number(&room["mute_until"]);
     room["notification_level"] == 2 && (until == 0 || until > now)
 }

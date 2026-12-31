@@ -191,6 +191,15 @@ impl Avatars {
 }
 
 impl App {
+    pub(crate) fn has_avatar(&self, id: i64, group: bool) -> bool {
+        let key = if group {
+            Avatar::Group(id)
+        } else {
+            Avatar::User(id)
+        };
+        matches!(self.media.avatars.icons.get(&key), Some((_, Some(_))))
+    }
+
     pub(crate) fn avatar(&self, name: &str, id: i64, group: bool) -> Ui<'_> {
         self.avatar_sized(name, id, group, self.skin().metrics.chat.title_icon)
     }

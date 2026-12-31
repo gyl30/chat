@@ -245,6 +245,12 @@ impl App {
         self.settle_dialogs();
     }
 
+    /// 关闭指定的弹窗，它可能已经被别的弹窗盖住。
+    pub(crate) fn remove_dialog(&mut self, dialog: &Dialog) {
+        self.dialogs.retain(|open| open != dialog);
+        self.settle_dialogs();
+    }
+
     pub(crate) fn close_dialogs(&mut self) {
         self.dialogs.clear();
         self.settle_dialogs();
@@ -382,7 +388,7 @@ impl Kit {
     pub(crate) fn intro<'a>(
         self,
         icon: super::Glyph,
-        text: &'a str,
+        text: impl iced::widget::text::IntoFragment<'a>,
         hint: &'a str,
         error: bool,
     ) -> Ui<'a> {

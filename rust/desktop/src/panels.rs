@@ -1,5 +1,5 @@
-mod contacts;
 mod group;
+pub(super) mod people;
 pub(super) mod search;
 mod settings;
 
@@ -26,13 +26,14 @@ impl App {
     }
 
     pub fn dialog_view<'a>(&'a self, dialog: &'a Dialog) -> Ui<'a> {
+        if let Some(view) = self.people_view(dialog) {
+            return view;
+        }
         let (title, body) = match dialog {
             Dialog::Link(url) => return self.link_dialog(url),
             Dialog::Confirm(confirm) => return self.confirm_view(confirm),
             Dialog::Prompt(prompt) => return self.prompt_view(prompt),
             Dialog::Channels => ("频道", self.channel_page()),
-            Dialog::Friends => ("联系人", self.contacts()),
-            &Dialog::User(user) => ("好友资料", self.person(user)),
             Dialog::Settings => ("个人设置", self.settings()),
             Dialog::CreateGroup => ("创建或加入群聊", self.new_group()),
             Dialog::Room(_) => (

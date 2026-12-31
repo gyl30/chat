@@ -43,9 +43,9 @@ impl Entry {
         }
     }
 
-    pub(crate) fn submenu(icon: Glyph, label: impl Into<String>, entries: Vec<Entry>) -> Self {
+    pub(crate) fn submenu(label: impl Into<String>, entries: Vec<Entry>) -> Self {
         Self {
-            icon: Some(icon),
+            icon: None,
             label: label.into(),
             danger: false,
             kind: Kind::Open(entries),
@@ -516,7 +516,7 @@ mod tests {
             Entry::plain("一", Action::Tick),
             Entry::separator(),
             Entry::plain("二", Action::Tick).enabled(false),
-            Entry::submenu(icon!("bell"), "三", vec![Entry::plain("内", Action::Send)]),
+            Entry::submenu("三", vec![Entry::plain("内", Action::Send)]),
         ]);
         menu.key(Key::Down);
         assert_eq!(menu.focus, Some(0));

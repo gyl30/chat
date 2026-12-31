@@ -110,8 +110,6 @@ enum Field {
     Search,
     StartDate,
     EndDate,
-    Remark,
-    Group,
     Title,
     Notice,
     About,
@@ -161,6 +159,7 @@ enum Action {
     ReduceMotion(bool),
     SystemTheme(iced::theme::Mode),
     Media(media::MediaAction),
+    People(panels::people::PeopleAction),
     Logout,
     /// 不等倒计时，立即重连。
     Reconnect,
@@ -262,7 +261,6 @@ struct Account {
 struct Directory {
     contacts: Value,
     requests: Value,
-    users: Vec<Value>,
     presence: chat_client::Presence,
     conversations: Vec<Value>,
     permissions_synced: bool,
@@ -272,7 +270,6 @@ struct Directory {
     join_requests: Vec<Value>,
     blocks: Vec<Value>,
     devices: Vec<Value>,
-    profile: Value,
     invite: String,
 }
 
@@ -317,8 +314,6 @@ struct Timeline {
 struct Form {
     filter: String,
     search: String,
-    remark: String,
-    group: String,
     title: String,
     token: String,
     folder: String,
@@ -373,6 +368,7 @@ struct App {
     status: String,
     data: Directory,
     channels: channels::Channels,
+    people: panels::people::People,
     form: Form,
     timeline: Timeline,
     page_changes: chat_client::PageChanges,
@@ -738,6 +734,7 @@ impl App {
             Action::DropRoom { target, folder } => return self.drop_room(target, folder),
             Action::CancelDrag => {
                 self.drag_room = None;
+                self.people.cancel_drag();
                 self.form.poll.dragging = None;
             }
             Action::ToggleFolder(folder) => self.toggle_folder(folder),
@@ -768,7 +765,11 @@ impl App {
             Action::Connect => {}
             Action::ChangePassword => self.change_password(),
             Action::Input(_, _) if self.user == 0 && self.client.is_some() => {}
+            Action::Quick(sidebar::QuickAction::Arrow(up)) if self.moves_rows() => {
+                return self.people_update(panels::people::PeopleAction::Arrow(up));
+            }
             Action::Quick(action) => return self.quick_update(action),
+            Action::People(action) => return self.people_update(action),
             Action::Input(field, value) => {
                 self.input(field, value);
                 if matches!(field, Field::Filter) {
@@ -790,7 +791,9 @@ impl App {
                     }
                     refresh |= self.quick.invalidated(self.quick_scope, &event);
                     tasks.push(self.media_event(&event));
+                    let people = event.clone();
                     tasks.push(self.event(event));
+                    tasks.push(self.people_event(&people));
                     self.sync_sidebar_menu();
                     self.sync_message_menu();
                     self.sync_ballots();
@@ -1155,8 +1158,6 @@ impl App {
             Field::Search => &mut self.form.search,
             Field::StartDate => &mut self.search.since,
             Field::EndDate => &mut self.search.until,
-            Field::Remark => &mut self.form.remark,
-            Field::Group => &mut self.form.group,
             Field::Title => &mut self.form.title,
             Field::Notice => &mut self.form.notice,
             Field::About => &mut self.form.about,

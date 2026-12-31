@@ -458,6 +458,42 @@ impl Kit {
             .look(self, look)
     }
 
+    /// 申请列表里的圆角小按钮，`requestButton`。
+    pub(crate) fn pill<'a>(
+        self,
+        label: &'a str,
+        primary: bool,
+        action: Option<crate::Action>,
+    ) -> Press<'a> {
+        let text = if primary {
+            self.semibold(label, Size::Meta)
+        } else {
+            self.text(label, Size::Meta)
+        };
+        let radius = self.metrics().radius.request_pill;
+        let c = self.colors();
+        press(iced::widget::container(text).center(iced::Fill))
+            .width(78)
+            .height(f32::from(self.metrics().control.button))
+            .on_press_maybe(action)
+            .paint(move |status, focused| {
+                let look = if primary { Look::Primary } else { Look::Action };
+                let mut face = self.face(look, status, focused);
+                face.border.radius = radius.into();
+                if !primary {
+                    let fill = match status {
+                        Status::Hovered | Status::Pressed => c.selected,
+                        _ => c.subtle,
+                    };
+                    face.background = Some(crate::appearance::rgb(fill).into());
+                    if !focused {
+                        face.border.color = Color::TRANSPARENT;
+                    }
+                }
+                face
+            })
+    }
+
     /// 只有图标的按钮，`hint` 是悬停提示。
     pub(crate) fn tool<'a>(
         self,

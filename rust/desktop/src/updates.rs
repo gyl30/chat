@@ -5,7 +5,7 @@ use chat_client::{
 };
 
 impl App {
-    fn reload_contacts(&mut self) {
+    pub(super) fn reload_contacts(&mut self) {
         for method in [
             "get_contacts",
             "get_friend_requests",
@@ -134,24 +134,30 @@ impl App {
     }
 
     pub fn show(&mut self, dialog: Dialog) -> Task<Action> {
+        let dialog = match dialog {
+            Dialog::Room(id) if self.access(id) == Access::Direct => {
+                Dialog::User(number(&find(&self.data.conversations, id)["user"]))
+            }
+            dialog => dialog,
+        };
+        let dialog = match dialog {
+            Dialog::User(user) if user == self.user => Dialog::Profile,
+            dialog => dialog,
+        };
+        let opened = match self.open_people(&dialog) {
+            Ok(opened) => opened,
+            Err(reason) => {
+                self.fail(reason);
+                return Task::none();
+            }
+        };
         self.media.stop();
         self.form.members.clear();
         match &dialog {
             Dialog::Channels => self.browse_channels(false),
-            Dialog::Friends => {
-                self.form.search.clear();
-                self.data.users.clear();
-                self.reload_contacts()
-            }
             Dialog::CreateGroup => {
                 self.form.title.clear();
                 self.form.token.clear()
-            }
-            &Dialog::User(user) => {
-                self.form.remark =
-                    string(&find(items(&self.data.contacts["users"]), user)["remark"]).into();
-                self.data.profile = Value::Null;
-                self.call("get_user_profile", json!({"user":user}));
             }
             Dialog::Settings => {
                 self.call("get_user_profile", json!({"user":self.user}));
@@ -179,8 +185,16 @@ impl App {
             }
             _ => {}
         }
+        let opened = if matches!(dialog, Dialog::Prompt(_)) {
+            Self::focus_prompt()
+        } else {
+            opened
+        };
         self.push_dialog(dialog);
-        operation::snap_to("panels", iced::widget::scrollable::RelativeOffset::START)
+        Task::batch([
+            operation::snap_to("panels", iced::widget::scrollable::RelativeOffset::START),
+            opened,
+        ])
     }
 
     /// 关闭最上层弹窗；全部关闭后回到输入框。
@@ -622,7 +636,6 @@ impl App {
                     self.data.join_requests = items(&r["requests"]).to_vec()
                 }
             }
-            "search_users" => self.data.users = items(&r["users"]).to_vec(),
             "message_search_scopes" => self.search.scopes = items(&r).to_vec(),
             "search_all_messages" => {
                 self.search.previous = p.clone();
@@ -677,26 +690,7 @@ impl App {
                     self.reload_bookmarks();
                 }
             }
-            "send_friend_request"
-            | "respond_friend_request"
-            | "remove_contact"
-            | "set_friend_remark"
-            | "create_friend_group"
-            | "rename_friend_group"
-            | "delete_friend_group"
-            | "move_friend"
-            | "block_user"
-            | "unblock_user" => {
-                self.notify(if method == "send_friend_request" {
-                    "已提交好友申请"
-                } else {
-                    "已更新联系人"
-                });
-                self.reload_contacts();
-                if method == "remove_contact" {
-                    self.dialogs.retain(|open| !matches!(open, Dialog::User(_)))
-                }
-            }
+            "respond_friend_request" | "unblock_user" => self.reload_contacts(),
             "open_direct_conversation" | "create_group" | "join_group" => {
                 if r["state"] == "pending" || number(&r["conversation"]) <= 0 {
                     self.notify("已提交入群申请")
@@ -708,8 +702,6 @@ impl App {
                 if r["id"] == self.user {
                     self.form.nickname = string(&r["nickname"]).into();
                     self.form.signature = string(&r["signature"]).into();
-                } else {
-                    self.data.profile = r
                 }
             }
             "set_user_profile" => {

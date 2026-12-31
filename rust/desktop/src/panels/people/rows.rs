@@ -1,0 +1,139 @@
+use super::*;
+use iced::{
+    Rectangle, Vector,
+    advanced::widget::{Id, Operation, operation::Outcome, operation::Scrollable},
+};
+
+/// 可以用方向键移动的列表。
+pub(super) struct Rows {
+    pub scroll: &'static str,
+    pub search: &'static str,
+    pub ids: Vec<String>,
+}
+
+/// 按方向键之后的当前行，None 表示回到搜索框。
+fn step<'a>(ids: &'a [String], current: Option<&str>, up: bool) -> Option<&'a String> {
+    let at = current.and_then(|id| ids.iter().position(|row| row == id));
+    match (at, up) {
+        (None, true) | (Some(0), true) => None,
+        (None, false) => ids.first(),
+        (Some(at), true) => ids.get(at - 1),
+        (Some(at), false) => ids.get(at + 1).or(ids.last()),
+    }
+}
+
+/// 把一行滚动到列表的可见范围内。
+struct Reveal {
+    list: Id,
+    row: Id,
+    view: Rectangle,
+    bounds: Option<Rectangle>,
+}
+
+impl Operation<Action> for Reveal {
+    fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation<Action>)) {
+        visit(self);
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        _: Rectangle,
+        offset: Vector,
+        _: &mut dyn Scrollable,
+    ) {
+        if id == Some(&self.list) {
+            self.view = bounds + offset;
+        }
+    }
+
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        if id == Some(&self.row) {
+            self.bounds = Some(bounds);
+        }
+    }
+
+    fn finish(&self) -> Outcome<Action> {
+        let Some(row) = self.bounds else {
+            return Outcome::None;
+        };
+        let top = row.y - self.view.y;
+        let y = top.min(0.) + (top + row.height - self.view.height).max(0.);
+        if y == 0. {
+            return Outcome::None;
+        }
+        Outcome::Chain(Box::new(
+            iced::advanced::widget::operation::scrollable::scroll_by(
+                self.list.clone(),
+                operation::AbsoluteOffset { x: 0., y },
+            ),
+        ))
+    }
+}
+
+impl App {
+    fn rows(&self) -> Option<Rows> {
+        match self.dialog()? {
+            Dialog::Friends => Some(self.friend_rows()),
+            Dialog::AddFriend => Some(self.found_rows()),
+            Dialog::Groups => Some(self.group_rows()),
+            _ => None,
+        }
+    }
+
+    /// 方向键现在应该移动弹窗中的列表，而不是会话列表。
+    pub(crate) fn moves_rows(&self) -> bool {
+        self.rows().is_some()
+    }
+
+    pub(super) fn move_row(&mut self, up: bool) -> Task<Action> {
+        let Some(rows) = self.rows() else {
+            return Task::none();
+        };
+        let next = step(&rows.ids, self.people.current.as_deref(), up).cloned();
+        self.people.current.clone_from(&next);
+        match next {
+            Some(row) => {
+                operation::focus(row.clone()).chain(iced::advanced::widget::operate(Reveal {
+                    list: rows.scroll.into(),
+                    row: row.into(),
+                    view: Rectangle::default(),
+                    bounds: None,
+                }))
+            }
+            None => operation::focus(rows.search),
+        }
+    }
+
+    /// 给列表行加上 id 和当前行外观。Tab 只停在当前行，没有当前行时停在第一行。
+    pub(super) fn list_row<'a>(&self, row: Press<'a>, id: String, first: bool) -> Press<'a> {
+        let current = self.people.current.as_ref();
+        let selected = current == Some(&id);
+        let row = row.paint(self.kit().list_row(selected));
+        let row = if selected || (first && current.is_none()) {
+            row
+        } else {
+            row.skip_focus()
+        };
+        row.id(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arrows_start_at_the_first_row_and_return_to_the_search_field() {
+        let ids = ["a", "b"].map(String::from);
+        assert_eq!(step(&ids, None, false), Some(&ids[0]));
+        assert_eq!(step(&ids, Some("a"), false), Some(&ids[1]));
+        assert_eq!(step(&ids, Some("b"), false), Some(&ids[1]));
+        assert_eq!(step(&ids, Some("b"), true), Some(&ids[0]));
+        assert_eq!(step(&ids, Some("a"), true), None);
+        assert_eq!(step(&ids, None, true), None);
+        assert_eq!(step(&ids, Some("filtered"), false), Some(&ids[0]));
+        assert_eq!(step(&[], None, false), None);
+    }
+}
