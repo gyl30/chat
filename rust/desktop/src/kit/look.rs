@@ -202,6 +202,17 @@ pub enum Cap {
 }
 
 /// 按钮种类，每一种对应 Qt 样式表里的一组规则。
+/// 主菜单抽屉里不属于控件的颜色。
+pub(crate) struct Drawer {
+    pub fill: Color,
+    pub edge: Color,
+    pub divider: Color,
+    pub name: Color,
+    pub username: Color,
+    /// 账号一栏底部的高度和颜色。
+    pub line: Option<(f32, Color)>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Look {
     /// 弹窗里的普通按钮。
@@ -278,8 +289,18 @@ impl Kit {
             } else {
                 Look::Row
             };
-            self.face(look, status, false)
+            self.row_face(look, status, false)
         }
+    }
+
+    /// 在线圆点的描边取自行的文字颜色，这里把它设为行的底色。
+    pub(super) fn row_face(self, look: Look, status: Status, focused: bool) -> Face {
+        let mut face = self.face(look, status, focused);
+        face.text = Some(match face.background {
+            Some(iced::Background::Color(fill)) => fill,
+            _ => rgb(self.colors().panel),
+        });
+        face
     }
 
     /// 当前主题的外观表，只有经典主题才有。
@@ -435,6 +456,29 @@ impl Kit {
                 .style(move |_| container::background(skin::color(shade)))
                 .into(),
             None => label.into(),
+        }
+    }
+
+    pub(crate) fn drawer_look(self) -> Drawer {
+        let c = self.colors();
+        let Some(skin) = self.classic() else {
+            return Drawer {
+                fill: rgb(c.surface),
+                edge: rgb(c.border),
+                divider: rgb(c.border),
+                name: rgb(c.text),
+                username: rgb(c.text_secondary),
+                line: None,
+            };
+        };
+        let drawer = &skin.drawer;
+        Drawer {
+            fill: skin::color(drawer.fill),
+            edge: skin::color(drawer.edge),
+            divider: drawer.divider.map_or(rgb(c.border), skin::color),
+            name: skin::color(drawer.name),
+            username: skin::color(drawer.username),
+            line: Some((f32::from(drawer.line.0), skin::color(drawer.line.1))),
         }
     }
 

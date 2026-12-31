@@ -5,7 +5,7 @@ use super::{
 use crate::{Action, appearance::rgb};
 use chat_theme::Rgb;
 use iced::{
-    Background, Center, Color, Element, Fill, Length, Padding, Rectangle,
+    Center, Color, Element, Fill, Length, Padding, Rectangle,
     advanced::{
         Layout, Renderer as _, Widget,
         layout::{Limits, Node},
@@ -236,14 +236,7 @@ impl Kit {
             .width(Fill)
             .height(f32::from(person.height))
             .padding(Padding::from([0., SIDE]))
-            .paint(move |status, focused| {
-                let mut face = self.face(Look::Row, status, focused);
-                face.text = Some(match face.background {
-                    Some(Background::Color(fill)) => fill,
-                    _ => rgb(c.panel),
-                });
-                face
-            })
+            .paint(move |status, focused| self.row_face(Look::Row, status, focused))
     }
 
     /// 下拉框。`options` 是按显示顺序排列的选项，当前项显示在框内。

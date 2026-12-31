@@ -39,7 +39,7 @@ fn pick(font: &'static chat_theme::Font, weight: u16) -> iced::Font {
     };
     let nearest = weights
         .iter()
-        .min_by_key(|&&installed| (installed.abs_diff(weight), installed));
+        .min_by_key(|&&installed| (installed.abs_diff(weight), std::cmp::Reverse(installed)));
     iced::Font {
         weight: match nearest {
             Some(..=149) => Weight::Thin,

@@ -7,12 +7,14 @@ use iced::{
     window::{self, Direction},
 };
 
-const CHAT_SIZE: Size = Size::new(1080., 740.);
-const CHAT_MIN: Size = Size::new(900., 600.);
 const SYSTEM_BAR: bool = cfg!(target_os = "macos");
 
+fn sizes() -> &'static chat_theme::Window {
+    &chat_theme::Preference::Light.theme(false).metrics.window
+}
+
 pub fn login_size() -> Size {
-    let m = &chat_theme::Preference::Light.theme(false).metrics.window;
+    let m = sizes();
     Size::new(m.login_width.into(), m.login_height.into())
 }
 
@@ -99,15 +101,20 @@ impl App {
     pub fn switch_page(&self) -> Task<Action> {
         let login = self.user == 0;
         self.with_window(|id| {
-            let target = if login { login_size() } else { CHAT_SIZE };
+            let m = sizes();
+            let (target, least) = if login {
+                (login_size(), login_size())
+            } else {
+                (
+                    Size::new(m.chat_width.into(), m.chat_height.into()),
+                    Size::new(m.chat_min_width.into(), m.chat_min_height.into()),
+                )
+            };
             window::size(id).then(move |size| {
                 window::position(id).then(move |origin| {
                     let mut updates = window::maximize(id, false)
                         .chain(window::set_max_size(id, None))
-                        .chain(window::set_min_size(
-                            id,
-                            Some(if login { target } else { CHAT_MIN }),
-                        ));
+                        .chain(window::set_min_size(id, Some(least)));
                     if let Some(origin) = origin {
                         let center = Point::new(
                             origin.x + (size.width - target.width) / 2.,

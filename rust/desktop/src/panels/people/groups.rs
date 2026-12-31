@@ -154,7 +154,8 @@ impl App {
         let content = row![
             self.avatar_sized(name(room), id, true, sizes.group_avatar),
             column![
-                kit.semibold(title, Size::Title),
+                kit.semibold(title, Size::Title)
+                    .color(crate::appearance::rgb(kit.colors().text)),
                 kit.secondary(detail, Size::Meta)
             ]
             .spacing(2)

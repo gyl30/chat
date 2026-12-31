@@ -278,7 +278,7 @@ impl App {
             text(chat_theme::initial(name))
                 .size(letter.unwrap_or((f32::from(size) * 9. / 22.).floor()))
                 .color(view::rgb(skin.colors.avatar_text))
-                .font(appearance::semibold(&skin.metrics.font)),
+                .font(self.kit().semibold_font()),
         )
         .center(f32::from(size))
         .style(move |_| container::background(view::rgb(background)).border(border))

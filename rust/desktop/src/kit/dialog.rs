@@ -181,6 +181,7 @@ impl Kit {
             Some(strip) => {
                 let corner = f32::from(sizes.radius.dialog);
                 press(line.height(height + padding.top + padding.bottom))
+                    .width(Fill)
                     .skip_focus()
                     .paint(move |_, _| strip.face(corner))
                     .into()
