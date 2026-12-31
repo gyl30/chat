@@ -28,6 +28,7 @@
 #include <QTextBrowser>
 #include <QTimer>
 #include <QScrollBar>
+#include <QSet>
 #include <QEventLoop>
 #include <cassert>
 #include <iostream>
@@ -241,7 +242,7 @@ static void check_display_roles()
     }
     for (bool group : {false, true})
     {
-        model.reset(1, group);
+        model.reset(1, group ? chat::conversation_kind::kGroup : chat::conversation_kind::kDirect);
         model.set_members({member_data{.id = 2, .username = "bob", .avatar = {}}, member_data{.id = 3, .username = "carol", .avatar = {}}});
         message_data outgoing_message;
         outgoing_message.id = 1;
@@ -279,7 +280,7 @@ static void check_display_roles()
     m.conversation = 1;
     for (bool group : {false, true})
     {
-        model.reset(1, group);
+        model.reset(1, group ? chat::conversation_kind::kGroup : chat::conversation_kind::kDirect);
         for (auto state : {message_model::kWaiting, message_model::kSending, message_model::kFailed})
         {
             for (bool attachment : {false, true})
@@ -343,7 +344,65 @@ static void check_code_cards(QFont const& font)
     assert(number == expected.size() && doc.size().width() <= 240);
 }
 
-static void check_multiline_selection(bool markdown)
+static void check_channel_posts()
+{
+    message_model model;
+    model.set_self_user(1);
+    model.reset(7, chat::conversation_kind::kChannel);
+    message_data post;
+    post.conversation = 7;
+    post.timestamp = 1736942400000;
+    post.text = QStringLiteral("频道时间条 · 普通文本与 Markdown");
+    for (int id = 1; id <= 9; ++id)
+    {
+        post.id = id;
+        post.from = id == 9 ? 1 : 2;
+        post.edited_at = id == 9 ? post.timestamp + 5000 : 0;
+        assert(model.add_message(post));
+    }
+    model.set_read_message(2, 9);
+    const auto own = model.index(8);
+    assert(own.data(message_model::kChannelRole).toBool());
+    assert(!own.data(message_model::kReadRole).toBool());
+    const auto summary = own.data(Qt::AccessibleTextRole).toString();
+    assert(!summary.contains("已读") && !summary.contains("已编辑"));
+    message_delegate delegate;
+    for (int width : {360, 960})
+    {
+        QStyleOptionViewItem option;
+        option.rect = QRect(0, 0, width, 1);
+        auto draw = [&](QModelIndex const& index)
+        {
+            option.rect.setHeight(delegate.sizeHint(option, index).height());
+            QImage image(option.rect.size(), QImage::Format_RGB32);
+            image.fill(Qt::magenta);
+            QPainter painter(&image);
+            delegate.paint(&painter, option, index);
+            painter.end();
+            return image;
+        };
+        const auto image = draw(own);
+        assert(image == draw(model.index(1)));
+        QSet<QRgb> backgrounds;
+        for (int row = 1; row <= 7; ++row)
+        {
+            const auto post_image = draw(model.index(row));
+            const auto color = post_image.pixelColor(0, post_image.height() - 1);
+            assert(color != themed("surface"));
+            assert(color == post_image.pixelColor(width - 1, post_image.height() - 1));
+            backgrounds.insert(color.rgb());
+        }
+        assert(backgrounds.size() == 7);
+        assert(message_delegate::on_separator(option, own, {width / 2, 10}));
+        assert(!message_delegate::on_separator(option, own, {width / 2, image.height() - 1}));
+        for (const auto x : {0, width - 1})
+        {
+            assert(image.pixelColor(x, 10) == themed("canvas"));
+        }
+    }
+}
+
+static void check_multiline_selection(bool markdown, bool channel = false)
 {
     chat_widget chat({});
     chat.resize(1040, 700);
@@ -351,6 +410,7 @@ static void check_multiline_selection(bool markdown)
     chat.set_connection_available(true);
     conversation_data conversation;
     conversation.id = 7;
+    conversation.kind = channel ? chat::conversation_kind::kChannel : chat::conversation_kind::kDirect;
     conversation.username = "target";
     chat.apply_conversations({.user = 1, .complete = true, .conversations = {conversation}});
     chat.open_conversation(conversation);
@@ -382,7 +442,7 @@ static void check_multiline_selection(bool markdown)
     view.initViewItemOption(&option);
     option.rect = view.visualRect(index);
     auto const& sizes = chat_theme::metrics().message;
-    const int x = option.rect.left() + sizes.side_margin + sizes.avatar_skip + sizes.padding_horizontal + 1;
+    const int x = option.rect.left() + (channel ? 20 : sizes.side_margin + sizes.avatar_skip + sizes.padding_horizontal) + 1;
     auto link_start = [&](QUrl const& url)
     {
         QRect link;
@@ -435,7 +495,7 @@ static void check_message_avatars(QListView& view, message_delegate& delegate)
     {
         message_model model;
         model.set_self_user(1);
-        model.reset(7, group);
+        model.reset(7, group ? chat::conversation_kind::kGroup : chat::conversation_kind::kDirect);
         for (int i = 0; i < 5; ++i)
         {
             message_data item;
@@ -480,7 +540,7 @@ static void check_card_actions(QListView& view, message_delegate& delegate)
 {
     message_model model;
     model.set_self_user(1);
-    model.reset(7, true);
+    model.reset(7, chat::conversation_kind::kGroup);
     message_data item;
     item.conversation = 7;
     item.from = 2;
@@ -604,6 +664,7 @@ int main(int argc, char** argv)
     app.setFont(large);
     check_multiline_selection(false);
     check_multiline_selection(true);
+    check_multiline_selection(true, true);
     app.setFont(original);
     std::cout << "PASS scrolled plain text and Markdown, delayed cross-line drags in both directions, clipboard and word selection\n";
     chat_widget chat({});
@@ -653,6 +714,7 @@ int main(int argc, char** argv)
     for (auto theme : {chat_appearance::kLight, chat_appearance::kDark})
     {
         theme_manager::instance().set_appearance(theme);
+        check_channel_posts();
         auto ranges = message_links(item.text);
         assert(ranges.size() == 2 && ranges.front().format.foreground().color() == themed("link"));
         assert(message_links("xhttps://bad http:// https:///missing file:///x").empty());

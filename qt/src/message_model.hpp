@@ -2,6 +2,7 @@
 #define CHAT_QT_SRC_MESSAGE_MODEL_HPP
 
 #include <limits>
+#include <chat/conversation.hpp>
 
 #include <QAbstractListModel>
 #include <QPixmap>
@@ -27,6 +28,7 @@ class message_model final : public QAbstractListModel
     {
         kIdRole = Qt::UserRole + 1,
         kUnreadBoundaryRole,
+        kChannelRole,
         kFromRole,
         kTimestampRole,
         kTextRole,
@@ -91,7 +93,7 @@ class message_model final : public QAbstractListModel
     void set_downloads(download_tasks& downloads);
     void set_voice_player(voice_player const& player);
     void set_self_user(qint64 user);
-    void reset(qint64 conversation, bool group = false);
+    void reset(qint64 conversation, chat::conversation_kind kind = chat::conversation_kind::kDirect);
     void set_pending(QList<pending_message> pending);
     void discard_through(qint64 floor);
     void begin_page() { page_changes_.emplace(); }
@@ -145,7 +147,9 @@ class message_model final : public QAbstractListModel
     qint64 unread_boundary_ = 0;
     qint64 self_user_ = 0;
     qint64 conversation_ = 0;
-    bool group_ = false;
+    chat::conversation_kind kind_ = chat::conversation_kind::kDirect;
+    bool group() const { return kind_ == chat::conversation_kind::kGroup; }
+    bool channel() const { return kind_ == chat::conversation_kind::kChannel; }
     QSet<qint64> pending_polls_;
     QHash<qint64, qint64> poll_drafts_;
     read_positions read_positions_;

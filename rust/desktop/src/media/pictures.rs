@@ -53,7 +53,7 @@ impl App {
     }
 
     /// 消息中的图片，没有图片时为空。
-    pub(crate) fn picture(&self, message: &Value) -> Option<Ui<'_>> {
+    pub(crate) fn picture(&self, message: &Value, channel: bool) -> Option<Ui<'_>> {
         let status = self.picture_status(message)?;
         let id = number(&message["id"]);
         let content: Ui<'_> = match self.media.pictures.get(id) {
@@ -67,7 +67,11 @@ impl App {
         };
         let [width, height] = thumbnails::SIZE.map(f32::from);
         let frame = iced::widget::container(content)
-            .width(width)
+            .width(if channel {
+                Fill
+            } else {
+                iced::Length::Fixed(width)
+            })
             .height(height)
             .style(|theme| {
                 iced::widget::container::background(appearance::rgb(

@@ -1848,7 +1848,7 @@ void chat_widget::open_conversation(conversation_data conversation)
     update_chat_header(active_username_);
     message_search_action_->setEnabled(connection_available_);
     selection_->set_selecting(false);
-    messages_->reset(active_conversation_, active_group());
+    messages_->reset(active_conversation_, active_kind_);
     composer_->load_draft_reply();
     show_outgoing();
     update_pinned_message();

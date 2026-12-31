@@ -129,9 +129,10 @@ impl App {
         if group && let Some(mid) = c["pinned_message"]["id"].as_i64() {
             top = top.push(self.pinned_bar(&c["pinned_message"], mid));
         }
-        let mut history = column![]
-            .width(Fill)
-            .padding([0, metrics.message.side_margin]);
+        let mut history = column![].width(Fill);
+        if !access.channel() {
+            history = history.padding([0, metrics.message.side_margin]);
+        }
         if self.timeline.has_more
             && let Some(first) = self.timeline.messages.first()
         {
@@ -139,7 +140,7 @@ impl App {
             history =
                 history.push(container(rpc("查看更早消息", "get_messages", params)).center_x(Fill))
         }
-        history = self.history(history, group);
+        history = self.history(history, access);
         if self.timeline.has_newer
             && let Some(last) = self.timeline.messages.last()
         {
@@ -147,12 +148,14 @@ impl App {
             history =
                 history.push(container(rpc("查看后续消息", "get_messages", params)).center_x(Fill))
         }
-        for pending in self
+        for (offset, pending) in self
             .pending
             .iter()
             .filter(|p| p.params["conversation"] == id)
+            .enumerate()
         {
-            history = history.push(self.pending_bubble(pending));
+            let position = self.timeline.messages.len() + offset;
+            history = history.push(self.pending_bubble(pending, access.channel(), position));
         }
         if let Some(tasks) = self.file_tasks(Some(id)) {
             history = history.push(tasks)

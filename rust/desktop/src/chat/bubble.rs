@@ -2,11 +2,24 @@ use super::*;
 use chat_client::Receipt;
 use iced::{
     Alignment::{End, Start},
-    Padding, border,
+    Color, Padding, border,
     widget::{column, stack, svg},
 };
 
 const GROUP_INTERVAL_MS: i64 = 5 * 60 * 1000;
+
+fn channel_background(surface: Color, position: usize) -> Color {
+    const TINTS: [u32; 7] = [
+        0x3284eb, 0xeea029, 0x13ae87, 0x8e5ad7, 0x8ab638, 0x1ba9cf, 0xe85581,
+    ];
+    let tint = rgb(chat_theme::Rgb(TINTS[position % TINTS.len()]));
+    let mix = |base: f32, tone: f32| base + (tone - base) * (20. / 255.);
+    Color::from_rgb(
+        mix(surface.r, tint.r),
+        mix(surface.g, tint.g),
+        mix(surface.b, tint.b),
+    )
+}
 
 fn same_group(previous: &Value, current: &Value, new_day: bool, unread: bool) -> bool {
     let start = number(&previous["timestamp"]);
@@ -97,7 +110,7 @@ impl App {
     pub(super) fn history<'a>(
         &'a self,
         mut history: iced::widget::Column<'a, Action>,
-        group: bool,
+        access: Access,
     ) -> iced::widget::Column<'a, Action> {
         let today = chrono::Local::now().date_naive();
         let metrics = &self.skin().metrics.message;
@@ -112,10 +125,11 @@ impl App {
                 let unread = Some(number(&msg["id"])) == self.timeline.first_unread;
                 (msg, day, unread)
             })
+            .enumerate()
             .peekable();
         let mut previous_day = None;
         let mut attached = false;
-        while let Some((msg, day, unread)) = messages.next() {
+        while let Some((position, (msg, day, unread))) = messages.next() {
             let new_day = day != previous_day;
             if new_day && let Some(day) = day {
                 let label = if today == day {
@@ -151,10 +165,13 @@ impl App {
                         .style(|t| container::background(rgb(skin(t).colors.day_pill))),
                 );
             }
-            let continues = messages.peek().is_some_and(|(next, next_day, boundary)| {
-                same_group(msg, next, day != *next_day, *boundary)
-            });
-            history = history.push(self.bubble(msg, group, attached, continues, clock));
+            let continues = !access.channel()
+                && messages
+                    .peek()
+                    .is_some_and(|(_, (next, next_day, boundary))| {
+                        same_group(msg, next, day != *next_day, *boundary)
+                    });
+            history = history.push(self.bubble(msg, access, attached, continues, clock, position));
             attached = continues;
             previous_day = day;
         }
@@ -164,10 +181,11 @@ impl App {
     fn bubble(
         &self,
         m: &Value,
-        group: bool,
+        access: Access,
         attached: bool,
         continues: bool,
         clock: iced::Length,
+        position: usize,
     ) -> Ui<'_> {
         let id = number(&m["id"]);
         let mine = m["from"] == self.user;
@@ -177,43 +195,9 @@ impl App {
         let metrics = &self.skin().metrics.message;
         let font = &self.skin().metrics.font;
         let deleted = m["deleted"] == true;
-        let mut label = date(&m["timestamp"], "%H:%M");
-        if number(&m["edited_at"]) > 0 && !deleted {
-            label = format!("已编辑 {label}")
-        }
-        let timestamp = if label.len() == "00:00".len() {
-            text(label).width(clock).wrapping(text::Wrapping::None)
-        } else {
-            text(label)
-        };
-        let timestamp = timestamp
-            .font(appearance::text_font(font))
-            .size(f32::from(font.small))
-            .style(|t| text::Style {
-                color: Some(rgb(skin(t).colors.message_muted)),
-            });
-        let mut timestamp = row![timestamp].align_y(Center).spacing(3);
-        if let Some(receipt) = self.timeline.receipts.status(id, mine, deleted) {
-            let (path, color) = match receipt {
-                Receipt::Sent => (
-                    include_bytes!("sent.svg").as_slice(),
-                    self.skin().colors.message_muted,
-                ),
-                Receipt::Read => (
-                    include_bytes!("read.svg").as_slice(),
-                    self.skin().colors.read,
-                ),
-            };
-            timestamp = timestamp.push(
-                svg(svg::Handle::from_memory(path))
-                    .width(17)
-                    .height(12)
-                    .style(move |_, _| svg::Style {
-                        color: Some(rgb(color)),
-                    }),
-            );
-        }
-        let show_avatar = !continues && !deleted;
+        let channel = access.channel();
+        let timestamp = (!channel).then(|| self.message_metadata(m, clock));
+        let show_avatar = !channel && !continues && !deleted;
         let tail_width = if show_avatar {
             tail_width(metrics, mine)
         } else {
@@ -225,7 +209,7 @@ impl App {
                 .push(row![hint("消息已撤回"), timestamp].spacing(f32::from(metrics.time_gap)))
         } else {
             let mut inner = column![].spacing(f32::from(metrics.name_gap));
-            if group && !mine && !attached {
+            if access == Access::Group && !mine && !attached {
                 inner = inner.push(
                     text(name(m).to_owned())
                         .size(f32::from(font.body))
@@ -265,7 +249,7 @@ impl App {
                 id,
                 on_click: select.clone(),
             };
-            let picture = self.picture(m);
+            let picture = self.picture(m, channel);
             let rendered: Ui<'_> = if picture.is_some() {
                 message.plain(string(&m["caption"]), font)
             } else if let Some(markdown) = self.timeline.markdown.get(&id) {
@@ -275,29 +259,7 @@ impl App {
             } else {
                 message.plain(string(&m["text"]), font)
             };
-            let body = row![rendered, timestamp]
-                .spacing(f32::from(metrics.time_gap))
-                .align_y(End)
-                .wrap()
-                .vertical_spacing(2)
-                .align_x(End);
-            let corner = |joined| {
-                if joined {
-                    f32::from(metrics.attached_radius)
-                } else {
-                    f32::from(metrics.radius)
-                }
-            };
-            let radius = border::radius(f32::from(metrics.radius));
-            let radius = if mine {
-                radius
-                    .top_right(corner(attached))
-                    .bottom_right(corner(continues))
-            } else {
-                radius
-                    .top_left(corner(attached))
-                    .bottom_left(corner(continues))
-            };
+            let inner = inner.push(picture);
             let colors = &self.skin().colors;
             let fill = rgb(if selected {
                 colors.selected
@@ -306,26 +268,24 @@ impl App {
             } else {
                 colors.bubble_in
             });
-            let mut contents = row![inner.push(picture).push(body)];
-            if show_avatar {
-                let padding = u16::from(metrics.padding_vertical) * 2;
-                contents = contents.push(
-                    space::vertical().height(f32::from(metrics.avatar.saturating_sub(padding))),
-                );
-            }
-            let bubble = container(contents)
-                .padding([
-                    u16::from(metrics.padding_vertical),
-                    u16::from(metrics.padding_horizontal),
-                ])
-                .style(move |theme: &Theme| container::Style {
-                    background: Some(fill.into()),
-                    text_color: Some(theme.palette().text),
-                    border: border::rounded(radius)
-                        .width(if selected { 2 } else { 0 })
-                        .color(rgb(skin(theme).colors.focus)),
-                    ..Default::default()
-                });
+            let bubble: Ui<'_> = if let Some(timestamp) = timestamp {
+                let body = row![rendered, timestamp]
+                    .spacing(f32::from(metrics.time_gap))
+                    .align_y(End)
+                    .wrap()
+                    .vertical_spacing(2)
+                    .align_x(End);
+                self.chat_bubble(
+                    inner.push(body).into(),
+                    mine,
+                    attached,
+                    continues,
+                    selected,
+                    fill,
+                )
+            } else {
+                inner.push(rendered).width(Fill).into()
+            };
             let mut bubble = iced::widget::mouse_area(bubble)
                 .on_press(select.clone())
                 .on_right_press(Action::Context(id))
@@ -366,6 +326,17 @@ impl App {
                 ));
             }
         }
+        if channel {
+            return container(self.channel_post(
+                &m["timestamp"],
+                content.into(),
+                selected,
+                position,
+            ))
+            .id(reading::bubble(id))
+            .width(Fill)
+            .into();
+        }
         let align = if mine { End } else { Start };
         let body =
             container(content.align_x(align)).max_width(f32::from(metrics.max_width + tail_width));
@@ -399,8 +370,144 @@ impl App {
         .into()
     }
 
+    fn message_metadata(&self, m: &Value, clock: iced::Length) -> Ui<'static> {
+        let id = number(&m["id"]);
+        let mine = m["from"] == self.user;
+        let deleted = m["deleted"] == true;
+        let font = &self.skin().metrics.font;
+        let mut label = date(&m["timestamp"], "%H:%M");
+        if number(&m["edited_at"]) > 0 && !deleted {
+            label = format!("已编辑 {label}")
+        }
+        let timestamp = if label.len() == "00:00".len() {
+            text(label).width(clock).wrapping(text::Wrapping::None)
+        } else {
+            text(label)
+        };
+        let timestamp = timestamp
+            .font(appearance::text_font(font))
+            .size(f32::from(font.small))
+            .style(|t| text::Style {
+                color: Some(rgb(skin(t).colors.message_muted)),
+            });
+        let mut timestamp = row![timestamp].align_y(Center).spacing(3);
+        if let Some(receipt) = self.timeline.receipts.status(id, mine, deleted) {
+            let (path, color) = match receipt {
+                Receipt::Sent => (
+                    include_bytes!("sent.svg").as_slice(),
+                    self.skin().colors.message_muted,
+                ),
+                Receipt::Read => (
+                    include_bytes!("read.svg").as_slice(),
+                    self.skin().colors.read,
+                ),
+            };
+            timestamp = timestamp.push(
+                svg(svg::Handle::from_memory(path))
+                    .width(17)
+                    .height(12)
+                    .style(move |_, _| svg::Style {
+                        color: Some(rgb(color)),
+                    }),
+            );
+        }
+        timestamp.into()
+    }
+
+    fn chat_bubble<'a>(
+        &self,
+        contents: Ui<'a>,
+        mine: bool,
+        attached: bool,
+        continues: bool,
+        selected: bool,
+        fill: iced::Color,
+    ) -> Ui<'a> {
+        let metrics = &self.skin().metrics.message;
+        let corner = |joined| {
+            if joined {
+                f32::from(metrics.attached_radius)
+            } else {
+                f32::from(metrics.radius)
+            }
+        };
+        let radius = border::radius(f32::from(metrics.radius));
+        let radius = if mine {
+            radius
+                .top_right(corner(attached))
+                .bottom_right(corner(continues))
+        } else {
+            radius
+                .top_left(corner(attached))
+                .bottom_left(corner(continues))
+        };
+        let mut contents = row![contents];
+        if !continues {
+            let padding = u16::from(metrics.padding_vertical) * 2;
+            contents = contents
+                .push(space::vertical().height(f32::from(metrics.avatar.saturating_sub(padding))));
+        }
+        let bubble = container(contents)
+            .padding([
+                u16::from(metrics.padding_vertical),
+                u16::from(metrics.padding_horizontal),
+            ])
+            .style(move |theme: &Theme| container::Style {
+                background: Some(fill.into()),
+                text_color: Some(theme.palette().text),
+                border: border::rounded(radius)
+                    .width(if selected { 2 } else { 0 })
+                    .color(rgb(skin(theme).colors.focus)),
+                ..Default::default()
+            });
+        bubble.into()
+    }
+
+    fn channel_post<'a>(
+        &self,
+        time: &Value,
+        content: Ui<'a>,
+        selected: bool,
+        position: usize,
+    ) -> Ui<'a> {
+        let font = &self.skin().metrics.font;
+        let label = if time.is_null() {
+            String::new()
+        } else {
+            date(time, "%H:%M")
+        };
+        let band = container(
+            text(label)
+                .font(appearance::semibold(font))
+                .size(f32::from(font.meta))
+                .style(|t| text::Style {
+                    color: Some(secondary(t)),
+                }),
+        )
+        .padding([8, 0])
+        .center_x(Fill)
+        .style(|t| container::background(rgb(skin(t).colors.canvas)));
+        let body = container(content)
+            .padding([14, 20])
+            .width(Fill)
+            .style(move |t| {
+                let colors = &skin(t).colors;
+                container::background(if selected {
+                    rgb(colors.selected)
+                } else {
+                    channel_background(rgb(colors.surface), position)
+                })
+            });
+        column![band, body].width(Fill).into()
+    }
+
     /// 与送达后的自己消息占同一位置，确认时画面不会左右跳动。
-    pub(super) fn pending_bubble(&self, pending: &chat_client::Pending) -> Ui<'_> {
+    pub(super) fn pending_bubble(
+        &self,
+        pending: &chat_client::Pending,
+        channel: bool,
+        position: usize,
+    ) -> Ui<'_> {
         let metrics = &self.skin().metrics.message;
         let font = &self.skin().metrics.font;
         let fill = rgb(self.skin().colors.bubble_out);
@@ -420,33 +527,45 @@ impl App {
             .style(|t| text::Style {
                 color: Some(rgb(skin(t).colors.message_muted)),
             });
-        let bubble = container(
-            row![body, status]
-                .spacing(f32::from(metrics.time_gap))
-                .align_y(End)
-                .wrap()
-                .vertical_spacing(2)
-                .align_x(End),
-        )
-        .padding([
-            u16::from(metrics.padding_vertical),
-            u16::from(metrics.padding_horizontal),
-        ])
-        .style(move |theme: &Theme| container::Style {
-            background: Some(fill.into()),
-            text_color: Some(theme.palette().text),
-            border: border::rounded(f32::from(metrics.radius)),
-            ..Default::default()
-        });
-        let mut content = column![with_tail(bubble.into(), metrics, true, fill)]
-            .spacing(4)
-            .align_x(End);
+        let mut content = if channel {
+            column![body, status].spacing(4)
+        } else {
+            let bubble = container(
+                row![body, status]
+                    .spacing(f32::from(metrics.time_gap))
+                    .align_y(End)
+                    .wrap()
+                    .vertical_spacing(2)
+                    .align_x(End),
+            )
+            .padding([
+                u16::from(metrics.padding_vertical),
+                u16::from(metrics.padding_horizontal),
+            ])
+            .style(move |theme: &Theme| container::Style {
+                background: Some(fill.into()),
+                text_color: Some(theme.palette().text),
+                border: border::rounded(f32::from(metrics.radius)),
+                ..Default::default()
+            });
+            column![with_tail(bubble.into(), metrics, true, fill)]
+                .spacing(4)
+                .align_x(End)
+        };
         let mut tools = row![].spacing(8);
         if self.can_retry_pending(pending) {
             tools = tools.push(link("重试", Action::Retry(pending.id)));
         }
         if pending.removable() {
             content = content.push(tools.push(link("移除", Action::Remove(pending.id))));
+        }
+        if channel {
+            return self.channel_post(
+                &Value::from(pending.created),
+                content.into(),
+                false,
+                position,
+            );
         }
         let tail = tail_width(metrics, true);
         let body = container(content).max_width(f32::from(metrics.max_width + tail));
@@ -475,6 +594,61 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn channel_band_and_content_span_the_view_for_both_roles() {
+        use iced::{Font, Pixels, Renderer, Size, advanced::renderer::Headless};
+        use iced_runtime::user_interface::{Cache, UserInterface};
+
+        let app = App {
+            user: 1,
+            ..App::default()
+        };
+        let mut renderer = <Renderer as Headless>::new(Font::DEFAULT, Pixels(16.), None)
+            .await
+            .unwrap();
+        let theme = app.theme();
+        let mut render = |access, from, edited, width, position| {
+            let msg = json!({"id":4,"from":from,"timestamp":1736942400000_i64,"content":"message",
+                             "text":"Channel post · 频道正文","edited_at":edited});
+            let post = app.bubble(&msg, access, false, false, iced::Length::Shrink, position);
+            let mut ui = UserInterface::build(
+                post,
+                Size::new(width as f32, 120.),
+                Cache::new(),
+                &mut renderer,
+            );
+            ui.draw(
+                &mut renderer,
+                &theme,
+                &Default::default(),
+                iced::mouse::Cursor::Unavailable,
+            );
+            renderer.screenshot(Size::new(width, 120), 1., Color::TRANSPARENT)
+        };
+        for width in [360, 960] {
+            let owner = render(Access::ChannelOwner, 1, 1234, width, 0);
+            let subscriber = render(Access::Subscriber, 2, 0, width, 7);
+            assert!(owner == subscriber);
+            let backgrounds: std::collections::HashSet<_> = (0..7)
+                .map(|position| {
+                    let shot = render(Access::Subscriber, 2, 0, width, position);
+                    let i = (44 * width * 4) as usize;
+                    shot[i..i + 4].to_vec()
+                })
+                .collect();
+            assert_eq!(backgrounds.len(), 7);
+            let pixel = |x: u32, y: u32| {
+                let i = ((y * width + x) * 4) as usize;
+                &owner[i..i + 4]
+            };
+            for x in [0, width - 1] {
+                assert_eq!(pixel(x, 10), rgb(app.skin().colors.canvas).into_rgba8());
+                assert_eq!(pixel(x, 44), pixel(0, 44));
+                assert_ne!(pixel(x, 44), rgb(app.skin().colors.surface).into_rgba8());
+            }
+        }
+    }
 
     #[test]
     fn grouping_respects_sender_day_unread_time_and_context() {

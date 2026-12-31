@@ -14,6 +14,7 @@
 #include <QClipboard>
 
 #include <algorithm>
+#include <array>
 #include <memory>
 
 #include <QAbstractItemView>
@@ -40,6 +41,14 @@ namespace
 
 constexpr qint64 kGroupInterval = 5 * 60 * 1000;
 constexpr qsizetype kPreviewScanLength = 512;
+
+QColor channel_tint(int row)
+{
+    static constexpr std::array<QRgb, 7> kTints{0x3284eb, 0xeea029, 0x13ae87, 0x8e5ad7, 0x8ab638, 0x1ba9cf, 0xe85581};
+    auto tint = QColor::fromRgb(kTints[row % kTints.size()]);
+    tint.setAlpha(20);
+    return tint;
+}
 
 bool outgoing_at(QModelIndex const& index) { return index.data(message_model::kOutgoingRole).toBool(); }
 
@@ -168,6 +177,11 @@ struct message_layout
     int day_height = 0;
     int unread_height = 0;
     int top_margin = 0;
+    int band_height = 0;
+    int padding_x = chat_theme::metrics().message.padding_horizontal;
+    int padding_y = chat_theme::metrics().message.padding_vertical;
+
+    int separator_height() const { return day_height + unread_height + band_height; }
     QList<reaction_data> reactions;
     QList<QRect> reaction_rects;
     int reactions_height = 0;
@@ -193,9 +207,9 @@ struct message_layout
     QRect bubble_rect(QRect const& row) const
     {
         auto const& sizes = chat_theme::metrics().message;
-        auto const margin = sizes.side_margin + sizes.avatar_skip;
+        auto const margin = band_height ? 0 : sizes.side_margin + sizes.avatar_skip;
         int const x = outgoing ? row.right() - margin - bubble_width + 1 : row.left() + margin + gutter;
-        return {x, row.top() + day_height + unread_height + top_margin, bubble_width, bubble_height};
+        return {x, row.top() + separator_height() + top_margin, bubble_width, bubble_height};
     }
 
     QRect avatar_rect(QRect const& row) const
@@ -212,24 +226,24 @@ struct message_layout
     QRect reaction_rect(QRect const& row, int i) const
     {
         const auto bubble = bubble_rect(row);
-        return reaction_rects[i].translated(bubble.left() + chat_theme::metrics().message.padding_horizontal,
-                                            bubble.bottom() + 1 - chat_theme::metrics().message.padding_vertical - reactions_height);
+        return reaction_rects[i].translated(bubble.left() + padding_x,
+                                            bubble.bottom() + 1 - padding_y - reactions_height);
     }
 
     QRect reply_rect(QRect const& row) const
     {
         const auto bubble = bubble_rect(row);
-        return {bubble.left() + chat_theme::metrics().message.padding_horizontal,
-                bubble.top() + chat_theme::metrics().message.padding_vertical + sender_height + forward_height,
-                bubble.width() - 2 * chat_theme::metrics().message.padding_horizontal,
+        return {bubble.left() + padding_x,
+                bubble.top() + padding_y + sender_height + forward_height,
+                bubble.width() - 2 * padding_x,
                 reply_height};
     }
 
     QPoint text_origin(QRect const& row) const
     {
         return bubble_rect(row).topLeft() +
-               QPoint(chat_theme::metrics().message.padding_horizontal,
-                      chat_theme::metrics().message.padding_vertical + sender_height + forward_height + reply_height + image_height);
+               QPoint(padding_x,
+                      padding_y + sender_height + forward_height + reply_height + image_height);
     }
 
     QRect chip_rect(QRect const& row, QFontMetrics const& metrics) const
@@ -303,10 +317,17 @@ message_layout calculate_layout(QStyleOptionViewItem const& option, QModelIndex 
     {
         result.poll = poll.value<chat::poll_summary>();
     }
-    result.outgoing = outgoing_at(index);
+    const bool channel = index.data(message_model::kChannelRole).toBool();
+    if (channel)
+    {
+        result.band_height = QFontMetrics(date_font(option)).height() + 16;
+        result.padding_x = 20;
+        result.padding_y = 14;
+    }
+    result.outgoing = !channel && outgoing_at(index);
     result.gutter = choice_gutter(option);
-    auto const bubble_max = maximum_bubble_width(option, result.gutter);
-    auto const inner_max = std::max(80, bubble_max - chat_theme::metrics().message.padding_horizontal * 2);
+    auto const bubble_max = channel ? std::max(1, option.rect.width() - result.gutter) : maximum_bubble_width(option, result.gutter);
+    auto const inner_max = std::max(80, bubble_max - result.padding_x * 2);
 
     result.filename = index.data(message_model::kAttachmentNameRole).toString();
     if (!result.filename.isEmpty())
@@ -358,15 +379,15 @@ message_layout calculate_layout(QStyleOptionViewItem const& option, QModelIndex 
     result.sender = index.data(message_model::kSenderNameRole).toString();
     result.time = time_text(index);
     const bool deleted = index.data(message_model::kDeletedRole).toBool();
-    if (!deleted && index.data(message_model::kEditedAtRole).toLongLong() > 0)
+    if (!channel && !deleted && index.data(message_model::kEditedAtRole).toLongLong() > 0)
     {
         result.time = QStringLiteral("已编辑 ") + result.time;
     }
     result.delivery = static_cast<message_model::send_state>(index.data(message_model::kSendStateRole).toInt());
     result.read = index.data(message_model::kReadRole).toBool();
     result.day_start = starts_day(index);
-    result.group_start = starts_group(index);
-    result.group_end = ends_group(index);
+    result.group_start = !channel && starts_group(index);
+    result.group_end = !channel && ends_group(index);
     result.show_avatar = result.group_end && !deleted;
     if (result.group_start && index.data(message_model::kShowSenderRole).toBool())
     {
@@ -375,12 +396,15 @@ message_layout calculate_layout(QStyleOptionViewItem const& option, QModelIndex 
         result.sender_height = name_metrics.height() + chat_theme::metrics().message.name_gap;
     }
 
-    result.top_margin = result.group_start ? chat_theme::metrics().message.margin_top : chat_theme::metrics().message.margin_top_attached;
+    if (!channel)
+    {
+        result.top_margin = result.group_start ? chat_theme::metrics().message.margin_top : chat_theme::metrics().message.margin_top_attached;
+    }
 
     auto const time_metrics = QFontMetrics(time_font(option));
-    result.time_width = result.time.isEmpty() ? 0 : time_metrics.horizontalAdvance(result.time);
-    result.receipt_width = result.outgoing && !deleted ? 17 : 0;
-    result.time_height = result.time.isEmpty() && !result.receipt_width ? 0 : time_metrics.height();
+    result.time_width = channel || result.time.isEmpty() ? 0 : time_metrics.horizontalAdvance(result.time);
+    result.receipt_width = !deleted && (result.outgoing || result.delivery != message_model::kSent) ? 17 : 0;
+    result.time_height = result.time_width || result.receipt_width ? time_metrics.height() : 0;
     auto const metadata_width = result.time_width + ((result.time_width > 0 && result.receipt_width > 0) ? 3 : 0) + result.receipt_width;
 
     result.bundle = index.data(message_model::kContentRole).toString() == QStringLiteral("bundle");
@@ -414,7 +438,7 @@ message_layout calculate_layout(QStyleOptionViewItem const& option, QModelIndex 
     {
         result.image = index.data(message_model::kImageRole).value<QPixmap>();
         result.image_status = image_status.toString();
-        result.image_width = std::min(320, inner_max);
+        result.image_width = channel ? inner_max : std::min(320, inner_max);
         result.image_height = 248;
         content_width = std::max(content_width, result.image_width);
         content_height += result.image_height;
@@ -491,8 +515,8 @@ message_layout calculate_layout(QStyleOptionViewItem const& option, QModelIndex 
     }
     content_height += result.reactions_height;
 
-    result.bubble_width = std::min(bubble_max, content_width + chat_theme::metrics().message.padding_horizontal * 2);
-    result.bubble_height = content_height + chat_theme::metrics().message.padding_vertical * 2;
+    result.bubble_width = channel ? bubble_max : std::min(bubble_max, content_width + result.padding_x * 2);
+    result.bubble_height = content_height + result.padding_y * 2;
     if (result.show_avatar)
     {
         result.bubble_height = std::max(result.bubble_height, chat_theme::metrics().message.avatar);
@@ -719,6 +743,15 @@ void message_delegate::paint(QPainter* painter, QStyleOptionViewItem const& opti
     auto const layout = calculate_layout(option, index);
     auto y = option.rect.top();
 
+    if (layout.band_height)
+    {
+        painter->fillRect(option.rect, themed("surface"));
+        QRect band(option.rect.left(), y + layout.day_height + layout.unread_height, option.rect.width(), layout.band_height);
+        painter->fillRect(band, themed("canvas"));
+        painter->setFont(date_font(option));
+        painter->setPen(themed("text_secondary"));
+        painter->drawText(band, Qt::AlignCenter, layout.time);
+    }
     if (layout.day_height > 0)
     {
         auto const label = date_text(index);
@@ -749,7 +782,11 @@ void message_delegate::paint(QPainter* painter, QStyleOptionViewItem const& opti
     auto const bubble = layout.bubble_rect(option.rect);
     auto const selectable = index.flags().testFlag(Qt::ItemIsSelectable);
     auto const selected = option.state.testFlag(QStyle::State_Selected);
-    auto const area = option.rect.adjusted(0, layout.day_height + layout.unread_height, 0, 0);
+    auto const area = option.rect.adjusted(0, layout.separator_height(), 0, 0);
+    if (layout.band_height)
+    {
+        painter->fillRect(area, channel_tint(index.row()));
+    }
     if (option.state.testFlag(QStyle::State_MouseOver) && !(layout.gutter && selected))
     {
         auto hover = themed("text");
@@ -778,14 +815,22 @@ void message_delegate::paint(QPainter* painter, QStyleOptionViewItem const& opti
         paint_avatar(*painter, rect, layout.sender, 13, index.data(Qt::DecorationRole).value<QPixmap>());
     }
 
-    painter->setPen(Qt::NoPen);
-    painter->setBrush(layout.outgoing ? themed("bubble_out") : themed("bubble_in"));
-    auto const path = bubble_path(bubble, layout.outgoing, layout.group_start, layout.group_end);
-    painter->drawPath(path);
+    QPainterPath path;
+    if (layout.band_height)
+    {
+        path.addRect(bubble.adjusted(1, 1, -1, -1));
+    }
+    else
+    {
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(layout.outgoing ? themed("bubble_out") : themed("bubble_in"));
+        path = bubble_path(bubble, layout.outgoing, layout.group_start, layout.group_end);
+        painter->drawPath(path);
+    }
 
-    auto content_top = bubble.top() + chat_theme::metrics().message.padding_vertical;
-    auto const content_left = bubble.left() + chat_theme::metrics().message.padding_horizontal;
-    auto const content_right = bubble.right() - chat_theme::metrics().message.padding_horizontal + 1;
+    auto content_top = bubble.top() + layout.padding_y;
+    auto const content_left = bubble.left() + layout.padding_x;
+    auto const content_right = bubble.right() - layout.padding_x + 1;
 
     if (layout.sender_height)
     {
@@ -988,7 +1033,7 @@ QSize message_delegate::sizeHint(QStyleOptionViewItem const& option, QModelIndex
     auto const layout = calculate_layout(option, index);
     return {
         option.rect.width(),
-        layout.day_height + layout.unread_height + layout.top_margin + layout.bubble_height + chat_theme::metrics().message.margin_bottom,
+        layout.separator_height() + layout.top_margin + layout.bubble_height + chat_theme::metrics().message.margin_bottom,
     };
 }
 
@@ -996,7 +1041,7 @@ bool message_delegate::on_separator(QStyleOptionViewItem const& option, QModelIn
 {
     auto const layout = calculate_layout(option, index);
     auto const y = position.y() - option.rect.top();
-    return y >= 0 && y < layout.day_height + layout.unread_height;
+    return y >= 0 && y < layout.separator_height();
 }
 
 QUrl message_delegate::link_at(QStyleOptionViewItem const& option, QModelIndex const& index, QPoint position)
