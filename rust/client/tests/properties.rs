@@ -1,11 +1,10 @@
 //! 用独立的逐条模型检查跨设备事件、撤回和频道权限。
 use chat_client::{
     Draft, MessageRevision, PageChanges, Posting, Readers, Receipt, Receipts, RoomFilter, Typing,
-    channel::{Access, Channel, ChannelLookup, ChannelPage},
-    conversation_preview, preview_prefix, validate_registration,
+    channel::Access, conversation_preview, preview_prefix, validate_registration,
 };
 use proptest::prelude::*;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{
     collections::BTreeMap,
     time::{Duration, Instant},
@@ -70,41 +69,6 @@ proptest! {
             typing.expire(now);
             prop_assert_eq!(typing.status(true).is_some(), !expiry.is_empty());
         }
-    }
-
-    #[test]
-    fn targeted_channel_refresh_preserves_other_pages(
-        n in 1..100i64, target in 1..110i64, exists in any::<bool>()
-    ) {
-        let row = |conversation, subscribed| Channel {
-            conversation,
-            subscribed,
-            title: "同名频道".into(),
-            owner: 1,
-            subscriber_count: 0,
-            owner_username: "甲".into(),
-        };
-        let mut rows: Vec<_> = (1..=n).rev().map(|id| row(id, false)).collect();
-        let page = ChannelPage {
-            channels: (1..=target)
-                .rev()
-                .skip(usize::from(!exists))
-                .take(3)
-                .map(|id| row(id, true))
-                .collect(),
-            next: 0,
-        };
-        ChannelLookup(target).apply(page, &mut rows, |r| r.conversation);
-        let actual: Vec<_> = rows
-            .iter()
-            .map(|r| (r.conversation, r.subscribed))
-            .collect();
-        let expected: Vec<_> = (1..=n)
-            .rev()
-            .filter(|&id| exists || id != target)
-            .map(|id| (id, id == target))
-            .collect();
-        prop_assert_eq!(actual, expected);
     }
 
     #[test]
@@ -244,7 +208,7 @@ proptest! {
 
     #[test]
     fn channel_owner_alone_can_post_and_no_read_receipts_leak(
-        role in -5..=5i64, id in 1..=i64::MAX, muted in any::<bool>()
+        role in -5..=5i64, muted in any::<bool>()
     ) {
         let room = json!({"kind":"channel","speech_role":role,"group_muted":muted});
         prop_assert_eq!(Access::of(&room).writable(), role == 2);
@@ -253,10 +217,6 @@ proptest! {
             role == 2
         );
         prop_assert_eq!(Readers::of(&room), Readers::None);
-        let mut lookup = ChannelLookup(id).params();
-        prop_assert_eq!(ChannelLookup::from_params(&lookup).map(|c| c.0), Some(id));
-        lookup["query"] = Value::from("");
-        prop_assert!(ChannelLookup::from_params(&lookup).is_none());
     }
 
     #[test]

@@ -156,13 +156,10 @@ impl App {
         if let Some(opened) = self.show_record(&dialog) {
             return opened;
         }
-        match &dialog {
-            Dialog::Settings => {
-                self.call("get_user_profile", json!({"user":self.user}));
-                self.call("list_login_sessions", json!({}));
-                self.call("list_blocked_users", json!({}));
-            }
-            _ => {}
+        if dialog == Dialog::Settings {
+            self.call("get_user_profile", json!({"user":self.user}));
+            self.call("list_login_sessions", json!({}));
+            self.call("list_blocked_users", json!({}));
         }
         let opened = if matches!(dialog, Dialog::Prompt(_)) {
             Self::focus_prompt()

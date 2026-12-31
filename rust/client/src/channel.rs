@@ -1,5 +1,5 @@
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 /// 只有已知、可发布的会话才可用作发送或转发目标。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,61 +52,10 @@ pub struct ChannelPage {
     pub next: i64,
 }
 
-/// 目录按编号倒序。普通分页总是传 query，省略它表示只核对指定编号的记录。
-pub struct ChannelLookup(pub i64);
-
-impl ChannelLookup {
-    pub fn params(&self) -> Value {
-        self.0
-            .checked_add(1)
-            .map_or_else(|| json!({}), |before| json!({"before":before}))
-    }
-
-    pub fn from_params(params: &Value) -> Option<Self> {
-        if params.get("query").is_some() {
-            return None;
-        }
-        let id = match params.get("before") {
-            Some(before) => before.as_i64()?.checked_sub(1)?,
-            None => i64::MAX,
-        };
-        Some(Self(id))
-    }
-
-    pub fn apply<T: From<Channel>>(
-        self,
-        page: ChannelPage,
-        rows: &mut Vec<T>,
-        id: impl Fn(&T) -> i64,
-    ) {
-        let Some(index) = rows.iter().position(|row| id(row) == self.0) else {
-            return;
-        };
-        if let Some(row) = page
-            .channels
-            .into_iter()
-            .next()
-            .filter(|c| c.conversation == self.0)
-        {
-            rows[index] = row.into();
-        } else {
-            rows.remove(index);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn single_channel_lookup_is_distinct_from_browsing() {
-        for id in [1, i64::MAX] {
-            let params = ChannelLookup(id).params();
-            assert_eq!(ChannelLookup::from_params(&params).unwrap().0, id);
-        }
-        assert!(ChannelLookup::from_params(&json!({"query":"", "before":7})).is_none());
-    }
+    use serde_json::json;
 
     #[test]
     fn only_channel_owner_can_publish() {
