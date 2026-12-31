@@ -1,6 +1,8 @@
 mod bubble;
 mod edit;
+mod header;
 mod menu;
+mod navigator;
 mod toolbar;
 mod wallpaper;
 
@@ -21,179 +23,19 @@ impl App {
             && number(&self.conversation()["speech_role"]) > 0
     }
 
-    fn pinned_bar(&self, pin: &Value, message: i64) -> Ui<'static> {
-        let room = self.timeline.id;
-        let contact = find(items(&self.data.contacts["users"]), number(&pin["from"]));
-        let remark = string(&contact["remark"]);
-        let author = if remark.is_empty() { name(pin) } else { remark };
-        let label = chat_client::pinned_summary(author, string(&pin["text"]));
-        let jump = button(text(label).size(14).wrapping(text::Wrapping::None))
-            .width(Fill)
-            .clip(true)
-            .style(button::text)
-            .on_press_maybe(self.connected.then_some(Action::Open(room, Some(message))));
-        let mut bar = row![jump].align_y(Center).spacing(6);
-        if self.can_manage_group() {
-            bar = bar.push(link("取消置顶消息", Action::Unpin { room, message }));
-        }
-        bar.into()
-    }
-
     pub fn chat(&self) -> Ui<'_> {
-        let c = self.conversation();
         let id = self.timeline.id;
         if id == 0 {
-            return container(
-                column![
-                    text("Chat").size(36).font(BOLD).style(accent),
-                    hint("选择左侧会话，或开始新的聊天"),
-                    row![
-                        btn("添加好友", Action::Show(Dialog::Friends)),
-                        link("创建或加入群聊", Action::Show(Dialog::CreateGroup))
-                    ]
-                    .spacing(6)
-                ]
-                .spacing(16)
-                .align_x(Center),
-            )
-            .center(Fill)
-            .into();
+            return self.backdrop(self.list_hint("选择一个对话开始聊天"));
         }
+        let c = self.conversation();
         let access = Access::of(c);
-        let group = access == Access::Group;
-        let status = if let Some(typing) = self.timeline.typing.status(group) {
-            typing
-        } else if access.channel() {
-            let subscribers = number(&c["member_count"]).saturating_sub(1).max(0);
-            if access == Access::ChannelOwner {
-                format!("我的频道 #{id} · {subscribers} 位订阅者")
-            } else {
-                format!("频道 #{id} · {subscribers} 位订阅者")
-            }
-        } else if group {
-            format!("{} 位成员", number(&c["member_count"]))
-        } else if self.data.presence.is_online(number(&c["user"])) {
-            "在线".into()
-        } else {
-            String::new()
-        };
-        let title = if c.is_null() { "聊天记录" } else { name(c) };
-        let metrics = &self.skin().metrics;
-        let mut titles = column![
-            text(clip(title, 20))
-                .font(appearance::semibold(&metrics.font))
-                .size(f32::from(metrics.font.large))
-        ];
-        if !status.is_empty() {
-            titles = titles.push(
-                text(status)
-                    .font(appearance::text_font(&metrics.font))
-                    .size(f32::from(metrics.font.meta))
-                    .color(rgb(self.skin().colors.text_secondary)),
-            );
-        }
-        let details = button(
-            row![
-                container(self.room_avatar(c, metrics.chat.title_icon))
-                    .center(f32::from(metrics.chat.title_button)),
-                titles
-            ]
-            .spacing(f32::from(metrics.chat.header_spacing))
-            .align_y(Center),
-        )
-        .padding(0)
-        .style(button::text)
-        .on_press(Action::Show(Dialog::Room(self.timeline.id)));
-        let header = row![
-            details,
-            space::horizontal(),
-            Icon::Search.button("搜索聊天记录", Action::Search(true), metrics)
-        ]
-        .align_y(Center);
-        let mut top = column![
-            self.header(
-                container(header).padding(
-                    iced::Padding::ZERO
-                        .left(f32::from(metrics.message.side_margin))
-                        .right(16)
-                )
-            )
-        ]
-        .spacing(6);
-        if !string(&c["announcement"]).is_empty() {
-            top = top.push(hint(format!(
-                "公告　{}",
-                clip(string(&c["announcement"]), 50)
-            )))
-        }
-        if group && let Some(mid) = c["pinned_message"]["id"].as_i64() {
-            top = top.push(self.pinned_bar(&c["pinned_message"], mid));
-        }
-        let mut history = column![]
-            .width(Fill)
-            .padding([0, metrics.message.side_margin]);
-        if self.timeline.has_more
-            && let Some(first) = self.timeline.messages.first()
-        {
-            let params = json!({"conversation":id,"before":first["id"]});
-            history =
-                history.push(container(rpc("查看更早消息", "get_messages", params)).center_x(Fill))
-        }
-        history = self.history(history, group);
-        if self.timeline.has_newer
-            && let Some(last) = self.timeline.messages.last()
-        {
-            let params = json!({"conversation":id,"after":last["id"]});
-            history =
-                history.push(container(rpc("查看后续消息", "get_messages", params)).center_x(Fill))
-        }
-        for pending in self
-            .pending
-            .iter()
-            .filter(|p| p.params["conversation"] == id)
-        {
-            history = history.push(self.pending_bubble(pending));
-        }
-        if let Some(tasks) = self.file_tasks(Some(id)) {
-            history = history.push(tasks)
-        }
-        let messages = self
-            .kit()
-            .scroll(history)
-            .overlay()
-            .id("messages")
-            .width(Fill)
-            .height(Fill)
-            .on_scroll(|_| Action::Scrolled);
-        let feed: Ui<'_> = match self.wallpaper.pattern(
-            self.background,
-            self.skin(),
-            iced::widget::image::Handle::from_rgba,
-        ) {
-            Some(pattern) => iced::widget::stack![
-                iced::widget::canvas(wallpaper::Backdrop(pattern))
-                    .width(Fill)
-                    .height(Fill),
-                messages
-            ]
-            .into(),
-            None => messages.into(),
-        };
-        let mut body = column![top, feed];
-        if self.timeline.anchor.is_some()
-            || self.timeline.has_newer
-            || self.timeline.scrolled_up
-            || !self.timeline.back.is_empty()
-        {
-            let label = if !self.timeline.back.is_empty() {
-                "返回先前位置".to_owned()
-            } else if number(&c["unread"]) > 0 {
-                format!("返回最新消息 · {} 条未读", number(&c["unread"]))
-            } else {
-                "返回最新消息".into()
-            };
-            body = body.push(container(link(label, Action::JumpBack)).center_x(Fill))
-        }
+        let body = column![self.chat_header()]
+            .push(self.connection_pill())
+            .push(self.pinned_bar(c))
+            .push(self.status_line())
+            .push(self.feed(access));
+        let mut body = column![body];
         if !self.timeline.selection.is_empty() {
             let selected = &self.timeline.selection;
             let mut tools = row![
@@ -223,12 +65,90 @@ impl App {
             body = body.push(self.actions(selected, access));
         }
         container(body.push(if access.writable() {
-            self.compose(group)
+            self.compose(access == Access::Group)
         } else {
             self.read_only()
         }))
         .width(Fill)
         .height(Fill)
+        .into()
+    }
+
+    /// 消息列表，以及叠在上面的提示和返回按钮。
+    fn feed(&self, access: Access) -> Ui<'_> {
+        let id = self.timeline.id;
+        let kit = self.kit();
+        let mut history = column![]
+            .width(Fill)
+            .padding([0, kit.metrics().message.side_margin]);
+        history = self.history(history, access == Access::Group);
+        let mut empty = self.timeline.messages.is_empty();
+        for pending in self
+            .pending
+            .iter()
+            .filter(|p| p.params["conversation"] == id)
+        {
+            empty = false;
+            history = history.push(self.pending_bubble(pending));
+        }
+        if let Some(tasks) = self.file_tasks(Some(id)) {
+            history = history.push(tasks)
+        }
+        let list = kit
+            .scroll(history)
+            .overlay()
+            .id("messages")
+            .width(Fill)
+            .height(Fill)
+            .on_scroll(|_| Action::Scrolled);
+        let mut layers = iced::widget::stack![list];
+        if empty {
+            layers = layers.push(if self.timeline.loading {
+                container(kit.loading("正在加载消息…")).center(Fill).into()
+            } else {
+                self.list_hint(match access {
+                    _ if access.channel() => "频道暂时没有发布内容",
+                    Access::Group => "还没有消息，来说点什么吧",
+                    _ => "还没有消息，打个招呼吧",
+                })
+            });
+        }
+        self.backdrop(layers.push(self.navigator()))
+    }
+
+    fn backdrop<'a>(&'a self, content: impl Into<Ui<'a>>) -> Ui<'a> {
+        let pattern = self.wallpaper.pattern(
+            self.background,
+            self.skin(),
+            iced::widget::image::Handle::from_rgba,
+        );
+        let content = content.into();
+        match pattern {
+            Some(pattern) => iced::widget::stack![
+                iced::widget::canvas(wallpaper::Backdrop(pattern))
+                    .width(Fill)
+                    .height(Fill),
+                content
+            ]
+            .into(),
+            None => content,
+        }
+    }
+
+    fn list_hint<'a>(&self, label: &'a str) -> Ui<'a> {
+        let kit = self.kit();
+        let c = kit.colors();
+        let background = rgb(c.scrim).scale_alpha(0.68);
+        let radius = f32::from(kit.metrics().radius.pill);
+        let label = kit
+            .semibold(label, kit::Size::Large)
+            .color(rgb(c.badge_text));
+        container(
+            container(label)
+                .padding([6, 14])
+                .style(move |_| panel(background, radius)),
+        )
+        .center(Fill)
         .into()
     }
 }

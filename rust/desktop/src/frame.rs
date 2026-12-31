@@ -155,6 +155,11 @@ impl App {
     }
 
     pub fn header<'a>(&self, content: impl Into<Ui<'a>>) -> Ui<'a> {
+        self.strip(content, self.header_height())
+    }
+
+    /// 底部有分隔线的横条，经典主题下带渐变。
+    pub fn strip<'a>(&self, content: impl Into<Ui<'a>>, height: f32) -> Ui<'a> {
         use appearance::Preference::*;
         let [start, end] = self.skin().header;
         let border = match self.mode() {
@@ -164,7 +169,7 @@ impl App {
         };
         let bar = container(content)
             .width(Fill)
-            .center_y(self.header_height())
+            .center_y(height)
             .style(move |_| {
                 if start == end {
                     container::background(rgb(start))

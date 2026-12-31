@@ -1,5 +1,6 @@
 use super::*;
 use chat_client::{PageChanges, merge};
+use reading::Aim;
 
 impl Timeline {
     pub fn parse(&mut self, message: &Value) {
@@ -82,6 +83,7 @@ impl Timeline {
         changes: &PageChanges,
     ) -> Task<Action> {
         self.loading = false;
+        self.status.clear();
         let opening = std::mem::take(&mut self.opening);
         let older = params["before"].is_number();
         let newer = params["after"].is_number();
@@ -120,7 +122,7 @@ impl Timeline {
             if !self.scrolled_up {
                 return self.latest();
             }
-            return self.measure(self.top, false);
+            return self.measure(self.top.map(Aim::At), false);
         }
         let mut restore = self.restore.take();
         if restore.is_some() {
@@ -133,17 +135,17 @@ impl Timeline {
                 restore = Some(top);
             }
         }
-        let target = restore.or_else(|| {
-            self.anchor
-                .or(self.first_unread)
-                .map(|id| reading::Position { id, offset: 48. })
-        });
-        if let Some(pos) = target
-            && self.messages.iter().any(|m| m["id"] == pos.id)
-        {
-            return self.measure(Some(pos), false);
+        let loaded = |id: i64| self.messages.iter().any(|m| m["id"] == id);
+        if let Some(pos) = restore.filter(|pos| loaded(pos.id)) {
+            return self.measure(Some(Aim::At(pos)), false);
         }
-        self.latest()
+        if let Some(id) = self.anchor.filter(|&id| loaded(id)) {
+            return self.jump(id);
+        }
+        match self.first_unread.filter(|&id| loaded(id)) {
+            Some(id) => self.measure(Some(Aim::Unread(id)), false),
+            None => self.latest(),
+        }
     }
 }
 

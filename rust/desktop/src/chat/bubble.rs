@@ -201,7 +201,7 @@ impl App {
         let id = number(&m["id"]);
         let mine = m["from"] == self.user;
         let selected = self.timeline.selected == id
-            || self.timeline.anchor == Some(id)
+            || self.timeline.flash == id
             || self.timeline.selection.contains(&id);
         let metrics = &self.skin().metrics.message;
         let font = &self.skin().metrics.font;

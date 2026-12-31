@@ -5,7 +5,6 @@ use iced::widget::{button, container, svg, text, tooltip};
 pub enum Icon {
     Menu,
     Add,
-    Search,
     Attach,
     Capture,
     Mic,
@@ -23,7 +22,6 @@ impl Icon {
         let bytes: &[u8] = match self {
             Self::Menu => include_bytes!("../../../qt/resources/icons/menu.svg"),
             Self::Add => include_bytes!("../../../qt/resources/icons/plus.svg"),
-            Self::Search => include_bytes!("../../../qt/resources/icons/search.svg"),
             Self::Attach => include_bytes!("../../../qt/resources/icons/attach.svg"),
             Self::Capture => include_bytes!("../../../qt/resources/icons/screenshot.svg"),
             Self::Mic => include_bytes!("../../../qt/resources/icons/mic.svg"),
@@ -34,7 +32,6 @@ impl Icon {
         let size = match self {
             Self::Menu => metrics.sidebar.menu_button,
             Self::Add => metrics.sidebar.add_button,
-            Self::Search => metrics.chat.search_button,
             _ => metrics
                 .compose
                 .button_width

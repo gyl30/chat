@@ -13,6 +13,33 @@ pub(crate) struct Position {
     pub offset: f32,
 }
 
+/// 滚动的目标：一条消息，以及它应当出现在列表中的位置。
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Aim {
+    At(Position),
+    Unread(i64),
+    Centre(i64),
+    /// 下一条未读消息。已经看得到时改为前往末尾。
+    Next(i64),
+}
+
+impl Aim {
+    fn id(self) -> i64 {
+        match self {
+            Self::At(pos) => pos.id,
+            Self::Unread(id) | Self::Centre(id) | Self::Next(id) => id,
+        }
+    }
+
+    fn offset(self, view: f32, height: f32) -> f32 {
+        match self {
+            Self::At(pos) => pos.offset,
+            Self::Unread(_) | Self::Next(_) => (view / 5.).min(64.),
+            Self::Centre(_) => (view - height) / 2.,
+        }
+    }
+}
+
 #[derive(Default, Debug, Clone, Copy)]
 pub(crate) struct Metrics {
     conversation: i64,
@@ -20,8 +47,10 @@ pub(crate) struct Metrics {
     last_visible: i64,
     previous: f32,
     remaining: f32,
+    height: f32,
     scroll_to: Option<f32>,
     target_visible_at_end: Option<i64>,
+    passed: bool,
     prefetch: bool,
 }
 
@@ -31,7 +60,7 @@ pub(crate) fn bubble(id: i64) -> Id {
 
 struct Measure {
     messages: HashMap<Id, i64>,
-    target: Option<Position>,
+    target: Option<Aim>,
     view: Option<Rectangle>,
     metrics: Metrics,
 }
@@ -52,6 +81,7 @@ impl Operation<Metrics> for Measure {
         if id == Some(&Id::new("messages")) {
             self.view = Some(bounds);
             self.metrics.previous = translation.y;
+            self.metrics.height = bounds.height;
             self.metrics.remaining = (content.height - bounds.height - translation.y).max(0.);
         }
     }
@@ -64,10 +94,13 @@ impl Operation<Metrics> for Measure {
         let top = bounds.y - view.y - self.metrics.previous;
         let bottom = top + bounds.height;
         if let Some(target) = self.target
-            && target.id == mid
+            && target.id() == mid
         {
             self.metrics.target_visible_at_end = (top >= self.metrics.remaining).then_some(mid);
-            self.metrics.scroll_to = Some((bounds.y - view.y - target.offset).max(0.));
+            let offset = target.offset(view.height, bounds.height);
+            self.metrics.scroll_to = Some((bounds.y - view.y - offset).max(0.));
+            self.metrics.passed =
+                matches!(target, Aim::Next(_)) && (0. ..view.height).contains(&top);
         }
         if top < view.height && bottom > 0. {
             self.metrics.top.get_or_insert(Position {
@@ -90,7 +123,7 @@ impl Operation<Metrics> for Measure {
 }
 
 impl Timeline {
-    pub fn measure(&self, target: Option<Position>, prefetch: bool) -> Task<Action> {
+    pub fn measure(&self, target: Option<Aim>, prefetch: bool) -> Task<Action> {
         let messages = self
             .messages
             .iter()
@@ -138,6 +171,22 @@ impl Timeline {
     pub fn latest(&self) -> Task<Action> {
         operation::snap_to_end("messages").chain(self.measure(None, false))
     }
+
+    /// 滚动到列表中间并短暂高亮。
+    pub fn jump(&mut self, id: i64) -> Task<Action> {
+        self.scrolled_up = true;
+        self.flash = id;
+        self.measure(Some(Aim::Centre(id)), false)
+    }
+
+    pub fn flash_timer(&self) -> Subscription<Action> {
+        if self.flash == 0 {
+            return Subscription::none();
+        }
+        iced::time::every(iced::time::Duration::from_millis(1600))
+            .with(self.flash)
+            .map(|(id, _)| Action::FlashEnded(id))
+    }
 }
 
 impl App {
@@ -159,6 +208,9 @@ impl App {
         if metric.conversation != timeline.id || !self.dialogs.is_empty() {
             return Task::none();
         }
+        if metric.passed {
+            return self.show_latest();
+        }
         if !timeline.has_newer
             && let Some(first) = timeline.first_unread
             && metric.target_visible_at_end == Some(first)
@@ -172,6 +224,8 @@ impl App {
                 .chain(timeline.measure(None, false));
         }
         timeline.top = metric.top;
+        timeline.below = metric.remaining;
+        timeline.height = metric.height;
         let moved_up = metric.previous < timeline.offset;
         timeline.offset = metric.previous;
         let away = metric.remaining > 12. || timeline.has_newer;
@@ -181,12 +235,14 @@ impl App {
         }
         timeline.scrolled_up = away;
         if metric.prefetch && !timeline.loading {
-            let edge = if timeline.has_more && metric.previous < 100. {
+            let edge = if timeline.has_more
+                && (metric.previous == 0. || moved_up && metric.previous < metric.height)
+            {
                 timeline
                     .messages
                     .first()
                     .map(|m| json!({"conversation":timeline.id,"before":m["id"]}))
-            } else if timeline.has_newer && metric.remaining < 100. {
+            } else if timeline.has_newer && !moved_up && metric.remaining < metric.height {
                 timeline
                     .messages
                     .last()
@@ -293,7 +349,8 @@ impl App {
         timeline.opening = true;
         let target = timeline
             .restore
-            .or_else(|| timeline.anchor.map(|id| Position { id, offset: 48. }));
+            .map(Aim::At)
+            .or_else(|| timeline.anchor.map(Aim::Centre));
         self.timeline.has_newer |= number(&self.conversation()["last"]["id"]) > last;
         match target {
             Some(target) => self.timeline.measure(Some(target), false),
@@ -311,15 +368,33 @@ impl App {
         self.call("get_messages", params);
     }
 
-    pub fn jump_back(&mut self) -> Task<Action> {
-        let id = self.timeline.id;
-        if let Some(pos) = self.timeline.back.pop() {
-            self.timeline.restore = Some(pos);
-            self.call("get_messages", json!({"conversation":id,"around":pos.id}));
-        } else {
-            self.go_latest()
+    /// 跳到当前会话中的一条消息，返回 None 表示需要先取它所在的一页。
+    pub fn jump_in_place(&mut self, id: i64) -> Option<Task<Action>> {
+        let row = find(&self.timeline.messages, id);
+        if row.is_null() || row["deleted"] == true {
+            if self.connected {
+                return None;
+            }
+            self.close_dialogs();
+            self.timeline.status = "重新连接后可以查看这条消息".into();
+            return Some(Task::none());
         }
-        Task::none()
+        self.close_dialogs();
+        self.timeline.back.extend(self.timeline.top);
+        Some(self.timeline.jump(id))
+    }
+
+    /// 末尾已经加载时直接滚动，否则重新取最新一页。
+    pub fn show_latest(&mut self) -> Task<Action> {
+        if self.timeline.has_newer || self.timeline.messages.is_empty() {
+            self.go_latest();
+            return Task::none();
+        }
+        self.timeline.back.clear();
+        self.timeline.restore = None;
+        self.timeline.anchor = None;
+        self.timeline.scrolled_up = false;
+        self.timeline.latest()
     }
 
     pub fn go_latest(&mut self) {
@@ -351,7 +426,7 @@ mod tests {
             app.timeline.has_newer = has_newer;
             let mut op = Measure {
                 messages: [(bubble(8), 8)].into(),
-                target: Some(Position { id: 8, offset: 48. }),
+                target: Some(Aim::Unread(8)),
                 view: Some(Rectangle {
                     height: 300.,
                     ..Default::default()
@@ -414,10 +489,10 @@ mod tests {
                 previous: 40.,
                 ..Default::default()
             },
-            target: Some(Position {
+            target: Some(Aim::At(Position {
                 id: 2,
                 offset: -18.,
-            }),
+            })),
         };
         for (mid, y, height) in [(1, 135., 65.), (2, 220., 135.), (3, 370., 70.)] {
             op.container(

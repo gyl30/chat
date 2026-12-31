@@ -11,7 +11,6 @@ use std::{
     sync::LazyLock,
     time::{Duration, Instant},
 };
-use unicode_segmentation::UnicodeSegmentation;
 
 static NAMES: LazyLock<CollatorBorrowed<'static>> = LazyLock::new(|| {
     let mut prefs = CollatorPreferences::from(locale!("zh-CN"));
@@ -157,19 +156,7 @@ impl Typing {
         names.sort_by(|a, b| NAMES.compare(a, b));
         let more = if names.len() > 3 { "等人" } else { "" };
         names.truncate(3);
-        const NAME_BUDGET: usize = 24;
-        let limit = NAME_BUDGET / names.len();
-        let mut label = String::new();
-        for name in names {
-            if !label.is_empty() {
-                label.push('、');
-            }
-            let mut chars = name.graphemes(true);
-            label.extend(chars.by_ref().take(limit));
-            if chars.next().is_some() {
-                label.push('…');
-            }
-        }
+        let label = names.join("、");
         Some(format!("{label}{more}正在输入…"))
     }
 
@@ -249,21 +236,6 @@ mod tests {
         assert_eq!(
             typing.status(true).as_deref(),
             Some("白露2、白露10、李四等人正在输入…")
-        );
-    }
-
-    #[test]
-    fn long_names_leave_room_for_the_status_without_splitting_graphemes() {
-        let mut typing = Typing::default();
-        let now = Instant::now();
-        let name = format!("{}👩‍💻more", "W".repeat(7));
-        typing.observe(&notice(2, "a"), 7, 1, now);
-        typing.observe(&notice(3, &name), 7, 1, now);
-        typing.observe(&notice(4, &"z".repeat(32)), 7, 1, now);
-        typing.observe(&notice(5, &"z".repeat(34)), 7, 1, now);
-        assert_eq!(
-            typing.status(true).as_deref(),
-            Some("a、WWWWWWW👩‍💻…、zzzzzzzz…等人正在输入…")
         );
     }
 

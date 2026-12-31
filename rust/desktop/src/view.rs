@@ -26,11 +26,6 @@ pub fn surface(theme: &Theme) -> Color {
 pub fn active_bg(theme: &Theme) -> Color {
     rgb(skin(theme).colors.selected)
 }
-pub fn accent(theme: &Theme) -> text::Style {
-    text::Style {
-        color: Some(rgb(skin(theme).colors.link)),
-    }
-}
 
 pub fn panel(color: Color, radius: f32) -> container::Style {
     container::background(color).border(border::rounded(radius))

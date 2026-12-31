@@ -55,6 +55,12 @@ impl App {
     }
 
     pub fn open(&mut self, id: i64, anchor: Option<i64>) -> Task<Action> {
+        if id == self.timeline.id
+            && let Some(message) = anchor
+            && let Some(task) = self.jump_in_place(message)
+        {
+            return task;
+        }
         let (typing, receipts) = if id == self.timeline.id {
             (
                 std::mem::take(&mut self.timeline.typing),
@@ -122,7 +128,7 @@ impl App {
             return focus;
         }
         focus.chain(match self.timeline.restore {
-            Some(pos) => self.timeline.measure(Some(pos), false),
+            Some(pos) => self.timeline.measure(Some(reading::Aim::At(pos)), false),
             None => self.timeline.latest(),
         })
     }
@@ -186,7 +192,10 @@ impl App {
         if self.connected && self.access(self.timeline.id) == Access::Group {
             self.call("get_members", json!({"conversation":self.timeline.id}));
         }
-        operation::focus("compose").chain(self.timeline.measure(self.timeline.top, false))
+        operation::focus("compose").chain(
+            self.timeline
+                .measure(self.timeline.top.map(reading::Aim::At), false),
+        )
     }
 
     fn draft(&mut self, d: Draft) {
@@ -240,6 +249,12 @@ impl App {
                 self.channels.creating = false;
                 self.connected = false;
                 self.data.permissions_synced = false;
+                let waiting = |p: &chat_client::Pending| {
+                    p.params["conversation"] == self.timeline.id && p.failure().is_none()
+                };
+                if self.pending.iter().any(waiting) {
+                    self.timeline.status = "连接已断开，未发送的消息会在重新连接后自动发送".into();
+                }
                 self.notify("连接中断，正在重连。文字消息可排队发送。")
             }
             Event::Error(e) => self.fail(e),

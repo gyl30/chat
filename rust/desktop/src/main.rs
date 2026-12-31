@@ -215,6 +215,7 @@ enum Action {
     LocateHit,
     Measured(reading::Metrics),
     JumpBack,
+    FlashEnded(i64),
     Latest,
     Page(bool),
     PollMode(poll::Mode),
@@ -286,6 +287,13 @@ struct Timeline {
     votes: HashMap<i64, i64>,
     first_unread: Option<i64>,
     scrolled_up: bool,
+    /// 列表下方未显示的高度，以及列表自身的高度。
+    below: f32,
+    height: f32,
+    /// 刚定位到的消息，短暂高亮。
+    flash: i64,
+    /// 标题栏下方的说明，例如消息要等连接恢复后才发送。
+    status: String,
     offset: f32,
     loading: bool,
     /// 首页还没有返回，先显示上次离开时的内容。
@@ -528,6 +536,7 @@ impl App {
         let events = Subscription::batch([
             events,
             iced::system::theme_changes().map(Action::SystemTheme),
+            self.timeline.flash_timer(),
             self.mute_expiry(),
             self.toast_expiry(),
         ]);
@@ -999,14 +1008,20 @@ impl App {
             }
             Action::Scrolled => return self.timeline.measure(None, true),
             Action::Measured(metrics) => return self.measured(metrics),
-            Action::JumpBack => return self.jump_back(),
-            Action::Latest if id > 0 && self.in_chat() => self.go_latest(),
+            Action::JumpBack => return self.navigate(),
+            Action::FlashEnded(id) => {
+                if self.timeline.flash == id {
+                    self.timeline.flash = 0;
+                }
+            }
+            Action::Latest if id > 0 && self.in_chat() => return self.show_latest(),
             Action::Page(down) if id > 0 && self.in_chat() => {
+                let height = self.timeline.height;
                 return operation::scroll_by(
                     "messages",
                     operation::AbsoluteOffset {
                         x: 0.,
-                        y: if down { 320. } else { -320. },
+                        y: if down { height } else { -height },
                     },
                 )
                 .chain(self.timeline.measure(None, true));
