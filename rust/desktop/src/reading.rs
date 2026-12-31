@@ -195,7 +195,6 @@ impl App {
             && !self.desktop.hidden()
             && self.focused
             && self.in_chat()
-            && !self.capture.active()
             && self.timeline.menu == Menu::Closed
             && self.popup.is_none()
             && !self.timeline.choosing()

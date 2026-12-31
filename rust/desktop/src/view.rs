@@ -130,14 +130,7 @@ pub fn clip(s: &str, max: usize) -> String {
 }
 
 impl App {
-    pub fn window_view(&self, _: iced::window::Id) -> Ui<'_> {
-        self.view()
-    }
-
     pub fn view(&self) -> Ui<'_> {
-        if let Some(view) = self.capture_view() {
-            return view;
-        }
         let content = if self.user == 0 {
             self.login()
         } else {

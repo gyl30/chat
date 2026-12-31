@@ -481,9 +481,6 @@ impl App {
                         {
                             Some(Action::Tab(modifiers.shift()))
                         }
-                        keyboard::Key::Character("a") if modifiers.control() && modifiers.alt() => {
-                            Some(Action::StartCapture)
-                        }
                         keyboard::Key::Character("v")
                             if modifiers.command() && status == iced::event::Status::Ignored =>
                         {
@@ -507,6 +504,7 @@ impl App {
             self.timeline.flash_timer(),
             self.mute_expiry(),
             self.toast_expiry(),
+            self.capture_events(),
         ]);
         let events = if self.media.playing() {
             let progress = iced::time::every(std::time::Duration::from_millis(100))
@@ -592,6 +590,10 @@ impl App {
         let depth = self.dialogs.len();
         let editing = self.timeline.menu == Menu::Edit;
         let task = self.handle(action);
+        if self.user == 0 {
+            self.capture.cancel();
+        }
+        let task = Task::batch([task, self.close_capture_windows()]);
         let task = if self.dialogs.len() > depth {
             kit::unfocus().chain(task)
         } else {
@@ -629,21 +631,6 @@ impl App {
     fn handle(&mut self, action: Action) -> Task<Action> {
         let id = self.timeline.id;
         if !self.permits(&action) {
-            return Task::none();
-        }
-        if self.capture.active()
-            && matches!(
-                action,
-                Action::Files(_)
-                    | Action::StartCapture
-                    | Action::Search(_)
-                    | Action::Page(_)
-                    | Action::Latest
-                    | Action::CopySelection
-                    | Action::NextHit(_)
-                    | Action::Detail
-            )
-        {
             return Task::none();
         }
         if (self.popup.is_some() || self.floating.is_some())
@@ -918,9 +905,6 @@ impl App {
                 }
                 if self.records.form.dragging.take().is_some() {
                     return Task::none();
-                }
-                if self.capture.active() {
-                    return self.capture_update(capture::CaptureAction::Cancel);
                 }
                 if self.timeline.menu == Menu::Edit && self.timeline.edit.confirm.take().is_some() {
                     return operation::focus("edit-message");

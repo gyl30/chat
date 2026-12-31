@@ -88,7 +88,6 @@ impl App {
         };
         self.media.stop();
         self.close_dialogs();
-        self.capture.cancel();
         if self.timeline.id != id {
             self.records.results = None;
         }
@@ -414,7 +413,6 @@ impl App {
     pub(super) fn close_timeline(&mut self) {
         self.stop_typing();
         self.media.stop();
-        self.capture.cancel();
         self.records.results = None;
         self.timeline = Timeline::default();
         self.page_changes.clear();

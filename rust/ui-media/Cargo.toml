@@ -40,7 +40,7 @@ tauri-winrt-notification = "0.8.1"
 [target.'cfg(target_os = "linux")'.dependencies]
 # iced 已经带有 async-io，桌面门户沿用同一后端。
 ashpd = { version = "0.14", default-features = false, features = ["screenshot", "async-io"] }
-x11rb = "0.13"
+x11rb = { version = "0.13", features = ["randr"] }
 ksni = "0.4"
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy"] }
 futures-lite = "2"
