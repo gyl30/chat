@@ -23,47 +23,63 @@ def set_backdrop():
 
 async def check_capture(win, xdo, click, capture, requested):
     set_backdrop()
+    display = {
+        key: int(value)
+        for key, value in (line.split("=") for line in xdo("getwindowgeometry", "--shell", win).splitlines())
+        if key in ("X", "Y")
+    }
+    bright, shaded, red = b"\xff\xe1\x63", b"\x91\x80\x38", b"\xf5\x22\x2d"
 
-    async def yellow_pixels():
-        await asyncio.sleep(.15)
-        rgb = subprocess.check_output(["import", "-window", win, "-depth", "8", "rgb:-"], timeout=6)
-        return rgb.count(b"\xff\xe1\x63")
+    async def pixels(color):
+        await asyncio.sleep(.1)
+        rgb = subprocess.check_output(["import", "-window", "root", "-depth", "8", "rgb:-"], timeout=6)
+        return rgb.count(color)
 
-    async def canvas():
-        count = await yellow_pixels()
-        return count if count > 500 else None
-
-    await click((878, 713))
-    full = await until(canvas, "未进入截图画布")
-    await capture("canvas")
-
-    async def anchored():
-        return await yellow_pixels() == 0
-
-    async def selected():
-        count = await yellow_pixels()
-        return count if 0 < count < full // 2 else None
-
-    xdo("mousemove", "--window", win, 540, 360, "mousedown", 1)
-    try:
-        await until(anchored, "按下时没有定位框选起点")
-        xdo("mousemove", "--window", win, 975, 625)
-        area = await until(selected, "拖动期间未遮罩选区外的图像")
-        await capture("drag")
-    finally:
+    async def drag(start, end):
+        points = [(display["X"] + x, display["Y"] + y) for x, y in (start, end)]
+        xdo("mousemove", *points[0], "mousedown", 1)
+        await asyncio.sleep(.1)
+        xdo("mousemove", *points[1])
+        await asyncio.sleep(.1)
         xdo("mouseup", 1)
 
-    async def restored():
-        return await yellow_pixels() == full
+    async def opened():
+        return await pixels(shaded) > 500
 
-    async def reapplied():
-        return await yellow_pixels() == area
+    async def closed():
+        return await pixels(shaded) == 0
 
-    xdo("key", "--delay", "0", "ctrl+z")
-    await until(restored, "撤销框选未还原画布")
-    await capture("undo")
-    xdo("key", "--delay", "0", "ctrl+y")
-    await until(reapplied, "重做框选未恢复选区")
-    await capture("redo")
-    assert not any(requested(op) for op in ("begin_attachment", "finish_attachment", "send_message")), "预览期间上传"
-    print("PASS 截图、拖动预览、撤销与重做、编辑期间未上传")
+    async def selected():
+        return await pixels(bright) > 500 and await pixels(shaded) > 500
+
+    async def drawn():
+        return await pixels(red) > 500
+
+    async def erased():
+        return await pixels(red) < 500
+
+    await click((921, 713))
+    await until(opened, "截图窗口没有盖住屏幕")
+    await capture("overlay")
+    await drag((300, 200), (1079, 700))
+    xdo("mousemove", display["X"] + 1040, display["Y"] + 660)
+    await capture("selection")
+    xdo("key", "Escape")
+    await until(closed, "Esc 没有关闭截图窗口")
+
+    await click((921, 713))
+    await until(opened, "无法再次截图")
+    await drag((-60, 20), (900, 690))
+    await until(selected, "选区内没有显示原图")
+    await capture("frame")
+    xdo("mousemove", display["X"] + 495, display["Y"] + 718, "click", 1)
+    await drag((100, 100), (400, 300))
+    await until(drawn, "没有画出矩形")
+    await capture("rectangle")
+    xdo("key", "ctrl+z")
+    await until(erased, "撤销没有去掉矩形")
+    xdo("key", "Return")
+    await until(closed, "完成后没有关闭截图窗口")
+    await capture("strip")
+    assert not any(requested(op) for op in ("begin_attachment", "finish_attachment", "send_message")), "编辑期间上传"
+    print("PASS 截图窗口、选区、标注、撤销、完成和编辑期间未上传")
