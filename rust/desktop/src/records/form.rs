@@ -2,7 +2,7 @@
 use super::{RecordAction, locate};
 use crate::{
     appearance::rgb,
-    kit::{Look, Size, icon},
+    kit::{Look, Size, icon, press},
     view::{Ui, margins},
     *,
 };
@@ -19,6 +19,7 @@ use iced::{
 
 const MAX_OPTIONS: usize = 10;
 const AREA: &str = "poll-form";
+const FIELD: f32 = 24.;
 const QUESTION: Limit = Limit {
     most: 256,
     warn: 80,
@@ -547,7 +548,7 @@ impl App {
                 top: 9.,
                 right: 22.,
                 bottom: 12.,
-                left: 22.,
+                left: 25.,
             })
         };
         band.width(Fill)
@@ -634,7 +635,7 @@ impl App {
             .font(kit.regular_font())
             .size(kit.px(Size::Title))
             .line_height(LineHeight::Absolute(Pixels(line)))
-            .padding([4, 0])
+            .padding(Padding::from([(FIELD - line) / 2., 0.]).left(2))
             .style(move |theme, status| text_input::Style {
                 background: iced::Color::TRANSPARENT.into(),
                 border: border::rounded(0),
@@ -655,24 +656,22 @@ impl App {
             content = content.push(kit.secondary(warning, Size::Meta));
         }
         if filled {
-            content = content.push(kit.tool(
-                icon!("close"),
-                sizes.remove_icon + 6,
-                sizes.remove_icon,
-                Look::Compose,
-                "删除选项",
-                set(FormAction::Remove(index)),
-            ));
+            let icon = kit.glyph(icon!("close"), sizes.remove_icon, rgb(c.text_secondary));
+            let remove = press(container(icon).center(f32::from(sizes.remove_icon + 6)))
+                .on_press_maybe(set(FormAction::Remove(index)))
+                .look(kit, Look::Compose);
+            content = content.push(kit.tooltip(remove, "删除选项"));
         }
         let [left, top, right, bottom] = sizes.solution_line_margins.map(f32::from);
-        let height = top + bottom + side.max(line + 8.);
+        // 空行比填好的行高一些，与 Qt 相同。
+        let height = top + bottom + if filled { FIELD } else { FIELD + 6. };
         let underline = container(space::horizontal())
             .width(Fill)
             .height(1)
             .style(move |_| container::background(rgb(c.border_strong).scale_alpha(0.25)));
         let body = column![
             container(content)
-                .padding(Padding::ZERO.left(left).right(right))
+                .padding(Padding::ZERO.left(left).right(right + 2.))
                 .center_y(height),
             underline
         ];

@@ -12,7 +12,7 @@ use crate::{
 };
 use iced::{
     Center, Fill, Padding, border,
-    widget::{column, container, row, space},
+    widget::{column, container, opaque, row, space, stack},
 };
 use std::collections::BTreeMap;
 
@@ -21,6 +21,8 @@ const COLLAPSED: i64 = 10;
 const STEP: i64 = 50;
 const SIDE_BY_SIDE: f32 = 1100.;
 const AREA: &str = "poll-results";
+/// Qt 的按钮把头像和名字隔开的距离。
+const VOTER_GAP: f32 = 4.;
 
 pub(crate) struct Results {
     room: i64,
@@ -287,19 +289,15 @@ impl App {
 
     /// 聊天区，以及打开着的投票结果。
     pub(crate) fn with_results<'a>(&'a self, chat: Ui<'a>) -> Ui<'a> {
-        let Some(results) = &self.records.results else {
-            return chat;
-        };
-        let panel = self.results_view(results);
-        if self.window.width < SIDE_BY_SIDE {
-            return panel;
-        }
-        let side = f32::from(self.kit().metrics().poll.results_side_min_width);
-        row![
-            container(chat).width(Fill).height(Fill),
-            container(panel).width(side)
-        ]
-        .into()
+        let results = &self.records.results;
+        let wide = self.window.width >= SIDE_BY_SIDE;
+        let panel = results.as_ref().map(|results| self.results_view(results));
+        let (side, cover) = if wide { (panel, None) } else { (None, panel) };
+        let width = f32::from(self.kit().metrics().poll.results_side_min_width);
+        // 聊天区始终留在同一层，打开和关闭结果时不丢失滚动位置。
+        let page = row![container(chat).width(Fill).height(Fill)]
+            .push(side.map(|panel| container(panel).width(width)));
+        stack![page].push(cover.map(opaque)).into()
     }
 
     fn results_view<'a>(&'a self, results: &'a Results) -> Ui<'a> {
@@ -317,14 +315,11 @@ impl App {
                 line.width(Fill).height(1)
             }
         };
-        let back = kit.tool(
-            icon!("back"),
-            sizes.results_nav_button,
-            sizes.results_nav_icon,
-            Look::Compose,
-            "返回 (Esc)",
-            Some(act(ResultsAction::Close)),
-        );
+        let icon = kit.glyph(icon!("back"), sizes.results_nav_icon, rgb(c.text_secondary));
+        let back = press(container(icon).center(f32::from(sizes.results_nav_button)))
+            .on_press(act(ResultsAction::Close))
+            .look(kit, Look::Compose);
+        let back = kit.tooltip(back, "返回 (Esc)");
         let title = if quiz { "测验结果" } else { "投票结果" };
         let bar = container(
             row![back, kit.semibold(title, Size::Title).width(Fill)]
@@ -439,7 +434,7 @@ impl App {
                 kit.text(label, Size::Body)
                     .wrapping(iced::widget::text::Wrapping::None)
             ]
-            .spacing(f32::from(sizes.voter_gap))
+            .spacing(VOTER_GAP)
             .align_y(Center),
         )
         .on_press(Action::Show(Dialog::User(number(&person["id"]))))
