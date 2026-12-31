@@ -575,7 +575,7 @@ impl Body {
         let (start, word) = text
             .split_word_bound_indices()
             .find(|(start, word)| at.index < start + word.len())
-            .or_else(|| text.split_word_bound_indices().last())?;
+            .or_else(|| text.split_word_bound_indices().next_back())?;
         let end = start + word.len();
         Some((
             Position { index: start, ..at },

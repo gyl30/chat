@@ -386,8 +386,7 @@ impl Row<'_> {
         let at = Point::new(0., top);
         let row_height = f32::from(kit.metrics().list.file_row_height);
         let mut body = Body::default();
-        if attached && self.voice.is_some() {
-            let (duration_ms, waveform) = self.voice.as_ref().unwrap();
+        if attached && let Some((duration_ms, waveform)) = &self.voice {
             let voice = attachment::Voice {
                 duration_ms: *duration_ms,
                 waveform,

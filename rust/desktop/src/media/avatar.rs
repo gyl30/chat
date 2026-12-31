@@ -136,10 +136,14 @@ impl Avatars {
     ) -> Task<Action> {
         match event {
             // 连接之前显示的会话此时才能读取头像。
-            Event::Online(user) => Task::batch([
-                self.change(Avatar::User(*user), 0, true, session),
-                self.list(conversations, session),
-            ]),
+            Event::Online(user) => {
+                // 自己的头像没有随列表给出版本，总是重新读取。
+                self.icons.remove(&Avatar::User(*user));
+                Task::batch([
+                    self.change(Avatar::User(*user), 0, true, session),
+                    self.list(conversations, session),
+                ])
+            }
             Event::Conversations(update) => self.list(&update.conversations, session),
             Event::Notification(method, p) if method == "avatar" => self.change(
                 Avatar::User(number(&p["user"])),
