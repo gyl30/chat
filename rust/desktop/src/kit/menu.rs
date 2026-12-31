@@ -358,11 +358,11 @@ fn place_nested(
     menu: iced::Size,
     window: iced::Size,
 ) -> Point {
-    let right = parent.x + parent.width - overlap;
+    let right = parent.x + parent.width - overlap.min(2.);
     let x = if right + menu.width <= window.width {
         right
     } else {
-        parent.x - menu.width + overlap
+        parent.x - menu.width + overlap.min(2.)
     };
     Point::new(
         x.max(0.),
@@ -660,7 +660,7 @@ impl App {
                 let top = parent.y + shape.top(outer, index);
                 shape = kit.menu_shape(entries, Style::Menu);
                 let size = kit.menu_size(&shape, entries);
-                let at = place_nested(parent, top, shape.outer.min(2.), size, window);
+                let at = place_nested(parent, top, shape.outer, size, window);
                 let focus = popup.highlight(depth + 1);
                 let panel = kit.menu_panel(entries, shape, size, focus, depth + 1);
                 layers = layers.push(pin(panel).position(at));
@@ -743,7 +743,7 @@ mod tests {
         let parent = Rectangle::new(Point::new(250., 100.), menu);
         assert_eq!(
             place_nested(parent, 250., 6., menu, window),
-            Point::new(106., 180.)
+            Point::new(102., 180.)
         );
     }
 }

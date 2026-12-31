@@ -406,7 +406,7 @@ impl App {
             container(label).width(Fill).clip(true),
             kit.tool(
                 icon!("close"),
-                kit.metrics().icon.action + 6,
+                CLOSE_ICON + 8,
                 CLOSE_ICON,
                 Look::Close,
                 "退出会话内搜索",
