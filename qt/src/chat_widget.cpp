@@ -699,6 +699,23 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
                 }
             });
     connect(messages_view_, &QListView::customContextMenuRequested, this, &chat_widget::show_message_menu);
+    connect(messages_delegate,
+            &message_delegate::task_clicked,
+            this,
+            [this](QPersistentModelIndex index, QString const& command)
+            {
+                auto const visit = conversation_visit_;
+                auto const id = index.data(message_model::kIdRole).toLongLong();
+                auto const text = index.data(message_model::kTextRole);
+                if (id > 0 && can_send() && !composer_->saving_text() &&
+                    confirm_action(this, QStringLiteral("发送任务指令"), QStringLiteral("在当前会话回复 %1？").arg(command), QStringLiteral("发送")) &&
+                    visit == conversation_visit_ && index.isValid() && index.data(message_model::kIdRole).toLongLong() == id &&
+                    index.data(message_model::kTextRole) == text && index.data(message_model::kMarkdownRole).toBool() &&
+                    !index.data(message_model::kDeletedRole).toBool())
+                {
+                    composer_->send_task_reply(id, command);
+                }
+            });
     connect(messages_delegate, &message_delegate::reply_clicked, reading_, &reading_navigator::jump_to);
     connect(messages_delegate, &message_delegate::copy_code_requested, this,
             [this](QModelIndex const& index, message_code const& code) { messages_view_->code_copies_.copy(code, *toast_, index); });

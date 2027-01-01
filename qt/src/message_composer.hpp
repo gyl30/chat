@@ -56,6 +56,7 @@ class message_composer final : public QWidget
     void set_focus_proxy_for(QWidget& widget) const;
 
     bool can_send() const;
+    void send_task_reply(qint64 message, QString command);
     bool recording() const { return recording_.has_value(); }
     bool saving_text() const { return saving_text_.has_value(); }
     bool control_enter_send() const { return control_enter_send_; }
@@ -114,6 +115,7 @@ class message_composer final : public QWidget
         qint64 client_id;
         qint64 draft_conversation;
         qint64 revision;
+        bool preserve_draft = false;
     };
 
     QWidget* create_reply_bar();

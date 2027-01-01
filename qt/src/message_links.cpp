@@ -3,6 +3,22 @@
 
 #include <QRegularExpression>
 
+QString task_command(QString const& target)
+{
+    static const QRegularExpression pattern(QStringLiteral(R"(\Achat-action:(/(?:status|cancel|retry))(?:/([1-9][0-9]{0,18}))?\z)"));
+    auto const match = pattern.match(target);
+    if (!match.hasMatch())
+    {
+        return {};
+    }
+    auto const id = match.captured(2);
+    if (id.isEmpty())
+    {
+        return match.captured(1);
+    }
+    return id.toLongLong() > 0 ? match.captured(1) + u' ' + id : QString{};
+}
+
 QUrl http_message_url(QString const& target)
 {
     QUrl url(target, QUrl::StrictMode);

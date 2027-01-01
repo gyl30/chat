@@ -935,6 +935,21 @@ int main(int argc, char** argv)
     auto const md = QStringLiteral(
         "# 题目\n\n**粗体** *斜体* ~~删除~~ 😀\n\n[网页](https://example.test) [本地](file:///tmp/test)\n\n![远程](https://example.test/img.png) "
         "![本地图片](file:///tmp/image.png)\n\n<b>HTML</b>\n\n```cpp\nreturn 7;\n// 中文\n```");
+    assert(task_command("chat-action:/status") == "/status");
+    assert(task_command("chat-action:/retry/42") == "/retry 42");
+    for (auto const* invalid : {"chat-action:/cancel/0", "chat-action:/cancel/-1", "chat-action:/run", "chat-action:/cancel/1?next=2",
+                                "chat-action:/cancel/%31", "chat-action:/cancel/9223372036854775808", "chat-action:/retry/1\n"})
+    {
+        assert(task_command(invalid).isEmpty());
+    }
+    message_markdown actions(QStringLiteral("[取消](chat-action:/cancel/42)\n\n说明 [行内](chat-action:/status)\n\n[无效](chat-action:/run)"),
+                             view->font(), 240, {});
+    assert(actions.begin().begin().fragment().charFormat().anchorHref() == QStringLiteral("chat-action:/cancel/42"));
+    assert(!actions.lastBlock().begin().fragment().charFormat().isAnchor());
+    for (auto i = actions.begin().next().begin(); !i.atEnd(); ++i)
+    {
+        assert(!i.fragment().charFormat().isAnchor());
+    }
     message_markdown doc(md, view->font(), 240, {});
     assert(doc.toPlainText().contains("粗体") && doc.toPlainText().contains("<b>HTML</b>"));
     bool bold = false, code = false, link = false;

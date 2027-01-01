@@ -31,6 +31,7 @@ class message_delegate final : public QStyledItemDelegate
 
    signals:
     void copy_code_requested(QModelIndex const& index, message_code const& code);
+    void task_clicked(QModelIndex const& index, QString command);
     void reply_clicked(qint64 id);
     void avatar_clicked(QModelIndex const& index);
     void reaction_clicked(QModelIndex const& index, QString emoji);

@@ -1101,6 +1101,15 @@ bool message_delegate::helpEvent(QHelpEvent* event, QAbstractItemView* view, QSt
             QToolTip::showText(event->globalPos(), layout.sender.toHtmlEscaped(), view);
             return true;
         }
+        if (layout.markdown())
+        {
+            auto const point = event->pos() - layout.text_origin(option.rect) - QPoint(0, layout.prefix_height);
+            if (auto command = task_command(layout.markdown()->documentLayout()->anchorAt(point)); !command.isEmpty())
+            {
+                QToolTip::showText(event->globalPos(), QStringLiteral("回复 %1").arg(command), view);
+                return true;
+            }
+        }
         auto url = layout.link_at(option.rect, event->pos(), index);
         if (!url.isEmpty())
         {
@@ -1183,7 +1192,16 @@ bool message_delegate::editorEvent(QEvent* event, QAbstractItemModel* model, QSt
     if (layout.markdown())
     {
         auto const point = mouse->position() - layout.text_origin(option.rect) - QPoint(0, layout.prefix_height);
-        auto const code = layout.markdown()->code_for_link(QUrl(layout.markdown()->documentLayout()->anchorAt(point)));
+        auto const anchor = layout.markdown()->documentLayout()->anchorAt(point);
+        if (auto command = task_command(anchor); !command.isEmpty())
+        {
+            if (!context_anchor_ && layout.delivery == message_model::kSent)
+            {
+                emit task_clicked(index, command);
+            }
+            return true;
+        }
+        auto const code = layout.markdown()->code_for_link(QUrl(anchor));
         if (code.frame >= 0)
         {
             emit copy_code_requested(index, code);

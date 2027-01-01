@@ -6,6 +6,7 @@
 #include <QImage>
 #include <QPainter>
 #include <QRegularExpression>
+#include <QSet>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextFrame>
@@ -25,6 +26,17 @@ message_markdown::message_markdown(QString const& source, QFont const& font, int
     setDefaultFont(font);
     setDocumentMargin(0);
     setIndentWidth(22);
+    QSet<QString> actions;
+    if (source.contains(QStringLiteral("](chat-action:/")))
+    {
+        for (auto const& line : QStringView(source).split(u'\n'))
+        {
+            if (line.startsWith(u'[') && line.contains(u"](chat-action:/"))
+            {
+                actions.insert(line.trimmed().toString());
+            }
+        }
+    }
     setMarkdown(source, MarkdownFeatures(MarkdownDialectGitHub) | MarkdownNoHTML);
     for (auto block = lastBlock(); block.isValid(); block = block.previous())
     {
@@ -84,6 +96,16 @@ message_markdown::message_markdown(QString const& source, QFont const& font, int
             }
             else if (cf.isAnchor())
             {
+                if (!actions.isEmpty() && !task_command(cf.anchorHref()).isEmpty() &&
+                    actions.contains(u'[' + it->text() + QStringLiteral("](") + cf.anchorHref() + u')'))
+                {
+                    cf.setBackground(themed("subtle"));
+                    cf.setForeground(themed("link"));
+                    cf.setFontWeight(QFont::Bold);
+                    cf.setFontUnderline(true);
+                    cursor.setCharFormat(cf);
+                    continue;
+                }
                 auto url = http_message_url(cf.anchorHref());
                 cf.setAnchor(!url.isEmpty());
                 cf.setAnchorHref(url.toString(QUrl::FullyEncoded));

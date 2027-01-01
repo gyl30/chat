@@ -901,6 +901,18 @@ bool message_composer::send_images()
     return text.isEmpty();
 }
 
+void message_composer::send_task_reply(qint64 message, QString command)
+{
+    if (!can_send() || saving_text_)
+    {
+        return;
+    }
+    auto const id = chat::client::new_client_id();
+    saving_text_ = text_save{id, conversation_, 0, true};
+    update_state();
+    emit send_message_requested(conversation_, std::move(command), message, id, 0, {});
+}
+
 void message_composer::send_current_message()
 {
     if (saving_text_ || (reply_to_ && reply_bar_->isHidden()) || send_images())
@@ -1179,7 +1191,7 @@ void message_composer::finish_text_save(qint64 client_id, QString error)
     else
     {
         emit text_saved(saved.draft_conversation);
-        if (drafts_.value(saved.draft_conversation).revision != saved.revision)
+        if (saved.preserve_draft || drafts_.value(saved.draft_conversation).revision != saved.revision)
         {
             update_state();
             return;
