@@ -1,10 +1,10 @@
-mod api;
 mod bridge;
 mod hook;
 mod mcp;
 
 use anyhow::Result;
 use api::{Bot, Edit, GetFile, Message, Receive, Typing, Upload};
+use chat_bot as api;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 

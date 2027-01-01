@@ -323,7 +323,7 @@ async fn open_state(bot: &Bot, config: &Config) -> Result<State> {
         Ok(file) => {
             let mut state: State = serde_json::from_reader(file)?;
             ensure!(
-                state.bot == identity && state.endpoint == bot.endpoint,
+                state.bot == identity && state.endpoint == bot.endpoint(),
                 "状态文件属于其他机器人"
             );
             state.recover(config)?;
@@ -344,7 +344,7 @@ async fn open_state(bot: &Bot, config: &Config) -> Result<State> {
     }
     let state = State {
         bot: identity,
-        endpoint: bot.endpoint.clone(),
+        endpoint: bot.endpoint().to_owned(),
         offset,
         threads: BTreeMap::new(),
         pending: None,

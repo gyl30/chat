@@ -4,10 +4,10 @@ use reqwest::{Client, RequestBuilder, header, multipart::Form, redirect::Policy}
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{env, path::PathBuf, time::Duration};
+use std::{env, fmt, path::PathBuf, time::Duration};
 use url::Url;
 
-#[derive(Args, Deserialize, JsonSchema, Serialize)]
+#[derive(Args, Clone, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Message {
     /// 已授权会话 ID，默认使用所有者私聊
@@ -28,7 +28,7 @@ pub struct Message {
     pub key: Option<String>,
 }
 
-#[derive(Args, Deserialize, JsonSchema, Serialize)]
+#[derive(Args, Clone, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Edit {
     /// 已授权会话 ID，默认使用所有者私聊
@@ -43,7 +43,7 @@ pub struct Edit {
     pub markdown: bool,
 }
 
-#[derive(Args, Deserialize, JsonSchema)]
+#[derive(Args, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Upload {
     /// 已授权会话 ID，默认使用所有者私聊
@@ -59,7 +59,7 @@ pub struct Upload {
     pub key: Option<String>,
 }
 
-#[derive(Args, Deserialize, JsonSchema, Serialize)]
+#[derive(Args, Clone, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct GetFile {
     #[schemars(range(min = 1))]
@@ -72,7 +72,7 @@ pub enum Scope {
     All,
 }
 
-#[derive(Args, Deserialize, JsonSchema, Serialize)]
+#[derive(Args, Clone, Default, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Receive {
     #[arg(long, default_value_t = 0)]
@@ -88,7 +88,7 @@ pub struct Receive {
     pub scope: Option<Scope>,
 }
 
-#[derive(Args, Deserialize, JsonSchema, Serialize)]
+#[derive(Args, Clone, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Typing {
     /// 已授权会话 ID，默认使用所有者私聊
@@ -100,15 +100,71 @@ pub struct Typing {
     pub typing: bool,
 }
 
+impl Message {
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            conversation: None,
+            markdown: false,
+            reply_to: None,
+            key: None,
+        }
+    }
+}
+
+impl Edit {
+    pub fn new(message_id: i64, text: impl Into<String>) -> Self {
+        Self {
+            message_id,
+            text: text.into(),
+            conversation: None,
+            markdown: false,
+        }
+    }
+}
+
+impl Upload {
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            conversation: None,
+            caption: None,
+            reply_to: None,
+            key: None,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct BotError {
+    pub status: u16,
+    pub code: Option<String>,
+}
+
+impl fmt::Display for BotError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Bot API 请求失败，HTTP {}", self.status)
+    }
+}
+
+impl std::error::Error for BotError {}
+
 #[derive(Clone)]
 pub struct Bot {
     client: Client,
-    pub endpoint: String,
+    endpoint: String,
 }
 
 impl Bot {
     pub fn from_env() -> Result<Self> {
-        let url = Url::parse(&env::var("CHAT_BOT_URL").context("请设置 CHAT_BOT_URL")?)?;
+        Self::new(
+            &env::var("CHAT_BOT_URL").context("请设置 CHAT_BOT_URL")?,
+            &env::var("CHAT_BOT_TOKEN").context("请设置 CHAT_BOT_TOKEN")?,
+        )
+    }
+
+    pub fn new(url: &str, token: &str) -> Result<Self> {
+        let url = Url::parse(url)?;
         ensure!(
             matches!(url.scheme(), "http" | "https")
                 && url.username().is_empty()
@@ -118,7 +174,6 @@ impl Bot {
                 && url.fragment().is_none(),
             "CHAT_BOT_URL 应为不带路径和凭据的 HTTP(S) 根地址"
         );
-        let token = env::var("CHAT_BOT_TOKEN").context("请设置 CHAT_BOT_TOKEN")?;
         ensure!(
             !token.is_empty() && token.bytes().all(|b| b.is_ascii_graphic()),
             "无效的 CHAT_BOT_TOKEN"
@@ -139,6 +194,10 @@ impl Bot {
             client,
             endpoint: format!("{url}api/v1/bot/"),
         })
+    }
+
+    pub fn endpoint(&self) -> &str {
+        &self.endpoint
     }
 
     pub async fn me(&self) -> Result<Value> {
@@ -237,8 +296,8 @@ async fn publish(mut req: RequestBuilder, key: Option<String>) -> Result<Value> 
 }
 
 async fn response(req: RequestBuilder) -> Result<Value> {
-    let mut res = req.send().await?.error_for_status()?;
-    ensure!(res.status().is_success(), "Bot API 返回 {}", res.status());
+    let mut res = req.send().await?;
+    let status = res.status();
     let mut data = Vec::new();
     while let Some(chunk) = res.chunk().await? {
         ensure!(
@@ -247,7 +306,18 @@ async fn response(req: RequestBuilder) -> Result<Value> {
         );
         data.extend_from_slice(&chunk);
     }
-    let value: Value = serde_json::from_slice(&data)?;
-    ensure!(value["ok"] == true, "Bot API 返回失败");
-    Ok(value)
+    let parsed = serde_json::from_slice::<Value>(&data);
+    if !status.is_success() || parsed.as_ref().is_ok_and(|v| v["ok"] != true) {
+        let error = BotError {
+            status: status.as_u16(),
+            code: parsed
+                .ok()
+                .and_then(|v| v["error"].as_str().map(String::from)),
+        };
+        return Err(match res.error_for_status_ref() {
+            Err(source) => anyhow::Error::new(source).context(error),
+            Ok(_) => error.into(),
+        });
+    }
+    Ok(parsed?)
 }
