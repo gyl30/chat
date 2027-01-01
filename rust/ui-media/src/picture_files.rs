@@ -26,12 +26,18 @@ struct Shared {
 #[derive(Default)]
 struct Removals {
     everywhere: u64,
-    rooms: HashMap<i64, u64>,
+    rooms: HashMap<i64, RoomRemovals>,
+}
+
+#[derive(Default)]
+struct RoomRemovals {
+    count: u64,
+    through: i64,
 }
 
 impl Removals {
     fn count(&self, conversation: i64) -> u64 {
-        self.everywhere + self.rooms.get(&conversation).copied().unwrap_or_default()
+        self.everywhere + self.rooms.get(&conversation).map_or(0, |room| room.count)
     }
 }
 
@@ -65,7 +71,7 @@ impl PictureFiles {
         Some(thumbnail)
     }
 
-    /// 保存缩略图。`removals` 是开始下载时的删除次数，此后该会话有删除时不再保存。
+    /// 保存缩略图。撤回或离开会话使旧下载失效，清空历史只影响指定位置及之前的消息。
     pub(crate) fn save(
         &self,
         conversation: i64,
@@ -79,7 +85,9 @@ impl PictureFiles {
         fs::write(file.path(), thumbnail.png())?;
         {
             let current = self.0.removals.lock().unwrap();
-            if current.count(conversation) != removals {
+            let room = current.rooms.get(&conversation);
+            if current.count(conversation) != removals || room.is_some_and(|r| message <= r.through)
+            {
                 return Ok(());
             }
             file.persist(self.path(conversation, message))?;
@@ -95,8 +103,14 @@ impl PictureFiles {
                 "conversation" | "conversation_view"
                     if update["removed"] == true || update["action"] == "clear" =>
                 {
-                    if let Some(conversation) = update["conversation"].as_i64() {
-                        self.remove(conversation, || fs::remove_dir_all(self.room(conversation)));
+                    let Some(conversation) = update["conversation"].as_i64() else {
+                        return;
+                    };
+                    match update["through"].as_i64() {
+                        Some(through) if update["removed"] != true => {
+                            self.remove_through(conversation, through);
+                        }
+                        _ => self.remove_room(conversation),
                     }
                 }
                 _ => {}
@@ -147,15 +161,26 @@ impl PictureFiles {
     }
 
     fn remove_message(&self, conversation: i64, message: i64) {
-        self.remove(conversation, || {
-            fs::remove_file(self.path(conversation, message))
-        });
+        let mut removals = self.0.removals.lock().unwrap();
+        removals.rooms.entry(conversation).or_default().count += 1;
+        let _ = fs::remove_file(self.path(conversation, message));
     }
 
     /// 删除已清空的消息，`through` 为清空位置。
     fn remove_through(&self, conversation: i64, through: i64) {
+        if through <= 0 {
+            return;
+        }
+        {
+            let mut removals = self.0.removals.lock().unwrap();
+            let room = removals.rooms.entry(conversation).or_default();
+            if through <= room.through {
+                return;
+            }
+            room.through = through;
+        }
         for path in entries(&self.room(conversation)).unwrap_or_default() {
-            if named(&path).is_some_and(|message| message <= through) {
+            if thumbnail_id(&path).is_some_and(|message| message <= through) {
                 let _ = fs::remove_file(path);
             }
         }
@@ -172,16 +197,17 @@ impl PictureFiles {
             if let Some(conversation) = named(&path)
                 .filter(|id| update.removed.contains(id) || update.replace && !listed.contains(id))
             {
-                self.remove(conversation, || fs::remove_dir_all(path));
+                self.remove_room(conversation);
             }
         }
     }
 
-    fn remove(&self, conversation: i64, delete: impl FnOnce() -> io::Result<()>) {
+    fn remove_room(&self, conversation: i64) {
         let mut removals = self.0.removals.lock().unwrap();
-        *removals.rooms.entry(conversation).or_default() += 1;
-        // 多数已撤回的消息没有缩略图。
-        let _ = delete();
+        let room = removals.rooms.entry(conversation).or_default();
+        room.count += 1;
+        room.through = 0;
+        let _ = fs::remove_dir_all(self.room(conversation));
     }
 
     /// 本机所有账号的图片目录。
@@ -209,14 +235,19 @@ impl PictureFiles {
         for dir in self.directories()? {
             for room in entries(&dir)? {
                 for path in entries(&room)? {
-                    // 其他窗口可能刚删除了这个文件。
-                    if let Ok(meta) = fs::metadata(&path) {
+                    if thumbnail_id(&path).is_some()
+                        && let Ok(meta) = fs::symlink_metadata(&path)
+                        && meta.is_file()
+                    {
                         files.push((meta.modified()?, meta.len(), path));
                     }
                 }
             }
         }
         let mut total: u64 = files.iter().map(|(_, size, _)| size).sum();
+        if total <= limit {
+            return Ok(());
+        }
         files.sort_unstable();
         for (_, size, path) in files {
             if total <= limit {
@@ -232,6 +263,13 @@ impl PictureFiles {
 /// 会话目录或图片文件对应的编号。
 fn named(path: &Path) -> Option<i64> {
     path.file_stem()?.to_str()?.parse().ok()
+}
+
+fn thumbnail_id(path: &Path) -> Option<i64> {
+    if path.extension()? != "png" {
+        return None;
+    }
+    named(path)
 }
 
 /// 目录中的路径，目录不存在或不是目录时为空。
