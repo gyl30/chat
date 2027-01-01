@@ -199,6 +199,8 @@ python3 -B ops/acceptance/ui_suite.py --case history --history-rounds 15
 - `history` 在群聊里预置 3,000 条记录。首轮上翻后反向滚动返回底部，后续轮次点击未读按钮。每轮检查收到新消息时的阅读位置和未读数。输出的 `mapped_ms` 从启动进程计到检测到窗口，`rss_kib` 和 `final_rss_kib` 为轮次前后的常驻内存，`scroll_cpu_ms` 是上翻期间的进程 CPU 时间。`scroll_ms` 包含滚轮事件注入和等待画面稳定的时间，不能用它推算帧率。
 - `--case desktop` 另需 Python 的 dbus-next 和 python-xlib。`--case preview` 和 `--case picture-send` 需要可执行的 `silo`，也可通过 `SILO_BIN` 指定路径。测试自行启动临时对象存储。
 
+比较滚动开销时，请同时查看分页请求数 `pages` 和可见记录。两端均由 xdotool 上翻 128 次。在本次 Xvfb 环境里，模拟滚轮按下和释放分别触发了 Iced 的滚动，Qt 只在释放时移动。同样的点击次数可能滚过不同距离。用 `--output` 保存截图，可从 `history-0-older.png` 核对实际位置。
+
 五种主题的登录、主界面、群聊、频道和侧栏菜单另用以下命令对照。输出目录必须尚不存在，结果包含原图、并排图和分区域统计。
 
 ```bash
