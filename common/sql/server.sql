@@ -551,6 +551,44 @@ CREATE VIEW IF NOT EXISTS bot_targets AS
     WHERE c.owner_id IS NOT NULL AND (c.owner_id=b.owner_id OR (c.kind='group' AND m.is_admin))
         AND NOT EXISTS (SELECT 1 FROM group_bans WHERE conversation_id=c.id AND user_id=b.user_id);
 
+CREATE VIEW IF NOT EXISTS bot_capabilities AS
+    SELECT x.bot_id,x.conversation_id AS conversation,t.title,t.channel,x.alias,
+           b.can_receive AND x.can_receive AND NOT t.channel AS can_receive,
+           x.can_send,b.can_upload AND x.can_send AND x.can_upload AS can_upload
+    FROM bot_bindings x JOIN bots b ON b.user_id=x.bot_id
+    JOIN bot_targets t ON t.bot_id=x.bot_id AND t.conversation=x.conversation_id
+    WHERE t.channel OR EXISTS (SELECT 1 FROM conversation_members
+        WHERE conversation_id=x.conversation_id AND user_id=x.bot_id);
+
+CREATE TABLE IF NOT EXISTS agent_snapshots (
+    key_id INTEGER PRIMARY KEY REFERENCES channel_publish_keys(id) ON DELETE CASCADE,
+    seen INTEGER NOT NULL,
+    tasks TEXT NOT NULL
+);
+
+CREATE TRIGGER IF NOT EXISTS clear_agent_snapshot AFTER UPDATE OF can_receive ON bots
+WHEN NOT NEW.can_receive BEGIN
+    DELETE FROM agent_snapshots WHERE key_id IN (SELECT id FROM channel_publish_keys WHERE owner=NEW.user_id);
+END;
+
+CREATE VIEW IF NOT EXISTS agent_inbox AS
+    SELECT b.owner_id,b.user_id AS bot_id,coalesce(m.conversation_id,b.conversation_id) AS conversation,u.nickname AS name,
+           s.seen,unixepoch()-s.seen BETWEEN 0 AND 90 AS online,
+           coalesce(j.value->>'id',0) AS task,coalesce(j.value->>'session','') AS session,
+           coalesce(j.value->>'phase','Idle') AS phase
+    FROM agent_snapshots s JOIN channel_publish_keys k ON k.id=s.key_id
+    JOIN bots b ON b.user_id=k.owner AND b.conversation_id=k.conversation AND b.can_receive
+    JOIN users u ON u.id=b.user_id AND u.deleted_at IS NULL
+    LEFT JOIN json_each(s.tasks) j ON EXISTS (
+        SELECT 1 FROM messages x
+        JOIN conversation_members own ON own.conversation_id=x.conversation_id AND own.user_id=b.owner_id
+        JOIN conversation_members member ON member.conversation_id=x.conversation_id AND member.user_id=b.user_id
+        LEFT JOIN bot_bindings link ON link.bot_id=b.user_id AND link.conversation_id=x.conversation_id
+        WHERE x.id=j.value->>'id' AND NOT x.deleted AND x.id>max(own.visible_after,member.visible_after)
+          AND ((x.conversation_id=b.conversation_id AND x.sender_id=b.owner_id)
+            OR (link.can_receive AND x.id>link.visible_after)))
+    LEFT JOIN messages m ON m.id=j.value->>'id';
+
 -- Replace the original v5 direct-only guard without dropping existing bots.
 DROP TRIGGER IF EXISTS bot_private_membership;
 CREATE TRIGGER IF NOT EXISTS bot_scoped_membership BEFORE INSERT ON conversation_members

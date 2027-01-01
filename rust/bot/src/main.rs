@@ -19,6 +19,11 @@ struct Cli {
 enum Action {
     /// 查看当前机器人身份
     Me,
+    /// 检查桥接心跳，指定 --notify 后对同一次离线只提醒所有者一次
+    Watch {
+        #[arg(long)]
+        notify: bool,
+    },
     /// 发送文字
     Send(Message),
     /// 替换机器人已发送的文字
@@ -60,6 +65,7 @@ async fn main() -> Result<()> {
     let bot = Bot::from_env()?;
     let result = match cli.command {
         Action::Me => bot.me().await?,
+        Action::Watch { notify } => bridge::watch(&bot, notify).await?,
         Action::Send(input) => bot.send(input).await?,
         Action::Edit(input) => bot.edit(input).await?,
         Action::Photo(upload) => bot.photo(upload).await?,

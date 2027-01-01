@@ -7,6 +7,7 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QDialog>
+#include <QFile>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -15,7 +16,82 @@
 #include <QPushButton>
 #include <QVBoxLayout>
 
-void show_bot_dialog(QWidget* parent, client_bridge& client)
+namespace
+{
+using location = std::pair<qint64, qint64>;
+
+location show_inbox(QWidget* parent, client_bridge& client)
+{
+    QDialog dialog(parent);
+    auto* layout = new QVBoxLayout(&dialog);
+    dialog.setWindowTitle(QStringLiteral("Agent 收件箱"));
+    frame_dialog(dialog);
+    dialog.resize(460, 560);
+    auto* status = new QLabel;
+    status->setTextFormat(Qt::PlainText);
+    auto* rows = new QListWidget;
+    auto* refresh = new QPushButton(QStringLiteral("刷新"));
+    layout->addWidget(status);
+    layout->addWidget(rows);
+    layout->addWidget(refresh);
+    QFile phases(QStringLiteral(":/chat/agent_phases.tsv"));
+    QList<QByteArray> labels;
+    if (phases.open(QIODevice::ReadOnly))
+        labels = phases.readAll().trimmed().split('\n');
+    location selected{};
+    quint64 request = 0;
+    QObject handlers;
+    auto load = [&] {
+        refresh->setEnabled(false);
+        status->setText(QStringLiteral("正在加载…"));
+        rows->clear();
+        request = client.agent_inbox();
+    };
+    QObject::connect(refresh, &QPushButton::clicked, &handlers, load);
+    QObject::connect(&client, &client_bridge::agent_inbox_received, &handlers,
+                     [&](quint64 id, std::vector<chat::agent_entry> const& entries, QString const& error)
+    {
+        if (request != id)
+            return;
+        refresh->setEnabled(true);
+        status->setText(!error.isEmpty() ? error : entries.empty() ? QStringLiteral("暂无上报状态的 Agent") : QStringLiteral("点击任务查看原消息"));
+        for (auto const& label : labels)
+        {
+            auto const fields = label.split('\t');
+            if (fields.size() != 2)
+                continue;
+            for (auto const& entry : entries)
+            {
+                if (entry.phase != fields[0].toStdString())
+                    continue;
+                auto const online = entry.online ? QStringLiteral("在线") : QStringLiteral("离线");
+                auto title = QString::fromUtf8(fields[1]) + QStringLiteral(" · ") + from_utf8(entry.name) + QStringLiteral(" · ") + online;
+                if (entry.task)
+                    title += QStringLiteral(" · #") + QString::number(entry.task) + QStringLiteral(" · ") + from_utf8(entry.session);
+                auto* item = new QListWidgetItem(title, rows);
+                item->setData(Qt::UserRole, qint64(entry.conversation));
+                item->setData(Qt::UserRole + 1, qint64(entry.task));
+            }
+        }
+    });
+    auto open = [&](QListWidgetItem* item) {
+        auto const task = item->data(Qt::UserRole + 1).toLongLong();
+        if (task > 0)
+        {
+            selected = {item->data(Qt::UserRole).toLongLong(), task};
+            dialog.accept();
+        }
+    };
+    QObject::connect(rows, &QListWidget::itemClicked, &handlers, open);
+    QObject::connect(rows, &QListWidget::itemActivated, &handlers, open);
+    QObject::connect(&client, &client_bridge::disconnected, &dialog, &QDialog::reject);
+    load();
+    dialog.exec();
+    return selected;
+}
+}
+
+std::pair<qint64, qint64> show_bot_dialog(QWidget* parent, client_bridge& client)
 {
     QDialog dialog(parent);
     dialog.setObjectName(QStringLiteral("botDialog"));
@@ -25,6 +101,9 @@ void show_bot_dialog(QWidget* parent, client_bridge& client)
     frame_dialog(dialog);
     dialog.resize(460, 560);
 
+    location selected{};
+    auto* inbox = new QPushButton(QStringLiteral("Agent 收件箱"));
+    layout->addWidget(inbox);
     auto* list = new QListWidget;
     layout->addWidget(list);
     auto* actions = new QHBoxLayout;
@@ -81,6 +160,7 @@ void show_bot_dialog(QWidget* parent, client_bridge& client)
     {
         bool const idle = !request && token.isEmpty();
         auto const* bot = current();
+        inbox->setEnabled(idle);
         list->setEnabled(idle);
         for (auto* button : {rotate, remove, avatar, clear, bindings, add})
             button->setEnabled(idle && bot);
@@ -90,6 +170,11 @@ void show_bot_dialog(QWidget* parent, client_bridge& client)
         copy->setVisible(!token.isEmpty());
     };
     QObject handlers;
+    QObject::connect(inbox, &QPushButton::clicked, &handlers, [&] {
+        selected = show_inbox(&dialog, client);
+        if (selected.second)
+            dialog.accept();
+    });
     QObject::connect(list, &QListWidget::currentRowChanged, &handlers, [&]
     {
         auto const* bot = current();
@@ -214,4 +299,5 @@ void show_bot_dialog(QWidget* parent, client_bridge& client)
     QObject::connect(&client, &client_bridge::disconnected, &dialog, &QDialog::reject);
     update();
     dialog.exec();
+    return selected;
 }

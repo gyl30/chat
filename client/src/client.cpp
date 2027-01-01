@@ -1167,6 +1167,11 @@ void client::create_channel(std::string title, result_handler<std::int64_t> hand
     impl_->call("create_channel", make_params("title", std::move(title)), "conversation", std::move(handler));
 }
 
+void client::agent_inbox(result_handler<std::vector<agent_entry>> handler)
+{
+    impl_->call("agent_inbox", {}, "entries", std::move(handler));
+}
+
 void client::list_bots(result_handler<std::vector<bot_info>> handler)
 {
     impl_->call("list_bots", {}, "bots", std::move(handler));

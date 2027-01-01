@@ -59,6 +59,16 @@ struct channel_info
     std::string owner_username{};
 };
 
+struct agent_entry
+{
+    std::int64_t bot_id, conversation;
+    std::string name;
+    std::int64_t seen;
+    bool online;
+    std::int64_t task;
+    std::string session, phase;
+};
+
 struct bot_info
 {
     std::int64_t id;

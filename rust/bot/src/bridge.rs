@@ -22,6 +22,10 @@ struct Config {
     state: PathBuf,
     default: String,
     sessions: BTreeMap<String, Session>,
+    #[serde(default)]
+    roles: BTreeMap<String, String>,
+    #[serde(default)]
+    report_state: bool,
     offset: Option<u64>,
     #[serde(default)]
     groups: BTreeMap<i64, Group>,
@@ -240,10 +244,15 @@ impl State {
                 if let Some(id) = answer.thread_id {
                     self.threads.insert(task.thread_key(), id);
                 }
-                task.transition(Phase::Completed);
-                task.prompt.clear();
-                task.attachment = None;
-                answer.text
+                if answer.waiting {
+                    task.transition(Phase::WaitingReply);
+                    format!("{}\n\n{}", answer.text, task.status())
+                } else {
+                    task.attachment = None;
+                    task.prompt.clear();
+                    task.transition(Phase::Completed);
+                    answer.text
+                }
             }
             Err(e) => {
                 let (phase, message) = config.sessions[&task.session].failure(&e);
@@ -281,6 +290,9 @@ impl State {
         }
         if worker.is_empty() {
             self.start(bot, config, worker).await?;
+        }
+        if config.report_state {
+            bot.report_state(&self.queue.snapshot()).await?;
         }
         if once && *polled && worker.is_empty() {
             return Ok(true);
@@ -379,6 +391,23 @@ fn retryable(err: &anyhow::Error) -> bool {
     })
 }
 
+pub async fn watch(bot: &Bot, notify: bool) -> Result<serde_json::Value> {
+    let profile = bot.me().await?;
+    let seen = profile["last_seen"].as_i64().context("服务端未提供心跳")?;
+    let online = profile["online"]
+        .as_bool()
+        .context("服务端未提供在线状态")?;
+    let mut status = serde_json::json!({"last_seen":seen,"online":online});
+    if notify && !online && seen > 0 {
+        let sent=bot.send(Message {
+            text:"Agent 桥接已超过 90 秒没有上报状态。请检查运行设备、网络和桥接服务。恢复后会继续读取积压消息。".into(),
+            markdown:false,conversation:None,reply_to:None,key:Some(format!("bridge-offline-{seen}"))
+        }).await?;
+        status["message_id"] = sent["message_id"].clone();
+    }
+    Ok(status)
+}
+
 pub async fn run(bot: &Bot, config_path: &Path, once: bool) -> Result<()> {
     let config: Config = serde_json::from_reader(File::open(config_path)?)?;
     ensure!(config.state.is_absolute(), "state 必须是绝对路径");
@@ -386,14 +415,23 @@ pub async fn run(bot: &Bot, config_path: &Path, once: bool) -> Result<()> {
         config.sessions.contains_key(&config.default),
         "缺少默认会话"
     );
-    for (name, session) in &config.sessions {
+    let valid = |name: &str| {
+        !name.is_empty()
+            && name.len() <= 64
+            && name
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+    };
+    for (role, session) in &config.roles {
         ensure!(
-            !name.is_empty()
-                && name
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c)),
-            "会话名无效"
+            valid(role)
+                && !config.sessions.contains_key(role)
+                && config.sessions.contains_key(session),
+            "角色无效，名称不能与会话重复"
         );
+    }
+    for (name, session) in &config.sessions {
+        ensure!(valid(name), "会话名无效");
         session.validate()?;
     }
     for (id, group) in &config.groups {

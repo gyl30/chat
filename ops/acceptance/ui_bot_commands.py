@@ -85,6 +85,8 @@ async def exercise(process, received, private, group, inbox, screenshots):
     empty = await open_room(0, private)
     await complete("/sta", empty)
     await send(private, "/status")
+    await complete("/inb", empty)
+    await send(private, "/inbox")
     await complete("/app", empty, click_candidate=True)
     await type_text("42")
     await send(private, "/approve 42")

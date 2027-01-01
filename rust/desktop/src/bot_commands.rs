@@ -93,6 +93,11 @@ mod tests {
         assert!(matches("@Build_1 /ap", false).is_empty());
         assert_eq!(matches("/ap", true)[0].text, "/approve ");
         assert!(matches("/approve 45", true).is_empty());
-        assert_eq!(matches("/", true).len(), 8);
+        assert_eq!(matches("/", true).len(), COMMANDS.lines().count());
+        assert_eq!(matches("/in", true)[0].text, "/inbox ");
+        assert_eq!(
+            matches("@Build_1 /hand", false)[0].text,
+            "@Build_1 /handoff "
+        );
     }
 }

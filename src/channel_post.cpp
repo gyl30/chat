@@ -74,6 +74,8 @@ int headers(boost::http::route_params& request, channel_post& post)
         post.target = publish_target::kDocument;
     else if (path == "/api/v1/bot/editMessage")
         post.target = publish_target::kEdit;
+    else if (path == "/api/v1/bot/setAgentState")
+        post.target = publish_target::kAgentState;
     else if (path == "/api/v1/bot/sendChatAction")
         post.target = publish_target::kTyping;
     else
@@ -87,7 +89,7 @@ int headers(boost::http::route_params& request, channel_post& post)
     }
     if (req.count("X-Chat-Conversation"))
     {
-        if (post.target == publish_target::kChannel || req.count("X-Chat-Conversation") != 1 ||
+        if (post.target == publish_target::kChannel || post.target == publish_target::kAgentState || req.count("X-Chat-Conversation") != 1 ||
             !parse_number(req.at("X-Chat-Conversation"), post.conversation) || !post.conversation)
             return 400;
     }
@@ -160,6 +162,11 @@ boost::capy::task<post_result> process(boost::http::route_params& request, datab
     post_file file(nullptr, std::fclose);
     if (auto status = co_await read_post_body(request, post, file))
         co_return post_result{status};
+    if (post.target == publish_target::kAgentState)
+    {
+        auto result = co_await db.run([&](sqlite_database& sql) { return save_agent_state(sql, post); });
+        co_return result.value_or(post_result{503});
+    }
     if (post.typing)
     {
         auto event = co_await db.read(check);
@@ -331,7 +338,7 @@ boost::capy::task<void> handle_publish_request(boost::http::route_params& reques
     auto const bot = request.url.encoded_path().starts_with("/api/v1/bot/");
     if (result.status != 200)
         body = std::format(R"({{"ok":false,"error":"{}"}})", reason(result.status, bot, query));
-    else if (post.typing)
+    else if (post.typing || post.target == publish_target::kAgentState)
         body = R"({"ok":true})";
     else if (body.empty())
         body = std::format(R"({{"ok":true,"{}":{},"message_id":{}}})", bot ? "conversation" : "channel_id", post.conversation, result.id);

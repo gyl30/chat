@@ -204,6 +204,14 @@ impl Bot {
         response(self.client.get(format!("{}getMe", self.endpoint))).await
     }
 
+    pub async fn report_state(&self, tasks: &[Value]) -> Result<Value> {
+        response(
+            self.post("setAgentState", None)?
+                .json(&serde_json::json!({"tasks":tasks})),
+        )
+        .await
+    }
+
     pub async fn receive(&self, input: Receive) -> Result<Value> {
         ensure!(
             input.timeout <= 30 && input.offset <= i64::MAX as u64,

@@ -257,7 +257,7 @@ boost::capy::task<int> read_post_body(boost::http::route_params& request, channe
     auto type = std::string_view(req.at(boost::http::field::content_type));
     auto mime = part(type, ';');
     auto const multipart = boost::iequals(mime, "multipart/form-data");
-    if (((post.target == publish_target::kEdit || post.target == publish_target::kTyping) && !boost::iequals(mime, "application/json")) ||
+    if (((post.target == publish_target::kEdit || post.target == publish_target::kTyping || post.target == publish_target::kAgentState) && !boost::iequals(mime, "application/json")) ||
         (post.target == publish_target::kMessage && multipart) ||
         ((post.target == publish_target::kDocument || post.target == publish_target::kPhoto) && !multipart))
         co_return 415;
@@ -313,6 +313,22 @@ boost::capy::task<int> read_post_body(boost::http::route_params& request, channe
     }
     else
     {
+        if (post.target == publish_target::kAgentState)
+        {
+            struct entry
+            {
+                std::int64_t id;
+                std::string session, phase;
+            };
+            struct snapshot
+            {
+                std::vector<entry> tasks;
+            } state;
+            json_rpc_params payload{true, std::move(body)};
+            if (!payload.read(state) || json_codec::to_string(state.tasks).get(post.text))
+                co_return 400;
+            co_return 0;
+        }
         if (post.target == publish_target::kTyping)
         {
             struct typing_post

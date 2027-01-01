@@ -189,6 +189,18 @@ std::expected<std::optional<bot_identity>, sqlite_error> lookup_bot(sqlite_datab
     }, digest);
 }
 
+std::expected<std::vector<chat::agent_entry>, sqlite_error> agent_inbox(sqlite_database& db, std::int64_t owner)
+{
+    return query_rows(db, "SELECT bot_id,conversation,name,seen,online,task,session,phase FROM agent_inbox "
+                          "WHERE owner_id=? ORDER BY bot_id,task DESC",
+                      [](sqlite_statement const& row)
+                      {
+                          return chat::agent_entry{row.column_int64(0), row.column_int64(1), std::string(row.column_text(2)),
+                                                   row.column_int64(3), row.column_int64(4) != 0, row.column_int64(5),
+                                                   std::string(row.column_text(6)), std::string(row.column_text(7))};
+                      }, owner);
+}
+
 std::expected<bot_query_result, sqlite_error> read_bot(sqlite_database& db, std::string_view digest, bot_query const& query)
 {
     auto tx = sqlite_transaction::begin_read(db);
@@ -201,7 +213,25 @@ std::expected<bot_query_result, sqlite_error> read_bot(sqlite_database& db, std:
         return 401;
     auto& identity = **found;
     if (!query.offset)
-        return bot_profile{true, std::move(identity.bot)};
+    {
+        auto targets = query_rows(db, "SELECT conversation,title,channel,alias,can_receive,can_send,can_upload "
+                                      "FROM bot_capabilities WHERE bot_id=? ORDER BY conversation",
+                                  [](sqlite_statement const& row)
+                                  {
+                                      return bot_capability{row.column_int64(0), std::string(row.column_text(1)), row.column_int64(2) != 0,
+                                                            std::string(row.column_text(3)), row.column_int64(4) != 0,
+                                                            row.column_int64(5) != 0, row.column_int64(6) != 0};
+                                  }, identity.bot.id);
+        if (!targets)
+            return std::unexpected(targets.error());
+        auto heartbeat = query_row(db, "SELECT seen,unixepoch()-seen BETWEEN 0 AND 90 FROM agent_snapshots WHERE key_id=?",
+                                   [](sqlite_statement const& row) { return std::pair{row.column_int64(0), row.column_int64(1) != 0}; },
+                                   identity.key_id);
+        if (!heartbeat)
+            return std::unexpected(heartbeat.error());
+        auto const [seen, online] = heartbeat->value_or(std::pair{0, false});
+        return bot_profile{true, std::move(identity.bot), std::move(*targets), seen, online};
+    }
     if (!identity.bot.can_receive)
         return 403;
     bot_updates updates;

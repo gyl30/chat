@@ -480,6 +480,7 @@ chat_session::route const* chat_session::find_route(std::string_view method)
         {"set_bot_binding", &chat_session::handle_bots},
         {"remove_bot_binding", &chat_session::handle_bots},
         {"list_bot_bindings", &chat_session::handle_bots, request_access::kRead},
+        {"agent_inbox", &chat_session::handle_bots, request_access::kRead},
         {"list_bots", &chat_session::handle_bots, request_access::kRead},
         {"rotate_bot_token", &chat_session::handle_bots},
         {"revoke_bot_token", &chat_session::handle_bots},

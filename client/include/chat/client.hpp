@@ -179,6 +179,7 @@ class client
     void set_typing(std::int64_t conversation, bool typing, result_handler<bool> handler);
 
     void create_channel(std::string title, result_handler<std::int64_t> handler);
+    void agent_inbox(result_handler<std::vector<agent_entry>> handler);
     void list_bots(result_handler<std::vector<bot_info>> handler);
     void create_bot(std::string name, std::string description, bool receive, bool upload, result_handler<bot_credentials> handler);
     void update_bot(bot_info bot, result_handler<bool> handler);

@@ -44,6 +44,7 @@ pub(super) enum Phase {
     Rejected,
     Queued,
     Running,
+    WaitingReply,
     Completed,
     Failed,
     TimedOut,
@@ -55,7 +56,11 @@ impl Phase {
     fn active(self) -> bool {
         matches!(
             self,
-            Self::PendingApproval | Self::Approved | Self::Queued | Self::Running
+            Self::PendingApproval
+                | Self::Approved
+                | Self::Queued
+                | Self::Running
+                | Self::WaitingReply
         )
     }
 
@@ -70,6 +75,7 @@ impl Phase {
             Self::Rejected => "已拒绝",
             Self::Queued => "排队中",
             Self::Running => "执行中",
+            Self::WaitingReply => "等我回复",
             Self::Completed => "已完成",
             Self::TimedOut => "已超时",
             Self::Failed => "失败或中断",
@@ -81,6 +87,12 @@ impl Phase {
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(super) struct Task {
+    #[serde(default)]
+    pub closed: bool,
+    #[serde(default)]
+    pub topic: Option<i64>,
+    #[serde(default)]
+    pub parent: Option<i64>,
     pub source_id: i64,
     pub id: i64,
     pub origin: Origin,
@@ -123,6 +135,15 @@ impl Task {
             self.session,
             self.phase.label()
         );
+        if let Some(parent) = self.parent {
+            text += &format!(" · 接续 #{parent}");
+        }
+        if self.closed {
+            return format!("{text} · 已关闭，发送 `/reopen {}` 重开。", self.id);
+        }
+        if self.phase == Phase::WaitingReply {
+            text += &format!("\n\n发送 `/continue {} 回复内容` 继续。", self.id);
+        }
         if self.phase == Phase::PendingApproval && self.origin == Origin::Private {
             text += &self.approval_actions();
         }
@@ -217,6 +238,10 @@ pub(super) struct Reply {
 }
 
 impl Config {
+    fn resolve<'a>(&'a self, name: &'a str) -> &'a str {
+        self.roles.get(name).map_or(name, String::as_str)
+    }
+
     pub fn allowed(&self, origin: Origin, session: Option<&str>) -> bool {
         if session.is_some_and(|name| !self.sessions.contains_key(name)) {
             return false;
@@ -242,6 +267,11 @@ impl Config {
             .collect::<Vec<_>>()
             .join("、");
         let mut info = format!("可用会话：{names}");
+        for (role, session) in &self.roles {
+            if self.allowed(origin, Some(session)) {
+                info += &format!("\n@{role} → {session}");
+            }
+        }
         if self.allowed(origin, Some(&self.default)) {
             info += &format!("\n默认会话：{}", self.default);
         }
@@ -258,6 +288,14 @@ pub(super) struct Queue {
 }
 
 impl Queue {
+    pub fn snapshot(&self) -> Vec<serde_json::Value> {
+        self.tasks
+            .iter()
+            .filter(|t| !t.closed && t.phase != Phase::Retried)
+            .map(|t| serde_json::json!({"id":t.id,"session":t.session,"phase":t.phase}))
+            .collect()
+    }
+
     fn enqueue(&mut self, config: &Config, mut task: Task) -> Option<String> {
         let mut reply = None;
         if config.sessions[&task.session].requires_approval() {
@@ -277,6 +315,9 @@ impl Queue {
         text: &str,
         attachment: Option<Attachment>,
     ) -> Option<String> {
+        if let Some((action, args)) = commands::follow_up(text) {
+            return self.follow_up(config, origin, id, action, args, attachment);
+        }
         if let Some((action, target)) = commands::command(text) {
             return self.control(config, origin, id, action, target);
         }
@@ -286,6 +327,7 @@ impl Queue {
                 .unwrap_or((target, "")),
             None => (config.default.as_str(), text),
         };
+        let name = config.resolve(name);
         if !config.allowed(origin, Some(name)) {
             return Some("找不到该会话。发送 /sessions 查看可用会话。".into());
         }
@@ -298,6 +340,9 @@ impl Queue {
         self.enqueue(
             config,
             Task {
+                closed: false,
+                topic: None,
+                parent: None,
                 source_id: id,
                 id,
                 origin,

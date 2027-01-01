@@ -49,6 +49,27 @@ std::expected<key_result, sqlite_error> manage_publish_keys(sqlite_database& db,
     return publish_key_list{std::move(*rows)};
 }
 
+post_outcome save_agent_state(sqlite_database& db, channel_post const& post)
+{
+    auto tx = sqlite_transaction::begin_immediate(db);
+    if (!tx)
+        return std::unexpected(tx.error());
+    auto identity = lookup_bot(db, post.digest);
+    if (!identity)
+        return std::unexpected(identity.error());
+    if (!*identity)
+        return post_result{401};
+    if (!(**identity).bot.can_receive)
+        return post_result{403};
+    if (auto error = db.exec(kSaveAgent, (**identity).key_id, post.text); error)
+        return std::unexpected(error);
+    if (!db.changes())
+        return post_result{400};
+    if (auto error = tx->commit(); error)
+        return std::unexpected(error);
+    return post_result{200};
+}
+
 post_outcome check_publication(sqlite_database& db, channel_post& post)
 {
     std::optional<bot_identity> identity;

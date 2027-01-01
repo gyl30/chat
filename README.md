@@ -1,5 +1,7 @@
 # Chat 自动化接入
 
+[Agent 接入与收件箱](rust/bot/README.md#agent-收件箱与多人协作)支持在多个客户端查看任务、定位原消息、审批和交接。给 AI 助手使用的操作指南在 [chat-agent 技能](skills/chat-agent/SKILL.md)。
+
 如果只想在私聊里接收 AI Agent 的阶段总结，或从手机给它追加任务，请看 [chat-bot 接入指南](rust/bot/README.md)。其他语言可以直接使用 [机器人 HTTP API](rust/bot/API.md)。每个[机器人](docs/bot-management.md)使用独立密钥，默认只与创建者私聊。将机器人授权到群组或频道后，发送时通过 `X-Chat-Conversation` 指定目标。群内以 `@别名` 开头或直接回复机器人即可与它对话。
 
 ## 频道发布 API
@@ -212,6 +214,8 @@ python3 -B ops/acceptance/ui_suite.py --case selection --case rich --case overla
 python3 -B ops/acceptance/ui_suite.py --case history --history-rounds 15
 python3 -B ops/acceptance/ui_suite.py --case motion --case idle --case sending
 ```
+
+双语言发布前运行 `bash ops/acceptance/dual.sh build target/release`。预先构建两款桌面程序、两款服务端、`chat-bot` 和 `chat-update`。脚本在临时数据库上执行两种顺序的服务端切换，验证 Agent 权限、离线与任务恢复、Bot API、两款桌面的指令补全、断线重发、签名更新和回退。设置 `SILO_BIN` 后也检查对象存储。
 
 - `rust_interop.py` 使用同一地址、端口和数据库双向切换服务端，检查更新下载、会话恢复、消息去重、频道、群邀请和 Bot。给 `ui_suite.py --case sending` 加上 `--restart-server` 可以在丢失回执后换用另一个服务端，交换两个路径即可验证反向切换。
 - `ui_switch.py` 在同一临时用户目录按 Qt → Iced → Qt 的顺序启动客户端。它会验证账号和地址、主题、最近表情、发送键，以及两个账号的服务端草稿隔离。每次登录独立完成。

@@ -239,7 +239,8 @@ endif()
 qt_add_resources(client chat_bot_commands
     PREFIX "/chat"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}/../common"
-    FILES "${CMAKE_CURRENT_SOURCE_DIR}/../common/bot_commands.tsv")
+    FILES "${CMAKE_CURRENT_SOURCE_DIR}/../common/bot_commands.tsv"
+          "${CMAKE_CURRENT_SOURCE_DIR}/../common/agent_phases.tsv")
 
 qt_add_resources(client chat_icons
     PREFIX "/icons"

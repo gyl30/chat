@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Chat Agent heartbeat (%i)
+ConditionPathExists=%h/.config/chat-bot/%i.env
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/chat-bot/%i.env
+ExecStart=%h/.local/bin/chat-bot watch --notify
+UMask=0077
+NoNewPrivileges=yes

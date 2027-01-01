@@ -39,7 +39,8 @@ enum class publish_target
     kPhoto,
     kDocument,
     kEdit,
-    kTyping
+    kTyping,
+    kAgentState
 };
 
 struct channel_post
@@ -65,6 +66,7 @@ struct post_result
 };
 
 using post_outcome = std::expected<post_result, sqlite_error>;
+post_outcome save_agent_state(sqlite_database& db, channel_post const& post);
 post_outcome check_publication(sqlite_database& db, channel_post& post);
 post_outcome save_publication(sqlite_database& db, channel_post& post, multipart_upload const* upload);
 #endif

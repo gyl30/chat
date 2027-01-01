@@ -1239,7 +1239,15 @@ void main_window::show_settings()
                 &settings_dialog::account_requested,
                 this,
                 [this] { chat_page_->show_user_details(chat_page_->self_user(), session_username_, settings_); });
-        connect(settings_, &settings_dialog::bots_requested, this, [this] { show_bot_dialog(settings_, *client_); });
+        connect(settings_, &settings_dialog::bots_requested, this, [this]
+        {
+            auto const [room, message] = show_bot_dialog(settings_, *client_);
+            if (message)
+            {
+                settings_->close();
+                chat_page_->locate_message(room, message);
+            }
+        });
         connect(settings_, &settings_dialog::devices_requested, this, &main_window::show_devices);
         connect(settings_, &settings_dialog::blocked_users_requested, this, &main_window::show_blocked_users);
         connect(chat_page_,

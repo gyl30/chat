@@ -87,10 +87,24 @@ struct bot_updates
     std::string items;
 };
 
+std::expected<std::vector<chat::agent_entry>, sqlite_error> agent_inbox(sqlite_database& db, std::int64_t owner);
+
+struct bot_capability
+{
+    std::int64_t conversation;
+    std::string title;
+    bool channel;
+    std::string alias;
+    bool can_receive, can_send, can_upload;
+};
+
 struct bot_profile
 {
     bool ok;
     bot_info bot;
+    std::vector<bot_capability> targets;
+    std::int64_t last_seen;
+    bool online;
 };
 
 using bot_query_result = std::variant<bot_profile, bot_updates, bot_file, int>;

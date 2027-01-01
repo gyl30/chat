@@ -35,11 +35,18 @@ bool normalize_name(std::string& name)
 
 boost::capy::task<simdjson::error_code> chat_session::handle_bots(json_rpc_request& request, std::string& response)
 {
-    if (request.method == "list_bots")
+    if (request.method == "list_bots" || request.method == "agent_inbox")
     {
         struct empty_params {} params;
         if (request.params.present && !request.params.read(params))
             co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
+        if (request.method == "agent_inbox")
+        {
+            auto entries = co_await read_db([owner = *user_id_](sqlite_database& db) { return agent_inbox(db, owner); });
+            if (!entries)
+                co_return serialize_json_rpc_server_error(std::move(request.id), response);
+            co_return serialize_json_rpc_field("entries", *entries, std::move(request.id), response);
+        }
         auto bots = co_await read_db([owner = *user_id_](sqlite_database& db) { return list_bots(db, owner); });
         if (!bots)
             co_return serialize_json_rpc_server_error(std::move(request.id), response);

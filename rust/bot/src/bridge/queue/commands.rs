@@ -1,6 +1,6 @@
 use super::{Config, Origin, Phase, Queue, Task};
 
-const HELP: &str = "发送任务到默认会话，或用 `@会话名 任务内容` 指定会话。\n\n/sessions 查看会话\n/health 查看运行状态\n/status [ID] 查看任务\n/cancel [ID] 取消任务\n/retry [ID] 重试任务\n/help 查看帮助";
+const HELP: &str = "发送任务到默认会话，或用 `@会话名 任务内容` 指定会话。\n\n/inbox 查看收件箱\n/continue ID 回复内容\n/handoff ID @会话 交接说明\n/close ID 关闭话题\n/reopen ID 重开话题\n/sessions 查看会话\n/health 查看运行状态\n/status [ID] 查看任务\n/cancel [ID] 取消任务\n/retry [ID] 重试任务\n/help 查看帮助";
 
 pub(super) fn command(text: &str) -> Option<(&str, Option<i64>)> {
     let text = text.trim().strip_prefix('/')?;
@@ -9,19 +9,145 @@ pub(super) fn command(text: &str) -> Option<(&str, Option<i64>)> {
         .map_or((text, None), |(name, n)| (name, Some(n.trim())));
     matches!(
         name,
-        "status" | "cancel" | "retry" | "help" | "sessions" | "health" | "approve" | "reject"
+        "inbox"
+            | "close"
+            | "reopen"
+            | "status"
+            | "cancel"
+            | "retry"
+            | "help"
+            | "sessions"
+            | "health"
+            | "approve"
+            | "reject"
     )
     .then(|| (name, number.map(|s| s.parse().unwrap_or(0))))
 }
 
+pub(super) fn follow_up(text: &str) -> Option<(&str, &str)> {
+    let text = text.trim().strip_prefix('/')?;
+    let (action, args) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+    matches!(action, "continue" | "handoff").then_some((action, args.trim_start()))
+}
+
 impl Queue {
+    pub(super) fn follow_up(
+        &mut self,
+        config: &Config,
+        origin: Origin,
+        id: i64,
+        action: &str,
+        args: &str,
+        attachment: Option<super::Attachment>,
+    ) -> Option<String> {
+        let (target, args) = args.split_once(char::is_whitespace).unwrap_or((args, ""));
+        let Some(task) = self
+            .tasks
+            .iter_mut()
+            .find(|t| t.origin == origin && Some(t.id) == target.parse().ok() && !t.closed)
+        else {
+            return Some("没有匹配的开放任务。".into());
+        };
+        if task.phase.active() && task.phase != Phase::WaitingReply {
+            return Some(task.status());
+        }
+        let (session, prompt) = if action == "handoff" {
+            let Some((name, brief)) = args
+                .trim_start()
+                .strip_prefix('@')
+                .and_then(|s| s.split_once(char::is_whitespace))
+            else {
+                return Some("用法 `/handoff ID @会话 交接说明`。".into());
+            };
+            (config.resolve(name), brief)
+        } else {
+            (task.session.as_str(), args)
+        };
+        if !config.allowed(origin, Some(session)) || prompt.trim().is_empty() {
+            return Some("请指定获准的会话并填写任务内容。".into());
+        }
+        let next = Task {
+            id,
+            source_id: id,
+            topic: Some(task.topic.unwrap_or(task.id)),
+            parent: Some(task.id),
+            closed: false,
+            origin,
+            session: session.into(),
+            prompt: prompt.trim().into(),
+            phase: Phase::Queued,
+            progress: None,
+            attachment,
+        };
+        if task.phase == Phase::WaitingReply {
+            task.transition(Phase::Completed);
+            task.prompt.clear();
+            task.attachment = None;
+        }
+        if self.full() {
+            return Some("任务队列已满，请稍后再试。".into());
+        }
+        self.enqueue(config, next)
+    }
+
+    fn inbox(&self, origin: Origin) -> String {
+        let mut text = String::from("Agent 收件箱");
+        let mut count = 0;
+        for t in self.tasks.iter().rev().filter(|t| {
+            !t.closed
+                && t.phase != Phase::Retried
+                && (origin == Origin::Private || origin == t.origin)
+        }) {
+            count += 1;
+            text += &format!("\n\n#{} · {} · {}", t.id, t.session, t.phase.label());
+            if let Origin::Group {
+                conversation,
+                sender,
+            } = t.origin
+            {
+                text += &format!(" · 群 {conversation} · 用户 {sender}");
+            }
+            if origin == Origin::Private && t.phase == Phase::PendingApproval {
+                text += &t.approval_actions();
+            } else if t.origin == origin {
+                text += &format!("\n[查看状态](chat-action:/status/{})", t.id);
+            }
+        }
+        if count == 0 {
+            text += " · 暂无任务";
+        }
+        text
+    }
+
+    fn set_closed(&mut self, origin: Origin, target: Option<i64>, closed: bool) -> String {
+        let Some(task) = self
+            .tasks
+            .iter()
+            .find(|t| t.origin == origin && Some(t.id) == target)
+        else {
+            return "请指定本会话中的任务号。".into();
+        };
+        let topic = task.topic.unwrap_or(task.id);
+        let same = |t: &Task| t.origin == origin && t.topic.unwrap_or(t.id) == topic;
+        if closed && self.tasks.iter().any(|t| same(t) && t.phase.active()) {
+            return "请先完成或取消话题中的任务。".into();
+        }
+        for task in self.tasks.iter_mut().filter(|t| same(t)) {
+            task.closed = closed;
+        }
+        format!(
+            "话题 #{topic} · {}",
+            if closed { "已关闭" } else { "已重开" }
+        )
+    }
+
     fn health(&self, origin: Origin) -> String {
         let mut pending = Vec::new();
         let mut queued = 0;
         let mut running = 0;
         let mut failed = 0;
         for task in &self.tasks {
-            if origin != Origin::Private && task.origin != origin {
+            if task.closed || (origin != Origin::Private && task.origin != origin) {
                 continue;
             }
             match task.phase {
@@ -88,6 +214,8 @@ impl Queue {
         target: Option<i64>,
     ) -> Option<String> {
         match action {
+            "inbox" => return Some(self.inbox(origin)),
+            "close" | "reopen" => return Some(self.set_closed(origin, target, action == "close")),
             "sessions" => return Some(config.sessions_for(origin)),
             "health" => return Some(self.health(origin)),
             "help" => {
@@ -110,6 +238,9 @@ impl Queue {
             if let Some(target) = target {
                 return task.id == target;
             }
+            if task.closed {
+                return false;
+            }
             match action {
                 "retry" => task.phase.retryable(),
                 "cancel" => task.phase.active(),
@@ -119,6 +250,7 @@ impl Queue {
             return Some("没有匹配的任务。".into());
         };
         match action {
+            _ if task.closed => Some(task.status()),
             "cancel" if task.phase.active() => {
                 task.transition(Phase::Cancelled);
                 if task.progress.is_some() {
@@ -132,6 +264,8 @@ impl Queue {
                     id,
                     phase: Phase::Queued,
                     progress: None,
+                    topic: Some(task.topic.unwrap_or(task.id)),
+                    parent: Some(task.id),
                     prompt: std::mem::take(&mut task.prompt),
                     attachment: task.attachment.take(),
                     ..task.clone()

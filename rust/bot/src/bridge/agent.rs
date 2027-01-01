@@ -15,6 +15,7 @@ use tokio::{
 enum Adapter {
     #[default]
     Text,
+    Json,
     Codex,
 }
 
@@ -51,8 +52,12 @@ pub(super) struct Program {
     timeout_seconds: Option<u64>,
 }
 
+#[derive(Deserialize)]
 pub(super) struct Answer {
     pub text: String,
+    #[serde(default)]
+    pub waiting: bool,
+    #[serde(skip)]
     pub thread_id: Option<String>,
 }
 
@@ -168,6 +173,7 @@ impl Webhook {
             .header("Idempotency-Key", format!("bridge-{}", task.id))
             .json(&serde_json::json!({
                 "update_id": task.id,
+                "parent_id": task.parent,
                 "message_id": task.source_id,
                 "session": task.session,
                 "conversation": task.origin.conversation().unwrap_or(private),
@@ -184,18 +190,14 @@ impl Webhook {
             ensure!(bytes.len() + chunk.len() <= 64 * 1024, "回调响应过大");
             bytes.extend_from_slice(&chunk);
         }
-        let text = if bytes.is_empty() {
-            "已转交任务。".into()
-        } else {
-            serde_json::from_slice::<Value>(&bytes)?["text"]
-                .as_str()
-                .context("回调缺少 text")?
-                .to_owned()
-        };
-        Ok(Answer {
-            text,
-            thread_id: None,
-        })
+        if bytes.is_empty() {
+            return Ok(Answer {
+                text: "已转交任务。".into(),
+                waiting: false,
+                thread_id: None,
+            });
+        }
+        Ok(serde_json::from_slice(&bytes)?)
     }
 }
 
@@ -219,7 +221,7 @@ impl Program {
             );
         }
         ensure!(
-            matches!(self.adapter, Adapter::Text) || self.args.is_empty(),
+            !matches!(self.adapter, Adapter::Codex) || self.args.is_empty(),
             "Codex 适配器不接受额外参数"
         );
         Ok(())
@@ -261,6 +263,9 @@ impl Program {
                 task.origin.conversation().unwrap_or(private).to_string(),
             )
             .env("CHAT_CONTEXT", task.thread_key());
+        if let Some(parent) = task.parent {
+            cmd.env("CHAT_PARENT_ID", parent.to_string());
+        }
         if let Origin::Group { sender, .. } = task.origin {
             cmd.env("CHAT_SENDER", sender.to_string());
         }
@@ -271,7 +276,7 @@ impl Program {
             cmd.current_dir(cwd);
         }
         match self.adapter {
-            Adapter::Text => {
+            Adapter::Text | Adapter::Json => {
                 cmd.args(&self.args);
             }
             Adapter::Codex => {
@@ -353,7 +358,9 @@ impl Program {
         }
         let output = String::from_utf8(bytes)?;
         let answer = match self.adapter {
+            Adapter::Json => serde_json::from_str(&output)?,
             Adapter::Text => Answer {
+                waiting: false,
                 text: output,
                 thread_id: None,
             },
@@ -402,5 +409,6 @@ fn codex_output(output: &str) -> Result<Answer> {
     Ok(Answer {
         text: message.context("Codex 缺少最终回复")?,
         thread_id: id,
+        waiting: false,
     })
 }

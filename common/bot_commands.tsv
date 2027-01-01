@@ -6,3 +6,8 @@
 /health	查看运行状态	all
 /approve	批准任务，需填写任务号	private
 /reject	拒绝任务，需填写任务号	private
+/inbox	查看任务收件箱	all
+/continue	继续任务，填写任务号和回复	all
+/handoff	交接任务，填写任务号、@会话和说明	all
+/close	关闭话题，需填写任务号	all
+/reopen	重开话题，需填写任务号	all

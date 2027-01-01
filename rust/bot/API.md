@@ -51,7 +51,8 @@ chat_bot_api 'getUpdates?offset=0&timeout=25'
 
 | 方法 | 输入 | 结果 |
 | --- | --- | --- |
-| GET getMe | 无 | `{"ok":true,"bot":{…}}` |
+| GET getMe | 无 | `{"ok":true,"bot":{…},"targets":[],"last_seen":0,"online":false}` |
+| POST setAgentState | `{"tasks":[{"id":123,"session":"dev","phase":"Running"}]}` | `{"ok":true}` |
 | POST sendMessage | UTF-8 的 `text/plain` 原文，或 JSON 的 `text`、可选布尔值 `markdown` 和整数 `reply_to` | 新消息 ID 和会话 ID |
 | POST sendPhoto | multipart 中的 `image`，PNG 或 JPEG | 新消息 ID 和会话 ID |
 | POST sendDocument | multipart 中的 `file` | 新消息 ID 和会话 ID |
@@ -115,3 +116,11 @@ CHAT_RESTART_SERVER="$PWD/target/debug/chat-server" \
 CHAT_BOT_BIN="$PWD/target/debug/chat-bot" \
 SILO_BIN=/path/to/silo python3 ops/acceptance/bots.py
 ```
+
+## Agent 能力和状态
+
+`getMe` 的 `bot.conversation` 是私聊。额外的 `targets` 仅列出已绑定的目标，每项包含 `conversation`、`title`、`channel`、`alias` 和有效的 `can_receive`、`can_send`、`can_upload`。频道只发布，文件还受机器人全局开关约束。发送时服务端会再次检查授权。旧服务可能省略扩展字段。
+
+`setAgentState` 只供启用接收的 Bot 使用，不带 `X-Chat-Conversation`。每次原子替换本密钥的完整快照，空数组表示空闲。建议每 25 秒和状态改变时上报。最多 128 条，`id` 为唯一的正整数输入消息号，`session` 为 1 至 64 位 ASCII 字母、数字、下划线或短横线。`phase` 使用[阶段表](../../common/agent_phases.tsv)中的值，`Idle` 由服务端生成。不要传提示词、输出或附件。时间由服务端决定，`last_seen` 是 Unix 秒，0 表示从未上报。最近 90 秒内有心跳时 `online` 为真。
+
+登录客户端通过 WebSocket JSON-RPC `agent_inbox` 和空对象参数读取当前用户拥有的 Bot。结果 `entries` 每项含 `bot_id`、`conversation`、`name`、`seen`、`online`、`task`、`session` 和 `phase`。任务按原消息定位，只展示当前仍可见的来源。没有可见任务时返回 `task=0` 的空闲行。快照仅用于展示，不能授权执行。审批、取消、重试和继续沿用聊天指令，任务执行队列、游标与上下文仍由桥接机保管。

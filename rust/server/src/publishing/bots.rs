@@ -126,6 +126,16 @@ pub(crate) fn list(ctx: &View<'_>, method: &str, params: &Value) -> RpcResult {
     if !params.as_object().is_some_and(|p| p.is_empty()) {
         return Err(Error::Invalid);
     }
+    if method == "agent_inbox" {
+        let entries = ctx.db.prepare_cached(
+            "SELECT bot_id,conversation,name,seen,online,task,session,phase FROM agent_inbox WHERE owner_id=? ORDER BY bot_id,task DESC"
+        )?.query_map([ctx.user], |r| Ok(json!({
+            "bot_id":r.get::<_,i64>(0)?, "conversation":r.get::<_,i64>(1)?, "name":r.get::<_,String>(2)?,
+            "seen":r.get::<_,i64>(3)?, "online":r.get::<_,bool>(4)?, "task":r.get::<_,i64>(5)?,
+            "session":r.get::<_,String>(6)?, "phase":r.get::<_,String>(7)?
+        })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        return Ok(json!({"entries":entries}));
+    }
     let bots = ctx
         .db
         .prepare_cached(BOTS)?
@@ -331,6 +341,37 @@ impl Grant {
         })
         .optional()?
         .ok_or(DENIED)
+    }
+
+    pub fn profile(db: &mut Connection, digest: &str) -> RpcResult {
+        let tx = db.transaction()?;
+        let grant = Self::authenticate(&tx, digest)?;
+        let targets = tx.prepare_cached(
+            "SELECT conversation,title,channel,alias,can_receive,can_send,can_upload FROM bot_capabilities WHERE bot_id=? ORDER BY conversation"
+        )?.query_map([grant.bot.id], |r| Ok(json!({
+            "conversation":r.get::<_,i64>(0)?, "title":r.get::<_,String>(1)?, "channel":r.get::<_,bool>(2)?,
+            "alias":r.get::<_,String>(3)?, "can_receive":r.get::<_,bool>(4)?,
+            "can_send":r.get::<_,bool>(5)?, "can_upload":r.get::<_,bool>(6)?
+        })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let (seen, online) = tx
+            .query_row(
+                "SELECT seen,unixepoch()-seen BETWEEN 0 AND 90 FROM agent_snapshots WHERE key_id=?",
+                [grant.sender.key],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?)),
+            )
+            .optional()?
+            .unwrap_or_default();
+        Ok(json!({"ok":true,"bot":grant.bot,"targets":targets,"last_seen":seen,"online":online}))
+    }
+
+    pub fn report(&self, db: &mut Connection, tasks: &str) -> RpcResult {
+        let tx = self.inbox(db)?;
+        let sql = include_str!("../../../../common/sql/save_agent.sql");
+        if tx.execute(sql, params![self.sender.key, tasks])? == 0 {
+            return Err(Error::Invalid);
+        }
+        tx.commit()?;
+        Ok(json!({"ok":true}))
     }
 
     fn inbox<'a>(&self, db: &'a mut Connection) -> Result<rusqlite::Transaction<'a>, Error> {

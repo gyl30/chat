@@ -11,6 +11,7 @@ const NAME_LIMIT: usize = 32;
 const DESCRIPTION_LIMIT: usize = 128;
 
 pub(super) struct Bots {
+    inbox: Option<Vec<Value>>,
     list: Vec<Value>,
     bindings: Option<Bindings>,
     name: String,
@@ -26,6 +27,7 @@ pub(super) struct Bots {
 impl Default for Bots {
     fn default() -> Self {
         Self {
+            inbox: None,
             list: Vec::new(),
             bindings: None,
             name: String::new(),
@@ -48,7 +50,7 @@ impl Bots {
         if let Some(panel) = &self.bindings {
             return panel.rows();
         }
-        if !self.idle() {
+        if self.inbox.is_some() || !self.idle() {
             return vec![];
         }
         self.list
@@ -71,6 +73,8 @@ pub enum Change {
 
 #[derive(Clone, Debug)]
 pub enum Event {
+    Inbox,
+    Entries(u64, Answer),
     Loaded(u64, Answer),
     Select(i64),
     New,
@@ -193,6 +197,29 @@ impl App {
     pub(super) fn bots_update(&mut self, event: Event) -> Task<Action> {
         let bots = &mut self.account.bots;
         match event {
+            Event::Inbox if bots.idle() => {
+                let turn = self.account.begin();
+                self.account.bots.attempt = Attempt(Some(turn));
+                self.account.bots.inbox = Some(Vec::new());
+                self.account.bots.status = "正在加载…".into();
+                return self.request("agent_inbox", json!({}), move |result| {
+                    Event::Entries(turn, result).into()
+                });
+            }
+            Event::Entries(turn, result) if bots.attempt.finish(turn) => match result {
+                Ok(value) => {
+                    let entries = items(&value["entries"]);
+                    bots.status = if entries.is_empty() {
+                        "暂无上报状态的 Agent"
+                    } else {
+                        "点击任务查看原消息"
+                    }
+                    .into();
+                    bots.inbox = Some(entries.to_vec());
+                }
+                Err(reason) => bots.status = reason,
+            },
+            Event::Inbox | Event::Entries(..) => {}
             Event::Loaded(turn, result) if bots.attempt.finish(turn) => {
                 let status = match result {
                     Ok(reply) => {
@@ -254,6 +281,10 @@ impl App {
             }
             Event::OpenBindings(id) => return self.load_bindings(id),
             Event::Back => {
+                if bots.inbox.take().is_some() {
+                    bots.attempt = Attempt::default();
+                    bots.status.clear();
+                }
                 if let Some(panel) = bots.bindings.take() {
                     bots.attempt = Attempt::default();
                     bots.status = "创建后可在聊天列表中与机器人私聊。".into();
@@ -319,9 +350,62 @@ impl App {
         Task::none()
     }
 
+    fn agent_inbox_view(&self) -> Ui<'_> {
+        let kit = self.kit();
+        let bots = &self.account.bots;
+        let entries = bots.inbox.as_deref().unwrap_or_default();
+        let mut rows = column![];
+        for (phase, label) in include_str!("../../../../common/agent_phases.tsv")
+            .lines()
+            .filter_map(|s| s.split_once('\t'))
+        {
+            for entry in entries.iter().filter(|r| r["phase"] == phase) {
+                let task = number(&entry["task"]);
+                let online = if entry["online"] == true {
+                    "在线"
+                } else {
+                    "离线"
+                };
+                let mut title = format!("{label} · {} · {online}", string(&entry["name"]));
+                if task > 0 {
+                    title += &format!(" · #{task} · {}", string(&entry["session"]));
+                }
+                let item = press(container(kit.text(title, Size::Body)).center_y(Fill))
+                    .width(Fill)
+                    .height(Kit::wrapped_line(kit.px(Size::Body)))
+                    .padding([0, 3])
+                    .on_press_maybe(
+                        (task > 0)
+                            .then(|| Action::Open(number(&entry["conversation"]), Some(task))),
+                    );
+                rows = rows.push(item);
+            }
+        }
+        let body = column![
+            passage(kit, &bots.status, Size::Body),
+            kit.scroll(rows).width(Fill).height(Fill),
+            kit.button("刷新", Look::Plain)
+                .width(Fill)
+                .on_press_maybe(bots.idle().then(|| Event::Inbox.into()))
+        ]
+        .spacing(f32::from(kit.metrics().dialog.spacing))
+        .padding(MARGIN);
+        kit.dialog_box(
+            column![
+                kit.dialog_title("Agent 收件箱", Some(Event::Back.into())),
+                body
+            ],
+            WIDTH,
+            HEIGHT,
+        )
+    }
+
     pub(super) fn bots_view(&self) -> Ui<'_> {
         let kit = self.kit();
         let bots = &self.account.bots;
+        if bots.inbox.is_some() {
+            return self.agent_inbox_view();
+        }
         if let Some(panel) = &bots.bindings {
             return self.bindings_view(panel);
         }
@@ -380,6 +464,7 @@ impl App {
         });
         let spacing = f32::from(kit.metrics().dialog.spacing);
         let body = column![
+            button("Agent 收件箱", idle.then(|| Event::Inbox.into())),
             kit.scroll(column(rows)).id(LIST).width(Fill).height(Fill),
             row![
                 ask("重新生成密钥", rotate),

@@ -1,0 +1,16 @@
+[Unit]
+Description=Chat Agent bridge (%i)
+ConditionPathExists=%h/.config/chat-bot/%i.json
+ConditionPathExists=%h/.config/chat-bot/%i.env
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/chat-bot/%i.env
+ExecStart=%h/.local/bin/chat-bot bridge %h/.config/chat-bot/%i.json
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

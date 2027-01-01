@@ -2,6 +2,15 @@
 
 #include <QUrl>
 
+quint64 client_bridge::agent_inbox()
+{
+    auto const request = ++channel_request_;
+    client_->agent_inbox(deliver([this, request](auto result) {
+        emit agent_inbox_received(request, result ? std::move(*result) : std::vector<chat::agent_entry>{}, error_text(result));
+    }));
+    return request;
+}
+
 quint64 client_bridge::list_bots()
 {
     auto const request = ++channel_request_;

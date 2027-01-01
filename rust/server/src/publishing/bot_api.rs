@@ -35,6 +35,20 @@ struct Action {
     typing: bool,
 }
 
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    id: i64,
+    session: String,
+    phase: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Snapshot {
+    tasks: Vec<Entry>,
+}
+
 async fn body<T: DeserializeOwned>(req: Request) -> Result<T, Failure> {
     super::idempotency_key(req.headers())?;
     if !super::body::mime(&req).eq_ignore_ascii_case("application/json") {
@@ -126,6 +140,12 @@ pub(crate) async fn request(
 
 async fn handle(db: Database, method: &str, req: Request) -> Result<Json<Value>, Failure> {
     let digest = authorization(req.headers())?;
+    if method == "getMe"
+        && req.method() == Method::GET
+        && !req.headers().contains_key("x-chat-conversation")
+    {
+        return Ok(Json(db.read(move |db| Grant::profile(db, &digest)).await?));
+    }
     let grant = db.read(move |db| Grant::authenticate(db, &digest)).await?;
     let mut targets = req.headers().get_all("x-chat-conversation").iter();
     let conversation = match targets.next() {
@@ -136,7 +156,18 @@ async fn handle(db: Database, method: &str, req: Request) -> Result<Json<Value>,
         _ => return Err(INVALID),
     };
     let kind = match (req.method(), method) {
-        (&Method::GET, "getMe") => return Ok(Json(json!({"ok":true,"bot":grant.bot}))),
+        (&Method::POST, "setAgentState") => {
+            if req.headers().contains_key("x-chat-conversation") {
+                return Err(INVALID);
+            }
+            let _slot = REQUESTS.try_acquire().map_err(|_| BUSY)?;
+            let snapshot: Snapshot = body(req).await?;
+            let tasks = serde_json::to_string(&snapshot.tasks).map_err(|_| INVALID)?;
+            return Ok(Json(
+                db.run(move |state| grant.report(&mut state.db, &tasks))
+                    .await?,
+            ));
+        }
         (&Method::GET, "getFile") => {
             let id = req
                 .uri()
