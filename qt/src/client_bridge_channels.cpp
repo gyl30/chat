@@ -22,6 +22,54 @@ quint64 client_bridge::create_bot(QString const& name, QString const& descriptio
     return request;
 }
 
+quint64 client_bridge::update_bot(chat::bot_info bot)
+{
+    auto const request = ++channel_request_;
+    client_->update_bot(std::move(bot), bot_result(request));
+    return request;
+}
+
+quint64 client_bridge::delete_bot(qint64 bot)
+{
+    auto const request = ++channel_request_;
+    client_->delete_bot(bot, bot_result(request));
+    return request;
+}
+
+quint64 client_bridge::set_bot_avatar(qint64 bot, QByteArray data)
+{
+    auto const request = ++channel_request_;
+    if (data.isEmpty())
+        client_->clear_bot_avatar(bot, bot_result(request));
+    else
+        client_->set_bot_avatar(bot, data.toStdString(), bot_result(request));
+    return request;
+}
+
+quint64 client_bridge::list_bot_bindings(qint64 bot)
+{
+    auto const request = ++channel_request_;
+    client_->list_bot_bindings(bot, deliver([this, request](auto result)
+    {
+        emit bot_bindings_received(request, result ? std::move(*result) : chat::bot_bindings{}, error_text(result));
+    }));
+    return request;
+}
+
+quint64 client_bridge::set_bot_binding(qint64 bot, chat::bot_binding binding)
+{
+    auto const request = ++channel_request_;
+    client_->set_bot_binding(bot, std::move(binding), bot_result(request));
+    return request;
+}
+
+quint64 client_bridge::remove_bot_binding(qint64 bot, qint64 conversation)
+{
+    auto const request = ++channel_request_;
+    client_->remove_bot_binding(bot, conversation, bot_result(request));
+    return request;
+}
+
 quint64 client_bridge::rotate_bot_token(qint64 bot)
 {
     auto const request = ++channel_request_;

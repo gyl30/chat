@@ -71,6 +71,12 @@ class client_bridge final : public QObject
     void open_direct_conversation(qint64 user, QString username);
     quint64 list_bots();
     quint64 create_bot(QString const& name, QString const& description, bool receive, bool upload);
+    quint64 update_bot(chat::bot_info bot);
+    quint64 delete_bot(qint64 bot);
+    quint64 set_bot_avatar(qint64 bot, QByteArray data);
+    quint64 list_bot_bindings(qint64 bot);
+    quint64 set_bot_binding(qint64 bot, chat::bot_binding binding);
+    quint64 remove_bot_binding(qint64 bot, qint64 conversation);
     quint64 rotate_bot_token(qint64 bot);
     quint64 revoke_bot_token(qint64 bot);
     QString publish_url(qint64 conversation) const;
@@ -211,6 +217,7 @@ class client_bridge final : public QObject
     void messages_read(qint64 conversation, qint64 user, qint64 message);
     void typing_changed(qint64 conversation, qint64 user, QString username, bool typing);
     void bots_received(quint64 request, std::vector<chat::bot_info> bots, QString error);
+    void bot_bindings_received(quint64 request, chat::bot_bindings data, QString error);
     void bot_changed(quint64 request, QString token, QString error);
     void publish_keys_received(quint64 request, chat::publish_keys keys, QString error);
     void publish_key_changed(quint64 request, QString token, QString error);
@@ -327,6 +334,15 @@ class client_bridge final : public QObject
                     function(std::move(result));
                 }
             });
+    }
+    auto bot_result(quint64 request)
+    {
+        return deliver([this, request](auto result)
+        {
+            if (result)
+                sync_conversations();
+            emit bot_changed(request, {}, error_text(result));
+        });
     }
     auto report_failure()
     {

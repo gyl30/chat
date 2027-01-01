@@ -66,6 +66,8 @@ add_executable(client
     src/message_composer.hpp
     src/bot_dialog.cpp
     src/bot_dialog.hpp
+    src/bot_bindings_dialog.cpp
+    src/bot_bindings_dialog.hpp
     src/publish_dialog.cpp
     src/publish_dialog.hpp
     src/channel_dialog.cpp
