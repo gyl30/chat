@@ -298,9 +298,11 @@ impl State {
                 let (Some(sender), Some(alias)) = (m.sender, m.alias) else {
                     return;
                 };
-                if let Some(rest) = text
+                let alias = alias.trim_start_matches('@');
+                if let Some((prefix, rest)) = text
                     .strip_prefix('@')
-                    .and_then(|s| s.strip_prefix(alias.trim_start_matches('@')))
+                    .and_then(|s| s.split_at_checked(alias.len()))
+                    && prefix.eq_ignore_ascii_case(alias)
                     && (rest.is_empty() || rest.starts_with(char::is_whitespace))
                 {
                     text = rest.trim_start();

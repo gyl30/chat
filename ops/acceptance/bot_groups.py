@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -8,6 +9,33 @@ from bots import get
 from channel_post import post
 from fixture import fixture
 from isolated import Store, begin, put
+
+
+async def bridge(bot_bin, api, token, owner, peer, group):
+    ignored = await owner.ok("send_message", conversation=group, client_id=60, text="@build_bot 忽略")
+    wanted = await peer.ok("send_message", conversation=group, client_id=61, text="@BUILD_bot 流式回显")
+    with tempfile.TemporaryDirectory() as root:
+        config = Path(root) / "config.json"
+        config.write_text(json.dumps({
+            "state": str(Path(root) / "state.json"), "default": "echo", "offset": ignored["id"],
+            "groups": {str(group): {"users": [2], "sessions": ["echo"]}},
+            "sessions": {"echo": {"program": "/bin/cat", "args": [], "stream": True}},
+        }))
+        for _ in range(2):
+            proc = await asyncio.create_subprocess_exec(
+                bot_bin, "bridge", str(config), "--once",
+                env=dict(os.environ, CHAT_BOT_URL=api.removesuffix("/api/v1/bot/"), CHAT_BOT_TOKEN=token),
+            )
+            try:
+                assert await asyncio.wait_for(proc.wait(), 25) == 0
+            finally:
+                if proc.returncode is None:
+                    proc.kill()
+                    await proc.wait()
+    rows = (await owner.ok("get_messages", conversation=group))["messages"]
+    answers = [m for m in rows if (m.get("reply") or {}).get("id") in {ignored["id"], wanted["id"]}]
+    assert len(answers) == 1 and answers[0]["reply"]["id"] == wanted["id"], answers
+    assert answers[0]["text"] == "流式回显", answers
 
 
 async def run(storage=None):
@@ -75,6 +103,8 @@ async def run(storage=None):
             assert downloaded["checksum"] == item["attachment"]["checksum"]
             with urllib.request.urlopen(downloaded["url"], timeout=10) as response:
                 assert response.read() == data
+        if bot_bin := os.getenv("CHAT_BOT_BIN"):
+            await bridge(bot_bin, api, token, owner, peer, group)
         await bind(channel, receive=False)
         cid = post(send, token, report, conversation=channel)
         post(api + "editMessage", token, dict(text="已发布", message_id=cid), conversation=channel)
