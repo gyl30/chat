@@ -1,6 +1,6 @@
 # Chat 自动化接入
 
-如果只想在私聊里接收 AI Agent 的阶段总结，或从手机给它追加任务，请看 [chat-bot 接入指南](rust/bot/README.md)。其他语言可以直接使用 [机器人 HTTP API](rust/bot/API.md)。每个机器人使用独立密钥，默认只与创建者私聊。将机器人授权到群组或频道后，发送时通过 `X-Chat-Conversation` 指定目标。群内以 `@别名` 开头或直接回复机器人即可与它对话。
+如果只想在私聊里接收 AI Agent 的阶段总结，或从手机给它追加任务，请看 [chat-bot 接入指南](rust/bot/README.md)。其他语言可以直接使用 [机器人 HTTP API](rust/bot/API.md)。每个[机器人](docs/bot-management.md)使用独立密钥，默认只与创建者私聊。将机器人授权到群组或频道后，发送时通过 `X-Chat-Conversation` 指定目标。群内以 `@别名` 开头或直接回复机器人即可与它对话。
 
 ## 频道发布 API
 

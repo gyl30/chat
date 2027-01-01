@@ -46,7 +46,7 @@ class thread_dialog final : public QDialog
             auto const id = url.path().toLongLong();
             if (displayed_.contains(id) && chat_.composer().can_send())
             {
-                selected = id;
+                selected_ = id;
                 accept();
             }
         });
@@ -69,13 +69,13 @@ class thread_dialog final : public QDialog
         load();
     }
 
-    qint64 selected = 0;
+    qint64 selected_ = 0;
 
    private:
     void refresh()
     {
         before_ = 0;
-        selected = 0;
+        selected_ = 0;
         displayed_.clear();
         history_.clear();
         reply_.setEnabled(false);
@@ -142,5 +142,5 @@ class thread_dialog final : public QDialog
 qint64 show_message_thread(chat_widget& chat, client_bridge& client, qint64 room, qint64 anchor)
 {
     thread_dialog dialog(chat, client, room, anchor);
-    return dialog.exec() == QDialog::Accepted ? (dialog.selected ? dialog.selected : anchor) : 0;
+    return dialog.exec() == QDialog::Accepted ? (dialog.selected_ ? dialog.selected_ : anchor) : 0;
 }

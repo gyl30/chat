@@ -104,6 +104,7 @@ REQUIRED_METHODS = {
 }
 ACCEPTANCE_ENTRIES = {
     "account_deletion.py", "avatars.py", "bookmarks.py", "bulk_read.py", "bundles.py", "captions.py",
+    "bot_groups.py", "bot_management.py", "bots.py", "message_threads.py",
     "channels.py", "clear.py", "clear_reconnect.py", "connection_limit.py", "content_races.py",
     "conversation_folders.py", "deep_reply.py", "desktop.py", "dialog_lifecycle.py", "downloads.py",
     "draft_sync.py", "drafts.py", "folder_interaction.py", "group_governance.py", "group_moderation.py", "group_profiles.py",

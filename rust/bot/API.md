@@ -92,6 +92,8 @@ chat_bot_api sendMessage -H 'X-Chat-Conversation: 42' \
 
 ## 客户端管理
 
+编辑资料、设置头像、删除和授权目标的完整参数请见[机器人管理](../../docs/bot-management.md)。
+
 管理操作走已登录用户的 WebSocket RPC，只有创建者可管理。以下列出参数和成功结果，令牌只在创建和重新生成时返回。
 
 | RPC | 参数 | 结果 |

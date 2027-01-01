@@ -26,6 +26,8 @@ python3 ops/acceptance/login_sessions.py "$work/probe"
 python3 ops/acceptance/group_governance.py
 python3 ops/acceptance/message_threads.py
 python3 ops/acceptance/bot_groups.py
+python3 ops/acceptance/bot_management.py
+python3 ops/acceptance/bots.py
 python3 ops/acceptance/group_moderation.py "$work/probe"
 python3 ops/acceptance/privacy_join.py "$work/probe"
 python3 ops/acceptance/ordering.py "$work/probe"
