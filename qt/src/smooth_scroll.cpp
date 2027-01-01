@@ -32,8 +32,18 @@ smooth_scroll::smooth_scroll(QAbstractScrollArea& area) : QObject(&area), area_(
             this,
             [this](QVariant const& value)
             {
+                if (animation_.state() != QAbstractAnimation::Running)
+                {
+                    return;
+                }
+                auto* bar = area_.verticalScrollBar();
+                if (bar->value() != last_value_)
+                {
+                    animation_.stop();
+                    return;
+                }
                 last_value_ = value.toInt();
-                area_.verticalScrollBar()->setValue(last_value_);
+                bar->setValue(last_value_);
             });
     area_.viewport()->installEventFilter(this);
 }

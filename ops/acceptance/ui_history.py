@@ -42,9 +42,10 @@ async def check_history(win, proc, group, writer, unread, gate, xdo, capture, st
         return [m["params"]["before"] for m in gate.messages if m["method"] == "get_messages"
                 and m["params"]["conversation"] == group and m["params"].get("before")]
 
-    async def scroll(button, steps):
+    async def scroll(button, batches):
         xdo("mousemove", "--window", win, 630, 410)
-        await asyncio.to_thread(xdo, "click", "--repeat", steps, "--delay", 16, button)
+        for _ in range(batches):
+            await asyncio.to_thread(xdo, "click", "--repeat", 128, "--delay", 16, button)
         xdo("mousemove", "--window", win, 600, 741)
         return await settled(win)
 
@@ -54,7 +55,7 @@ async def check_history(win, proc, group, writer, unread, gate, xdo, capture, st
         rss = resident_kib(proc.pid)
         cpu = cpu_seconds(proc.pid)
         started = time.monotonic()
-        older = await scroll(4, 128)
+        older = await scroll(4, 1)
         elapsed = time.monotonic() - started
         cost = cpu_seconds(proc.pid) - cpu
         if index == 0:
@@ -72,7 +73,7 @@ async def check_history(win, proc, group, writer, unread, gate, xdo, capture, st
         center = slice(60 * WIDTH * 3, -80 * WIDTH * 3)
         assert difference(older[center], after[center]) < 300, "新消息打断了历史阅读位置"
         if index == 0:
-            await scroll(5, 256)
+            await scroll(5, 2)
             await until(read, "反向滚动两倍距离仍未返回底部，检查分页时的滚动位置")
         else:
             xdo("mousemove", "--window", win, 1143, 676, "click", 1)
