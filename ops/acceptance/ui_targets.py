@@ -264,7 +264,7 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
     if args.check_picture or args.check_preview:
         from ui_pictures import check_restored, check_thumbnail
         if args.restarted:
-            await check_restored(win, writer, group, args.data, capture, requested)
+            await check_restored(win, writer, reader, group, args.data, capture, requested)
         else:
             await check_thumbnail(win, writer, group, click, xdo, capture, gate, requested if args.check_picture else None)
         return

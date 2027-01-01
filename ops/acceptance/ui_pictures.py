@@ -75,7 +75,7 @@ async def check_thumbnail(win, writer, group, click, xdo, capture, gate, request
     print("PASS 聊天中直接显示图片、加载前后版面不变、点按打开大图")
 
 
-async def check_restored(win, writer, group, data, capture, requested):
+async def check_restored(win, writer, reader, group, data, capture, requested):
     def saved():
         return list(data.glob("chat-rust/*/pictures/*/*.png"))
 
@@ -83,12 +83,19 @@ async def check_restored(win, writer, group, data, capture, requested):
     await until(lambda: painted(screen(win)) > 40000, "重启后没有显示图片")
     await capture("picture-restored")
     assert not requested("get_attachment"), "重启后重新下载了图片"
-    messages = (await writer.ok("get_messages", conversation=group))["messages"]
-    picture = next(m["id"] for m in messages if m.get("attachment"))
-    await writer.ok("delete_message", conversation=group, message=picture)
+    first, = saved()
+    await upload(writer, group, 2003, first.read_bytes())
+    second = (await writer.ok("finish_attachment", upload=2003))["id"]
+    newer = first.with_name(f"{second}.png")
+    await until(newer.exists, "新图片未写入本机缓存")
+    await reader.ok("clear_history", conversation=group, through=int(first.stem))
+    await until(lambda: not first.exists(), "清空历史后仍保留旧图片")
+    assert newer.exists(), "清空历史误删了新图片"
+    await until(lambda: painted(screen(win)) > 40000, "清空历史后没有显示新图片")
+    await writer.ok("delete_message", conversation=group, message=second)
     await until(lambda: not painted(screen(win)), "撤回后仍显示图片")
     await until(lambda: not saved(), "撤回后没有删除本机保存的图片")
-    print("PASS 重启后不下载即可显示图片、撤回后删除本机文件")
+    print("PASS 重启后不下载即可显示图片、清空至指定消息保留新图、撤回后删除本机文件")
 
 
 async def check_pictures(win, writer, group, composer, click, type_text, xdo, capture, gate, requested):

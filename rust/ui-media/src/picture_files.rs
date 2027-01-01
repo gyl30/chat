@@ -396,6 +396,54 @@ mod tests {
     }
 
     #[test]
+    fn clearing_history_only_discards_thumbnails_through_the_cutoff() {
+        let root = tempfile::tempdir().unwrap();
+        let files = PictureFiles::new(&root.path().join("a"));
+        save(&files, 7, 1);
+        save(&files, 7, 3);
+        let started = files.removals(7);
+        files.observe(&Event::Notification(
+            "conversation_view".into(),
+            json!({"conversation":7,"action":"clear","through":2}),
+        ));
+        assert!(!saved(&files, 7, 1));
+        assert!(saved(&files, 7, 3), "清空位置之后的图片应保留");
+        files.save(7, 2, &picture(), started).unwrap();
+        files.save(7, 4, &picture(), started).unwrap();
+        assert!(!saved(&files, 7, 2) && saved(&files, 7, 4));
+    }
+
+    #[test]
+    fn a_late_download_cannot_restore_offline_cleared_history() {
+        let root = tempfile::tempdir().unwrap();
+        let files = PictureFiles::new(&root.path().join("a"));
+        let started = files.removals(7);
+        for through in [3, 1] {
+            files.observe(&Event::Reply {
+                method: "get_messages",
+                params: json!({"conversation":7}),
+                result: json!({"messages":[],"visible_after":through}),
+            });
+        }
+        files.save(7, 3, &picture(), started).unwrap();
+        assert!(!saved(&files, 7, 3), "离线清空的图片不应被迟到的下载写回");
+        save(&files, 8, 2);
+        assert!(saved(&files, 8, 2));
+    }
+
+    #[test]
+    fn pruning_only_evicts_published_thumbnails() {
+        let root = tempfile::tempdir().unwrap();
+        let files = PictureFiles::new(&root.path().join("a"));
+        save(&files, 7, 1);
+        let pending = tempfile::NamedTempFile::new_in(files.room(7)).unwrap();
+        fs::write(pending.path(), b"pending").unwrap();
+        files.prune(0).unwrap();
+        assert!(!saved(&files, 7, 1));
+        assert!(pending.path().exists(), "不能淘汰正在写入的临时文件");
+    }
+
+    #[test]
     fn the_limit_and_clearing_cover_every_account() {
         let root = tempfile::tempdir().unwrap();
         let [a, b] = ["a", "b"].map(|name| PictureFiles::new(&root.path().join(name)));
