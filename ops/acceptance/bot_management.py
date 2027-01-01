@@ -86,8 +86,6 @@ async def run():
         assert not any(b["id"] == bot for b in (await owner.ok("list_bots"))["bots"])
         assert (await owner.ok("get_messages", conversation=room))["messages"][-1]["text"] == "归档"
         assert (await owner.ok("create_bot", name="助手"))["bot"]["id"] != bot
-        # The first remaining member by join time is a bot. Account retirement
-        # must transfer the group to the remaining person instead.
         owned = (await owner.ok("create_group", title="交接", members=[2]))["conversation"]
         await owner.ok("set_bot_binding", **dict(grant, bot_id=second, conversation=owned))
         await peer.ok("leave_group", conversation=owned)
