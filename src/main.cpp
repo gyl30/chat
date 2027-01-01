@@ -24,6 +24,7 @@
 
 #include "server.hpp"
 #include "server_options.hpp"
+#include "desktop_updates.hpp"
 #include "tls_config.hpp"
 #include "database.hpp"
 #include "attachment_io.hpp"
@@ -192,6 +193,16 @@ int main(int argc, char* argv[])
         std::printf("%s\n%s\n", sqlite3_libversion(), sqlite3_sourceid());
         return EXIT_SUCCESS;
     }
+    if (argc == 2 && (std::string_view(argv[1]) == "--help" || std::string_view(argv[1]) == "-h"))
+    {
+        std::printf("Usage: %s [OPTIONS] <PORT> <MAX_CONNECTIONS> <SQLITE_FILE>\n\n"
+                    "Options:\n"
+                    "      --bind <BIND>          [default: 0.0.0.0]\n"
+                    "      --tls-cert <TLS_CERT>\n"
+                    "      --tls-key <TLS_KEY>\n"
+                    "  -h, --help                 Print help\n", argv[0]);
+        return EXIT_SUCCESS;
+    }
     auto const options = read_server_options(argc, argv);
     if (!options)
     {
@@ -221,9 +232,13 @@ int main(int argc, char* argv[])
     boost::corosio::io_context io_context;
     boost::http::router<boost::http::route_params> router;
     router.add(boost::http::method::get, "/health", health_handler);
+    if (options->update_directory)
+    {
+        add_desktop_updates(router, *options->update_directory, options->max_connections);
+    }
     router.use(not_found_handler);
     chat_server server(io_context, options->max_connections, std::move(router), **storage, objects, *tls);
-    if (auto const ec = server.bind(boost::corosio::endpoint(options->port)))
+    if (auto const ec = server.bind(boost::corosio::endpoint(options->bind, options->port)))
     {
         spdlog::error("bind failed: {}", ec.message());
         return EXIT_FAILURE;

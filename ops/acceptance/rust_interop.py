@@ -2,15 +2,17 @@ import argparse
 import asyncio
 import json
 import os
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, contextmanager
 from pathlib import Path
 import re
 import subprocess
 import tempfile
+import urllib.request
 
 from bots import get
 from channel_post import post
-from isolated import Client, chat, connect, login, port
+from isolated import Client, connect, login, port, process
+from update_feed import check_feed
 
 
 STORAGE = dict(
@@ -62,8 +64,25 @@ def bot_api(url):
 
 
 async def switch(db, first, second):
+    listen = port()
+    origin = f"127.0.0.1:{listen}"
+    url = f"ws://{origin}/ws"
+    feed = db.with_suffix(".updates")
+    feed.mkdir()
+    manifest = feed / "iced-linux-x86_64.json"
+    manifest.write_bytes(b'{"version":1}')
+    env = dict(os.environ, **STORAGE, CHAT_UPDATE_DIR=str(feed))
+
+    @contextmanager
+    def backend(server):
+        command = [server, str(listen), "8", db, "--bind", "127.0.0.1"]
+        with process(command, env, f"http://{origin}/health"):
+            with urllib.request.urlopen(f"http://{origin}/api/v1/updates/{manifest.name}", timeout=5) as response:
+                assert response.read() == manifest.read_bytes()
+            yield
+
     device = "a" * 64
-    with chat(db, STORAGE, server=first) as url:
+    with backend(first):
         check_lock(db, second)
         async with AsyncExitStack() as stack:
             a = Client(await stack.enter_async_context(connect(url)))
@@ -100,7 +119,7 @@ async def switch(db, first, second):
             report = dict(text="已完成", reply_to=root["id"])
             api = bot_api(url)
             reply = post(api + "sendMessage", bot["token"], report, key="publish", conversation=group)
-    with chat(db, STORAGE, server=second) as url:
+    with backend(second):
         check_lock(db, first)
         async with AsyncExitStack() as stack:
             a = Client(await stack.enter_async_context(connect(url)))
@@ -120,7 +139,7 @@ async def switch(db, first, second):
             await a.ok("remove_bot_binding", **target)
             guest = await login(stack, url, "丙", "c", True)
             assert (await guest.ok("join_group", token=invite["issued"]))["state"] == "joined"
-    with chat(db, STORAGE, server=first) as url:
+    with backend(first):
         async with AsyncExitStack() as stack:
             a = Client(await stack.enter_async_context(connect(url)))
             assert (await a.ok("authenticate", username="甲", password="pass"))["authenticated"]
@@ -143,6 +162,9 @@ async def run():
     parser.add_argument("--rust", type=Path, default=Path("target/debug/chat-server"))
     parser.add_argument("--cpp", type=Path)
     args = parser.parse_args()
+    for server in (args.rust, args.cpp):
+        if server:
+            check_feed(server, STORAGE)
     with tempfile.TemporaryDirectory(prefix="chat-interop-") as tmp:
         await switch(Path(tmp) / "rust.db", args.rust, args.cpp or args.rust)
         if args.cpp:

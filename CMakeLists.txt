@@ -226,6 +226,7 @@ add_executable(server
     src/online_users.cpp
     src/server.cpp
     src/server_options.cpp
+    src/desktop_updates.cpp
     src/sync_request.cpp
     src/tls_config.cpp
     src/websocket.cpp

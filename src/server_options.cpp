@@ -1,11 +1,11 @@
 #include "server_options.hpp"
 
+#include <array>
 #include <charconv>
 #include <cstdlib>
+#include <format>
 #include <string_view>
 #include <system_error>
-
-#include <format>
 
 namespace
 {
@@ -24,21 +24,63 @@ bool parse_positive(std::string_view input, T& value)
     return ec == std::errc{} && ptr == input.data() + input.size() && value != 0;
 }
 
-std::expected<void, std::string> read_tls_options(int argc, char const* const* argv, server_options& options)
+std::expected<void, std::string> read_arguments(int argc, char const* const* argv, server_options& options)
 {
-    for (int i = 4; i < argc; ++i)
+    std::array<std::string_view, 3> positional{};
+    std::size_t count = 0;
+    bool flags = true;
+    std::optional<std::string> bind;
+    for (int i = 1; i < argc; ++i)
     {
-        std::string_view const option = argv[i];
-        if (i + 1 >= argc || (option != "--tls-cert" && option != "--tls-key"))
+        std::string_view const arg = argv[i];
+        if (flags && arg == "--")
         {
-            return std::unexpected("TLS options must be --tls-cert fullchain.pem and --tls-key key.pem");
+            flags = false;
+            continue;
         }
-        auto& destination = option == "--tls-cert" ? options.certificate_file : options.private_key_file;
-        if (destination)
+        if (!flags || !arg.starts_with('-'))
         {
-            return std::unexpected("TLS options may only be specified once");
+            if (count == positional.size())
+            {
+                return std::unexpected(std::format("unexpected argument: {}", arg));
+            }
+            positional[count++] = arg;
+            continue;
         }
-        destination = argv[++i];
+        auto const equals = arg.find('=');
+        auto const name = arg.substr(0, equals);
+        if (name != "--bind" && name != "--tls-cert" && name != "--tls-key")
+        {
+            return std::unexpected(std::format("unknown option: {}", name));
+        }
+        auto& destination = name == "--bind" ? bind : name == "--tls-cert" ? options.certificate_file : options.private_key_file;
+        if (destination || (equals == arg.npos && (i + 1 == argc || std::string_view(argv[i + 1]).starts_with("--"))))
+        {
+            return std::unexpected(std::format("{} requires exactly one value", name));
+        }
+        destination = equals == arg.npos ? std::string_view(argv[++i]) : arg.substr(equals + 1);
+    }
+    if (count != positional.size())
+    {
+        return std::unexpected(std::format("usage: {} <port> <max-connections> <sqlite-file> [--bind IP] [--tls-cert FILE --tls-key FILE]", argv[0]));
+    }
+    if (!parse_positive(positional[0], options.port))
+    {
+        return std::unexpected(std::format("invalid port: {}", positional[0]));
+    }
+    if (!parse_positive(positional[1], options.max_connections))
+    {
+        return std::unexpected(std::format("invalid max-connections: {}", positional[1]));
+    }
+    options.database_path = positional[2];
+    if (bind)
+    {
+        auto [ec, address] = boost::corosio::make_ip_address(*bind);
+        if (ec)
+        {
+            return std::unexpected(std::format("invalid bind address: {}", *bind));
+        }
+        options.bind = address;
     }
     if (options.certificate_file.has_value() != options.private_key_file.has_value())
     {
@@ -80,23 +122,19 @@ std::expected<s3_settings, std::string> read_storage_settings()
 
 std::expected<server_options, std::string> read_server_options(int argc, char const* const* argv)
 {
-    if (argc < 4)
-    {
-        return std::unexpected(std::format("usage: {} <port> <max-connections> <sqlite-file> [--tls-cert fullchain.pem --tls-key key.pem]", argv[0]));
-    }
     server_options options;
-    if (!parse_positive(argv[1], options.port))
+    if (auto result = read_arguments(argc, argv, options); !result)
     {
-        return std::unexpected(std::format("invalid port: {}", argv[1]));
+        return std::unexpected(std::move(result.error()));
     }
-    if (!parse_positive(argv[2], options.max_connections))
+    if (auto const* directory = std::getenv("CHAT_UPDATE_DIR"))
     {
-        return std::unexpected(std::format("invalid max-connections: {}", argv[2]));
-    }
-    options.database_path = argv[3];
-    if (auto tls = read_tls_options(argc, argv, options); !tls)
-    {
-        return std::unexpected(std::move(tls.error()));
+        auto const& root = options.update_directory.emplace(directory);
+        std::error_code error;
+        if (!root.is_absolute() || !std::filesystem::is_directory(std::filesystem::symlink_status(root, error)))
+        {
+            return std::unexpected("CHAT_UPDATE_DIR must be an absolute directory, not a symlink");
+        }
     }
     auto storage = read_storage_settings();
     if (!storage)
