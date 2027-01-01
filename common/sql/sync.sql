@@ -35,7 +35,7 @@ SELECT concat(
     ',"conversations":[',(SELECT group_concat(concat(
         '{"id":',c.id,',"revision":',changed.revision,',"hidden":',iif(own.hidden_at>=c.activity,'true','false'),
         ',"join_requests":',CASE WHEN c.owner_id=?1 OR own.is_admin THEN
-            (SELECT count(*) FROM group_join_requests r WHERE r.conversation_id=c.id) ELSE 0 END,
+            (SELECT count(*) FROM active_group_requests r WHERE r.conversation_id=c.id) ELSE 0 END,
         ',"folder":',coalesce(own.folder_id,0),',"kind":"',c.kind,'","user":',coalesce(u.id,'null'),
         ',"username":',json_quote(coalesce(c.title,u.username)),
         ',"nickname":',json_quote(coalesce(u.nickname,'')),',"remark":',json_quote(coalesce(ct.remark,'')),

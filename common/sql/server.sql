@@ -562,3 +562,61 @@ WHEN NEW.deleted_at IS NOT NULL BEGIN
         SELECT conversation_id FROM bots WHERE owner_id=NEW.id OR user_id=NEW.id
     );
 END;
+
+-- Extra invitations are independent of the group's permanent invite_token.
+CREATE TABLE IF NOT EXISTS group_invites (
+    token TEXT PRIMARY KEY NOT NULL,
+    conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    expires_at INTEGER NOT NULL,
+    max_uses INTEGER NOT NULL,
+    uses INTEGER NOT NULL DEFAULT 0 CHECK (uses BETWEEN 0 AND max_uses)
+);
+CREATE INDEX IF NOT EXISTS group_invites_by_group ON group_invites(conversation_id, expires_at);
+
+CREATE TABLE IF NOT EXISTS group_bans (
+    conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    PRIMARY KEY (conversation_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS group_audit (
+    id INTEGER PRIMARY KEY,
+    conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    actor INTEGER NOT NULL REFERENCES users(id),
+    action TEXT NOT NULL,
+    target INTEGER REFERENCES users(id),
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS group_audit_by_group ON group_audit(conversation_id, id DESC);
+
+-- Pending requests reserve no uses. Remember which extra invitation must
+-- still be usable when the moderator approves the request.
+CREATE TABLE IF NOT EXISTS group_invite_claims (
+    conversation_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    token TEXT NOT NULL,
+    PRIMARY KEY (conversation_id, user_id),
+    FOREIGN KEY (conversation_id,user_id) REFERENCES group_join_requests(conversation_id,user_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS group_invite_claim_token ON group_invite_claims(token);
+CREATE VIEW IF NOT EXISTS active_group_invites AS
+    SELECT * FROM group_invites WHERE uses < max_uses AND expires_at > unixepoch('subsec') * 1000;
+CREATE VIEW IF NOT EXISTS available_group_tokens AS
+    SELECT conversation_id,token FROM active_group_invites
+    UNION ALL SELECT id,invite_token FROM conversations WHERE invite_token IS NOT NULL;
+CREATE VIEW IF NOT EXISTS active_group_requests AS
+    SELECT r.*, c.token FROM group_join_requests r
+    LEFT JOIN group_invite_claims c USING(conversation_id,user_id)
+    WHERE c.token IS NULL OR EXISTS (SELECT 1 FROM active_group_invites i WHERE i.token=c.token AND i.conversation_id=r.conversation_id);
+
+CREATE TRIGGER IF NOT EXISTS discard_invite_requests BEFORE DELETE ON group_invites BEGIN
+    DELETE FROM group_join_requests WHERE conversation_id=OLD.conversation_id
+        AND user_id IN (SELECT user_id FROM group_invite_claims WHERE token=OLD.token);
+END;
+CREATE TRIGGER IF NOT EXISTS discard_spent_invite AFTER UPDATE OF uses ON group_invites
+WHEN NEW.uses=NEW.max_uses BEGIN
+    DELETE FROM group_invites WHERE token=NEW.token;
+END;
+CREATE TRIGGER IF NOT EXISTS discard_dissolved_invites AFTER INSERT ON dissolved_groups BEGIN
+    DELETE FROM group_invites WHERE conversation_id=NEW.conversation_id;
+END;

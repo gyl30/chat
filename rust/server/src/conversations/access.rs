@@ -1,3 +1,4 @@
+use super::governance::audit;
 use super::groups::{consume_request, join as add_member, manager};
 use crate::{Context, Error, RpcResult, View, now, session::Memory};
 use rand::Rng;
@@ -36,6 +37,17 @@ impl InviteAttempts {
     }
 }
 
+pub(super) fn random_token() -> String {
+    let mut rng = rand::rng();
+    (0..8)
+        .map(|_| ALPHABET[rng.random_range(0..ALPHABET.len())] as char)
+        .collect()
+}
+
+pub(super) fn valid_token(token: &str) -> bool {
+    token.len() == 8 && token.bytes().all(|b| ALPHABET.contains(&b))
+}
+
 fn token(ctx: &View<'_>, group: i64) -> Result<Option<String>, Error> {
     manager(ctx, group)?;
     Ok(ctx.db.query_row(
@@ -53,16 +65,14 @@ pub(super) fn create_invite(ctx: &mut Context<'_>, group: i64) -> RpcResult {
     if let Some(token) = token(ctx, group)? {
         return Ok(json!({"token":token}));
     }
-    let mut rng = rand::rng();
     for _ in 0..5 {
-        let code: String = (0..8)
-            .map(|_| ALPHABET[rng.random_range(0..ALPHABET.len())] as char)
-            .collect();
+        let code = random_token();
         if ctx.db.execute(
-            "UPDATE OR IGNORE conversations SET invite_token=? WHERE id=?",
+            "UPDATE OR IGNORE conversations SET invite_token=?1 WHERE id=?2 AND NOT EXISTS (SELECT 1 FROM group_invites WHERE token=?1)",
             params![code, group],
         )? > 0
         {
+            audit(ctx.db, group, ctx.user, "create_group_invite", 0)?;
             ctx.changed(group)?;
             return Ok(json!({"token":code}));
         }
@@ -76,6 +86,7 @@ pub(super) fn revoke_invite(ctx: &mut Context<'_>, group: i64) -> RpcResult {
             "UPDATE conversations SET invite_token=NULL WHERE id=?",
             [group],
         )?;
+        audit(ctx.db, group, ctx.user, "revoke_group_invite", 0)?;
         ctx.changed(group)?;
     }
     Ok(json!({"token":null}))
@@ -113,7 +124,7 @@ pub(crate) fn join(
         return Err(Error::Invalid);
     }
     let Join { token } = Join::deserialize(params)?;
-    if token.len() != 8 || !token.bytes().all(|b| ALPHABET.contains(&b)) {
+    if !valid_token(&token) {
         return Err(Error::Invalid);
     }
     let user = ctx.user;
@@ -124,7 +135,9 @@ pub(crate) fn join(
             "SELECT id,title,join_approval,
         (SELECT count(*) FROM conversation_members WHERE conversation_id=c.id),
         EXISTS(SELECT 1 FROM conversation_members WHERE conversation_id=c.id AND user_id=?2)
-        FROM conversations c WHERE kind='group' AND invite_token=?1",
+        FROM conversations c JOIN available_group_tokens t ON t.conversation_id=c.id
+        WHERE kind='group' AND c.owner_id IS NOT NULL AND t.token=?1
+          AND NOT EXISTS(SELECT 1 FROM group_bans WHERE conversation_id=c.id AND user_id=?2)",
         )?
         .query_row(params![token, user], |r| {
             Ok((
@@ -151,6 +164,11 @@ pub(crate) fn join(
         {
             publish(ctx, group, user, "pending")?;
         }
+        db.execute(
+            "DELETE FROM group_invite_claims WHERE conversation_id=? AND user_id=?",
+            [group, user],
+        )?;
+        db.execute("INSERT INTO group_invite_claims SELECT ?1,?2,token FROM group_invites WHERE conversation_id=?1 AND token=?3",params![group,user,token])?;
         "pending"
     } else {
         add_member(db, group, user)?;
@@ -158,6 +176,10 @@ pub(crate) fn join(
             publish(ctx, group, user, "accepted")?;
         }
         ctx.changed(group)?;
+        db.execute(
+            "UPDATE group_invites SET uses=uses+1 WHERE token=?",
+            [token],
+        )?;
         count += 1;
         "joined"
     };
@@ -168,7 +190,7 @@ pub(super) fn requests(ctx: &View<'_>, group: i64, before: Option<i64>) -> RpcRe
     manager(ctx, group)?;
     let mut stmt = ctx.db.prepare_cached(
         "SELECT u.id,u.username,u.avatar_revision,a.user_id IS NOT NULL,r.created_at,u.nickname
-         FROM group_join_requests r JOIN users u ON u.id=r.user_id
+         FROM active_group_requests r JOIN users u ON u.id=r.user_id
          LEFT JOIN user_avatars a ON a.user_id=u.id
          WHERE r.conversation_id=? AND r.user_id<=? ORDER BY r.user_id DESC LIMIT 51",
     )?;
@@ -192,11 +214,33 @@ pub(super) fn requests(ctx: &View<'_>, group: i64, before: Option<i64>) -> RpcRe
 
 pub(super) fn respond(ctx: &mut Context<'_>, group: i64, user: i64, accept: bool) -> RpcResult {
     manager(ctx, group)?;
+    let Some(token) = ctx
+        .db
+        .query_row(
+            "SELECT token FROM active_group_requests WHERE conversation_id=? AND user_id=?",
+            [group, user],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+    else {
+        return Ok(json!({"changed":false}));
+    };
     let changed = consume_request(ctx.db, group, user)?;
     if changed {
         if accept {
             add_member(ctx.db, group, user)?;
+            ctx.db.execute(
+                "UPDATE group_invites SET uses=uses+1 WHERE token=?",
+                [token],
+            )?;
         }
+        audit(
+            ctx.db,
+            group,
+            ctx.user,
+            if accept { "accept" } else { "reject" },
+            user,
+        )?;
         publish(
             ctx,
             group,

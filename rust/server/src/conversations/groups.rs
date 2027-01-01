@@ -190,6 +190,25 @@ pub(super) fn change(ctx: &mut Context<'_>, group: i64, change: Change) -> RpcRe
         }
         _ => {}
     }
+    let (action, target) = match &change {
+        Approval(true) => ("require_approval", 0),
+        Approval(false) => ("open_join", 0),
+        Title(_) => ("rename", 0),
+        Description(_) => ("description", 0),
+        Announcement(_) => ("announcement", 0),
+        Pin(Some(_)) => ("pin", 0),
+        Pin(None) => ("unpin", 0),
+        Mute(true) => ("mute_all", 0),
+        Mute(false) => ("unmute_all", 0),
+        MemberMute(u, 0) => ("unmute", *u),
+        MemberMute(u, _) => ("mute", *u),
+        Admin(u, true) => ("promote", *u),
+        Admin(u, false) => ("demote", *u),
+        Transfer(u) => ("transfer", *u),
+        Remove(u) => ("remove", *u),
+        Leave => ("leave", actor),
+        Invite(_) => ("invite", 0),
+    };
     let changed = match change {
         Approval(required) => {
             db.execute(
@@ -262,6 +281,13 @@ pub(super) fn change(ctx: &mut Context<'_>, group: i64, change: Change) -> RpcRe
             let mut changed = false;
             check_contacts(ctx, &people, false)?;
             for user in people {
+                if db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM group_bans WHERE conversation_id=? AND user_id=?)",
+                    [group, user],
+                    |r| r.get::<_, bool>(0),
+                )? {
+                    return Err(DENIED);
+                }
                 changed |= join(db, group, user)?;
                 consume_request(db, group, user)?;
             }
@@ -269,6 +295,7 @@ pub(super) fn change(ctx: &mut Context<'_>, group: i64, change: Change) -> RpcRe
         }
     };
     if changed {
+        super::governance::audit(db, group, actor, action, target)?;
         ctx.changed(group)?;
     }
     Ok(json!({"changed":changed}))

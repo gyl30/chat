@@ -524,6 +524,7 @@ pub fn route(method: &str) -> Result<Handler, Error> {
         | "move_conversation_to_folder"
         | "open_direct_conversation"
         | "create_group"
+        | "group_governance"
         | "create_group_invite"
         | "revoke_group_invite"
         | "set_group_join_approval"

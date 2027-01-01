@@ -1,5 +1,6 @@
 mod access;
 pub(crate) mod channels;
+mod governance;
 mod groups;
 mod personal;
 
@@ -49,6 +50,7 @@ enum Query {
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
+    GroupGovernance(governance::Request),
     OpenDirectConversation {
         user: Id,
         #[serde(default)]
@@ -212,6 +214,7 @@ pub(crate) fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResul
     }
     let command: Command = serde_json::from_value(json!({(method):p}))?;
     match command {
+        GroupGovernance(request) => governance::handle(ctx, request),
         OpenDirectConversation {
             user: Id(peer),
             title,
