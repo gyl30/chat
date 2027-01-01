@@ -10,6 +10,7 @@
 
 #include "chat_session.hpp"
 #include "avatar_image.hpp"
+#include "bot_store.hpp"
 #include "database.hpp"
 #include "user_store.hpp"
 #include "conversation_store.hpp"
@@ -29,22 +30,23 @@ boost::capy::task<simdjson::error_code> chat_session::handle_avatar(json_rpc_req
     }
 
     auto const clearing = request.method == "clear_avatar";
-    std::int64_t group = 0;
+    std::int64_t group = 0, bot = 0;
     std::string content;
 
     if (clearing)
     {
         struct clear_params
         {
-            std::optional<std::int64_t> conversation;
+            std::optional<std::int64_t> conversation, bot_id;
         };
         clear_params params;
-        if (json_codec::read(document, params) || !document.at_end() || params.conversation.value_or(1) <= 0)
+        if (json_codec::read(document, params) || !document.at_end() || params.conversation.value_or(1) <= 0 || params.bot_id.value_or(1) <= 0 || (params.conversation && params.bot_id))
         {
             co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
         }
         group = params.conversation.value_or(0);
-        if (avatar_upload_ && group == avatar_upload_->group)
+        bot = params.bot_id.value_or(0);
+        if (avatar_upload_ && group == avatar_upload_->group && bot == avatar_upload_->bot)
         {
             avatar_upload_.reset();
         }
@@ -67,6 +69,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_avatar(json_rpc_req
                 chat::rpc_error::kAvatarUploadUnavailable, "Avatar upload unavailable or incomplete", std::move(request.id), response);
         }
         group = avatar_upload_->group;
+        bot = avatar_upload_->bot;
         content = std::move(avatar_upload_->content);
         avatar_upload_.reset();
         if (!valid_avatar_png(content))
@@ -75,13 +78,15 @@ boost::capy::task<simdjson::error_code> chat_session::handle_avatar(json_rpc_req
         }
     }
     auto changed =
-        co_await run_db([&, user = *user_id_](sqlite_database& db) { return write_avatar(db, user, group, clearing ? "" : "image/png", content); });
+        co_await run_db([&, user = *user_id_](sqlite_database& db) { return write_avatar(db, user, group, clearing ? "" : "image/png", content, bot); });
     if (!changed)
     {
         co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     if (!*changed)
     {
+        if (bot)
+            co_return serialize_json_rpc_error(chat::rpc_error::kPermissionDenied, "Bot permission denied", std::move(request.id), response);
         co_return serialize_json_rpc_error(chat::rpc_error::kConversationUnavailable, "Group unavailable", std::move(request.id), response);
     }
     auto const& change = **changed;
@@ -102,12 +107,13 @@ boost::capy::task<simdjson::error_code> chat_session::handle_avatar(json_rpc_req
             bool has_avatar = false;
         };
         std::string notification;
-        if (json_rpc_notification("avatar", avatar_event{*user_id_, change.state.revision, change.state.present}).get(notification))
+        if (json_rpc_notification("avatar", avatar_event{bot ? bot : *user_id_, change.state.revision, change.state.present}).get(notification))
         {
             co_return serialize_json_rpc_server_error(std::move(request.id), response);
         }
-        publish_to_user(*user_id_, notification);
-        auto recipients = co_await read_db([user = *user_id_](sqlite_database& db) { return read_avatar_recipients(db, user); });
+        if (!bot)
+            publish_to_user(*user_id_, notification);
+        auto recipients = co_await read_db([user = bot ? bot : *user_id_](sqlite_database& db) { return read_avatar_recipients(db, user); });
         if (recipients)
         {
             for (auto const peer : *recipients)
@@ -130,13 +136,21 @@ boost::capy::task<simdjson::error_code> chat_session::handle_begin_avatar_upload
     struct begin_avatar_params
     {
         std::int64_t size = 0;
-        std::optional<std::int64_t> conversation;
+        std::optional<std::int64_t> conversation, bot_id;
     };
     begin_avatar_params params;
-    if (json_codec::read(document, params) || !document.at_end() || params.conversation.value_or(1) <= 0 || params.size <= 0 ||
+    if (json_codec::read(document, params) || !document.at_end() || params.conversation.value_or(1) <= 0 || params.bot_id.value_or(1) <= 0 || (params.conversation && params.bot_id) || params.size <= 0 ||
         params.size > static_cast<std::int64_t>(chat::kMaxAvatarSize))
     {
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
+    }
+    if (params.bot_id)
+    {
+        auto allowed = co_await read_db([&, user = *user_id_](sqlite_database& db){return owns_bot(db, user, *params.bot_id);});
+        if (!allowed)
+            co_return serialize_json_rpc_server_error(std::move(request.id), response);
+        if (!*allowed)
+            co_return serialize_json_rpc_error(chat::rpc_error::kPermissionDenied, "Bot permission denied", std::move(request.id), response);
     }
     if (params.conversation)
     {
@@ -160,7 +174,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_begin_avatar_upload
         co_return serialize_json_rpc_server_error(std::move(request.id), response);
     }
     auto const id = static_cast<std::int64_t>((random & 0x7fffffffffffffffULL) | 1);
-    avatar_upload_.emplace(id, params.size, std::string{}, params.conversation.value_or(0));
+    avatar_upload_.emplace(id, params.size, std::string{}, params.conversation.value_or(0), params.bot_id.value_or(0));
     co_return serialize_json_rpc_field("upload", id, std::move(request.id), response);
 }
 

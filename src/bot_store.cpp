@@ -5,6 +5,7 @@
 #include "conversation_store.hpp"
 #include "login_session_store.hpp"
 #include "timestamp.hpp"
+#include "server_sql.hpp"
 
 namespace
 {
@@ -43,6 +44,83 @@ std::expected<std::vector<bot_info>, sqlite_error> list_bots(sqlite_database& db
     return query_rows(db, sql, read_info, owner);
 }
 
+std::expected<bool, sqlite_error> owns_bot(sqlite_database& db, std::int64_t owner, std::int64_t bot)
+{
+    return row_exists(db, "SELECT 1 FROM bots b JOIN users u ON u.id=b.user_id WHERE b.owner_id=? AND b.user_id=? AND u.deleted_at IS NULL", owner, bot);
+}
+
+std::expected<std::optional<std::vector<bot_binding>>, sqlite_error> list_bot_bindings(sqlite_database& db, std::int64_t owner, std::int64_t bot)
+{
+    auto allowed = owns_bot(db, owner, bot);
+    if (!allowed)
+        return std::unexpected(allowed.error());
+    if (!*allowed)
+        return std::nullopt;
+    return query_rows(db, "SELECT conversation_id,alias,can_receive,can_send,can_upload,visible_after FROM bot_bindings WHERE bot_id=? ORDER BY conversation_id",
+                      [](sqlite_statement const& row)
+                      {
+                          return bot_binding{row.column_int64(0), std::string(row.column_text(1)), row.column_int64(2) != 0,
+                                             row.column_int64(3) != 0, row.column_int64(4) != 0, row.column_int64(5)};
+                      }, bot);
+}
+
+std::expected<std::optional<bot_edit_result>, sqlite_error> edit_bot(sqlite_database& db, std::int64_t owner, std::int64_t bot, bot_edit const& change)
+{
+    auto tx = sqlite_transaction::begin_immediate(db);
+    if (!tx)
+        return std::unexpected(tx.error());
+    static auto const sql = std::string(kBots) + " AND b.owner_id=? AND b.user_id=?";
+    auto found = query_row(db, sql, read_info, owner, bot);
+    if (!found)
+        return std::unexpected(found.error());
+    if (!*found)
+        return std::nullopt;
+    auto const& previous = **found;
+    bot_edit_result result{true, {}};
+    if (auto options = std::get_if<bot_options>(&change))
+    {
+        if (options->name == previous.name && options->description == previous.description &&
+            options->can_receive == previous.can_receive && options->can_upload == previous.can_upload)
+            return bot_edit_result{false, {}};
+        if (auto error = db.exec("UPDATE users SET nickname=?,signature=? WHERE id=?", options->name, options->description, bot); error)
+            return std::unexpected(error);
+        if (auto error = db.exec("UPDATE bots SET can_receive=?,can_upload=? WHERE user_id=?", int(options->can_receive), int(options->can_upload), bot); error)
+            return std::unexpected(error);
+        result.conversations.push_back(previous.conversation);
+    }
+    else if (auto binding = std::get_if<bot_binding_options>(&change))
+    {
+        if (auto error = db.exec(kBindBot, owner, bot, binding->conversation, binding->alias, int(binding->can_receive),
+                                 int(binding->can_send), int(binding->can_upload)); error)
+            return std::unexpected(error);
+        if (!db.changes())
+            return std::nullopt;
+        result.conversations.push_back(binding->conversation);
+    }
+    else if (auto remove = std::get_if<unbind_bot>(&change))
+    {
+        if (auto error = db.exec("DELETE FROM bot_bindings WHERE bot_id=? AND conversation_id=?", bot, remove->conversation); error)
+            return std::unexpected(error);
+        if (!db.changes())
+            return bot_edit_result{false, {}};
+        result.conversations.push_back(remove->conversation);
+    }
+    else
+    {
+        auto rooms = query_rows(db, "SELECT conversation_id FROM bot_bindings WHERE bot_id=?",
+                                [](sqlite_statement const& row){ return row.column_int64(0); }, bot);
+        if (!rooms)
+            return std::unexpected(rooms.error());
+        result.conversations = std::move(*rooms);
+        result.conversations.push_back(previous.conversation);
+        if (auto error = db.exec("UPDATE users SET deleted_at=?,signature='',avatar_revision=avatar_revision+1 WHERE id=?", epoch_milliseconds(), bot); error)
+            return std::unexpected(error);
+    }
+    if (auto error = tx->commit(); error)
+        return std::unexpected(error);
+    return result;
+}
+
 std::expected<bot_change, sqlite_error> manage_bot(sqlite_database& db, std::int64_t owner, bot_options const& options)
 {
     auto tx = sqlite_transaction::begin_immediate(db);
@@ -51,7 +129,7 @@ std::expected<bot_change, sqlite_error> manage_bot(sqlite_database& db, std::int
     if (auto error = db.exec(R"SQL(
         INSERT INTO users(username,nickname,signature,password_hash)
         SELECT 'bot@'||lower(hex(randomblob(16))),?1,?2,replace(hex(zeroblob(30)),'0','!')
-        WHERE (SELECT count(*) FROM bots WHERE owner_id=?3)<32
+        WHERE (SELECT count(*) FROM bots b JOIN users u ON u.id=b.user_id WHERE b.owner_id=?3 AND u.deleted_at IS NULL)<32
     )SQL", options.name, options.description, owner); error)
         return std::unexpected(error);
     if (!db.changes())

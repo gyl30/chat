@@ -498,10 +498,9 @@ pub fn route(method: &str) -> Result<Handler, Error> {
         "create_publish_key" | "list_publish_keys" | "revoke_publish_key" => {
             Write(crate::publishing::keys::handle)
         }
-        "list_bots" => Read(crate::publishing::bots::list),
-        "create_bot" | "rotate_bot_token" | "revoke_bot_token" => {
-            Write(crate::publishing::bots::handle)
-        }
+        "list_bots" | "list_bot_bindings" => Read(crate::publishing::bots::list),
+        "create_bot" | "update_bot" | "delete_bot" | "set_bot_binding" | "remove_bot_binding"
+        | "rotate_bot_token" | "revoke_bot_token" => Write(crate::publishing::bots::handle),
         "list_channels" => Read(conversations::channels::list),
         "create_channel" | "subscribe_channel" | "unsubscribe_channel" | "delete_channel" => {
             Write(conversations::channels::handle)

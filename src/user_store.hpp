@@ -52,7 +52,7 @@ struct avatar_change
 };
 
 std::expected<std::optional<avatar_change>, sqlite_error> write_avatar(
-    sqlite_database& db, std::int64_t user, std::int64_t group, std::string_view media_type, std::string_view bytes);
+    sqlite_database& db, std::int64_t user, std::int64_t group, std::string_view media_type, std::string_view bytes, std::int64_t bot = 0);
 
 std::expected<std::vector<std::int64_t>, sqlite_error> read_avatar_recipients(sqlite_database& db, std::int64_t user);
 

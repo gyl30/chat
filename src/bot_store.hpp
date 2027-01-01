@@ -23,6 +23,38 @@ struct bot_options
     bool can_receive = true, can_upload = true;
 };
 
+struct bot_binding
+{
+    std::int64_t conversation;
+    std::string alias;
+    bool can_receive, can_send, can_upload;
+    std::int64_t visible_after;
+};
+
+struct bot_binding_options
+{
+    std::int64_t bot_id, conversation;
+    std::string alias;
+    bool can_receive, can_send, can_upload;
+};
+
+struct unbind_bot
+{
+    std::int64_t bot_id, conversation;
+};
+
+struct delete_bot {};
+using bot_edit = std::variant<bot_options, delete_bot, bot_binding_options, unbind_bot>;
+struct bot_edit_result
+{
+    bool changed;
+    std::vector<std::int64_t> conversations;
+};
+
+std::expected<bool, sqlite_error> owns_bot(sqlite_database& db, std::int64_t owner, std::int64_t bot);
+std::expected<std::optional<std::vector<bot_binding>>, sqlite_error> list_bot_bindings(sqlite_database& db, std::int64_t owner, std::int64_t bot);
+std::expected<std::optional<bot_edit_result>, sqlite_error> edit_bot(sqlite_database& db, std::int64_t owner, std::int64_t bot, bot_edit const& change);
+
 struct issued_bot
 {
     bot_info bot;

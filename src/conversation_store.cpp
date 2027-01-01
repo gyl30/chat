@@ -600,6 +600,11 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> change_g
             }
             if (enabled)
             {
+                auto bot = row_exists(db, "SELECT 1 FROM bots WHERE user_id=?", target);
+                if (!bot)
+                    return std::unexpected(bot.error());
+                if (*bot)
+                    return kPermissionDenied;
                 auto current = query_row(
                     db,
                     "SELECT count(*) FROM conversation_members WHERE conversation_id=?1 AND is_admin=1",
@@ -770,12 +775,14 @@ std::expected<std::variant<std::vector<std::int64_t>, group_member_rejection>, s
 sqlite_error transfer_group_ownership(sqlite_database& db, std::int64_t group, std::int64_t owner, std::int64_t successor)
 {
     if (auto error =
-            db.exec("UPDATE conversation_members SET is_admin=(user_id=?2) WHERE conversation_id=?1 AND user_id IN(?2,?3)", group, owner, successor);
+            db.exec("UPDATE conversation_members SET is_admin=1 WHERE conversation_id=? AND user_id=?", group, owner);
         error)
     {
         return error;
     }
-    return db.exec("UPDATE conversations SET owner_id=?2 WHERE id=?1", group, successor);
+    if (auto error = db.exec("UPDATE conversations SET owner_id=?2 WHERE id=?1", group, successor); error)
+        return error;
+    return db.exec("UPDATE conversation_members SET is_admin=0 WHERE conversation_id=? AND user_id=?", group, successor);
 }
 
 sqlite_error remove_group_membership(sqlite_database& db, std::int64_t group, std::int64_t user)

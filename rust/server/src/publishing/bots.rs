@@ -18,6 +18,28 @@ enum Command {
         #[serde(default = "enabled")]
         can_upload: bool,
     },
+    UpdateBot {
+        bot_id: i64,
+        name: String,
+        description: String,
+        can_receive: bool,
+        can_upload: bool,
+    },
+    DeleteBot {
+        bot_id: i64,
+    },
+    SetBotBinding {
+        bot_id: i64,
+        conversation: i64,
+        alias: String,
+        can_receive: bool,
+        can_send: bool,
+        can_upload: bool,
+    },
+    RemoveBotBinding {
+        bot_id: i64,
+        conversation: i64,
+    },
     RotateBotToken {
         bot_id: i64,
     },
@@ -55,6 +77,9 @@ impl Bot {
     }
 
     fn find(db: &Connection, owner: i64, id: i64) -> Result<Self, Error> {
+        if id <= 0 {
+            return Err(Error::Invalid);
+        }
         db.prepare_cached(BOTS)?
             .query_row([owner, id], Self::row)
             .optional()?
@@ -68,7 +93,32 @@ const BOTS: &str =
      FROM bots b JOIN users u ON u.id=b.user_id AND u.deleted_at IS NULL
      WHERE owner_id=?1 AND (?2 IS NULL OR user_id=?2) ORDER BY b.user_id DESC";
 
-pub(crate) fn list(ctx: &View<'_>, _: &str, params: &Value) -> RpcResult {
+fn bindings(db: &Connection, id: i64) -> rusqlite::Result<Vec<Value>> {
+    db.prepare_cached(
+        "SELECT conversation_id,alias,can_receive,can_send,can_upload,visible_after
+               FROM bot_bindings WHERE bot_id=? ORDER BY conversation_id",
+    )?
+    .query_map([id], |row| {
+        Ok(json!({
+            "conversation":row.get::<_,i64>(0)?, "alias":row.get::<_,String>(1)?,
+            "can_receive":row.get::<_,bool>(2)?, "can_send":row.get::<_,bool>(3)?,
+            "can_upload":row.get::<_,bool>(4)?, "visible_after":row.get::<_,i64>(5)?,
+        }))
+    })?
+    .collect()
+}
+
+pub(crate) fn list(ctx: &View<'_>, method: &str, params: &Value) -> RpcResult {
+    if method == "list_bot_bindings" {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Target {
+            bot_id: i64,
+        }
+        let Target { bot_id } = serde_json::from_value(params.clone())?;
+        Bot::find(ctx.db, ctx.user, bot_id)?;
+        return Ok(json!({"bindings":bindings(ctx.db,bot_id)?}));
+    }
     if !params.as_object().is_some_and(|p| p.is_empty()) {
         return Err(Error::Invalid);
     }
@@ -78,6 +128,22 @@ pub(crate) fn list(ctx: &View<'_>, _: &str, params: &Value) -> RpcResult {
         .query_map(params![ctx.user, None::<i64>], Bot::row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(json!({"bots":bots}))
+}
+
+fn validate_profile<'a>(name: &'a str, description: &str) -> Result<&'a str, Error> {
+    let name = name.trim();
+    if name.is_empty()
+        || name.chars().count() > 32
+        || name
+            .chars()
+            .any(|ch| ch.is_control() || chat_protocol::directional(ch))
+        || description.chars().count() > 128
+        || description.contains('\0')
+        || description.contains(chat_protocol::directional)
+    {
+        return Err(Error::Invalid);
+    }
+    Ok(name)
 }
 
 pub(crate) fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResult {
@@ -90,20 +156,9 @@ pub(crate) fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResul
             can_receive,
             can_upload,
         } => {
-            let name = name.trim();
-            if name.is_empty()
-                || name.chars().count() > 32
-                || name
-                    .chars()
-                    .any(|ch| ch.is_control() || chat_protocol::directional(ch))
-                || description.chars().count() > 128
-                || description.contains('\0')
-                || description.contains(chat_protocol::directional)
-            {
-                return Err(Error::Invalid);
-            }
+            let name = validate_profile(&name, &description)?;
             if db
-                .prepare_cached("SELECT 1 FROM bots WHERE owner_id=? LIMIT 1 OFFSET 31")?
+                .prepare_cached("SELECT 1 FROM bots b JOIN users u ON u.id=b.user_id WHERE b.owner_id=? AND u.deleted_at IS NULL LIMIT 1 OFFSET 31")?
                 .exists([owner])?
             {
                 return Err(Error::Rpc(-32009, "Bot limit reached"));
@@ -126,10 +181,100 @@ pub(crate) fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResul
             ctx.changed(conversation)?;
             Bot::find(db, owner, id)?
         }
-        action @ (Command::RotateBotToken { bot_id } | Command::RevokeBotToken { bot_id }) => {
-            if bot_id <= 0 {
+        Command::UpdateBot {
+            bot_id,
+            name,
+            description,
+            can_receive,
+            can_upload,
+        } => {
+            let name = validate_profile(&name, &description)?;
+            let bot = Bot::find(db, owner, bot_id)?;
+            let changed = name != bot.name
+                || description != bot.description
+                || can_receive != bot.can_receive
+                || can_upload != bot.can_upload;
+            if changed {
+                db.execute(
+                    "UPDATE users SET nickname=?,signature=? WHERE id=?",
+                    params![name, description, bot_id],
+                )?;
+                db.execute(
+                    "UPDATE bots SET can_receive=?,can_upload=? WHERE user_id=?",
+                    params![can_receive, can_upload, bot_id],
+                )?;
+                ctx.notify_all([owner], "friendship", Value::Null);
+                ctx.changed(bot.conversation)?;
+            }
+            return Ok(json!({"changed":changed}));
+        }
+        Command::DeleteBot { bot_id } => {
+            let bot = Bot::find(db, owner, bot_id)?;
+            let groups = db
+                .prepare_cached("SELECT conversation_id FROM bot_bindings WHERE bot_id=?")?
+                .query_map([bot_id], |row| row.get::<_, i64>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            db.execute("UPDATE users SET deleted_at=?,signature='',avatar_revision=avatar_revision+1 WHERE id=?", [now(),bot_id])?;
+            ctx.notify_all([owner], "friendship", Value::Null);
+            ctx.changed(bot.conversation)?;
+            for group in groups {
+                ctx.changed(group)?;
+            }
+            return Ok(json!({"changed":true}));
+        }
+        Command::SetBotBinding {
+            bot_id,
+            conversation,
+            alias,
+            can_receive,
+            can_send,
+            can_upload,
+        } => {
+            if conversation <= 0
+                || !(1..=32).contains(&alias.len())
+                || !alias
+                    .bytes()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == b'_')
+            {
                 return Err(Error::Invalid);
             }
+            Bot::find(db, owner, bot_id)?;
+            if db.execute(
+                include_str!("../../../../common/sql/bind_bot.sql"),
+                params![
+                    owner,
+                    bot_id,
+                    conversation,
+                    alias,
+                    can_receive,
+                    can_send,
+                    can_upload
+                ],
+            )? == 0
+            {
+                return Err(DENIED);
+            }
+            ctx.changed(conversation)?;
+            return Ok(json!({"changed":true}));
+        }
+        Command::RemoveBotBinding {
+            bot_id,
+            conversation,
+        } => {
+            if conversation <= 0 {
+                return Err(Error::Invalid);
+            }
+            Bot::find(db, owner, bot_id)?;
+            let changed = db.execute(
+                "DELETE FROM bot_bindings WHERE bot_id=? AND conversation_id=?",
+                [bot_id, conversation],
+            )? != 0;
+            if changed {
+                ctx.changed(conversation)?;
+            }
+            return Ok(json!({"changed":changed}));
+        }
+        action @ (Command::RotateBotToken { bot_id } | Command::RevokeBotToken { bot_id }) => {
             let bot = Bot::find(db, owner, bot_id)?;
             let changed = db.execute(
                 "DELETE FROM channel_publish_keys WHERE conversation=? AND owner=?",

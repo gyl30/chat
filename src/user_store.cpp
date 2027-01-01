@@ -1,4 +1,5 @@
 #include "user_store.hpp"
+#include "bot_store.hpp"
 
 #include <utility>
 
@@ -88,7 +89,9 @@ std::expected<std::optional<avatar_chunk>, sqlite_error> read_avatar_chunk(
     auto source = group ? R"SQL(FROM conversations u JOIN conversation_members m ON m.conversation_id=u.id AND m.user_id=?5
             LEFT JOIN group_avatars a ON a.conversation_id=u.id WHERE u.kind='group' AND u.id=?1)SQL"
                         : "FROM users u LEFT JOIN user_avatars a ON a.user_id=u.id WHERE u.id=?1 "
-                          "AND NOT EXISTS(SELECT 1 FROM bots WHERE user_id=?1 AND owner_id<>?5)";
+                          "AND NOT EXISTS(SELECT 1 FROM bots WHERE user_id=?1 AND owner_id<>?5 "
+                          "AND NOT EXISTS(SELECT 1 FROM bot_bindings b JOIN conversation_members m ON m.conversation_id=b.conversation_id "
+                          "JOIN conversations c ON c.id=b.conversation_id WHERE c.kind='group' AND b.bot_id=?1 AND m.user_id=?5))";
     auto sql = std::string(R"SQL(SELECT u.avatar_revision,a.size IS NOT NULL,a.size,a.media_type,
             CASE WHEN u.avatar_revision=?2 AND ?3<a.size THEN substr(a.data,?3+1,?4) END )SQL") +
                source + " AND (u.avatar_revision<>?2 OR ?3<=coalesce(a.size,0))";
@@ -115,7 +118,7 @@ std::expected<std::optional<avatar_chunk>, sqlite_error> read_avatar_chunk(
 }
 
 std::expected<std::optional<avatar_change>, sqlite_error> write_avatar(
-    sqlite_database& db, std::int64_t user, std::int64_t group, std::string_view media, std::string_view bytes)
+    sqlite_database& db, std::int64_t user, std::int64_t group, std::string_view media, std::string_view bytes, std::int64_t bot)
 {
     auto tx = sqlite_transaction::begin_immediate(db);
     if (!tx)
@@ -133,6 +136,15 @@ std::expected<std::optional<avatar_change>, sqlite_error> write_avatar(
         {
             return std::nullopt;
         }
+    }
+    if (bot)
+    {
+        auto allowed = owns_bot(db, user, bot);
+        if (!allowed)
+            return std::unexpected(allowed.error());
+        if (!*allowed || group)
+            return std::nullopt;
+        user = bot;
     }
     auto const id = group ? group : user;
     std::string const table = group ? "group_avatars" : "user_avatars";

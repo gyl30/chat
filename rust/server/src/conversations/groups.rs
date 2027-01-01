@@ -120,6 +120,13 @@ fn set_admin(db: &Connection, group: i64, user: i64, admin: bool) -> Result<bool
     if role == Role::Owner {
         return Err(Error::Rpc(-32602, "The owner cannot be an administrator"));
     }
+    if admin
+        && db
+            .prepare_cached("SELECT 1 FROM bots WHERE user_id=?")?
+            .exists([user])?
+    {
+        return Err(DENIED);
+    }
     if admin == (role == Role::Admin) {
         return Ok(false);
     }
@@ -344,12 +351,16 @@ pub(crate) fn transfer_ownership(
     successor: i64,
 ) -> Result<(), Error> {
     db.execute(
-        "UPDATE conversation_members SET is_admin=(user_id=?2) WHERE conversation_id=?1 AND user_id IN (?2,?3)",
-        [group, owner, successor],
+        "UPDATE conversation_members SET is_admin=1 WHERE conversation_id=? AND user_id=?",
+        [group, owner],
     )?;
     db.execute(
         "UPDATE conversations SET owner_id=? WHERE id=?",
         [successor, group],
+    )?;
+    db.execute(
+        "UPDATE conversation_members SET is_admin=0 WHERE conversation_id=? AND user_id=?",
+        [group, successor],
     )?;
     Ok(())
 }

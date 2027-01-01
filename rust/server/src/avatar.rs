@@ -13,6 +13,7 @@ const GROUP_UNAVAILABLE: Error = Error::Rpc(-32006, "Group unavailable");
 pub struct Upload {
     id: i64,
     group: Option<i64>,
+    bot: Option<i64>,
     size: usize,
     data: Vec<u8>,
 }
@@ -23,6 +24,7 @@ enum Command {
     BeginAvatarUpload {
         size: usize,
         conversation: Option<i64>,
+        bot_id: Option<i64>,
     },
     UploadAvatarChunk {
         upload: i64,
@@ -37,6 +39,7 @@ enum Command {
     },
     ClearAvatar {
         conversation: Option<i64>,
+        bot_id: Option<i64>,
     },
 }
 
@@ -56,8 +59,12 @@ pub fn handle(ctx: &mut Context<'_>, memory: &mut Memory, method: &str, p: &Valu
     }
     let command: Command = serde_json::from_value(json!({(method):p}))?;
     match command {
-        BeginAvatarUpload { size, conversation } if (1..=MAX_SIZE).contains(&size) => {
-            authorize(ctx, conversation)?;
+        BeginAvatarUpload {
+            size,
+            conversation,
+            bot_id,
+        } if (1..=MAX_SIZE).contains(&size) => {
+            authorize(ctx, conversation, bot_id)?;
             if memory.avatars.contains_key(&ctx.id) {
                 return Err(Error::Rpc(-32011, "Avatar upload in progress"));
             }
@@ -67,6 +74,7 @@ pub fn handle(ctx: &mut Context<'_>, memory: &mut Memory, method: &str, p: &Valu
                 Upload {
                     id,
                     group: conversation,
+                    bot: bot_id,
                     size,
                     data: Vec::new(),
                 },
@@ -104,10 +112,11 @@ pub fn handle(ctx: &mut Context<'_>, memory: &mut Memory, method: &str, p: &Valu
                     "Avatar upload unavailable or incomplete",
                 ))?;
             let group = pending.group;
+            let bot = pending.bot;
             let data = memory.avatars.remove(&ctx.id).ok_or(Error::Server)?.data;
-            authorize(ctx, group)?;
+            authorize(ctx, group, bot)?;
             validate_png(&data)?;
-            save(ctx, group, Some(data))
+            save(ctx, group, bot, Some(data))
         }
         CancelAvatarUpload { upload } if upload > 0 => {
             let cancelled = memory
@@ -119,22 +128,33 @@ pub fn handle(ctx: &mut Context<'_>, memory: &mut Memory, method: &str, p: &Valu
             }
             Ok(json!({"cancelled":cancelled}))
         }
-        ClearAvatar { conversation } => {
-            authorize(ctx, conversation)?;
+        ClearAvatar {
+            conversation,
+            bot_id,
+        } => {
+            authorize(ctx, conversation, bot_id)?;
             if memory
                 .avatars
                 .get(&ctx.id)
-                .is_some_and(|item| item.group == conversation)
+                .is_some_and(|item| item.group == conversation && item.bot == bot_id)
             {
                 memory.avatars.remove(&ctx.id);
             }
-            save(ctx, conversation, None)
+            save(ctx, conversation, bot_id, None)
         }
         _ => Err(Error::Invalid),
     }
 }
 
-fn authorize(ctx: &View<'_>, group: Option<i64>) -> Result<(), Error> {
+fn authorize(ctx: &View<'_>, group: Option<i64>, bot: Option<i64>) -> Result<(), Error> {
+    if let Some(bot) = bot {
+        if bot <= 0 || group.is_some() {
+            return Err(Error::Invalid);
+        }
+        if !ctx.db.prepare_cached("SELECT 1 FROM bots b JOIN users u ON u.id=b.user_id WHERE b.owner_id=? AND b.user_id=? AND u.deleted_at IS NULL")?.exists([ctx.user,bot])? {
+            return Err(Error::Rpc(-32009,"Bot permission denied"));
+        }
+    }
     if let Some(group) = group {
         if group <= 0 {
             return Err(Error::Invalid);
@@ -168,7 +188,9 @@ pub fn read(ctx: &View<'_>, _: &str, p: &Value) -> RpcResult {
         "WITH target AS (
             SELECT u.avatar_revision,a.size,a.media_type,a.data
               FROM users u LEFT JOIN user_avatars a ON a.user_id=u.id WHERE u.id=?1
-              AND NOT EXISTS(SELECT 1 FROM bots WHERE user_id=?1 AND owner_id<>?3)
+              AND NOT EXISTS(SELECT 1 FROM bots WHERE user_id=?1 AND owner_id<>?3
+                    AND NOT EXISTS(SELECT 1 FROM bot_bindings b JOIN conversation_members m ON m.conversation_id=b.conversation_id
+                                   JOIN conversations c ON c.id=b.conversation_id WHERE c.kind='group' AND b.bot_id=?1 AND m.user_id=?3))
             UNION ALL
             SELECT c.avatar_revision,a.size,a.media_type,a.data
               FROM conversations c JOIN conversation_members m ON m.conversation_id=c.id AND m.user_id=?3
@@ -210,8 +232,13 @@ pub fn read(ctx: &View<'_>, _: &str, p: &Value) -> RpcResult {
     .ok_or(Error::Rpc(-32010, "Avatar unavailable"))
 }
 
-fn save(ctx: &mut Context<'_>, group: Option<i64>, bytes: Option<Vec<u8>>) -> RpcResult {
-    let id = group.unwrap_or(ctx.user);
+fn save(
+    ctx: &mut Context<'_>,
+    group: Option<i64>,
+    bot: Option<i64>,
+    bytes: Option<Vec<u8>>,
+) -> RpcResult {
+    let id = group.or(bot).unwrap_or(ctx.user);
     let (table, key, parent) = if group.is_some() {
         ("group_avatars", "conversation_id", "conversations")
     } else {
@@ -244,8 +271,8 @@ fn save(ctx: &mut Context<'_>, group: Option<i64>, bytes: Option<Vec<u8>>) -> Rp
             ctx.changed(group)?;
         } else {
             let mut event = state.clone();
-            event["user"] = ctx.user.into();
-            ctx.notify_all(contacts::audience(ctx.db, ctx.user)?, "avatar", event);
+            event["user"] = id.into();
+            ctx.notify_all(contacts::audience(ctx.db, id)?, "avatar", event);
         }
     }
     Ok(state)

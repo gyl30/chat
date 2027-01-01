@@ -510,7 +510,7 @@ WHEN OLD.owner_id IS NOT NEW.owner_id BEGIN
     DELETE FROM channel_publish_keys WHERE conversation=OLD.id;
 END;
 
--- Bots participate in a single direct conversation. Authorization and message
+-- Each bot has one private direct conversation. Authorization and message
 -- deduplication use the existing publishing key tables, scoped to that conversation.
 CREATE TABLE IF NOT EXISTS bots (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -530,11 +530,68 @@ BEGIN
     SELECT RAISE(ABORT,'Invalid bot conversation');
 END;
 
-CREATE TRIGGER IF NOT EXISTS bot_private_membership BEFORE INSERT ON conversation_members
-WHEN EXISTS (SELECT 1 FROM bots WHERE user_id=NEW.user_id AND conversation_id<>NEW.conversation_id)
+CREATE TABLE IF NOT EXISTS bot_bindings (
+    bot_id INTEGER NOT NULL REFERENCES bots(user_id) ON DELETE CASCADE,
+    conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    alias TEXT NOT NULL COLLATE NOCASE CHECK(length(alias) BETWEEN 1 AND 32 AND alias NOT GLOB '*[^A-Za-z0-9_]*'),
+    can_receive INTEGER NOT NULL CHECK(can_receive IN (0,1)),
+    can_send INTEGER NOT NULL CHECK(can_send IN (0,1)),
+    can_upload INTEGER NOT NULL CHECK(can_upload IN (0,1)),
+    visible_after INTEGER NOT NULL CHECK(visible_after>=0),
+    PRIMARY KEY(bot_id,conversation_id),
+    UNIQUE(conversation_id,alias)
+);
+
+-- Replace the original v5 direct-only guard without dropping existing bots.
+DROP TRIGGER IF EXISTS bot_private_membership;
+CREATE TRIGGER IF NOT EXISTS bot_scoped_membership BEFORE INSERT ON conversation_members
+WHEN EXISTS (SELECT 1 FROM bots WHERE user_id=NEW.user_id AND conversation_id<>NEW.conversation_id
+    AND NOT EXISTS (SELECT 1 FROM bot_bindings a JOIN conversations c ON c.id=a.conversation_id
+                    WHERE a.bot_id=NEW.user_id AND a.conversation_id=NEW.conversation_id AND c.kind='group'))
     OR EXISTS (SELECT 1 FROM bots WHERE conversation_id=NEW.conversation_id AND NEW.user_id NOT IN (user_id,owner_id))
 BEGIN
     SELECT RAISE(ABORT,'Private bot conversation');
+END;
+
+CREATE TRIGGER IF NOT EXISTS bind_bot_member AFTER INSERT ON bot_bindings
+WHEN (SELECT kind FROM conversations WHERE id=NEW.conversation_id)='group' BEGIN
+    INSERT INTO conversation_members(conversation_id,user_id,joined_message_id,last_read_message_id)
+    VALUES(NEW.conversation_id,NEW.bot_id,NEW.visible_after,NEW.visible_after);
+END;
+
+CREATE TRIGGER IF NOT EXISTS unbind_bot_member AFTER DELETE ON bot_bindings BEGIN
+    DELETE FROM conversation_members WHERE conversation_id=OLD.conversation_id AND user_id=OLD.bot_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS unbind_removed_bots AFTER DELETE ON conversation_members BEGIN
+    DELETE FROM bot_bindings WHERE conversation_id=OLD.conversation_id
+        AND (bot_id=OLD.user_id OR bot_id IN (SELECT user_id FROM bots WHERE owner_id=OLD.user_id));
+END;
+
+CREATE TRIGGER IF NOT EXISTS unbind_demoted_bots AFTER UPDATE OF is_admin ON conversation_members
+WHEN OLD.is_admin AND NOT NEW.is_admin AND NEW.user_id<>(SELECT owner_id FROM conversations WHERE id=NEW.conversation_id) BEGIN
+    DELETE FROM bot_bindings WHERE conversation_id=NEW.conversation_id AND bot_id IN (SELECT user_id FROM bots WHERE owner_id=NEW.user_id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS unbind_transferred_bots AFTER UPDATE OF owner_id ON conversations
+WHEN NEW.owner_id IS NOT OLD.owner_id BEGIN
+    DELETE FROM bot_bindings WHERE conversation_id=NEW.id AND
+        (NEW.owner_id IS NULL OR NEW.kind='channel' OR bot_id NOT IN (
+            SELECT b.user_id FROM bots b JOIN conversation_members m ON m.user_id=b.owner_id
+            WHERE m.conversation_id=NEW.id AND (m.is_admin OR m.user_id=NEW.owner_id)));
+END;
+
+CREATE TRIGGER IF NOT EXISTS unbind_deleted_bots AFTER UPDATE OF deleted_at ON users
+WHEN NEW.deleted_at IS NOT NULL BEGIN
+    DELETE FROM bot_bindings WHERE bot_id=NEW.id OR bot_id IN (SELECT user_id FROM bots WHERE owner_id=NEW.id);
+    DELETE FROM contacts WHERE (owner_id=NEW.id OR contact_id=NEW.id) AND EXISTS (SELECT 1 FROM bots WHERE user_id=NEW.id);
+    DELETE FROM user_avatars WHERE user_id=NEW.id AND EXISTS (SELECT 1 FROM bots WHERE user_id=NEW.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS bot_receive_resumed AFTER UPDATE OF can_receive ON bots
+WHEN NOT OLD.can_receive AND NEW.can_receive BEGIN
+    UPDATE bot_bindings SET visible_after=coalesce((SELECT max(id) FROM messages WHERE conversation_id=bot_bindings.conversation_id),0)
+    WHERE bot_id=NEW.user_id;
 END;
 
 CREATE TRIGGER IF NOT EXISTS bot_private_contact BEFORE INSERT ON contacts
