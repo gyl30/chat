@@ -9,6 +9,9 @@ const TRAY_ICON: u32 = 32;
 impl App {
     pub(crate) fn window_action(&mut self) -> Task<Action> {
         use iced::window;
+        let Some(id) = self.main_window else {
+            return Task::none();
+        };
         let colors = &self.skin().colors;
         let icon = || TrayIcon {
             side: TRAY_ICON,
@@ -16,20 +19,15 @@ impl App {
         };
         let action = self.desktop.poll(self.user != 0, &self.media.notices, icon);
         match action {
-            Some(WindowAction::Show(token)) => self.with_window(|id| {
-                window::set_mode(id, window::Mode::Windowed)
-                    .chain(window::minimize(id, false))
-                    .chain(window::gain_focus(id))
-                    .chain(match token.clone() {
-                        Some(token) => {
-                            window::run(id, move |handle| token.activate(handle)).discard()
-                        }
-                        None => Task::none(),
-                    })
-            }),
+            Some(WindowAction::Show(token)) => window::set_mode(id, window::Mode::Windowed)
+                .chain(window::minimize(id, false))
+                .chain(window::gain_focus(id))
+                .chain(match token {
+                    Some(token) => window::run(id, move |handle| token.activate(handle)).discard(),
+                    None => Task::none(),
+                }),
             Some(WindowAction::Quit) => {
-                let shown = self.with_window(|id| window::set_mode(id, window::Mode::Windowed));
-                shown.chain(self.quit())
+                window::set_mode(id, window::Mode::Windowed).chain(self.quit())
             }
             None => Task::none(),
         }

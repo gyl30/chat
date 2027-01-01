@@ -310,7 +310,7 @@ mod tests {
     #[test]
     fn intervening_writes_are_never_replaced() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("目标");
+        let path = target(&dir.path().join("目标")).unwrap();
         let file = || {
             let temp = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
             fs::write(temp.path(), b"verified").unwrap();

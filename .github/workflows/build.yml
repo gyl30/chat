@@ -135,15 +135,9 @@ jobs:
           path: ${{ env.DEPS }}
           key: macos-x86_64-deps-${{ env.LLVM_VERSION }}-${{ hashFiles('.github/scripts/macos-x86-deps.sh') }}
           restore-keys: macos-x86_64-deps-${{ env.LLVM_VERSION }}-
-      - name: Build x86_64 dependencies
-        if: matrix.arch == 'x86_64' && steps.deps-cache.outputs.cache-hit != 'true'
+      - name: Ensure x86_64 dependencies
+        if: matrix.arch == 'x86_64'
         run: .github/scripts/macos-x86-deps.sh "$DEPS"
-      - name: Save x86_64 dependencies
-        if: matrix.arch == 'x86_64' && steps.deps-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: ${{ env.DEPS }}
-          key: macos-x86_64-deps-${{ env.LLVM_VERSION }}-${{ hashFiles('.github/scripts/macos-x86-deps.sh') }}
       - name: Select toolchain
         run: |
           llvm="$(brew --prefix llvm)"
@@ -187,6 +181,12 @@ jobs:
             -DCMAKE_EXE_LINKER_FLAGS="-L$RUNTIME_DIR -Wl,-rpath,$RUNTIME_DIR" \
             -DCMAKE_PREFIX_PATH="$PACKAGE_PREFIXES" \
             -DOPENSSL_ROOT_DIR="$OPENSSL_DIR"
+      - name: Save x86_64 dependencies
+        if: matrix.arch == 'x86_64' && steps.deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ env.DEPS }}
+          key: macos-x86_64-deps-${{ env.LLVM_VERSION }}-${{ hashFiles('.github/scripts/macos-x86-deps.sh') }}
       - name: Build
         run: cmake --build build --target server sdk client -- -k 0
       - name: Package

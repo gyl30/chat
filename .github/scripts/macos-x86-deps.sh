@@ -44,8 +44,17 @@ if [ ! -d "$deps/lib/cmake/Boost-1.92.0" ]; then
   cmake --install "$work/boost"
 fi
 
-if [ ! -d "$deps/qt/$qt_version" ]; then
+qt_ready() {
+  local qt="$deps/qt/$qt_version/macos" module
+  for module in Qt6 Qt6Widgets Qt6Svg Qt6Multimedia; do
+    test -s "$qt/lib/cmake/$module/${module}Config.cmake" || return 1
+  done
+  test -x "$qt/bin/macdeployqt"
+}
+
+if ! qt_ready; then
   python3 -m venv "$work/venv"
   "$work/venv/bin/pip" install --quiet aqtinstall
   "$work/venv/bin/aqt" install-qt mac desktop "$qt_version" clang_64 -m qtmultimedia -O "$deps/qt"
+  qt_ready
 fi
