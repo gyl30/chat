@@ -230,6 +230,22 @@ impl App {
         let submit = kit
             .button(if busy { "请稍候…" } else { "登录" }, Look::Primary)
             .width(Fill)
+            .paint(move |status, focused| {
+                let mut face = kit.face(Look::Primary, status, focused);
+                if !focused
+                    && let Some(iced::Background::Color(fill)) = face.background
+                    && face.border.color.a == 0.
+                {
+                    let backdrop = rgb(kit.colors().canvas);
+                    let blend = |fg: f32, bg: f32| (128. * fg + 127. * bg) / 255.;
+                    face.border.color = iced::Color::from_rgb(
+                        blend(fill.r, backdrop.r),
+                        blend(fill.g, backdrop.g),
+                        blend(fill.b, backdrop.b),
+                    );
+                }
+                face
+            })
             .height(submit_height(kit))
             .on_press_maybe(when(Event::Submit));
         let register = auth_link(kit, "注册账号")

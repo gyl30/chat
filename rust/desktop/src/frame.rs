@@ -2,7 +2,7 @@ use super::*;
 use crate::kit::{Cap, icon};
 use crate::view::*;
 use iced::{
-    Center, Fill, Length, Point, Size, gradient, mouse,
+    Center, Fill, Length, Point, Size, mouse,
     widget::{column, container, mouse_area, row, space, stack},
     window::{self, Direction},
 };
@@ -16,6 +16,35 @@ fn sizes() -> &'static chat_theme::Window {
 pub fn login_size() -> Size {
     let m = sizes();
     Size::new(m.login_width.into(), m.login_height.into())
+}
+
+fn login_gradient(colors: &chat_theme::Colors, height: f32) -> Ui<'static> {
+    use iced::widget::image;
+
+    let height = (height * UiScale::factor()).round().max(1.) as u32;
+    let top = colors.selected;
+    let bottom = colors.canvas;
+    // Qt 的垂直渐变以 8 位小数索引 1024 个色阶，两个色标分别按 16 位通道加权。
+    let step = 1023 * 256 / height;
+    let mut pixels = Vec::with_capacity(height as usize * 4);
+    for y in 0..height {
+        let slot = (step * y + step / 2 + 128) / 256;
+        let weight = (((slot as f32 + 0.5) / (0.42 * 1024.)) * 256.)
+            .round()
+            .min(256.) as u32;
+        for (a, b) in top.channels().into_iter().zip(bottom.channels()) {
+            let start = u32::from(a) * 257 * (256 - weight) / 256;
+            let end = u32::from(b) * 257 * weight / 256;
+            pixels.push(((start + end + 128) / 257) as u8);
+        }
+        pixels.push(255);
+    }
+    image(image::Handle::from_rgba(1, height, pixels))
+        .width(Fill)
+        .height(Fill)
+        .content_fit(iced::ContentFit::Fill)
+        .filter_method(image::FilterMethod::Nearest)
+        .into()
 }
 
 fn application_icon() -> Option<window::Icon> {
@@ -188,30 +217,22 @@ impl App {
         if !SYSTEM_BAR || login {
             content = content.push(self.title_bar());
         }
-        let window = container(content.push(body))
-            .width(Fill)
-            .height(Fill)
-            .style(move |theme| {
+        let window = container(content.push(body)).width(Fill).height(Fill);
+        let mut frame = if login
+            && matches!(
+                mode,
+                appearance::Preference::Light | appearance::Preference::Dark
+            ) {
+            stack![
+                login_gradient(&self.skin().colors, self.window.height),
+                window
+            ]
+        } else {
+            stack![window.style(move |theme| {
                 let colors = &skin(theme).colors;
-                let bg = if login
-                    && matches!(
-                        mode,
-                        appearance::Preference::Light | appearance::Preference::Dark
-                    ) {
-                    iced::Background::from(
-                        gradient::Linear::new(iced::Degrees(180.))
-                            .add_stop(0., rgb(colors.selected))
-                            .add_stop(0.42, rgb(colors.canvas))
-                            .add_stop(1., rgb(colors.canvas)),
-                    )
-                } else if login {
-                    rgb(colors.panel).into()
-                } else {
-                    rgb(colors.canvas).into()
-                };
-                container::background(bg)
-            });
-        let mut frame = stack![window];
+                container::background(rgb(if login { colors.panel } else { colors.canvas }))
+            })]
+        };
         if !SYSTEM_BAR && !self.maximized {
             let sizes = &self.skin().metrics.window;
             frame = frame.push(resize_edges(sizes.resize_border, sizes.radius));
