@@ -173,3 +173,23 @@ Windows 构建工作流继续输出原有的 `chat-windows-x64.zip`，另用 Inn
 右键点击任意群消息，选择「查看话题」即可看到这条消息所在的讨论，包括其他分支。选择一条回复后会回到原输入框。点击「刷新」查看最新回复，或点「加载更早的回复」继续翻页。话题沿用群聊的可见范围，撤回或清除上级消息后，其下的回复从最近可见的消息开始显示。
 
 客户端用 `get_messages` 传入 `conversation` 和 `thread`（讨论内任意一条消息的 ID）。每页最多 50 条，按 ID 升序返回。`has_more` 为真时，将本页第一条消息的 ID 作为 `before` 加载上一页。话题查询不能与搜索、分类、增量同步、未读定位或其他方向的游标混用。
+
+## Linux 桌面端验收
+
+构建 Qt 客户端、Rust Iced 发布版和一个服务端后，在仓库根目录运行以下命令。需要支持用户和网络命名空间的 Linux、unshare、ip、Xvfb、xauth、dbus-run-session、xdotool、xclip、ImageMagick，以及 Python 的 websockets、boto3 和 Pillow。
+
+```bash
+python3 -B ops/acceptance/ui_suite.py --qt build/qt/client \
+    --iced target/release/chat-desktop --server target/debug/chat-server
+```
+
+每个用例启动隔离的虚拟屏幕、临时数据库和回环服务。默认检查群话题、投票、消息右键菜单和 Bot 指令。可重复指定 `--case topics`、`--case poll`、`--case menus` 或 `--case bot`。在运行 `ops/acceptance/linux.sh` 前设置 `CHAT_ICED_BIN` 为 Rust 客户端绝对路径，可将这组功能检查加入 C++ 服务端验收。
+
+加 `--output 新目录` 可保留分步截图，加 `--pixels` 可严格比较双端截图。默认自动清理临时文件。退出码 0 表示所选检查通过，1 表示存在像素差异，2 表示功能或采集失败。时钟、光标和字体渲染差异也会计入。
+
+五种主题的登录、主界面、群聊、频道和侧栏菜单另用以下命令对照。输出目录必须尚不存在，结果包含原图、并排图和分区域统计。
+
+```bash
+python3 -B ops/acceptance/ui_themes.py /tmp/chat-themes \
+    --qt build/qt/client --iced target/release/chat-desktop --server target/debug/chat-server
+```

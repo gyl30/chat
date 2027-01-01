@@ -12,6 +12,9 @@ python3 ops/lint.py
 cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCHAT_BUILD_CLIENT=ON
 cmake --build "$build" --target server sdk client -j "${JOBS:-8}"
 export CHAT_TEST_SERVER="$build/server"
+if [[ -n ${CHAT_ICED_BIN:-} ]]; then
+    python3 ops/acceptance/ui_suite.py --qt "$build/qt/client" --iced "$CHAT_ICED_BIN" --server "$CHAT_TEST_SERVER"
+fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 python3 ops/acceptance/build_probe.py "$build" "$work/statement-probe" ops/acceptance/sqlite_statement_probe.cpp

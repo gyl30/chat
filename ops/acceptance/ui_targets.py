@@ -89,7 +89,12 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
         await asyncio.sleep(0.65)
         if args.screenshots:
             target = args.screenshots / f"{stage}.png"
-            subprocess.run(["import", "-window", win, str(target)], check=True, timeout=8)
+            options = []
+            if args.check_topics or args.check_menus or args.check_poll:
+                from ui_capture import require_xvfb
+                require_xvfb()
+                options.append("-screen")
+            subprocess.run(["import", *options, "-window", win, str(target)], check=True, timeout=8)
 
     async def click(point):
         if args.check_appearance:

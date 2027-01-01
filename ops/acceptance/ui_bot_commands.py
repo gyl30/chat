@@ -1,23 +1,18 @@
-import argparse
 import asyncio
 import os
 from pathlib import Path
-import socket
 import subprocess
-import sys
-import tempfile
 
 from websockets.asyncio.server import serve
 
 from bots import get
 from desktop import Gate, until
 from fixture import fixture
-from isolated_x11 import run_x11
 from ui_capture import require_xvfb
 from ui_targets import CONTROLS, xdo
 
 
-async def exercise(process, received, private, group, inbox):
+async def exercise(process, received, private, group, inbox, screenshots):
     def window():
         if process.returncode is not None:
             raise RuntimeError(f"客户端提前退出，退出码 {process.returncode}")
@@ -49,6 +44,10 @@ async def exercise(process, received, private, group, inbox):
     async def complete(prefix, empty, *, click_candidate=False):
         await type_text(prefix)
         await until(lambda: command_row() != empty, f"没有显示 {prefix} 的候选项")
+        if screenshots:
+            stage = "group" if prefix.startswith("@") else prefix[1:]
+            target = Path(screenshots) / f"bot-{stage}.png"
+            subprocess.run(["import", "-window", win, str(target)], check=True, timeout=8)
         if click_candidate:
             await click((380, 685))
         else:
@@ -106,7 +105,7 @@ async def exercise(process, received, private, group, inbox):
     assert inbox() == expected, "群聊中输入审批前缀不应自动发送消息"
 
 
-async def run(binary, home):
+async def run(binary, home, screenshots):
     require_xvfb()
     async with fixture() as (_, _, peer, owner, _, _):
         issued = await owner.ok("create_bot", name="助手")
@@ -141,7 +140,7 @@ async def run(binary, home):
                        CHAT_DISABLE_SYSTEM_TRAY="1", XMODIFIERS="@im=none", PULSE_SERVER="unix:/nonexistent")
             process = await asyncio.create_subprocess_exec(binary, target, env=env)
             try:
-                await exercise(process, received, private, group, inbox)
+                await exercise(process, received, private, group, inbox, screenshots)
             finally:
                 if process.returncode is None:
                     process.terminate()
@@ -151,18 +150,3 @@ async def run(binary, home):
                         process.kill()
                         await process.wait()
     print("PASS Bot 私聊 Tab 和点击补全、群聊别名和审批过滤、Bot 收件箱读回")
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="在隔离 Xvfb 中验收 Qt 或 Rust 桌面端 Bot 指令")
-    parser.add_argument("binary", type=Path)
-    args = parser.parse_args()
-    if not __debug__:
-        parser.error("验收需要启用 Python 断言")
-    if {name for _, name in socket.if_nameindex()} != {"lo"}:
-        os.execvp("unshare", ["unshare", "--user", "--map-current-user", "--net", "--keep-caps",
-                              "sh", "-ec", 'ip link set lo up && exec "$@"', "sh", sys.executable,
-                              "-B", __file__, *sys.argv[1:]])
-    with tempfile.TemporaryDirectory() as home:
-        sys.exit(run_x11(Path(home), "import asyncio, ui_bot_commands; asyncio.run(ui_bot_commands.run(*sys.argv[1:]))",
-                         args.binary.resolve(), home))
