@@ -1,6 +1,6 @@
 # 用 chat-bot 接入 Agent
 
-`chat-bot` 只和当前 Bot 的所有者私聊。只要阶段汇报，使用命令行或 Hook 即可。要让人从手机追加任务，在 Agent 机器上运行 `bridge`。需要模型主动调用工具时再接 MCP。
+`chat-bot` 默认和当前 Bot 的所有者私聊，也能在授权群组和频道发布消息。只要阶段汇报，使用命令行或 Hook 即可。要让人从手机追加任务，在 Agent 机器上运行 `bridge`。需要模型主动调用工具时再接 MCP。
 
 ## 首次连接
 
@@ -35,8 +35,20 @@ chat-bot typing false
 
 - 将 `102` 换成首次发送返回的 `message_id`。编辑时指定完整新正文，需要 Markdown 时再次加 `--markdown`。
 - `--key` 对应 `Idempotency-Key`。新消息换新值，重试时保持同一密钥、事件 ID 和相同内容。更换 Bot 密钥后无法跨密钥去重。
-- `receive` 仅返回所有者发来的未删除文字。`offset` 包含边界，处理成功后下次用最后一项的 `update_id + 1`。空列表保留原位置。`timeout` 为 0 到 30 秒。
+- `receive` 默认仅返回所有者发来的未删除文字。`offset` 包含边界，处理成功后下次用最后一项的 `update_id + 1`。空列表保留原位置。`timeout` 为 0 到 30 秒。
 - `photo` 和 `file` 依赖服务端对象存储。图片使用 PNG 或 JPEG。命令失败返回非零退出码，错误写入标准错误流。
+
+### 群组、频道与附件
+
+先为 Bot 配置目标授权。给 `send`、`edit`、`file`、`photo`、`typing`、`hook` 加 `--conversation 会话ID`，MCP 工具传整数 `conversation`。Hook 只从命令行取得目标，输入事件中的同名字段无效。两个不同目标应使用不同的发布键。
+
+```bash
+chat-bot send --conversation 42 --markdown --key build-824-room42 '构建完成'
+chat-bot receive --scope all --offset 0
+chat-bot get-file 123
+```
+
+`scope=all`（MCP 的 `chat_get_updates` 同名参数）同时读取私聊和已授权群组。群内用 `@别名` 开头或回复 Bot 消息。附件只含元数据，显式执行 `get-file` 或调用 `chat_get_file` 并传 `message_id` 才会取得短期下载链接。工具不会下载文件。不要共享链接或把机器人密钥随下载请求发送。
 
 ## 自动汇报
 
@@ -127,11 +139,46 @@ chat-bot bridge "$cfg"
 - 子进程不继承 Bot Token。只保留用户目录、路径、区域和 Codex 配置目录等必要环境变量。需要事先在本机完成 Agent 登录。该工具不会替任意本地程序提供沙箱。使用独立的低权限运行账户，保留人工授权。
 - 会话按消息 ID 串行执行。单次默认限时 300 秒，子进程输出最多 4 MiB，最终答复经 JSON 转义后最多 60 KiB。超时或程序失败会发送失败提示。
 
+### 管理任务
+
+任务号采用接收消息的 `update_id`。常驻模式在子进程执行期间继续接收命令。按到达顺序串行执行，最多保留 64 项待办和 64 项近期结果。
+
+- `/status` 查看自己在当前聊天的最近任务，`/status 123` 指定任务。
+- `/cancel 123` 取消排队中或运行中的任务。省略编号时选最近一个活跃任务。它会停止本机直接子进程或中断等待回调，无法撤销已经产生的副作用、外部任务或派生进程。
+- `/retry 123` 使用原输入重新排队一次，新的命令消息 ID 成为新任务号。仅限失败、中断或已取消的任务，省略编号时选最近一条可重试任务。重试前先确认外部任务的实际状态。
+- 对 `text` 会话显式配置 `"stream":true`，程序启动后先发状态，执行中每秒至多更新一次，结束后原地替换为最终结果。仅在标准输出可直接公开时开启。Codex 适配器的过程事件不会公开。
+
+### 受限的群组任务与本机回调
+
+默认只接收所有者私聊。下面的示例只允许群 42 的用户 7 和 8 使用 `echo` 或 `notify`。用 `@助手 @notify 请检查构建` 指定会话，或回复 Bot 并输入 `/status`。群消息与结果对全群可见，只有发起人能在原聊天管理自己的任务。频道只用于发布。
+
+```json
+{
+  "state": "/home/alice/.local/state/chat-bot/team.json",
+  "default": "echo",
+  "sessions": {
+    "echo": {"program": "/bin/cat"},
+    "notify": {"webhook": "http://127.0.0.1:9080/tasks"}
+  },
+  "groups": {"42": {"users": [7, 8], "sessions": ["echo", "notify"]}}
+}
+```
+
+群组按会话 ID、发送者 ID 和本地会话名分别保存线程。预设的 Codex `thread_id` 只用于私聊。自定义程序请用 `CHAT_CONTEXT` 隔离状态，用 `CHAT_CONVERSATION` 获取会话 ID，群组另有 `CHAT_SENDER`。配置群组、回调或顶层 `"attachments":true` 会开启扩展接收，附件元数据通过 `CHAT_ATTACHMENT` 传入，`CHAT_MESSAGE_ID` 为原消息 ID。不会自动下载或执行附件。
+
+回调仅接受管理员配置的本机回环 IP 地址，直连、禁用重定向，超时 30 秒。每个任务发送一次 JSON POST，携带 `Idempotency-Key: bridge-任务号`，不携带 Bot 凭据。示例请求体如下。
+
+```json
+{"update_id":123,"message_id":123,"conversation":42,"sender":7,"session":"notify","text":"请检查构建","attachment":null}
+```
+
+私聊中 `sender` 为 null。重试时 `message_id` 仍指向原始请求。成功时回调返回 2xx 和 `{"text":"已完成"}`，或返回空正文，由桥接工具回复已转交。回调应检查输入并自行去重，不要将用户消息当作命令执行。
+
 ### 重启和补收消息
 
-首次运行默认跳过既有消息，避免执行历史对话。如确定要处理积压，在首次运行的配置顶层加入 `"offset":0`，或填写明确的起始 ID。`--once` 只处理当前一页后退出。
+首次运行默认跳过既有消息，避免执行历史对话。如确定要处理积压，在首次运行的配置顶层加入 `"offset":0`，或填写明确的起始 ID。`--once` 读取一页并处理已入队的任务后退出，期间不监听后续取消命令。
 
-同一 Bot 只运行一个消费者。`state` 必须为独占的绝对文件路径，和配置文件分开。它保存偏移量、线程 ID 及待发送结果。不要把它放进 MCP 附件目录、版本库或 Agent 的工作树。
+同一 Bot 只运行一个消费者。`state` 必须为独占的绝对文件路径，和配置文件分开。它保存偏移量、线程 ID、未完成或可重试任务的输入及待发送结果。不要把它放进 MCP 附件目录、版本库或 Agent 的工作树。
 
 发送失败后重启会重试已保存的答复。执行期间进程中断时，重启会提示结果未知，避免重复执行。密钥撤销、权限变化等永久错误需要先修复配置。执行外部副作用之前，接入程序仍应自行确认和去重。
 

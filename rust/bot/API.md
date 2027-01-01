@@ -1,6 +1,6 @@
 # 机器人 HTTP API
 
-一个机器人对应一位创建者和一个固定私聊。适合把构建进度、阶段总结和结果发给自己。需要给多人订阅时请使用[频道发布 API](../../README.md#频道发布-api)。接入 Hook、MCP 或常驻会话请看 [chat-bot 指南](README.md)。
+一个机器人对应一位创建者和一个固定私聊。适合把构建进度、阶段总结和结果发给自己。支持授权群组与频道，也可使用独立的[频道发布 API](../../README.md#频道发布-api)。接入 Hook、MCP 或常驻会话请看 [chat-bot 指南](README.md)。
 
 ## 首次调用
 
@@ -47,7 +47,7 @@ chat_bot_api 'getUpdates?offset=0&timeout=25'
 
 ## 请求与重试
 
-所有路径都以 `/api/v1/bot/` 开头，携带 `Authorization: Bearer <机器人密钥>`。不传目标用户、会话或频道 ID。
+所有路径都以 `/api/v1/bot/` 开头，携带 `Authorization: Bearer <机器人密钥>`。默认使用所有者私聊。向已授权的其他会话发送、编辑或上传时，增加请求头 `X-Chat-Conversation: 42`，值是目标会话的正整数 ID。
 
 | 方法 | 输入 | 结果 |
 | --- | --- | --- |
@@ -57,9 +57,10 @@ chat_bot_api 'getUpdates?offset=0&timeout=25'
 | POST sendDocument | multipart 中的 `file` | 新消息 ID 和会话 ID |
 | POST editMessage | JSON 的 `message_id`、完整 `text` 和可选 `markdown` | 原消息 ID 和会话 ID，仅可编辑机器人自己发送的普通文字 |
 | POST sendChatAction | JSON 的 `{"typing":true}` 或 `{"typing":false}` | `{"ok":true}` |
-| GET getUpdates | 查询参数 `offset` 和 `timeout` | 所有者发来的文字，按消息 ID 升序 |
+| GET getUpdates | 查询参数 `offset`、`timeout` 和可选 `scope=all` | 按消息 ID 升序，默认只读所有者私聊文字 |
+| GET getFile | 查询参数 `message_id` | 附件的临时下载地址 `url`、`size` 和 `checksum` |
 
-文字和 JSON 请求体上限为 64 KiB。图片和文件需要对象存储，使用 `multipart/form-data`，可带 `caption` 和 `reply_to`。大小和文件名限制见[发布格式](../../README.md#接口约定)。回复目标须是本私聊内仍然可见的消息。
+文字和 JSON 请求体上限为 64 KiB。图片和文件需要对象存储，使用 `multipart/form-data`，可带 `caption` 和 `reply_to`。大小和文件名限制见[发布格式](../../README.md#接口约定)。回复目标须是目标会话内仍然可见的消息。
 
 对三种发送请求使用 `Idempotency-Key`，值为 1 到 128 个不含空格的可打印 ASCII 字符。超时后用原密钥、原事件 ID 和完全相同的内容重试，服务端会返回原消息 ID。换密钥后先核对已有消息，无法跨密钥去重。
 
@@ -71,9 +72,23 @@ chat_bot_api 'getUpdates?offset=0&timeout=25'
 {"ok":true,"updates":[{"update_id":103,"message":{"id":103,"text":"请继续","timestamp":1798704000000,"reply_to":102}}]}
 ```
 
-- `offset` 是包含边界的起始 ID，默认 0。每次最多 50 条，只返回创建者在此私聊中未删除的文字，跳过机器人自身消息和附件。时间戳为 Unix 毫秒，未引用时 `reply_to` 为 null。
+- `offset` 是包含边界的起始 ID，默认 0。每次最多 50 条，默认只返回创建者在此私聊中未删除的文字，跳过机器人自身消息和附件。时间戳为 Unix 毫秒，未引用时 `reply_to` 为 null。
 - `timeout` 为 0 到 30 秒，默认 0。长轮询超时返回空数组，保留原位置。逐条处理成功后持久化 `update_id + 1`，下一次用该值作为 `offset`。读取不会清空历史，多个消费者可读到相同消息。
 - 首次启动前先确定是否接收历史任务。将消息作为输入数据交给预先配置的 Agent，不把消息拼接为 shell 命令。撤回不能取消已启动的外部操作。
+
+### 扩展接收与交互
+
+```bash
+chat_bot_api 'getUpdates?scope=all&offset=0&timeout=25'
+chat_bot_api 'getFile?message_id=123'
+chat_bot_api sendMessage -H 'X-Chat-Conversation: 42' \
+    -H 'Content-Type: application/json' -H 'Idempotency-Key: job-123-room42' \
+    --data-binary '{"text":"已排队\n\n[查看状态](chat-action:/status/123)","markdown":true,"reply_to":123}'
+```
+
+扩展接收包含私聊和授权群内以 `@别名` 开头或回复 Bot 的消息。原始 `message.text` 保留前缀，新增 `conversation`、`sender`、`alias`（私聊为 null）和可选的 `attachment`，附件包含 `filename`、`media_type`、`size` 和 `checksum`。下载时使用独立的无凭据请求，不将 Bot 的 Authorization 头发往预签名 URL，不记录或传播临时链接。
+
+操作按钮必须单独占一行，使用 Markdown 的 `[文案](chat-action:/status)`、`/cancel` 或 `/retry` 路径，可在路径后加 `/正整数任务号`。用户确认后发送一条普通回复，接收端仍需按来源和任务归属验证权限。
 
 ## 客户端管理
 

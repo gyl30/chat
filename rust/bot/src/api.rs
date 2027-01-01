@@ -100,6 +100,7 @@ pub struct Typing {
     pub typing: bool,
 }
 
+#[derive(Clone)]
 pub struct Bot {
     client: Client,
     pub endpoint: String,

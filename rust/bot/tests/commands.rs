@@ -20,6 +20,17 @@ struct Calls {
 
 impl Calls {
     async fn start(messages: Vec<&'static str>, fail_once: bool) -> Self {
+        Self::with_updates(
+            messages
+                .into_iter()
+                .map(|text| json!({"text":text}))
+                .collect(),
+            fail_once,
+        )
+        .await
+    }
+
+    async fn with_updates(messages: Vec<Value>, fail_once: bool) -> Self {
         let conversations = Arc::new(Mutex::new(vec![]));
         let targets = conversations.clone();
         let log = Arc::new(Mutex::new(vec![]));
@@ -58,13 +69,25 @@ impl Calls {
                             .unwrap()
                             .parse::<usize>()
                             .unwrap();
+                        if offset==11 && let Some(path)=messages.get(1).and_then(|m|m["wait"].as_str()) {
+                            while !std::path::Path::new(path).is_file() {
+                                tokio::time::sleep(Duration::from_millis(10)).await;
+                            }
+                        }
+                        if offset >= messages.len()+10 && messages.get(1).is_some_and(|m| m["wait"].is_string()) {
+                            tokio::time::sleep(Duration::from_secs(1)).await;
+                        }
                         let updates: Vec<_> = messages
                             .iter()
                             .enumerate()
                             .filter_map(|(i, t)| {
                                 let id = 10 + i;
-                                (id >= offset)
-                                    .then(|| json!({"update_id":id,"message":{"id":id,"text":t}}))
+                                (id >= offset && (offset>0 || !t["wait"].is_string()))
+                                    .then(|| {
+                                        let mut message=t.clone();
+                                        message["id"]=json!(id);
+                                        json!({"update_id":id,"message":message})
+                                    })
                             })
                             .collect();
                         json!({"ok":true,"updates":updates})
@@ -358,4 +381,208 @@ async fn target_is_a_header_and_attachment_links_are_never_followed() {
         log.iter()
             .all(|(_, _, body)| !body.contains("conversation"))
     );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn group_jobs_and_controls_are_bound_to_authorized_senders() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("bridge.json");
+    fs::write(&config,json!({
+        "state":dir.path().join("state.json"),"offset":0,"default":"echo",
+        "groups":{"42":{"users":[7,8],"sessions":["echo"]}},
+        "sessions":{"echo":{"program":"/bin/sh","args":["-c","printf '%s ' \"$CHAT_CONTEXT\"; cat"]},"hidden":{"program":"/bin/false"}}
+    }).to_string()).unwrap();
+    let group =
+        |sender, text: &str| json!({"conversation":42,"sender":sender,"alias":"demo","text":text});
+    let calls = Calls::with_updates(
+        vec![
+            group(7, "@demo 任务"),
+            group(8, "/cancel 10"),
+            group(7, "@demo /cancel/10"),
+            group(7, "/retry 10"),
+            group(7, "/retry/10"),
+            group(9, "@demo 别人"),
+            group(7, "@demo /sessions"),
+            group(8, "@demo 我"),
+            json!({"conversation":2,"sender":7,"text":"私聊"}),
+            json!({"conversation":43,"sender":7,"alias":"demo","text":"别群"}),
+        ],
+        false,
+    )
+    .await;
+    let args = ["bridge", config.to_str().unwrap(), "--once"];
+    calls.run(&args, "", true).await;
+    calls.run(&args, "", true).await;
+    let records = calls.log.lock().unwrap();
+    let targets = calls.conversations.lock().unwrap();
+    let sent = records
+        .iter()
+        .zip(targets.iter())
+        .filter(|((url, _, _), _)| url.ends_with("sendMessage"))
+        .map(|((_, key, body), target)| {
+            let reply: Value = serde_json::from_str(body).unwrap();
+            assert_eq!(
+                target.as_deref(),
+                if reply["reply_to"] == 18 {
+                    None
+                } else {
+                    Some("42")
+                }
+            );
+            assert!(!body.contains("hidden"));
+            (key.as_str(), reply["text"].as_str().unwrap().to_owned())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(sent.len(), 8);
+    assert!(sent[0].1.contains("没有匹配"));
+    assert!(sent[1].1.contains("chat-action:/retry/10"));
+    assert!(sent[2].1.contains("chat-action:/cancel/13"));
+    assert_eq!(sent[5].1, "42/7/echo 任务");
+    assert_ne!(sent[2].0, sent[5].0);
+    assert_eq!(sent[6].1, "42/8/echo 我");
+    assert_eq!(sent[7].1, "echo 私聊");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn stream_edits_the_same_message_at_most_once_per_tick_then_finishes() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("bridge.json");
+    fs::write(&config,json!({
+        "state":dir.path().join("state.json"),"offset":0,"default":"text",
+        "sessions":{"text":{"program":"/bin/sh","args":["-c","cat; printf 阶段; sleep 1.5; printf 完成"],"stream":true}}
+    }).to_string()).unwrap();
+    let calls = Calls::start(vec!["开始"], false).await;
+    calls
+        .run(&["bridge", config.to_str().unwrap(), "--once"], "", true)
+        .await;
+    let records = calls.log.lock().unwrap();
+    let edits = records
+        .iter()
+        .filter(|(url, _, _)| url.ends_with("/editMessage"))
+        .map(|(_, _, body)| serde_json::from_str::<Value>(body).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(edits.len(), 2);
+    assert_eq!(edits[0]["text"], "开始阶段");
+    assert_eq!(edits[1]["text"], "开始阶段完成");
+    assert!(edits.iter().all(|e| e["message_id"] == 21));
+}
+
+#[tokio::test]
+async fn only_sanitized_fields_reach_a_fixed_loopback_callback() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("bridge.json");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let requests = Arc::new(Mutex::new(vec![]));
+    let captured = requests.clone();
+    let app = Router::new().fallback(
+        move |uri: Uri, headers: HeaderMap, Json(request): Json<Value>| {
+            let captured = captured.clone();
+            async move {
+                captured
+                    .lock()
+                    .unwrap()
+                    .push((uri.clone(), headers, request));
+                if uri.path() == "/redirect" {
+                    return (
+                        StatusCode::TEMPORARY_REDIRECT,
+                        [("location", "/wrong")],
+                        Json(json!({})),
+                    );
+                }
+                (
+                    StatusCode::OK,
+                    [("location", "/wrong")],
+                    Json(json!({"text":"已收到"})),
+                )
+            }
+        },
+    );
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let setup = |url: &str| {
+        fs::write(&config,json!({
+        "state":dir.path().join("state.json"),"offset":0,"default":"notify",
+        "sessions":{"notify":{"webhook":format!("{url}/ok")},"bad":{"webhook":format!("{url}/redirect")}}
+    }).to_string()).unwrap()
+    };
+    let calls=Calls::with_updates(vec![
+        json!({"conversation":2,"sender":7,"text":"附件","private":"PRIVATE","attachment":{"filename":"开发.txt","size":1,"checksum":"abc","media_type":"text/plain"}}),
+        json!({"conversation":2,"sender":7,"text":"@bad 重定向"}),
+    ],false).await;
+    let args = ["bridge", config.to_str().unwrap(), "--once"];
+    setup("http://example.invalid");
+    calls.run(&args, "", false).await;
+    assert_eq!(calls.log.lock().unwrap().len(), 0);
+    setup(&url);
+    calls.run(&args, "", true).await;
+    let sent = requests.lock().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert!(
+        sent.iter()
+            .all(|(_, headers, data)| !headers.contains_key("authorization")
+                && !data.to_string().contains("PRIVATE"))
+    );
+    assert_eq!(sent[0].2["attachment"]["filename"], "开发.txt");
+    let replies = calls.log.lock().unwrap();
+    assert!(replies.iter().any(|(_, _, body)| body.contains("已收到")));
+    assert!(
+        replies
+            .iter()
+            .any(|(_, _, body)| body.contains("chat-action:/retry/11"))
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cancel_stops_an_active_child_while_the_bridge_is_listening() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("bridge.json");
+    let ready = dir.path().join("ready");
+    fs::write(&config,json!({
+        "state":dir.path().join("state.json"),"offset":0,"default":"slow",
+        "sessions":{"slow":{"program":"/bin/sh","cwd":dir.path(),"args":["-c","cat >/dev/null; echo $$ >ready; exec sleep 10"]}}
+    }).to_string()).unwrap();
+    let calls = Calls::with_updates(
+        vec![
+            json!({"text":"执行"}),
+            json!({"text":"/cancel 10","wait":ready}),
+        ],
+        false,
+    )
+    .await;
+    let mut bridge = Command::new(env!("CARGO_BIN_EXE_chat-bot"))
+        .arg("bridge")
+        .arg(config)
+        .env("CHAT_BOT_URL", &calls.url)
+        .env("CHAT_BOT_TOKEN", "TEST_ONLY")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    timeout(Duration::from_secs(6), async {
+        while !calls
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, _, body)| body.contains("已取消"))
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let pid = fs::read_to_string(ready).unwrap();
+        while Command::new("kill")
+            .args(["-0", pid.trim()])
+            .stderr(Stdio::null())
+            .status()
+            .await
+            .unwrap()
+            .success()
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    bridge.kill().await.unwrap();
 }

@@ -1,3 +1,5 @@
+use super::queue::{Origin, Task};
+use crate::api::{Bot, Edit};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::Value;
@@ -8,7 +10,7 @@ use tokio::{
     time::timeout,
 };
 
-#[derive(Deserialize, Default)]
+#[derive(Clone, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 enum Adapter {
     #[default]
@@ -16,9 +18,24 @@ enum Adapter {
     Codex,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
+#[serde(untagged)]
+pub(super) enum Session {
+    Local(Program),
+    Callback(Webhook),
+}
+
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Session {
+pub(super) struct Webhook {
+    webhook: String,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Program {
+    #[serde(default)]
+    stream: bool,
     program: PathBuf,
     #[serde(default)]
     adapter: Adapter,
@@ -36,9 +53,106 @@ pub(super) struct Answer {
 
 impl Session {
     pub fn validate(&self) -> Result<()> {
+        match self {
+            Self::Local(program) => program.validate(),
+            Self::Callback(callback) => callback.url().map(|_| ()),
+        }
+    }
+
+    pub fn streams(&self) -> bool {
+        matches!(self,Self::Local(program) if program.stream)
+    }
+
+    pub async fn invoke(
+        &self,
+        task: Task,
+        thread: Option<String>,
+        bot: Bot,
+        private: i64,
+    ) -> Result<Answer> {
+        let answer = match self {
+            Self::Local(program) => {
+                program
+                    .invoke(&task, thread.as_ref(), &bot, private)
+                    .await?
+            }
+            Self::Callback(callback) => callback.invoke(&task, private).await?,
+        };
+        ensure!(
+            !answer.text.trim().is_empty() && !answer.text.contains('\0'),
+            "Agent 未返回有效文字"
+        );
+        ensure!(
+            serde_json::to_vec(&answer.text)?.len() <= 60 * 1024,
+            "回复过长，请通过文件发送"
+        );
+        Ok(answer)
+    }
+}
+
+impl Webhook {
+    fn url(&self) -> Result<url::Url> {
+        let url = url::Url::parse(&self.webhook)?;
+        let local = match url.host() {
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            _ => false,
+        };
+        ensure!(
+            local
+                && matches!(url.scheme(), "http" | "https")
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.fragment().is_none(),
+            "webhook 必须是本机回环 IP 地址"
+        );
+        Ok(url)
+    }
+
+    async fn invoke(&self, task: &Task, private: i64) -> Result<Answer> {
+        let sender = match task.origin {
+            Origin::Private => None,
+            Origin::Group { sender, .. } => Some(sender),
+        };
+        let mut response = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(30))
+            .build()?
+            .post(self.url()?)
+            .header("Idempotency-Key",format!("bridge-{}", task.id))
+            .json(&serde_json::json!({"update_id":task.id,"message_id":task.source_id,"session":task.session,"conversation":task.origin.conversation().unwrap_or(private),"sender":sender,"text":task.prompt,"attachment":task.attachment}))
+            .send().await.map_err(|e|e.without_url())?;
+        ensure!(response.status().is_success(), "本机回调失败");
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|e| e.without_url())? {
+            ensure!(bytes.len() + chunk.len() <= 64 * 1024, "回调响应过大");
+            bytes.extend_from_slice(&chunk);
+        }
+        let text = if bytes.is_empty() {
+            "已转交任务。".into()
+        } else {
+            serde_json::from_slice::<Value>(&bytes)?["text"]
+                .as_str()
+                .context("回调缺少 text")?
+                .to_owned()
+        };
+        Ok(Answer {
+            text,
+            thread_id: None,
+        })
+    }
+}
+
+impl Program {
+    pub fn validate(&self) -> Result<()> {
         ensure!(
             self.program.is_absolute() && self.program.is_file(),
             "program 必须指向本机可执行文件的绝对路径"
+        );
+        ensure!(
+            !self.stream || matches!(self.adapter, Adapter::Text),
+            "stream 仅支持 text 适配器"
         );
         if let Some(dir) = &self.cwd {
             ensure!(dir.is_absolute() && dir.is_dir(), "cwd 必须是本地绝对目录");
@@ -59,14 +173,18 @@ impl Session {
         Ok(())
     }
 
-    pub async fn invoke(
+    async fn invoke(
         &self,
-        name: &str,
-        id: u64,
-        prompt: &str,
+        task: &Task,
         thread: Option<&String>,
+        bot: &Bot,
+        private: i64,
     ) -> Result<Answer> {
-        let thread = thread.or(self.thread_id.as_ref());
+        let thread = thread.or(match task.origin {
+            Origin::Private => self.thread_id.as_ref(),
+            Origin::Group { .. } => None,
+        });
+        let prompt = &task.prompt;
         let mut cmd = Command::new(&self.program);
         cmd.env_clear();
         for key in [
@@ -82,8 +200,20 @@ impl Session {
                 cmd.env(key, value);
             }
         }
-        cmd.env("CHAT_SESSION", name)
-            .env("CHAT_UPDATE_ID", id.to_string());
+        cmd.env("CHAT_SESSION", &task.session)
+            .env("CHAT_UPDATE_ID", task.id.to_string())
+            .env("CHAT_MESSAGE_ID", task.source_id.to_string())
+            .env(
+                "CHAT_CONVERSATION",
+                task.origin.conversation().unwrap_or(private).to_string(),
+            )
+            .env("CHAT_CONTEXT", task.thread_key());
+        if let Origin::Group { sender, .. } = task.origin {
+            cmd.env("CHAT_SENDER", sender.to_string());
+        }
+        if let Some(attachment) = &task.attachment {
+            cmd.env("CHAT_ATTACHMENT", serde_json::to_string(attachment)?);
+        }
         if let Some(cwd) = &self.cwd {
             cmd.current_dir(cwd);
         }
@@ -120,7 +250,33 @@ impl Session {
                 drop(stdin);
                 Ok::<_, std::io::Error>(())
             };
-            tokio::try_join!(send, stdout.read_to_end(&mut bytes))?;
+            let read = async {
+                let Some(message_id) = task.progress else {
+                    stdout.read_to_end(&mut bytes).await?;
+                    return Ok(());
+                };
+                let mut sent = 0;
+                let mut tick = tokio::time::interval(Duration::from_secs(1));
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                tick.tick().await;
+                loop {
+                    tokio::select! {
+                        n=stdout.read_buf(&mut bytes)=>if n?==0 {break},
+                        _=tick.tick()=> {
+                            if bytes.len()>sent && bytes.len()<=60*1024
+                                && let Ok(text)=std::str::from_utf8(&bytes)
+                                && !text.trim().is_empty() && !text.contains('\0')
+                                && serde_json::to_vec(text)?.len()<=60*1024 {
+                                let edit=Edit{conversation:task.origin.conversation(),message_id,text:text.to_owned(),markdown:true};
+                                let _ = timeout(Duration::from_secs(3),bot.edit(edit)).await;
+                                sent=bytes.len();
+                            }
+                        }
+                    }
+                }
+                Ok::<_, std::io::Error>(())
+            };
+            tokio::try_join!(send, read)?;
             ensure!(bytes.len() <= 4 * 1024 * 1024, "Agent 输出过大");
             ensure!(child.wait().await?.success(), "Agent 返回失败");
             Ok::<_, anyhow::Error>(())
@@ -145,14 +301,6 @@ impl Session {
                 answer
             }
         };
-        ensure!(
-            !answer.text.trim().is_empty() && !answer.text.contains('\0'),
-            "Agent 未返回有效文字"
-        );
-        ensure!(
-            serde_json::to_vec(&answer.text)?.len() <= 60 * 1024,
-            "回复过长，请通过文件发送"
-        );
         Ok(answer)
     }
 }

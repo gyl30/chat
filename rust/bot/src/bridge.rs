@@ -1,8 +1,10 @@
 mod agent;
+mod queue;
 
-use crate::api::{Bot, Message, Receive};
-use agent::Session;
+use crate::api::{Bot, Edit, Message, Receive, Scope};
+use agent::{Answer, Session};
 use anyhow::{Context, Result, ensure};
+use queue::{Attachment, Group, Origin, Phase, Queue, Reply};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -12,6 +14,7 @@ use std::{
     time::Duration,
 };
 use tempfile::NamedTempFile;
+use tokio::task::JoinSet;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,6 +23,21 @@ struct Config {
     default: String,
     sessions: BTreeMap<String, Session>,
     offset: Option<u64>,
+    #[serde(default)]
+    groups: BTreeMap<i64, Group>,
+    #[serde(default)]
+    attachments: bool,
+}
+
+impl Config {
+    fn extended(&self) -> bool {
+        self.attachments
+            || !self.groups.is_empty()
+            || self
+                .sessions
+                .values()
+                .any(|s| matches!(s, Session::Callback(_)))
+    }
 }
 
 #[derive(Deserialize)]
@@ -37,6 +55,10 @@ struct Update {
 struct Incoming {
     id: u64,
     text: String,
+    conversation: Option<i64>,
+    sender: Option<i64>,
+    attachment: Option<Attachment>,
+    alias: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, PartialEq)]
@@ -51,16 +73,74 @@ struct State {
     bot: Identity,
     offset: u64,
     threads: BTreeMap<String, String>,
+    #[serde(default)]
+    queue: Queue,
+    #[serde(skip_serializing)]
     pending: Option<Delivery>,
 }
 
-// offset points to the update being handled until its reply is acknowledged.
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize)]
 #[serde(tag = "phase")]
 enum Delivery {
     Started,
     Ready { text: String },
 }
+
+const INTERRUPTED: &str = "上次执行中断，结果未知。请检查任务状态后再决定是否重发。";
+
+impl Reply {
+    async fn publish(&self, bot: &Bot, config: &Config, starting: bool) -> Result<Option<i64>> {
+        let conversation = self.origin.conversation();
+        let delivery = if let Some(message_id) = self.edit {
+            bot.edit(Edit {
+                message_id,
+                text: self.text.clone(),
+                markdown: true,
+                conversation,
+            })
+            .await
+        } else {
+            let prefix = if starting {
+                "bridge-start"
+            } else if self.control {
+                "bridge-control"
+            } else {
+                "bridge"
+            };
+            bot.send(Message {
+                text: self.text.clone(),
+                markdown: true,
+                conversation,
+                reply_to: Some(self.id),
+                key: Some(format!("{prefix}-{}", self.id)),
+            })
+            .await
+        };
+        match delivery {
+            Ok(value) => Ok(Some(
+                value["message_id"].as_i64().context("消息 ID 超出范围")?,
+            )),
+            Err(error) => {
+                let invalid = error
+                    .downcast_ref::<reqwest::Error>()
+                    .and_then(reqwest::Error::status)
+                    == Some(reqwest::StatusCode::BAD_REQUEST);
+                if invalid
+                    && updates(bot, config, self.id as u64, 0)
+                        .await?
+                        .updates
+                        .first()
+                        .is_none_or(|u| u.message.id != self.id as u64)
+                {
+                    return Ok(None);
+                }
+                Err(error)
+            }
+        }
+    }
+}
+
+type Worker = JoinSet<Result<Answer>>;
 
 impl State {
     fn save(&self, path: &Path) -> Result<()> {
@@ -74,102 +154,152 @@ impl State {
         Ok(())
     }
 
-    async fn deliver(&mut self, bot: &Bot, path: &Path) -> Result<()> {
-        let text = match &self.pending {
-            None => return Ok(()),
-            Some(Delivery::Ready { text }) => text.clone(),
-            Some(Delivery::Started) => {
-                "上次执行中断，结果未知。请检查任务状态后再决定是否重发。".to_owned()
-            }
-        };
-        let reply = Message {
-            conversation: None,
-            text,
-            markdown: true,
-            reply_to: Some(self.offset as i64),
-            key: Some(format!("bridge-{}", self.offset)),
-        };
-        if let Err(error) = bot.send(reply).await {
-            // A withdrawn request is no longer a valid reply target. Never
-            // publish its answer out of context or stall subsequent requests.
-            let invalid = error
-                .downcast_ref::<reqwest::Error>()
-                .and_then(reqwest::Error::status)
-                == Some(reqwest::StatusCode::BAD_REQUEST);
-            if !invalid
-                || updates(bot, self.offset, 0)
-                    .await?
-                    .updates
-                    .first()
-                    .is_some_and(|update| update.update_id == self.offset)
-            {
-                return Err(error);
+    fn recover(&mut self, config: &Config) -> Result<()> {
+        if let Some(pending) = self.pending.take() {
+            let text = match pending {
+                Delivery::Started => INTERRUPTED.into(),
+                Delivery::Ready { text } => text,
+            };
+            self.queue.outbox.push_back(Reply {
+                id: self.offset as i64,
+                text,
+                origin: Origin::Private,
+                edit: None,
+                control: false,
+            });
+            self.offset += 1;
+        }
+        self.queue
+            .tasks
+            .retain(|task| config.allowed(task.origin, Some(&task.session)));
+        self.queue
+            .outbox
+            .retain(|reply| config.allowed(reply.origin, None));
+        for task in &mut self.queue.tasks {
+            if task.phase == Phase::Running {
+                task.phase = Phase::Failed;
+                self.queue
+                    .outbox
+                    .push_back(task.reply(format!("{INTERRUPTED}\n\n{}", task.status())));
             }
         }
-        self.offset += 1;
-        self.pending = None;
-        self.save(path)
+        self.save(&config.state)
     }
 
-    async fn poll(&mut self, bot: &Bot, config: &Config, once: bool) -> Result<()> {
-        self.deliver(bot, &config.state).await?;
-        let page = updates(bot, self.offset, if once { 0 } else { 25 }).await?;
-        for update in page.updates {
-            self.offset = update.update_id;
-            self.pending = Some(Delivery::Started);
-            self.save(&config.state)?;
-            let text = match config.dispatch(&update, &mut self.threads).await {
-                Ok(answer) => answer,
-                Err(e) => {
-                    eprintln!("处理消息 {} 时出错，{e}", self.offset);
-                    "Agent 执行失败或超时。请在本机检查任务状态。".to_owned()
+    async fn start(&mut self, bot: &Bot, config: &Config, worker: &mut Worker) -> Result<()> {
+        while let Some(task) = self
+            .queue
+            .tasks
+            .iter_mut()
+            .find(|t| t.phase == Phase::Queued)
+        {
+            let session = config.sessions[&task.session].clone();
+            if session.streams() {
+                let mut progress = task.clone();
+                progress.phase = Phase::Running;
+                task.progress = progress
+                    .reply(progress.status())
+                    .publish(bot, config, true)
+                    .await?;
+                if task.progress.is_none() {
+                    task.phase = Phase::Cancelled;
+                    task.prompt.clear();
+                    self.save(&config.state)?;
+                    continue;
                 }
-            };
-            self.pending = Some(Delivery::Ready { text });
+            }
+            task.phase = Phase::Running;
+            let thread = self.threads.get(&task.thread_key()).cloned();
+            let job = task.clone();
             self.save(&config.state)?;
-            self.deliver(bot, &config.state).await?;
+            let private = self.bot.conversation as i64;
+            let bot = bot.clone();
+            worker.spawn(async move { session.invoke(job, thread, bot, private).await });
+            break;
         }
         Ok(())
     }
-}
 
-impl Config {
-    async fn dispatch(
-        &self,
-        update: &Update,
-        threads: &mut BTreeMap<String, String>,
-    ) -> Result<String> {
-        let text = &update.message.text;
-        if text.trim() == "/sessions" {
-            let names = self.sessions.keys().cloned().collect::<Vec<_>>().join("、");
-            return Ok(format!("可用会话：{names}\n默认会话：{}", self.default));
-        }
-        let (name, prompt) = match text.strip_prefix('@') {
-            Some(target) => target
-                .split_once(char::is_whitespace)
-                .unwrap_or((target, "")),
-            None => (self.default.as_str(), text.as_str()),
+    fn finish(&mut self, config: &Config, answer: Result<Answer>) -> Result<()> {
+        let task = self
+            .queue
+            .tasks
+            .iter_mut()
+            .find(|t| t.phase == Phase::Running)
+            .context("没有运行中的任务")?;
+        let text = match answer {
+            Ok(answer) => {
+                if let Some(id) = answer.thread_id {
+                    self.threads.insert(task.thread_key(), id);
+                }
+                task.phase = Phase::Completed;
+                task.prompt.clear();
+                task.attachment = None;
+                answer.text
+            }
+            Err(e) => {
+                eprintln!("处理消息 {} 时出错，{e}", task.id);
+                task.phase = Phase::Failed;
+                format!(
+                    "Agent 执行失败或超时。请在本机检查任务状态。\n\n{}",
+                    task.status()
+                )
+            }
         };
-        let Some(session) = self.sessions.get(name) else {
-            return Ok("找不到该会话。发送 /sessions 查看可用会话。".to_owned());
-        };
-        ensure!(!prompt.trim().is_empty(), "缺少输入");
-        let answer = session
-            .invoke(name, update.update_id, prompt, threads.get(name))
-            .await?;
-        if let Some(id) = answer.thread_id {
-            threads.insert(name.to_owned(), id);
+        self.queue.outbox.push_back(task.reply(text));
+        self.queue.trim();
+        self.save(&config.state)
+    }
+
+    async fn poll(
+        &mut self,
+        bot: &Bot,
+        config: &Config,
+        worker: &mut Worker,
+        once: bool,
+        polled: &mut bool,
+    ) -> Result<bool> {
+        while let Some(reply) = self.queue.outbox.front() {
+            reply.publish(bot, config, false).await?;
+            self.queue.outbox.pop_front();
+            self.save(&config.state)?;
         }
-        Ok(answer.text)
+        if worker.is_empty() {
+            self.start(bot, config, worker).await?;
+        }
+        if once && *polled && worker.is_empty() {
+            return Ok(true);
+        }
+        let timeout = if once { 0 } else { 25 };
+        tokio::select! {
+            biased;
+            Some(answer)=worker.join_next(),if !worker.is_empty()=>self.finish(config,answer?)?,
+            incoming=updates(bot,config,self.offset,timeout),if !once || !*polled=>{
+                let page=incoming?;
+                *polled=true;
+                if page.updates.is_empty() {
+                    return Ok(false);
+                }
+                for update in page.updates {
+                    self.accept(config,update);
+                }
+                if !worker.is_empty() && !self.queue.tasks.iter().any(|t|t.phase==Phase::Running) {
+                    worker.shutdown().await;
+                }
+                self.save(&config.state)?;
+            }
+        }
+        Ok(false)
     }
 }
 
-async fn updates(bot: &Bot, offset: u64, timeout: u8) -> Result<Page> {
+async fn updates(bot: &Bot, config: &Config, offset: u64, timeout: u8) -> Result<Page> {
+    let scope = config.extended().then_some(Scope::All);
     let page: Page = serde_json::from_value(
         bot.receive(Receive {
             offset,
             timeout,
-            scope: None,
+            scope,
         })
         .await?,
     )?;
@@ -190,11 +320,12 @@ async fn open_state(bot: &Bot, config: &Config) -> Result<State> {
     let identity = serde_json::from_value(bot.me().await?["bot"].take())?;
     match File::open(&config.state) {
         Ok(file) => {
-            let state: State = serde_json::from_reader(file)?;
+            let mut state: State = serde_json::from_reader(file)?;
             ensure!(
                 state.bot == identity && state.endpoint == bot.endpoint,
                 "状态文件属于其他机器人"
             );
+            state.recover(config)?;
             return Ok(state);
         }
         Err(e) if e.kind() == ErrorKind::NotFound => {}
@@ -203,7 +334,7 @@ async fn open_state(bot: &Bot, config: &Config) -> Result<State> {
     let mut offset = config.offset.unwrap_or(0);
     if config.offset.is_none() {
         loop {
-            let page = updates(bot, offset, 0).await?;
+            let page = updates(bot, config, offset, 0).await?;
             let Some(last) = page.updates.last() else {
                 break;
             };
@@ -216,6 +347,7 @@ async fn open_state(bot: &Bot, config: &Config) -> Result<State> {
         offset,
         threads: BTreeMap::new(),
         pending: None,
+        queue: Queue::default(),
     };
     state.save(&config.state)?;
     Ok(state)
@@ -249,6 +381,19 @@ pub async fn run(bot: &Bot, config_path: &Path, once: bool) -> Result<()> {
         );
         session.validate()?;
     }
+    for (id, group) in &config.groups {
+        ensure!(
+            *id > 0
+                && !group.users.is_empty()
+                && group.users.iter().all(|uid| *uid > 0)
+                && !group.sessions.is_empty()
+                && group
+                    .sessions
+                    .iter()
+                    .all(|name| config.sessions.contains_key(name)),
+            "群组必须明确指定获准的用户和会话"
+        );
+    }
     fs::create_dir_all(config.state.parent().context("缺少状态目录")?)?;
     let mut lock_path = config.state.as_os_str().to_owned();
     lock_path.push(".lock");
@@ -256,6 +401,8 @@ pub async fn run(bot: &Bot, config_path: &Path, once: bool) -> Result<()> {
     lock.try_lock().context("该状态文件已被占用")?;
 
     let mut delay = 1;
+    let mut worker = Worker::new();
+    let mut polled = false;
     let mut state = None;
     loop {
         let attempt = async {
@@ -263,7 +410,9 @@ pub async fn run(bot: &Bot, config_path: &Path, once: bool) -> Result<()> {
                 Some(s) => s,
                 None => state.insert(open_state(bot, &config).await?),
             };
-            state.poll(bot, &config, once).await
+            state
+                .poll(bot, &config, &mut worker, once, &mut polled)
+                .await
         }
         .await;
         match attempt {
@@ -272,8 +421,8 @@ pub async fn run(bot: &Bot, config_path: &Path, once: bool) -> Result<()> {
                 tokio::time::sleep(Duration::from_secs(delay)).await;
                 delay = (delay * 2).min(30);
             }
-            Ok(()) if !once => delay = 1,
-            result => return result,
+            Ok(false) => delay = 1,
+            result => return result.map(|_| ()),
         }
     }
 }
