@@ -78,6 +78,23 @@ pub fn public_url(raw: &str) -> Option<String> {
     Some(parsed.into())
 }
 
+pub fn task_command(raw: &str) -> Option<String> {
+    let path = raw.strip_prefix("chat-action:/")?;
+    let (verb, number) = path
+        .split_once('/')
+        .map_or((path, None), |(verb, n)| (verb, Some(n)));
+    if !matches!(verb, "status" | "cancel" | "retry") {
+        return None;
+    }
+    match number {
+        None => Some(format!("/{verb}")),
+        Some(n) if !n.starts_with('0') && n.bytes().all(|b| b.is_ascii_digit()) => {
+            Some(format!("/{verb} {}", n.parse::<i64>().ok()?))
+        }
+        _ => None,
+    }
+}
+
 pub fn open_link(raw: &str) -> bool {
     public_url(raw).is_some_and(|url| webbrowser::open(&url).is_ok())
 }
@@ -256,7 +273,7 @@ pub fn markdown(source: &str) -> Vec<Block> {
         Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
     // 解析器会在下划线等字符处切开文字，合并后才能识别完整的网址。
     let events = TextMergeWithOffset::new(Parser::new_ext(source, options).into_offset_iter());
-    for (event, Range { start, .. }) in events {
+    for (event, Range { start, end }) in events {
         match event {
             Event::Start(tag) => {
                 parents.push((out.style, out.link.clone(), out.literal));
@@ -295,7 +312,21 @@ pub fn markdown(source: &str) -> Vec<Block> {
                         out.literal = true;
                     }
                     Tag::Link { dest_url, .. } if !out.literal => {
-                        out.link = public_url(&dest_url);
+                        let raw = &source[start..end];
+                        if task_command(&dest_url).is_some()
+                            && (start == 0 || source[..start].ends_with('\n'))
+                            && source[end..]
+                                .split('\n')
+                                .next()
+                                .is_some_and(|rest| rest.trim().is_empty())
+                            && raw.starts_with('[')
+                            && raw.ends_with(&format!("]({dest_url})"))
+                        {
+                            out.style.bold = true;
+                            out.link = Some(dest_url.into_string());
+                        } else {
+                            out.link = public_url(&dest_url);
+                        }
                         out.literal = true;
                     }
                     Tag::Image { .. } => out.literal = true,
@@ -401,6 +432,41 @@ mod tests {
         runs.iter()
             .filter_map(|run| Some((run.text.as_str(), run.link.as_deref()?)))
             .collect()
+    }
+
+    #[test]
+    fn task_buttons_accept_only_standalone_literal_commands() {
+        let blocks = markdown(
+            "[状态](chat-action:/status)\n[取消](chat-action:/cancel/42)\n\n行内 [错误](chat-action:/retry)\n\n```\n[错误](chat-action:/retry)\n```",
+        );
+        let actions: Vec<_> = blocks.iter().flat_map(|b| links(&b.runs)).collect();
+        assert_eq!(
+            actions,
+            [
+                ("状态", "chat-action:/status"),
+                ("取消", "chat-action:/cancel/42")
+            ]
+        );
+        assert_eq!(task_command(actions[0].1).as_deref(), Some("/status"));
+        assert_eq!(task_command(actions[1].1).as_deref(), Some("/cancel 42"));
+        assert_eq!(
+            task_command("chat-action:/retry/7").as_deref(),
+            Some("/retry 7")
+        );
+        for path in [
+            "cancel/0",
+            "cancel/01",
+            "run",
+            "cancel/1?next=2",
+            "retry/%31",
+            "retry/9223372036854775808",
+            "status/+1",
+            "retry/1\n",
+        ] {
+            let url = format!("chat-action:/{path}");
+            assert!(task_command(&url).is_none());
+            assert!(public_url(&url).is_none());
+        }
     }
 
     #[test]

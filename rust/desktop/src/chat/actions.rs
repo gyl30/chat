@@ -12,6 +12,12 @@ pub(crate) enum ChatAction {
     /// 复制消息中的代码，代码块内短暂显示“已复制”。
     CopyCode(i64, String),
     CopyShown,
+    TaskReply {
+        room: i64,
+        id: i64,
+        source: String,
+        url: String,
+    },
     Pick(Pick),
     /// 询问后撤回所选消息。
     AskRetract,
@@ -48,6 +54,26 @@ impl App {
                     Action::Chat(ChatAction::CopyShown)
                 });
                 return iced::clipboard::write(code).chain(shown);
+            }
+            ChatAction::TaskReply {
+                room,
+                id,
+                source,
+                url,
+            } => {
+                let message = find(&self.timeline.messages, id);
+                if room == self.timeline.id
+                    && self.can_post_to(room)
+                    && message["markdown"] == true
+                    && message["deleted"] != true
+                    && message["text"] == source
+                    && let Some(command) = chat_ui_media::rich_text::task_command(&url)
+                {
+                    self.submit(Command::Send(
+                        json!({"conversation":room,"text":command,"reply_to":id}),
+                        None,
+                    ));
+                }
             }
             ChatAction::CopyShown => {
                 let copies = &mut self.timeline.code_copies;

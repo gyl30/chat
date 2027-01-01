@@ -133,7 +133,12 @@ impl Writer {
                     .underline(run.link.is_some())
                     .strikethrough(style.strike);
                 span.link.clone_from(&run.link);
-                if style.code && !block {
+                if (style.code && !block)
+                    || run
+                        .link
+                        .as_deref()
+                        .is_some_and(|link| link.starts_with("chat-action:"))
+                {
                     span = span.background(appearance::rgb(c.subtle));
                 }
                 scene::with_emoji(&run.text, self.kit.px(Size::Body))

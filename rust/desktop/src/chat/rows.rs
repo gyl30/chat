@@ -491,7 +491,7 @@ impl App {
                     ..Subject::default()
                 };
                 match event.part {
-                    Part::Link(link) => subject.link = Some(link),
+                    Part::Link(link) => subject.link = chat_ui_media::rich_text::public_url(&link),
                     Part::Code(code) | Part::CopyCode(code) => subject.code = Some(code),
                     _ => {}
                 }
@@ -511,7 +511,29 @@ impl App {
         let action = match part {
             Part::Avatar => Action::Show(Dialog::User(number(&message["from"]))),
             Part::Quote(target) => Action::Open(room, Some(target)),
-            Part::Link(url) => Action::Link(url),
+            Part::Link(url) => {
+                if let Some(command) = chat_ui_media::rich_text::task_command(&url) {
+                    if !self.can_post_to(room)
+                        || message["deleted"] == true
+                        || message["markdown"] != true
+                    {
+                        return Task::none();
+                    }
+                    Action::Ask(Confirm::new(
+                        "发送任务指令",
+                        format!("在当前会话回复 {command}？"),
+                        "发送",
+                        Action::Chat(ChatAction::TaskReply {
+                            room,
+                            id,
+                            source: string(&message["text"]).to_owned(),
+                            url,
+                        }),
+                    ))
+                } else {
+                    Action::Link(url)
+                }
+            }
             Part::CopyCode(code) => Action::Chat(ChatAction::CopyCode(id, code)),
             Part::Picture => Action::Files(files::FileAction::Preview(id, None)),
             Part::Transfer if self.download_phase(id, None) == Phase::Idle => {

@@ -71,10 +71,9 @@ impl Built {
             return (Part::CopyCode(code.into()), self.failed_at(point));
         }
         if let Some(url) = self.body.link(local) {
-            return (
-                Part::Link(url.into()),
-                self.failed_at(point).or(Some(url.into())),
-            );
+            let tip = chat_ui_media::rich_text::task_command(url)
+                .map_or_else(|| url.into(), |command| format!("回复 {command}"));
+            return (Part::Link(url.into()), self.failed_at(point).or(Some(tip)));
         }
         let part = match self.body.code(local) {
             Some(code) => Part::Code(code.into()),
