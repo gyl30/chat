@@ -137,7 +137,7 @@ impl Kit {
     }
     /// 字号不同的单行输入框，高度不变。
     pub(crate) fn input_sized<'a>(self, placeholder: &str, value: &str, size: Size) -> Input<'a> {
-        let height = f32::from(self.metrics().control.input) + 2.;
+        let height = f32::from(self.field_height());
         Input(self.rim(self.sized_field(placeholder, value, size, height), false))
     }
 
@@ -182,6 +182,10 @@ impl Kit {
         self.input(placeholder, value).on_input(|_| Action::Ignore)
     }
 
+    pub(crate) fn field_height(self) -> u16 {
+        self.metrics().control.input + 2
+    }
+
     /// 带放大镜的搜索框。`make` 用来补充 id 和回调。
     pub(crate) fn search<'a>(
         self,
@@ -189,7 +193,7 @@ impl Kit {
         value: &str,
         make: impl FnOnce(TextInput<'a, Action>) -> TextInput<'a, Action>,
     ) -> Ui<'a> {
-        let height = f32::from(self.metrics().control.input) + 2.;
+        let height = f32::from(self.field_height());
         let field = make(self.sized_field(placeholder, value, Size::Meta, height));
         let padding = Padding::from([((height - self.line(Size::Meta)) / 2.).max(0.), 12.]);
         let (side, left) = self

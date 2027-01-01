@@ -310,6 +310,8 @@ impl App {
         let field = kit::watch_field(field, |typing| {
             Action::Sidebar(SidebarAction::Typing(typing))
         });
+        let remainder = bar.menu_button.saturating_sub(kit.field_height()) % 2;
+        let field = container(field).padding(Padding::ZERO.bottom(f32::from(remainder)));
         let top = row![menu, field, self.add_button()]
             .padding(margins(bar.header_margins))
             .spacing(f32::from(bar.header_spacing))
