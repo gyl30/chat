@@ -1,18 +1,40 @@
+import subprocess
+
 from desktop import until
+from ui_sending import settled
+
+
+def blue_pixels(win, x, y):
+    pixels = subprocess.check_output([
+        "import", "-window", win, "-crop", f"24x24+{x - 12}+{y - 12}", "-depth", "8", "rgb:-"
+    ], timeout=5)
+    return sum(b - r > 80 for r, b in zip(pixels[::3], pixels[2::3]))
+
+
+def add_option_visible(win, y):
+    return blue_pixels(win, 414, y) > 200
 
 
 async def check_poll(reader, writer, group, win, click, type_text, xdo, capture, gate):
     await click((364, 734))
-    await click((405, 690))
+    xdo("key", "--delay", 140, "Down", "Down", "Return")
+    await until(lambda: add_option_visible(win, 298), "没有打开投票表单")
+    await settled(win)
+    await capture("poll-open")
     await type_text("When?")
-    xdo("key", "Tab")
+    await click((500, 298))
     await type_text("9,30|10")
-    xdo("key", "Tab")
+    await until(lambda: add_option_visible(win, 345), "未生成第二项输入框")
+    await click((500, 345))
     await type_text("11,00")
-    xdo("mousemove", "--window", win, 419, 298, "mousedown", 1, "sleep", 0.15,
-        "mousemove", "--window", win, 419, 330, "sleep", 0.15,
-        "mousemove", "--window", win, 419, 362, "sleep", 0.15, "mouseup", 1)
+    await until(lambda: add_option_visible(win, 392), "第二项输入没有生效")
+    await settled(win)
+    xdo("mousemove", "--window", win, 419, 298, "mousedown", 1, "sleep", 0.45,
+        "mousemove", "--window", win, 419, 330, "sleep", 0.45,
+        "mousemove", "--window", win, 419, 362, "sleep", 0.45, "mouseup", 1)
+    await settled(win)
     await click((756, 597))
+    await until(lambda: blue_pixels(win, 742, 598) > 100, "多选开关没有开启")
     await capture("poll-form")
     await click((764, 669))
 
@@ -42,7 +64,7 @@ async def check_poll(reader, writer, group, win, click, type_text, xdo, capture,
     assert votes() == [3] and await selection() == 3
     xdo("mousemove", "--window", win, 1040, 318, "click", 3)
     await capture("poll-menu")
-    await click((1115, 461))
+    xdo("key", "--delay", 110, "Down", "Down", "Down", "Down", "Down", "Return")
 
     async def retracted():
         return await selection() == 0

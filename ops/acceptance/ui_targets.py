@@ -197,9 +197,17 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
         from ui_keyboard import check_reply
         await check_reply(win, writer, group, controls, click, type_text, xdo, capture)
         return
+    if args.check_menus:
+        from ui_menus import check_menus
+        await check_menus(win, writer, group, click, type_text, xdo, capture, gate)
+        return
     if args.check_keyboard:
         from ui_keyboard import check_keyboard
         await check_keyboard(writer, group, controls, click, type_text, xdo, capture, gate)
+        return
+    if args.check_topics:
+        from ui_topics import check_topics
+        await check_topics(writer, group, win, controls, click, type_text, xdo, capture, gate)
         return
     if args.check_poll:
         from ui_poll import check_poll
@@ -637,6 +645,8 @@ if __name__ == "__main__":
     checks = parser.add_mutually_exclusive_group()
     checks.add_argument("--check-receipts", action="store_true", help="检查消息已读状态和频道隐私")
     checks.add_argument("--check-registration", action="store_true", help="检查注册密码二次确认和登录")
+    checks.add_argument("--check-topics", action="store_true", help="检查群话题发布、查看、回复和草稿保留")
+    checks.add_argument("--check-menus", action="store_true", help="检查消息菜单的复制、回复、编辑和撤回确认")
     checks.add_argument("--check-poll", action="store_true", help="检查投票创建和多选提交")
     checks.add_argument("--check-recent", action="store_true", help="检查最近账号预填与登录历史保存")
     checks.add_argument("--check-reply", action="store_true", help="检查双击回复和取消引用")
