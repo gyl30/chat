@@ -70,7 +70,7 @@ proptest! {
 
     #[test]
     fn indexed_search_matches_a_full_scan(
-        many in any::<bool>(),
+        rooms in prop::sample::select(vec![2i64, 200, 201, 202, 230]),
         rows in prop::collection::vec((
             0..3usize, 1..3i64, "[你好世aAbBİ😂 1]{1,8}", prop::option::of("[你好aB😂]{1,6}"), 0..8u8
         ), 60..160),
@@ -83,7 +83,6 @@ proptest! {
         let archives = tempfile::tempdir().unwrap();
         crate::storage::register_functions(&state.db, Some(archives.path().to_owned())).unwrap();
         let tx = state.db.transaction().unwrap();
-        let rooms = if many { 230 } else { 2 };
         for id in 2..=rooms {
             tx.execute("INSERT INTO conversations(id,kind,title,owner_id,activity) VALUES(?,'group','x',2,1)", [id]).unwrap();
             // 第 2 个会话只有用户 2，其中的内容不能被用户 1 搜到。
@@ -175,6 +174,7 @@ proptest! {
     fn descending_search_matches_visible_rows_across_pages(
         step in 1..21i64, joined in 0..25i64, cleared in 0..25i64,
         scope in any::<bool>(), high in any::<bool>(),
+        hidden_hits in prop::sample::select(vec![0i64, 128, 129]),
         kinds in prop::collection::vec(0..10u8, 60..151)
     ) {
         let (mut state, _inbox) = room();
@@ -186,6 +186,9 @@ proptest! {
                     INSERT INTO conversation_members(conversation_id,user_id) VALUES(2,2)",
         )
         .unwrap();
+        for id in 1..=hidden_hits {
+            tx.execute("INSERT INTO messages(id,conversation_id,sender_id,body,created_at) VALUES(?,2,2,'needle',1)", [id]).unwrap();
+        }
         tx.execute(
             "UPDATE conversation_members SET joined_message_id=?,cleared_message_id=? WHERE user_id=1",
             [base + step * joined, base + step * cleared],

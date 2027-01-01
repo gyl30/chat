@@ -6,5 +6,6 @@
 inline constexpr std::string_view kSchema = R"SQL(@server_sql@)SQL";
 inline constexpr std::string_view kSyncConversations = R"SQL(@sync_sql@)SQL";
 inline constexpr std::string_view kListChannels = R"SQL(@list_channels_sql@)SQL";
+inline constexpr std::string_view kSearchScope = R"SQL(@search_scope_sql@)SQL";
 
 #endif

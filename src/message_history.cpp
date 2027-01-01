@@ -8,6 +8,7 @@
 #include <string>
 #include <utility>
 
+#include "server_sql.hpp"
 #include "timestamp.hpp"
 
 namespace
@@ -15,7 +16,6 @@ namespace
 constexpr std::size_t kPageSize = 50;
 constexpr std::int64_t kMaxMessageChanges = 100;
 constexpr std::size_t kMaxSearchTokens = 64;
-constexpr std::int64_t kMaxSearchScopes = 200;
 
 std::string_view category_predicate(chat::message_category kind)
 {
@@ -101,7 +101,10 @@ std::string page_range(std::string_view column, page_direction direction)
 
 constexpr std::string_view kIndexedMessages = "message_index CROSS JOIN readable_messages m ON m.id=message_index.rowid";
 
-std::expected<std::string, sqlite_error> index_expression(sqlite_database& db, std::string_view text, std::span<std::int64_t const> conversations)
+std::expected<std::string, sqlite_error> index_expression(sqlite_database& db,
+                                                          std::int64_t user,
+                                                          std::string_view text,
+                                                          std::optional<std::int64_t> conversation)
 {
     if (text.empty())
     {
@@ -119,18 +122,13 @@ std::expected<std::string, sqlite_error> index_expression(sqlite_database& db, s
         expression += expression.empty() ? "\"" : " AND \"";
         expression.append(std::string_view(token)).push_back('"');
     }
-    if (expression.empty() || conversations.empty())
+    if (expression.empty())
     {
         return expression;
     }
-    std::string_view separator = " AND (\"c";
-    for (auto const conversation : conversations)
-    {
-        expression.append(separator).append(std::to_string(conversation)).push_back('"');
-        separator = " OR \"c";
-    }
-    expression.push_back(')');
-    return expression;
+    return query_row(
+               db, kSearchScope, [](sqlite_statement const& row) { return std::string(row.column_text(0)); }, user, expression, conversation)
+        .transform([](auto scoped) { return std::move(*scoped); });
 }
 
 std::string contains(std::string_view column, std::string_view parameter)
@@ -379,7 +377,7 @@ std::expected<std::optional<message_page>, sqlite_error> read_message_history(sq
     }
 
     auto const kind = attachment_kind(query.category);
-    auto const indexed = kind ? std::expected<std::string, sqlite_error>{} : index_expression(db, query.search, std::span(&conversation, 1));
+    auto const indexed = kind ? std::expected<std::string, sqlite_error>{} : index_expression(db, user, query.search, conversation);
     if (!indexed)
     {
         return std::unexpected(indexed.error());
@@ -617,33 +615,6 @@ std::string global_search_query(chat::message_search_filter const& filter, searc
     return sql;
 }
 
-std::expected<std::string, sqlite_error> global_index_expression(sqlite_database& db, std::int64_t user, chat::message_search_filter const& filter)
-{
-    if (filter.mentions_me || filter.query.empty())
-    {
-        return std::string{};
-    }
-    if (filter.conversation)
-    {
-        return index_expression(db, filter.query, std::span(&*filter.conversation, 1));
-    }
-    auto conversations = query_rows(
-        db,
-        "SELECT conversation_id FROM conversation_members WHERE user_id=?1 LIMIT ?2",
-        [](sqlite_statement const& row) { return row.column_int64(0); },
-        user,
-        kMaxSearchScopes + 1);
-    if (!conversations)
-    {
-        return std::unexpected(std::move(conversations.error()));
-    }
-    if (std::ssize(*conversations) > kMaxSearchScopes)
-    {
-        conversations->clear();
-    }
-    return index_expression(db, filter.query, *conversations);
-}
-
 std::expected<std::int64_t, sqlite_error> recent_messages_floor(sqlite_database& db, std::optional<std::int64_t> before)
 {
     constexpr std::int64_t kRecentMessages = 512;
@@ -719,7 +690,8 @@ std::expected<chat::message_search_page, sqlite_error> search_all_messages(sqlit
         }
         before = *floor + 1;
     }
-    auto const indexed = global_index_expression(db, user, filter);
+    auto const indexed = filter.mentions_me ? std::expected<std::string, sqlite_error>{}
+                                            : index_expression(db, user, filter.query, filter.conversation);
     if (!indexed)
     {
         return std::unexpected(indexed.error());
