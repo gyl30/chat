@@ -1,4 +1,4 @@
-use crate::api::{Bot, Edit, Message, Receive, Typing, Upload};
+use crate::api::{Bot, Edit, GetFile, Message, Receive, Typing, Upload};
 use anyhow::{Result, ensure};
 use schemars::{JsonSchema, generate::SchemaSettings};
 use serde_json::{Value, json};
@@ -100,13 +100,17 @@ fn tools(attachments: bool) -> Vec<Value> {
     let mut items = vec![
         tool::<Message>(
             "chat_send_message",
-            "向 Bot 所有者发送消息，同一次重试复用 key。",
+            "向所有者或指定的已授权会话发送消息，同一次重试复用 key。",
         ),
         tool::<Edit>("chat_update_message", "更新本 Bot 已发送的文字。"),
+        tool::<GetFile>(
+            "chat_get_file",
+            "按消息 ID 获取附件短期链接，下载时禁止携带 Bot 密钥。",
+        ),
         tool::<Typing>("chat_send_action", "更新正在输入状态。"),
         tool::<Receive>(
             "chat_get_updates",
-            "读取所有者消息，下次使用最后一个 update_id 加一作为 offset。",
+            "scope=all 时含授权群组消息及附件信息。下次使用最后一个 update_id 加一作为 offset。",
         ),
     ];
     if attachments {
@@ -127,6 +131,7 @@ async fn call(bot: &Bot, directory: Option<&Path>, name: &str, args: Value) -> R
         "chat_send_message" => bot.send(serde_json::from_value(args)?).await,
         "chat_update_message" => bot.edit(serde_json::from_value(args)?).await,
         "chat_send_action" => bot.typing(serde_json::from_value(args)?).await,
+        "chat_get_file" => bot.get_file(serde_json::from_value(args)?).await,
         "chat_get_updates" => bot.receive(serde_json::from_value(args)?).await,
         "chat_send_photo" | "chat_send_file" => {
             let Some(root) = directory else {

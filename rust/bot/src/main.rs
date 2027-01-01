@@ -4,15 +4,12 @@ mod hook;
 mod mcp;
 
 use anyhow::Result;
-use api::{Bot, Edit, Message, Receive, Typing, Upload};
+use api::{Bot, Edit, GetFile, Message, Receive, Typing, Upload};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 #[derive(Parser)]
-#[command(
-    version,
-    about = "使用 CHAT_BOT_URL 和 CHAT_BOT_TOKEN 收发 Bot 私聊消息"
-)]
+#[command(version, about = "使用 CHAT_BOT_URL 和 CHAT_BOT_TOKEN 收发 Bot 消息")]
 struct Cli {
     #[command(subcommand)]
     command: Action,
@@ -32,10 +29,16 @@ enum Action {
     File(Upload),
     /// 读取用户消息，offset 含边界
     Receive(Receive),
+    /// 获取附件短期下载地址，不自动下载
+    GetFile(GetFile),
     /// 显示或清除正在输入状态
     Typing(Typing),
     /// 从 stdin 读取阶段事件或 Claude Code 和 Codex 的 Stop JSON
-    Hook,
+    Hook {
+        /// 指定已授权会话，默认私聊
+        #[arg(long)]
+        conversation: Option<i64>,
+    },
     /// 在标准输入输出上提供 MCP 工具
     Mcp {
         /// 仅允许发送该目录内的附件，默认关闭附件工具
@@ -63,7 +66,8 @@ async fn main() -> Result<()> {
         Action::File(upload) => bot.file(upload).await?,
         Action::Receive(input) => bot.receive(input).await?,
         Action::Typing(input) => bot.typing(input).await?,
-        Action::Hook => hook::report(&bot).await?,
+        Action::GetFile(input) => bot.get_file(input).await?,
+        Action::Hook { conversation } => hook::report(&bot, conversation).await?,
         Action::Mcp { attachments_dir } => return mcp::serve(&bot, attachments_dir).await,
         Action::Bridge { config, once } => return bridge::run(&bot, &config, once).await,
     };

@@ -83,6 +83,7 @@ impl State {
             }
         };
         let reply = Message {
+            conversation: None,
             text,
             markdown: true,
             reply_to: Some(self.offset as i64),
@@ -164,7 +165,14 @@ impl Config {
 }
 
 async fn updates(bot: &Bot, offset: u64, timeout: u8) -> Result<Page> {
-    let page: Page = serde_json::from_value(bot.receive(Receive { offset, timeout }).await?)?;
+    let page: Page = serde_json::from_value(
+        bot.receive(Receive {
+            offset,
+            timeout,
+            scope: None,
+        })
+        .await?,
+    )?;
     let mut next = offset.max(1);
     for update in &page.updates {
         ensure!(

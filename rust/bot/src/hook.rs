@@ -22,7 +22,7 @@ enum Hook {
     },
 }
 
-pub async fn report(bot: &Bot) -> Result<Value> {
+pub async fn report(bot: &Bot, conversation: Option<i64>) -> Result<Value> {
     let mut data = Vec::new();
     io::stdin().take(1024 * 1024 + 1).read_to_end(&mut data)?;
     ensure!(data.len() <= 1024 * 1024, "Hook 输入过长");
@@ -43,6 +43,7 @@ pub async fn report(bot: &Bot) -> Result<Value> {
             if let Some(message_id) = message_id {
                 return bot
                     .edit(Edit {
+                        conversation,
                         message_id,
                         text,
                         markdown: true,
@@ -72,6 +73,7 @@ pub async fn report(bot: &Bot) -> Result<Value> {
     };
     let receipt = bot
         .send(Message {
+            conversation,
             text,
             key: Some(key),
             markdown: true,

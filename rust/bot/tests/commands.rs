@@ -14,21 +14,26 @@ use tokio::{io::AsyncWriteExt, net::TcpListener, process::Command, time::timeout
 
 struct Calls {
     url: String,
+    conversations: Arc<Mutex<Vec<Option<String>>>>,
     log: Arc<Mutex<Vec<(String, String, String)>>>,
 }
 
 impl Calls {
     async fn start(messages: Vec<&'static str>, fail_once: bool) -> Self {
+        let conversations = Arc::new(Mutex::new(vec![]));
+        let targets = conversations.clone();
         let log = Arc::new(Mutex::new(vec![]));
         let records = log.clone();
         let messages = Arc::new(messages);
         let fail = Arc::new(std::sync::atomic::AtomicBool::new(fail_once));
         let router = Router::new().fallback(move |uri: Uri, headers: HeaderMap, body: Bytes| {
             let records = records.clone();
+            let targets = targets.clone();
             let messages = messages.clone();
             let fail = fail.clone();
             async move {
                 assert_eq!(headers["authorization"], "Bearer TEST_ONLY");
+                targets.lock().unwrap().push(headers.get("x-chat-conversation").map(|h|h.to_str().unwrap().to_owned()));
                 let key = headers
                     .get("idempotency-key")
                     .map(|h| h.to_str().unwrap())
@@ -40,6 +45,7 @@ impl Calls {
                 ));
                 let route = uri.path().strip_prefix("/api/v1/bot/").unwrap();
                 let data = match route {
+                    "getFile" => json!({"ok":true,"url":"https://example.invalid/object","size":1,"checksum":"abc"}),
                     "getMe" => json!({"ok":true,"bot":{"id":1,"conversation":2}}),
                     "getUpdates" => {
                         let offset = uri
@@ -77,7 +83,11 @@ impl Calls {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        Self { url, log }
+        Self {
+            url,
+            log,
+            conversations,
+        }
     }
 
     async fn run(&self, args: &[&str], input: &str, ok: bool) -> Vec<Value> {
@@ -307,4 +317,45 @@ async fn bridge_does_not_execute_a_second_time_after_interruption() {
         .find(|(url, _, _)| url.ends_with("sendMessage"))
         .unwrap();
     assert!(sent.2.contains("结果未知"));
+}
+
+#[tokio::test]
+async fn target_is_a_header_and_attachment_links_are_never_followed() {
+    let calls = Calls::start(vec![], false).await;
+    calls
+        .run(&["send", "hi", "--conversation", "0"], "", false)
+        .await;
+    calls
+        .run(&["send", "hi", "--conversation", "42"], "", true)
+        .await;
+    calls
+        .run(
+            &["hook", "--conversation", "43"],
+            r#"{"stage":"编译","summary":"完成","event_id":"compile","conversation":99}"#,
+            true,
+        )
+        .await;
+    let tools = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"chat_update_message","arguments":{"message_id":21,"text":"ok","conversation":44}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"chat_get_updates","arguments":{"scope":"all"}}}
+"#;
+    calls.run(&["mcp"], tools, true).await;
+    let data = calls.run(&["get-file", "21"], "", true).await;
+    assert_eq!(data[0]["url"], "https://example.invalid/object");
+    assert_eq!(
+        *calls.conversations.lock().unwrap(),
+        [
+            Some("42".into()),
+            Some("43".into()),
+            Some("44".into()),
+            None,
+            None
+        ]
+    );
+    let log = calls.log.lock().unwrap();
+    assert!(log[3].0.contains("scope=all"));
+    assert!(log[4].0.ends_with("getFile?message_id=21"));
+    assert!(
+        log.iter()
+            .all(|(_, _, body)| !body.contains("conversation"))
+    );
 }

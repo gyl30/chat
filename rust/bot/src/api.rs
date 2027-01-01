@@ -10,6 +10,11 @@ use url::Url;
 #[derive(Args, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Message {
+    /// 已授权会话 ID，默认使用所有者私聊
+    #[arg(long)]
+    #[serde(skip_serializing)]
+    #[schemars(range(min = 1))]
+    pub conversation: Option<i64>,
     pub text: String,
     #[arg(long)]
     #[serde(default)]
@@ -26,6 +31,11 @@ pub struct Message {
 #[derive(Args, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Edit {
+    /// 已授权会话 ID，默认使用所有者私聊
+    #[arg(long)]
+    #[serde(skip_serializing)]
+    #[schemars(range(min = 1))]
+    pub conversation: Option<i64>,
     pub message_id: i64,
     pub text: String,
     #[arg(long)]
@@ -36,6 +46,10 @@ pub struct Edit {
 #[derive(Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Upload {
+    /// 已授权会话 ID，默认使用所有者私聊
+    #[arg(long)]
+    #[schemars(range(min = 1))]
+    pub conversation: Option<i64>,
     pub path: PathBuf,
     #[arg(long)]
     pub caption: Option<String>,
@@ -43,6 +57,19 @@ pub struct Upload {
     pub reply_to: Option<i64>,
     #[arg(long)]
     pub key: Option<String>,
+}
+
+#[derive(Args, Deserialize, JsonSchema, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GetFile {
+    #[schemars(range(min = 1))]
+    pub message_id: i64,
+}
+
+#[derive(Clone, Copy, Deserialize, JsonSchema, Serialize, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum Scope {
+    All,
 }
 
 #[derive(Args, Deserialize, JsonSchema, Serialize)]
@@ -55,11 +82,20 @@ pub struct Receive {
     #[serde(default)]
     #[schemars(range(max = 30))]
     pub timeout: u8,
+    /// all 同时接收私聊和已授权群组，包含附件信息
+    #[arg(long)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<Scope>,
 }
 
 #[derive(Args, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Typing {
+    /// 已授权会话 ID，默认使用所有者私聊
+    #[arg(long)]
+    #[serde(skip_serializing)]
+    #[schemars(range(min = 1))]
+    pub conversation: Option<i64>,
     #[arg(action = clap::ArgAction::Set)]
     pub typing: bool,
 }
@@ -121,28 +157,40 @@ impl Bot {
         .await
     }
 
-    pub async fn typing(&self, input: Typing) -> Result<Value> {
+    pub async fn get_file(&self, input: GetFile) -> Result<Value> {
+        ensure!(input.message_id > 0, "无效的消息 ID");
         response(
             self.client
-                .post(format!("{}sendChatAction", self.endpoint))
+                .get(format!("{}getFile", self.endpoint))
+                .query(&input),
+        )
+        .await
+    }
+
+    fn post(&self, method: &str, conversation: Option<i64>) -> Result<RequestBuilder> {
+        let mut request = self.client.post(format!("{}{method}", self.endpoint));
+        if let Some(id) = conversation {
+            ensure!(id > 0, "会话 ID 必须是正整数");
+            request = request.header("X-Chat-Conversation", id);
+        }
+        Ok(request)
+    }
+
+    pub async fn typing(&self, input: Typing) -> Result<Value> {
+        response(
+            self.post("sendChatAction", input.conversation)?
                 .json(&input),
         )
         .await
     }
 
     pub async fn send(&self, input: Message) -> Result<Value> {
-        let req = self
-            .client
-            .post(format!("{}sendMessage", self.endpoint))
-            .json(&input);
+        let req = self.post("sendMessage", input.conversation)?.json(&input);
         publish(req, input.key).await
     }
 
     pub async fn edit(&self, input: Edit) -> Result<Value> {
-        let req = self
-            .client
-            .post(format!("{}editMessage", self.endpoint))
-            .json(&input);
+        let req = self.post("editMessage", input.conversation)?.json(&input);
         publish(req, None).await
     }
 
@@ -164,8 +212,7 @@ impl Bot {
             form = form.text("reply_to", id.to_string());
         }
         let req = self
-            .client
-            .post(format!("{}{method}", self.endpoint))
+            .post(method, upload.conversation)?
             .multipart(form)
             .timeout(Duration::from_secs(1800));
         publish(req, upload.key).await
