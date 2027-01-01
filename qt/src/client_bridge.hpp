@@ -84,6 +84,7 @@ class client_bridge final : public QObject
     quint64 delete_channel(qint64 conversation);
     void create_group(QString title, QList<qint64> members);
     void join_group(QString token);
+    void manage_group(chat::group_management request);
     void group_invite(qint64 conversation, std::optional<bool> create = {});
     void set_group_join_approval(qint64 conversation, bool required);
     void get_group_join_requests(qint64 conversation, qint64 before = 0);
@@ -218,6 +219,7 @@ class client_bridge final : public QObject
     void conversation_opened(conversation_data conversation, QString error_message);
     void members_received(qint64 conversation, QList<member_data> members, QString error_message);
     void group_action_finished(qint64 conversation, bool left, QString error_message);
+    void group_governance_received(qint64 conversation, chat::group_governance data, QString error);
     void group_invite_received(qint64 conversation, QString token, QString error_message);
     void group_join_feedback(QString text);
     void group_join_finished(QString error);

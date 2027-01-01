@@ -3,6 +3,7 @@
 #include "profile_media.hpp"
 #include "empty_state.hpp"
 #include "group_dialog.hpp"
+#include "group_governance_view.hpp"
 #include "client_bridge.hpp"
 #include "join_requests_view.hpp"
 #include "toast.hpp"
@@ -100,7 +101,18 @@ group_dialog::group_dialog(client_bridge& client,
     setup_overview();
     setup_management(join_approval);
     pages_->addWidget(management_scroll_);
-    connect(back_, &QToolButton::clicked, this, [this] { show_page(overview_scroll_); });
+    governance_ = new group_governance_view(client_, conversation_, pages_);
+    pages_->addWidget(governance_);
+    connect(back_, &QToolButton::clicked, this, [this] {
+        if (pages_->currentWidget() == governance_)
+        {
+            show_page(management_scroll_);
+        }
+        else
+        {
+            show_page(overview_scroll_);
+        }
+    });
     connect(pages_, &QStackedWidget::currentChanged, this, &group_dialog::update_title);
     connect(overview_scroll_->verticalScrollBar(), &QScrollBar::valueChanged, this, &group_dialog::update_title);
     toast_ = new toast(*this);
@@ -158,7 +170,9 @@ void group_dialog::update_title()
     }
     else
     {
-        set_dialog_title(*label, current == management_scroll_ ? QStringLiteral("群管理") : QStringLiteral("入群申请"));
+        set_dialog_title(*label, current == management_scroll_ ? QStringLiteral("群管理")
+                                 : current == governance_      ? QStringLiteral("邀请、封禁与日志")
+                                                               : QStringLiteral("入群申请"));
     }
 }
 
@@ -482,6 +496,14 @@ void group_dialog::setup_management(bool join_approval)
         invite_row->addWidget(button);
     }
     invite_layout->addLayout(invite_row);
+    auto* governance = new QPushButton(QStringLiteral("邀请、封禁与日志"), invite_controls_);
+    governance->setObjectName(QStringLiteral("groupGovernanceButton"));
+    governance->setAutoDefault(false);
+    invite_layout->addWidget(governance);
+    connect(governance, &QPushButton::clicked, this, [this] {
+        show_page(governance_);
+        governance_->refresh();
+    });
     layout->addWidget(invite_controls_);
     auto* permissions_heading = new QLabel(QStringLiteral("成员权限"), management);
     permissions_heading->setObjectName(QStringLiteral("groupSectionHeading"));
@@ -648,6 +670,10 @@ void group_dialog::setup_members(QVBoxLayout* members_layout)
     member_mute_button_ = new QPushButton(QStringLiteral("成员禁言"), this);
     member_mute_button_->setObjectName(QStringLiteral("groupMemberMuteButton"));
     member_mute_button_->hide();
+    ban_button_ = new QPushButton(QStringLiteral("封禁成员"), this);
+    ban_button_->setObjectName(QStringLiteral("groupBanButton"));
+    ban_button_->setAutoDefault(false);
+    ban_button_->hide();
 }
 
 void group_dialog::setup_join_requests()
@@ -715,6 +741,24 @@ void group_dialog::connect_member_actions()
                     client_.transfer_group_owner(conversation_, target.id);
                 }
             });
+    connect(ban_button_, &QPushButton::clicked, this, [this] {
+        auto const row = list_->currentRow();
+        if (row < 0 || row >= members_.size() || !ban_button_->isEnabled())
+        {
+            return;
+        }
+        auto const target = members_[row];
+        if (confirm_action(this, QStringLiteral("封禁成员"), QStringLiteral("将 %1 移出群聊？解除封禁前，对方无法重新加入。").arg(target.username),
+                           QStringLiteral("封禁成员")))
+        {
+            begin_action();
+            chat::group_management request;
+            request.conversation = conversation_;
+            request.action = "ban";
+            request.user = target.id;
+            client_.manage_group(std::move(request));
+        }
+    });
     connect(remove_button_,
             &QPushButton::clicked,
             this,
@@ -1072,7 +1116,7 @@ void group_dialog::show_member_menu(QPoint point, QPoint popup, bool right_align
                            emit user_requested(found->id, found->username);
                        }
                    });
-    for (auto* button : {admin_button_, transfer_button_, remove_button_, member_mute_button_})
+    for (auto* button : {admin_button_, transfer_button_, remove_button_, member_mute_button_, ban_button_})
     {
         if (button->isEnabled())
         {
@@ -1398,7 +1442,7 @@ void group_dialog::update_actions()
     overview_copy_invite_->setEnabled(enabled && manager);
     if (!can_manage)
     {
-        if (pages_->currentWidget() == management_scroll_ || pages_->currentWidget() == requests_)
+        if (pages_->currentWidget() == management_scroll_ || pages_->currentWidget() == requests_ || pages_->currentWidget() == governance_)
         {
             show_page(overview_scroll_);
         }
@@ -1450,6 +1494,7 @@ void group_dialog::update_actions()
                               (admin || admins < 3));
     transfer_button_->setEnabled(enabled && owner && selected && admin);
     member_mute_button_->setEnabled(enabled && manager && selected && members_[row].role == chat::member_role::kMember);
+    ban_button_->setEnabled(member_mute_button_->isEnabled());
     remove_button_->setEnabled(enabled && manager && selected && members_[row].id != self_user_ && members_[row].role != chat::member_role::kOwner &&
                                (owner || !admin));
     for (int index = 0; index < list_->count() && index < members_.size(); ++index)

@@ -403,6 +403,21 @@ void client_bridge::join_group(QString token)
                             }));
 }
 
+void client_bridge::manage_group(chat::group_management request)
+{
+    auto const group = request.conversation;
+    auto const ban = request.action == "ban";
+    client_->manage_group(std::move(request), deliver([this, group, ban](auto result) {
+                              auto const error = error_text(result);
+                              if (ban)
+                              {
+                                  emit group_action_finished(group, false, error);
+                                  return;
+                              }
+                              emit group_governance_received(group, result ? std::move(*result) : chat::group_governance{}, error);
+                          }));
+}
+
 void client_bridge::group_invite(qint64 conversation, std::optional<bool> create)
 {
     auto finished = deliver(

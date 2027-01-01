@@ -11,6 +11,7 @@
 
 class avatar_cache;
 class client_bridge;
+class group_governance_view;
 class chat_widget;
 class QLabel;
 class QLineEdit;
@@ -108,6 +109,7 @@ class group_dialog final : public QDialog
     QToolButton* leave_button_;
     QPushButton* transfer_button_;
     QPushButton* remove_button_;
+    QPushButton* ban_button_;
     QPushButton* member_mute_button_;
     QPushButton* dissolve_button_;
     QCheckBox* all_mute_;
@@ -132,6 +134,7 @@ class group_dialog final : public QDialog
     QLabel* description_heading_;
     QLabel* announcement_heading_;
     QScrollArea* management_scroll_;
+    group_governance_view* governance_ = nullptr;
     toast* toast_;
     QLabel* overview_title_;
     QLabel* overview_avatar_;

@@ -136,6 +136,8 @@ add_executable(client
     src/request_row.hpp
     src/group_dialog.cpp
     src/group_dialog.hpp
+    src/group_governance_view.cpp
+    src/group_governance_view.hpp
     src/member_data.hpp
     src/icons.cpp
     src/icons.hpp

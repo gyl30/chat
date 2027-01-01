@@ -1,5 +1,3 @@
-"""Exercise invite quotas, moderation and audit visibility on either server."""
-
 import asyncio
 
 from fixture import fixture
