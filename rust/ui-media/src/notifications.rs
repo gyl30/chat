@@ -100,6 +100,35 @@ fn summary(message: &Value) -> String {
     clip(&text, 120)
 }
 
+fn agent_progress(value: &Value) -> bool {
+    if !value["username"]
+        .as_str()
+        .is_some_and(|s| s.starts_with("bot@"))
+        || value["forwarded_user"].as_i64().unwrap_or(0) > 0
+    {
+        return false;
+    }
+    let Some(line) = value["text"].as_str().and_then(|s| s.lines().next()) else {
+        return false;
+    };
+    let mut parts = line.split(" · ");
+    let number = |s: &str| s.parse::<u64>().is_ok_and(|n| n > 0);
+    parts
+        .next()
+        .and_then(|p| p.strip_prefix("任务 #"))
+        .is_some_and(number)
+        && parts.next().is_some_and(|s| {
+            !s.is_empty()
+                && s.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+        })
+        && parts.next() == Some("执行中")
+        && parts
+            .next()
+            .is_none_or(|s| s.strip_prefix("接续 #").is_some_and(number))
+        && parts.next().is_none()
+}
+
 struct Pending {
     conversation: i64,
     message: i64,
@@ -139,6 +168,7 @@ type Wakeup = Mutex<Option<WindowAction>>;
 pub struct Notices {
     preferences: Preferences,
     pending: VecDeque<Pending>,
+    streaming: VecDeque<(i64, i64)>,
     scope: Arc<Wakeup>,
 }
 
@@ -162,6 +192,7 @@ impl Notices {
             self.scope = Arc::default();
             if !next.enabled {
                 self.pending.clear();
+                self.streaming.clear();
             } else {
                 for item in &mut self.pending {
                     item.preview = None;
@@ -172,6 +203,8 @@ impl Notices {
     }
 
     pub fn discard_through(&mut self, conversation: i64, message: i64) {
+        self.streaming
+            .retain(|&(room, id)| room != conversation || id > message);
         self.pending
             .retain(|item| item.conversation != conversation || item.message > message);
     }
@@ -179,6 +212,7 @@ impl Notices {
     pub fn observe(&mut self, event: &Event, user: i64, defer_room: Option<i64>) {
         if matches!(event, Event::Offline | Event::LoggedOut(_)) {
             self.pending.clear();
+            self.streaming.clear();
             self.scope = Arc::default();
             return;
         }
@@ -212,7 +246,9 @@ impl Notices {
                     .pending
                     .iter()
                     .position(|item| item.message == message && item.conversation == conversation);
+                let key = (conversation, message);
                 if value["deleted"] == true || value["hidden"] == true {
+                    self.streaming.retain(|k| *k != key);
                     if let Some(i) = existing {
                         self.pending.remove(i);
                     }
@@ -224,12 +260,25 @@ impl Notices {
                 {
                     return;
                 }
+                let waiting = self.streaming.iter().position(|k| *k == key);
+                if agent_progress(value) {
+                    if kind == "message" && waiting.is_none() {
+                        if self.streaming.len() == LIMIT {
+                            self.streaming.pop_front();
+                        }
+                        self.streaming.push_back(key);
+                    }
+                    return;
+                }
+                if let Some(i) = waiting {
+                    self.streaming.remove(i);
+                }
                 if let Some(i) = existing {
                     let item = &mut self.pending[i];
                     if MessageRevision::of(value) > item.revision {
                         item.update(value, user, item.preview.is_some());
                     }
-                } else if kind == "message" {
+                } else if kind == "message" || waiting.is_some() {
                     if self.pending.len() >= LIMIT {
                         self.pending.pop_front();
                     }
@@ -389,6 +438,7 @@ mod tests {
                 preview,
             },
             pending: VecDeque::new(),
+            streaming: VecDeque::new(),
             scope: Arc::default(),
         }
     }
@@ -404,6 +454,35 @@ mod tests {
             direct: false,
             level,
             mute_until: until,
+        }
+    }
+
+    #[test]
+    fn agent_progress_waits_for_one_final_edit_unless_read() {
+        for read in [false, true] {
+            let mut n = notices(true);
+            let mut msg = message(7);
+            msg["username"] = json!("bot@dev");
+            msg["text"] = json!("任务 #5 · review · 执行中 · 接续 #1\n\n正在检查");
+            n.observe(&Event::Notification("message".into(), msg.clone()), 1, None);
+            n.observe(
+                &Event::Notification("message_updated".into(), msg.clone()),
+                1,
+                None,
+            );
+            assert!(n.pending.is_empty());
+            if read {
+                n.discard_through(3, 7);
+            }
+            msg["text"] = json!("检查结束");
+            for _ in 0..2 {
+                n.observe(
+                    &Event::Notification("message_updated".into(), msg.clone()),
+                    1,
+                    None,
+                );
+            }
+            assert_eq!(n.pending.len(), usize::from(!read));
         }
     }
 

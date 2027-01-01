@@ -1,4 +1,5 @@
 mod bindings;
+mod inbox;
 use super::*;
 use crate::media::MediaAction;
 use bindings::Bindings;
@@ -11,7 +12,7 @@ const NAME_LIMIT: usize = 32;
 const DESCRIPTION_LIMIT: usize = 128;
 
 pub(super) struct Bots {
-    inbox: Option<Vec<Value>>,
+    inbox: Option<Vec<inbox::Row>>,
     list: Vec<Value>,
     bindings: Option<Bindings>,
     name: String,
@@ -74,6 +75,7 @@ pub enum Change {
 #[derive(Clone, Debug)]
 pub enum Event {
     Inbox,
+    RefreshInbox(u64),
     Entries(u64, Answer),
     Loaded(u64, Answer),
     Select(i64),
@@ -197,29 +199,31 @@ impl App {
     pub(super) fn bots_update(&mut self, event: Event) -> Task<Action> {
         let bots = &mut self.account.bots;
         match event {
-            Event::Inbox if bots.idle() => {
+            Event::RefreshInbox(turn) if bots.inbox.is_none() || self.account.turn != turn => {}
+            Event::Inbox | Event::RefreshInbox(_) if bots.idle() => {
+                if bots.inbox.is_none() {
+                    bots.inbox = Some(Vec::new());
+                    bots.status = "正在加载…".into();
+                }
                 let turn = self.account.begin();
                 self.account.bots.attempt = Attempt(Some(turn));
-                self.account.bots.inbox = Some(Vec::new());
-                self.account.bots.status = "正在加载…".into();
                 return self.request("agent_inbox", json!({}), move |result| {
                     Event::Entries(turn, result).into()
                 });
             }
-            Event::Entries(turn, result) if bots.attempt.finish(turn) => match result {
-                Ok(value) => {
-                    let entries = items(&value["entries"]);
-                    bots.status = if entries.is_empty() {
-                        "暂无上报状态的 Agent"
-                    } else {
-                        "点击任务查看原消息"
-                    }
-                    .into();
-                    bots.inbox = Some(entries.to_vec());
-                }
-                Err(reason) => bots.status = reason,
-            },
-            Event::Inbox | Event::Entries(..) => {}
+            Event::Entries(turn, result) if bots.attempt.finish(turn) => {
+                let (status, rows) = match result {
+                    Ok(value) => inbox::present(items(&value["entries"])),
+                    Err(reason) => (reason, Vec::new()),
+                };
+                bots.status = status;
+                bots.inbox = Some(rows);
+                return Task::perform(
+                    async { tokio::time::sleep(std::time::Duration::from_secs(10)).await },
+                    move |()| Event::RefreshInbox(turn).into(),
+                );
+            }
+            Event::Inbox | Event::RefreshInbox(_) | Event::Entries(..) => {}
             Event::Loaded(turn, result) if bots.attempt.finish(turn) => {
                 let status = match result {
                     Ok(reply) => {
@@ -354,36 +358,20 @@ impl App {
         let kit = self.kit();
         let bots = &self.account.bots;
         let entries = bots.inbox.as_deref().unwrap_or_default();
-        let mut rows = column![];
-        for (phase, label) in include_str!("../../../../common/agent_phases.tsv")
-            .lines()
-            .filter_map(|s| s.split_once('\t'))
-        {
-            for entry in entries.iter().filter(|r| r["phase"] == phase) {
-                let task = number(&entry["task"]);
-                let online = if entry["online"] == true {
-                    "在线"
-                } else {
-                    "离线"
-                };
-                let mut title = format!("{label} · {} · {online}", string(&entry["name"]));
-                if task > 0 {
-                    title += &format!(" · #{task} · {}", string(&entry["session"]));
-                }
-                let item = press(container(kit.text(title, Size::Body)).center_y(Fill))
-                    .width(Fill)
-                    .height(Kit::wrapped_line(kit.px(Size::Body)))
-                    .padding([0, 3])
-                    .on_press_maybe(
-                        (task > 0)
-                            .then(|| Action::Open(number(&entry["conversation"]), Some(task))),
-                    );
-                rows = rows.push(item);
-            }
-        }
+        let rows = entries.iter().map(|entry| {
+            press(passage(kit, &entry.title, Size::Body))
+                .width(Fill)
+                .padding([3, 3])
+                .on_press_maybe(
+                    (entry.task > 0).then_some(Action::Open(entry.conversation, Some(entry.task))),
+                )
+                .into()
+        });
         let body = column![
             passage(kit, &bots.status, Size::Body),
-            kit.scroll(rows).width(Fill).height(Fill),
+            kit.scroll(Column::with_children(rows))
+                .width(Fill)
+                .height(Fill),
             kit.button("刷新", Look::Plain)
                 .width(Fill)
                 .on_press_maybe(bots.idle().then(|| Event::Inbox.into()))
@@ -528,6 +516,30 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn background_refresh_keeps_tasks_visible_and_cannot_reopen_a_closed_inbox() {
+        let mut app = App {
+            user: 1,
+            connected: true,
+            ..App::default()
+        };
+        let _ = app.update(Action::Show(Dialog::Bots));
+        let _ = app.update(Event::Loaded(app.account.turn, Ok(json!({"bots":[]}))).into());
+        let _ = app.update(Event::Inbox.into());
+        let first = app.account.turn;
+        let reply = json!({"entries":[{"bot_id":1,"conversation":5,"task":8,"name":"编译","session":"dev","online":true,"phase":"Running"}]});
+        let _ = app.update(Event::Entries(first, Ok(reply.clone())).into());
+        let _ = app.update(Event::RefreshInbox(first).into());
+        let second = app.account.turn;
+        assert!(second > first);
+        assert_eq!(app.account.bots.inbox.as_ref().unwrap()[0].task, 8);
+        let _ = app.update(Event::Back.into());
+        let _ = app.update(Event::Entries(second, Ok(reply)).into());
+        let _ = app.update(Event::RefreshInbox(second).into());
+        assert!(app.account.bots.inbox.is_none());
+        assert!(app.account.bots.idle());
+    }
 
     #[test]
     fn binding_editor_preserves_bot_permissions_and_never_reads_channels() {

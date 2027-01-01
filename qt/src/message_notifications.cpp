@@ -1,5 +1,6 @@
 #include "message_notifications.hpp"
 
+#include <QRegularExpression>
 #include <algorithm>
 #include <utility>
 
@@ -7,6 +8,15 @@
 #include "desktop_notifier.hpp"
 #include "emoji_segments.hpp"
 #include "voice_presentation.hpp"
+
+namespace
+{
+bool agent_progress(message_data const& message)
+{
+    static QRegularExpression const heading(QStringLiteral("^任务 #[1-9][0-9]* · [A-Za-z0-9_-]+ · 执行中( · 接续 #[1-9][0-9]*)?(\n|$)"));
+    return !message.forwarded_user && message.username.startsWith(u"bot@") && heading.match(message.text).hasMatch();
+}
+}
 
 message_notifications::message_notifications(chat_widget& chat,
                                              desktop_notifier& notifier,
@@ -39,6 +49,17 @@ void message_notifications::notify(message_data const& message)
     if (!enabled_ || !live_() || message.id <= chat_.history_floor(message.conversation) || message.deleted || message.from == chat_.self_user() ||
         reading_(message.conversation))
     {
+        return;
+    }
+    if (agent_progress(message))
+    {
+        auto const key = std::pair{message.conversation, message.id};
+        if (!streaming_.contains(key))
+        {
+            if (streaming_.size() == 64)
+                streaming_.removeFirst();
+            streaming_.append(key);
+        }
         return;
     }
     auto const conversation = chat_.conversation(message.conversation);
@@ -87,6 +108,12 @@ void message_notifications::retry_pending()
 
 void message_notifications::update(message_data const& message)
 {
+    if ((message.deleted || !agent_progress(message)) && streaming_.removeOne({message.conversation, message.id}))
+    {
+        if (!message.deleted)
+            notify(message);
+        return;
+    }
     pending_.removeIf([&message](auto const& value) { return message.deleted && value.id == message.id; });
     for (auto& value : pending_)
     {
@@ -99,18 +126,24 @@ void message_notifications::update(message_data const& message)
 
 void message_notifications::discard_through(qint64 conversation, qint64 through)
 {
+    streaming_.removeIf([conversation, through](auto const& key) { return key.first == conversation && key.second <= through; });
     pending_.removeIf([conversation, through](auto const& message) { return message.conversation == conversation && message.id <= through; });
 }
 
 void message_notifications::discard_conversation(qint64 conversation)
 {
+    streaming_.removeIf([conversation](auto const& key) { return key.first == conversation; });
     pending_.removeIf([conversation](auto const& message) { return message.conversation == conversation; });
 }
 
-void message_notifications::clear_pending() { pending_.clear(); }
+void message_notifications::clear_pending()
+{
+    pending_.clear();
+    streaming_.clear();
+}
 
 void message_notifications::clear()
 {
-    pending_.clear();
+    clear_pending();
     notifier_.clear();
 }

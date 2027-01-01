@@ -14,3 +14,8 @@
 /role	使用本地角色，填写角色名和任务	all
 /summary	回复自己发起的群任务，汇总已有答复	group
 /takeover	回复自己发起的群任务，填写交接说明	group
+/contexts	查看当前上下文和列表	all
+/new	新建并切换上下文，填写名称	all
+/switch	切换上下文，填写名称	all
+/forget	清除本地上下文关联，填写名称	all
+/auto	等待其他 Agent 完成后汇总，填写汇总者别名和任务	multi

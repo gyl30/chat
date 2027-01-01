@@ -2,6 +2,7 @@
 #define CHAT_QT_SRC_MESSAGE_NOTIFICATIONS_HPP
 
 #include <functional>
+#include <utility>
 
 #include <QList>
 
@@ -36,6 +37,7 @@ class message_notifications
     bool enabled_ = true;
     bool preview_ = true;
     QList<message_data> pending_;
+    QList<std::pair<qint64, qint64>> streaming_;
 };
 
 #endif

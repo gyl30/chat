@@ -34,6 +34,7 @@ fn matches(text: &str, direct: bool) -> Vec<Suggestion> {
                 "all" => true,
                 "private" => direct,
                 "group" => !direct && single_target(prefix),
+                "multi" => !direct && prefix.matches('@').count() > 1,
                 _ => false,
             };
             if !allowed || !command[1..].starts_with(partial) {

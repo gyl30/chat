@@ -60,7 +60,8 @@ void bot_commands::suggest(QString const& draft, bool direct, bool replying, QSt
     for (auto* button : buttons_)
     {
         auto const scope = button->property("scope").toString();
-        bool const allowed = scope == u"all" || (direct && scope == u"private") || (single_target && scope == u"group");
+        bool const allowed = scope == u"all" || (direct && scope == u"private") || (single_target && scope == u"group") ||
+                             (words.size() > 1 && scope == u"multi");
         bool const match = allowed && button->text().startsWith(query);
         button->setVisible(match);
         if (match)

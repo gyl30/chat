@@ -14,11 +14,103 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
+#include <QScrollBar>
+#include <QTimer>
 #include <QVBoxLayout>
+
+#include <algorithm>
+#include <map>
+#include <tuple>
 
 namespace
 {
 using location = std::pair<qint64, qint64>;
+
+enum class presence
+{
+    kOnline,
+    kBusy,
+    kApproval,
+    kOffline
+};
+
+presence agent_presence(chat::agent_entry const& entry)
+{
+    if (!entry.online)
+        return presence::kOffline;
+    if (entry.phase == "PendingApproval")
+        return presence::kApproval;
+    if (entry.phase == "Running" || entry.phase == "Approved" || entry.phase == "Queued")
+        return presence::kBusy;
+    return presence::kOnline;
+}
+
+struct inbox_task
+{
+    location source{};
+    QStringList lines;
+    int completed{};
+    int priority{};
+};
+
+using phase_labels = std::map<std::string, std::pair<int, QString>>;
+
+QString populate_inbox(QListWidget& rows, std::vector<chat::agent_entry> const& entries, phase_labels const& labels)
+{
+    std::map<qint64, presence> agents;
+    std::map<std::tuple<qint64, qint64, qint64>, std::size_t> positions;
+    std::vector<inbox_task> tasks;
+    for (auto const& entry : entries)
+    {
+        auto& state = agents[entry.bot_id];
+        state = std::max(state, agent_presence(entry));
+        auto const key = std::tuple(entry.conversation, entry.task, entry.task ? 0 : entry.bot_id);
+        auto const [pos, fresh] = positions.try_emplace(key, tasks.size());
+        if (fresh)
+            tasks.push_back({{entry.conversation, entry.task}, {}, 0, static_cast<int>(labels.size())});
+        auto& task = tasks[pos->second];
+        auto const label = labels.find(entry.phase);
+        if (label != labels.end())
+            task.priority = std::min(task.priority, label->second.first);
+        auto const phase = label == labels.end() ? from_utf8(entry.phase) : label->second.second;
+        auto const online = entry.online ? QStringLiteral("在线") : QStringLiteral("离线");
+        auto line = phase + QStringLiteral(" · ") + from_utf8(entry.name) + QStringLiteral(" · ") + online;
+        if (entry.task > 0)
+            line += QStringLiteral(" · ") + from_utf8(entry.session);
+        task.lines.append(line);
+        if (entry.phase == "Completed")
+            ++task.completed;
+    }
+    std::ranges::stable_sort(tasks, [](inbox_task const& a, inbox_task const& b)
+    { return a.priority != b.priority ? a.priority < b.priority : a.source.second > b.source.second; });
+
+    auto const scroll = rows.verticalScrollBar()->value();
+    auto const* current = rows.currentItem();
+    location const active{current ? current->data(Qt::UserRole).toLongLong() : 0, current ? current->data(Qt::UserRole + 1).toLongLong() : 0};
+    rows.clear();
+    for (auto const& task : tasks)
+    {
+        auto const [conversation, id] = task.source;
+        QString title;
+        if (task.lines.size() > 1)
+            title = QStringLiteral("#%1 · 已完成 %2/%3\n").arg(id).arg(task.completed).arg(task.lines.size());
+        else if (id > 0)
+            title = QStringLiteral("#%1 · ").arg(id);
+        title += task.lines.join(u'\n');
+        auto* item = new QListWidgetItem(title, &rows);
+        item->setData(Qt::UserRole, conversation);
+        item->setData(Qt::UserRole + 1, id);
+        if (id && task.source == active)
+            rows.setCurrentItem(item);
+    }
+    rows.doItemsLayout();
+    rows.verticalScrollBar()->setValue(scroll);
+    if (entries.empty())
+        return QStringLiteral("暂无上报状态的 Agent");
+    auto const count = [&](presence state) { return std::ranges::count(agents, state, &std::pair<qint64 const, presence>::second); };
+    return QStringLiteral("在线 %1 · 忙碌 %2 · 待审批 %3 · 离线 %4")
+        .arg(count(presence::kOnline)).arg(count(presence::kBusy)).arg(count(presence::kApproval)).arg(count(presence::kOffline));
+}
 
 location show_inbox(QWidget* parent, client_bridge& client)
 {
@@ -29,24 +121,38 @@ location show_inbox(QWidget* parent, client_bridge& client)
     dialog.resize(460, 560);
     auto* status = new QLabel;
     status->setTextFormat(Qt::PlainText);
+    status->setText(QStringLiteral("正在加载…"));
+    status->setWordWrap(true);
     auto* rows = new QListWidget;
+    rows->setWordWrap(true);
+    rows->setSpacing(3);
+    rows->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     auto* refresh = new QPushButton(QStringLiteral("刷新"));
     layout->addWidget(status);
     layout->addWidget(rows);
     layout->addWidget(refresh);
     QFile phases(QStringLiteral(":/chat/agent_phases.tsv"));
-    QList<QByteArray> labels;
+    phase_labels labels;
     if (phases.open(QIODevice::ReadOnly))
-        labels = phases.readAll().trimmed().split('\n');
+    {
+        while (!phases.atEnd())
+        {
+            auto const fields = phases.readLine().trimmed().split('\t');
+            if (fields.size() == 2)
+                labels.emplace(fields[0].toStdString(), std::pair(static_cast<int>(labels.size()), QString::fromUtf8(fields[1])));
+        }
+    }
     location selected{};
     quint64 request = 0;
+    QTimer timer;
+    timer.setSingleShot(true);
     QObject handlers;
     auto load = [&] {
+        timer.stop();
         refresh->setEnabled(false);
-        status->setText(QStringLiteral("正在加载…"));
-        rows->clear();
         request = client.agent_inbox();
     };
+    QObject::connect(&timer, &QTimer::timeout, &handlers, load);
     QObject::connect(refresh, &QPushButton::clicked, &handlers, load);
     QObject::connect(&client, &client_bridge::agent_inbox_received, &handlers,
                      [&](quint64 id, std::vector<chat::agent_entry> const& entries, QString const& error)
@@ -54,25 +160,14 @@ location show_inbox(QWidget* parent, client_bridge& client)
         if (request != id)
             return;
         refresh->setEnabled(true);
-        status->setText(!error.isEmpty() ? error : entries.empty() ? QStringLiteral("暂无上报状态的 Agent") : QStringLiteral("点击任务查看原消息"));
-        for (auto const& label : labels)
+        if (error.isEmpty())
+            status->setText(populate_inbox(*rows, entries, labels));
+        else
         {
-            auto const fields = label.split('\t');
-            if (fields.size() != 2)
-                continue;
-            for (auto const& entry : entries)
-            {
-                if (entry.phase != fields[0].toStdString())
-                    continue;
-                auto const online = entry.online ? QStringLiteral("在线") : QStringLiteral("离线");
-                auto title = QString::fromUtf8(fields[1]) + QStringLiteral(" · ") + from_utf8(entry.name) + QStringLiteral(" · ") + online;
-                if (entry.task)
-                    title += QStringLiteral(" · #") + QString::number(entry.task) + QStringLiteral(" · ") + from_utf8(entry.session);
-                auto* item = new QListWidgetItem(title, rows);
-                item->setData(Qt::UserRole, qint64(entry.conversation));
-                item->setData(Qt::UserRole + 1, qint64(entry.task));
-            }
+            rows->clear();
+            status->setText(error);
         }
+        timer.start(10000);
     });
     auto open = [&](QListWidgetItem* item) {
         auto const task = item->data(Qt::UserRole + 1).toLongLong();

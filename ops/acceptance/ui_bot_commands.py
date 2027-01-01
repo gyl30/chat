@@ -99,6 +99,9 @@ async def exercise(process, received, private, group, inbox, screenshots):
     await send(group, "@sdk_bot /status")
     await complete("@sdk_bot @other_bot /sta", empty)
     await send(group, "@sdk_bot @other_bot /status")
+    await complete("@sdk_bot @other_bot /au", empty)
+    await type_text("other_bot check")
+    await send(group, "@sdk_bot @other_bot /auto other_bot check")
     for prefix in ("app", "rej"):
         await type_text("@sdk_bot /")
         await until(lambda: command_row() != empty, "群内提及 Bot 后未显示指令列表")
