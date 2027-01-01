@@ -174,6 +174,10 @@ Windows 构建工作流继续输出原有的 `chat-windows-x64.zip`，另用 Inn
 
 客户端用 `get_messages` 传入 `conversation` 和 `thread`（讨论内任意一条消息的 ID）。每页最多 50 条，按 ID 升序返回。`has_more` 为真时，将本页第一条消息的 ID 作为 `before` 加载上一页。话题查询不能与搜索、分类、增量同步、未读定位或其他方向的游标混用。
 
+## Linux 桌面端更新
+
+Qt 和 Iced 可通过 Rust 服务端在 Tailscale 内下载签名更新。新版本在下次启动时试运行，启动失败会自动退回旧版。详见[发布、接入和回退步骤](docs/desktop-updates.md)。
+
 ## Linux 桌面端验收
 
 构建 Qt 客户端、Rust Iced 发布版和一个服务端后，在仓库根目录运行以下命令。需要支持用户和网络命名空间的 Linux、unshare、ip、Xvfb、xauth、dbus-run-session、xdotool、xclip、ImageMagick，以及 Python 的 websockets、boto3 和 Pillow。
