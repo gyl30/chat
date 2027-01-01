@@ -29,6 +29,8 @@ constexpr std::string_view kJoinGroup = R"SQL(
 )SQL";
 constexpr std::string_view kConsumeRequest = "DELETE FROM group_join_requests WHERE conversation_id=?1 AND user_id=?2";
 
+}
+
 std::expected<std::string, sqlite_error> make_invite()
 {
     std::string token;
@@ -50,7 +52,6 @@ std::expected<std::string, sqlite_error> make_invite()
         }
     }
     return token;
-}
 }
 
 std::expected<std::variant<group_invite_change, group_member_rejection>, sqlite_error> change_group_invite(sqlite_database& db,
@@ -96,7 +97,9 @@ std::expected<std::variant<group_invite_change, group_member_rejection>, sqlite_
             {
                 return std::unexpected(std::move(candidate.error()));
             }
-            auto stored = write(db, "UPDATE OR IGNORE conversations SET invite_token=?2 WHERE id=?1", group, *candidate);
+            auto stored = write(
+                db, "UPDATE OR IGNORE conversations SET invite_token=?2 WHERE id=?1 AND NOT EXISTS (SELECT 1 FROM group_invites WHERE token=?2)",
+                group, *candidate);
             if (!stored)
             {
                 return std::unexpected(std::move(stored.error()));
@@ -119,6 +122,13 @@ std::expected<std::variant<group_invite_change, group_member_rejection>, sqlite_
             return std::unexpected(std::move(removed.error()));
         }
         result = {std::nullopt, *removed};
+    }
+    if (result.changed)
+    {
+        if (auto error = audit_group(db, group, actor, result.token ? "create_group_invite" : "revoke_group_invite"); error)
+        {
+            return std::unexpected(std::move(error));
+        }
     }
     if (auto error = tx->commit(); error)
     {
@@ -145,10 +155,11 @@ std::expected<std::optional<group_join_change>, sqlite_error> join_with_invite(s
             SELECT id,title,join_approval,
                 (SELECT count(*) FROM conversation_members WHERE conversation_id=c.id),
                 EXISTS(SELECT 1 FROM conversation_members WHERE conversation_id=c.id AND user_id=?2)
-            FROM conversations c WHERE kind='group' AND invite_token=?1
+            FROM conversations c JOIN available_group_tokens t ON t.conversation_id=c.id
+            WHERE kind='group' AND c.owner_id IS NOT NULL AND t.token=?1
+            AND NOT EXISTS(SELECT 1 FROM group_bans WHERE conversation_id=c.id AND user_id=?2)
         )SQL",
-        [](sqlite_statement const& row)
-        {
+        [](sqlite_statement const& row) {
             invited_group value{};
             value.change.result.conversation = row.column_int64(0);
             value.change.result.title = row.column_text(1);
@@ -157,8 +168,7 @@ std::expected<std::optional<group_join_change>, sqlite_error> join_with_invite(s
             value.member = row.column_int64(4) != 0;
             return value;
         },
-        token,
-        actor);
+        token, actor);
     if (!found)
     {
         return std::unexpected(std::move(found.error()));
@@ -188,6 +198,16 @@ std::expected<std::optional<group_join_change>, sqlite_error> join_with_invite(s
         {
             return std::unexpected(std::move(requested.error()));
         }
+        if (auto error = db.exec("DELETE FROM group_invite_claims WHERE conversation_id=? AND user_id=?", id, actor); error)
+        {
+            return std::unexpected(std::move(error));
+        }
+        if (auto error = db.exec("INSERT INTO group_invite_claims SELECT ?1,?2,token FROM group_invites WHERE conversation_id=?1 AND token=?3", id,
+                                 actor, token);
+            error)
+        {
+            return std::unexpected(std::move(error));
+        }
         result.result.state = chat::group_join_state::kPending;
         result.request_changed = *requested;
     }
@@ -202,6 +222,10 @@ std::expected<std::optional<group_join_change>, sqlite_error> join_with_invite(s
         if (!cleared)
         {
             return std::unexpected(std::move(cleared.error()));
+        }
+        if (auto error = db.exec("UPDATE group_invites SET uses=uses+1 WHERE token=?", token); error)
+        {
+            return std::unexpected(std::move(error));
         }
         result.result.state = chat::group_join_state::kJoined;
         result.result.member_count += 1;
@@ -238,6 +262,13 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> set_grou
     {
         return std::unexpected(std::move(updated.error()));
     }
+    if (*updated)
+    {
+        if (auto error = audit_group(db, group, actor, required ? "require_approval" : "open_join"); error)
+        {
+            return std::unexpected(std::move(error));
+        }
+    }
     if (auto error = tx->commit(); error)
     {
         return std::unexpected(std::move(error));
@@ -267,12 +298,11 @@ std::expected<std::variant<chat::group_join_requests_result, group_member_reject
         db,
         R"SQL(
         SELECT u.id,u.username,u.avatar_revision,a.user_id IS NOT NULL,r.created_at,u.nickname
-        FROM group_join_requests r JOIN users u ON u.id=r.user_id
+        FROM active_group_requests r JOIN users u ON u.id=r.user_id
         LEFT JOIN user_avatars a ON a.user_id=u.id
         WHERE r.conversation_id=?1 AND r.user_id<=coalesce(?2-1,9223372036854775807) ORDER BY r.user_id DESC LIMIT 51
     )SQL",
-        [&result](sqlite_statement const& row)
-        {
+        [&result](sqlite_statement const& row) {
             if (result.requests.size() == 50)
             {
                 result.next = result.requests.back().applicant.id;
@@ -284,8 +314,7 @@ std::expected<std::variant<chat::group_join_requests_result, group_member_reject
                                         std::string(row.column_text(5))},
                                        row.column_int64(4)});
         },
-        group,
-        before);
+        group, before);
     if (!page)
     {
         return std::unexpected(std::move(page.error()));
@@ -314,6 +343,17 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> respond_
     {
         return **denied;
     }
+    auto claim = query_row(
+        db, "SELECT coalesce(token,'') FROM active_group_requests WHERE conversation_id=? AND user_id=?",
+        [](sqlite_statement const& row) { return std::string(row.column_text(0)); }, group, applicant);
+    if (!claim)
+    {
+        return std::unexpected(std::move(claim.error()));
+    }
+    if (!*claim)
+    {
+        return false;
+    }
     auto removed = write(db, kConsumeRequest, group, applicant);
     if (!removed)
     {
@@ -326,6 +366,14 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> respond_
         {
             return std::unexpected(std::move(joined.error()));
         }
+        if (auto error = db.exec("UPDATE group_invites SET uses=uses+1 WHERE token=?", **claim); error)
+        {
+            return std::unexpected(std::move(error));
+        }
+    }
+    if (auto error = audit_group(db, group, actor, accept ? "accept" : "reject", applicant); error)
+    {
+        return std::unexpected(std::move(error));
     }
     if (auto error = tx->commit(); error)
     {

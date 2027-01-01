@@ -200,6 +200,7 @@ class client
     void rename_group(std::int64_t conversation, std::string title, result_handler<bool> handler);
     void set_group_description(std::int64_t conversation, std::string text, result_handler<bool> handler);
     void set_group_announcement(std::int64_t conversation, std::string text, result_handler<bool> handler);
+    void manage_group(group_management request, result_handler<group_governance> handler);
     void get_group_invite(std::int64_t conversation, result_handler<std::optional<std::string>> handler);
     void create_group_invite(std::int64_t conversation, result_handler<std::optional<std::string>> handler);
     void revoke_group_invite(std::int64_t conversation, result_handler<std::optional<std::string>> handler);

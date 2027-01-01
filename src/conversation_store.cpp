@@ -313,6 +313,12 @@ std::expected<std::optional<group_member_rejection>, sqlite_error> check_group_m
     return std::nullopt;
 }
 
+sqlite_error audit_group(sqlite_database& db, std::int64_t group, std::int64_t actor, std::string_view action, std::int64_t target)
+{
+    return db.exec("INSERT INTO group_audit(conversation_id,actor,action,target,created_at) VALUES(?,?,?,nullif(?,0),?)", group, actor, action,
+                   target, epoch_milliseconds());
+}
+
 std::expected<std::variant<bool, group_member_rejection>, sqlite_error> set_group_text(
     sqlite_database& db, std::int64_t group, std::int64_t actor, group_text_field field, std::string_view text)
 {
@@ -338,6 +344,18 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> set_grou
         return std::unexpected(std::move(error));
     }
     bool const changed = db.changes() != 0;
+    if (changed)
+    {
+        if (auto logged = audit_group(db, group, actor,
+                                      field == group_text_field::kTitle         ? "rename"
+                                      : field == group_text_field::kDescription ? "description"
+                                                                                : "announcement",
+                                      0);
+            logged)
+        {
+            return std::unexpected(std::move(logged));
+        }
+    }
     if (auto error = transaction->commit(); error)
     {
         return std::unexpected(std::move(error));
@@ -388,6 +406,13 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> set_grou
         return std::unexpected(std::move(error));
     }
     bool const changed = db.changes() != 0;
+    if (changed)
+    {
+        if (auto logged = audit_group(db, group, actor, message ? "pin" : "unpin", 0); logged)
+        {
+            return std::unexpected(std::move(logged));
+        }
+    }
     if (auto error = transaction->commit(); error)
     {
         return std::unexpected(std::move(error));
@@ -438,6 +463,17 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> invite_g
     auto const watermark = (*state)->watermark;
     for (auto invitee : invitees)
     {
+        auto banned = query_row(
+            db, "SELECT 1 FROM group_bans WHERE conversation_id=? AND user_id=?", [](sqlite_statement const& row) { return row.column_int64(0); },
+            group, invitee);
+        if (!banned)
+        {
+            return std::unexpected(std::move(banned.error()));
+        }
+        if (*banned)
+        {
+            return group_member_rejection::kPermissionDenied;
+        }
         auto deleted = account_deleted(db, invitee);
         if (!deleted)
         {
@@ -478,6 +514,13 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> invite_g
         if (auto error = db.exec("DELETE FROM group_join_requests WHERE conversation_id=?1 AND user_id=?2", group, invitee); error)
         {
             return std::unexpected(std::move(error));
+        }
+    }
+    if (added)
+    {
+        if (auto logged = audit_group(db, group, actor, "invite", 0); logged)
+        {
+            return std::unexpected(std::move(logged));
         }
     }
     if (auto error = transaction->commit(); error)
@@ -603,6 +646,17 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> change_g
             break;
     }
 
+    if (auto logged = audit_group(db, group, actor,
+                                  action == kPromote    ? "promote"
+                                  : action == kDemote   ? "demote"
+                                  : action == kTransfer ? "transfer"
+                                  : action == kRemove   ? "remove"
+                                                        : "leave",
+                                  action == kLeave ? actor : target);
+        logged)
+    {
+        return std::unexpected(std::move(logged));
+    }
     if (auto error = transaction->commit(); error)
     {
         return std::unexpected(std::move(error));
@@ -656,6 +710,13 @@ std::expected<std::variant<bool, group_member_rejection>, sqlite_error> set_grou
         return std::unexpected(error);
     }
     bool const changed = db.changes() != 0;
+    if (changed)
+    {
+        if (auto logged = audit_group(db, group, actor, user ? (until ? "mute" : "unmute") : (mute_all ? "mute_all" : "unmute_all"), user); logged)
+        {
+            return std::unexpected(std::move(logged));
+        }
+    }
     if (auto e = tx->commit(); e)
     {
         return std::unexpected(e);

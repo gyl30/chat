@@ -29,6 +29,37 @@ boost::capy::task<simdjson::error_code> chat_session::handle_group_invite(json_r
     {
         co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
     }
+    if (request.method == "group_governance")
+    {
+        chat::group_management params;
+        if (json_codec::read(document, params) || !document.at_end() || params.conversation <= 0)
+        {
+            co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
+        }
+        auto const actor = *user_id_;
+        auto changed = co_await run_db([&](sqlite_database& db) { return manage_group(db, actor, params); });
+        if (!changed)
+        {
+            co_return serialize_json_rpc_server_error(std::move(request.id), response);
+        }
+        if (auto const* rejected = std::get_if<group_member_rejection>(&*changed))
+        {
+            if (*rejected == group_member_rejection::kInvalidTarget)
+            {
+                co_return serialize_json_rpc_invalid_params(std::move(request.id), response);
+            }
+            bool const unavailable = *rejected == group_member_rejection::kUnavailable;
+            co_return serialize_json_rpc_error(unavailable ? chat::rpc_error::kConversationUnavailable : chat::rpc_error::kPermissionDenied,
+                                               unavailable ? "Group unavailable" : "Group permission denied", std::move(request.id), response);
+        }
+        auto const& result = std::get<chat::group_governance>(*changed);
+        if (params.action == "ban" && result.changed)
+        {
+            publish_conversation_removed(params.conversation, std::span(&params.user, 1));
+            co_await publish_conversation_changed(params.conversation);
+        }
+        co_return serialize_json_rpc_value(result, std::move(request.id), response);
+    }
     simdjson::error_code parse_error;
     if (joining)
     {

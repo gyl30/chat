@@ -163,6 +163,7 @@ add_executable(server
     src/database.cpp
     src/friendship_store.cpp
     src/group_access_store.cpp
+    src/group_governance.cpp
     src/message_changes.cpp
     src/message_history.cpp
     src/message_store.cpp

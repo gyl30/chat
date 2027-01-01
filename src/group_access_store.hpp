@@ -6,6 +6,10 @@
 
 #include "conversation_store.hpp"
 
+std::expected<std::string, sqlite_error> make_invite();
+std::expected<std::variant<chat::group_governance, group_member_rejection>, sqlite_error> manage_group(sqlite_database& db, std::int64_t actor,
+                                                                                                       chat::group_management const& request);
+
 enum class invite_action
 {
     kInspect,

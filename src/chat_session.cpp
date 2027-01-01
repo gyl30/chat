@@ -487,6 +487,7 @@ chat_session::route const* chat_session::find_route(std::string_view method)
         {"delete_channel", &chat_session::handle_change_channel},
         {"get_members", &chat_session::handle_get_members, request_access::kRead},
         {"get_group_invite", &chat_session::handle_group_invite, request_access::kRead},
+        {"group_governance", &chat_session::handle_group_invite},
         {"create_group_invite", &chat_session::handle_group_invite},
         {"revoke_group_invite", &chat_session::handle_group_invite},
         {"join_group", &chat_session::handle_group_invite},

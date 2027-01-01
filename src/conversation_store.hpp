@@ -90,6 +90,8 @@ std::expected<std::optional<chat::member_role>, sqlite_error> read_group_role(sq
 
 std::expected<std::optional<group_member_rejection>, sqlite_error> check_group_manager(sqlite_database& db, std::int64_t group, std::int64_t actor);
 
+sqlite_error audit_group(sqlite_database& db, std::int64_t group, std::int64_t actor, std::string_view action, std::int64_t target = 0);
+
 enum class group_text_field
 {
     kTitle,

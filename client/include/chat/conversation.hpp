@@ -158,6 +158,47 @@ struct group_join_result
     group_join_state state = group_join_state::kMember;
 };
 
+struct group_management
+{
+    static constexpr std::string_view kDefaultedFields[] = {"user", "token", "seconds", "max_uses", "before"};
+    std::int64_t conversation = 0;
+    std::string action;
+    std::int64_t user = 0;
+    std::string token;
+    std::int64_t seconds = 0;
+    std::int64_t max_uses = 0;
+    std::int64_t before = 0;
+};
+
+struct limited_group_invite
+{
+    std::string token;
+    std::int64_t expires_at, max_uses, uses;
+};
+
+struct group_ban
+{
+    std::int64_t user;
+    std::string username;
+};
+
+struct group_audit_event
+{
+    std::int64_t actor;
+    std::string action;
+    std::int64_t target, created_at;
+};
+
+struct group_governance
+{
+    std::string issued;
+    bool changed = false;
+    std::vector<limited_group_invite> invites;
+    std::vector<group_ban> bans;
+    std::optional<std::int64_t> next;
+    std::vector<group_audit_event> events;
+};
+
 struct group_join_request
 {
     user applicant;

@@ -1282,6 +1282,14 @@ void client::set_group_announcement(std::int64_t conversation, std::string text,
     impl_->call("set_group_announcement", make_params("conversation", conversation, "text", std::move(text)), "changed", std::move(handler));
 }
 
+void client::manage_group(group_management request, result_handler<group_governance> handler)
+{
+    impl_->call("group_governance",
+                make_params("conversation", request.conversation, "action", std::move(request.action), "user", request.user, "token",
+                            std::move(request.token), "seconds", request.seconds, "max_uses", request.max_uses, "before", request.before),
+                std::move(handler));
+}
+
 void client::get_group_invite(std::int64_t conversation, result_handler<std::optional<std::string>> handler)
 {
     impl_->call("get_group_invite", make_params("conversation", conversation), "token", std::move(handler));
