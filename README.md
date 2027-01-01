@@ -183,9 +183,21 @@ python3 -B ops/acceptance/ui_suite.py --qt build/qt/client \
     --iced target/release/chat-desktop --server target/debug/chat-server
 ```
 
-每个用例启动隔离的虚拟屏幕、临时数据库和回环服务。默认检查群话题、投票、消息右键菜单和 Bot 指令。可重复指定 `--case topics`、`--case poll`、`--case menus` 或 `--case bot`。在运行 `ops/acceptance/linux.sh` 前设置 `CHAT_ICED_BIN` 为 Rust 客户端绝对路径，可将这组功能检查加入 C++ 服务端验收。
+每个用例启动隔离的虚拟屏幕、临时数据库和回环服务。默认检查群话题、投票、消息右键菜单和 Bot 指令。可重复使用 `--case` 选择其他检查，完整列表见 `--help`。在运行 `ops/acceptance/linux.sh` 前设置 `CHAT_ICED_BIN` 为 Rust 客户端绝对路径，可将这组功能检查加入 C++ 服务端验收。
 
 加 `--output 新目录` 可保留分步截图，加 `--pixels` 可严格比较双端截图。默认自动清理临时文件。退出码 0 表示所选检查通过，1 表示存在像素差异，2 表示功能或采集失败。时钟、光标和字体渲染差异也会计入。
+
+常用的切换和阅读检查可按以下命令单独运行。示例沿用上面的默认程序路径。
+
+```bash
+python3 -B ops/acceptance/ui_switch.py
+python3 -B ops/acceptance/ui_suite.py --case selection --case rich --case overlays --case offline
+python3 -B ops/acceptance/ui_suite.py --case history --history-rounds 15
+```
+
+- `ui_switch.py` 在同一临时用户目录按 Qt → Iced → Qt 的顺序启动客户端。它会验证账号和地址、主题、最近表情、发送键，以及两个账号的服务端草稿隔离。每次登录独立完成。
+- `history` 在群聊里预置 3,000 条记录。首轮上翻后反向滚动返回底部，后续轮次点击未读按钮。每轮检查收到新消息时的阅读位置和未读数。输出的 `mapped_ms` 从启动进程计到检测到窗口，`rss_kib` 和 `final_rss_kib` 为轮次前后的常驻内存，`scroll_cpu_ms` 是上翻期间的进程 CPU 时间。`scroll_ms` 包含滚轮事件注入和等待画面稳定的时间，不能用它推算帧率。
+- `--case desktop` 另需 Python 的 dbus-next 和 python-xlib。`--case preview` 和 `--case picture-send` 需要可执行的 `silo`，也可通过 `SILO_BIN` 指定路径。测试自行启动临时对象存储。
 
 五种主题的登录、主界面、群聊、频道和侧栏菜单另用以下命令对照。输出目录必须尚不存在，结果包含原图、并排图和分区域统计。
 
