@@ -50,7 +50,7 @@ fn read(path: &std::path::Path) -> Option<Vec<u8>> {
     (data.len() as u64 <= SIZE_LIMIT).then_some(data)
 }
 
-pub async fn edit(transfer: Arc<Transfer>, target: Avatar) -> Result<Option<i64>, String> {
+async fn pick() -> Result<Option<Vec<u8>>, String> {
     let Some(file) = rfd::AsyncFileDialog::new()
         .set_title("更换头像")
         .add_filter("图片", &["png", "jpg", "jpeg"])
@@ -62,6 +62,20 @@ pub async fn edit(transfer: Arc<Transfer>, target: Avatar) -> Result<Option<i64>
     let png = tokio::task::spawn_blocking(move || prepare(file.path()))
         .await
         .map_err(|_| "头像处理失败")??;
+    Ok(Some(png))
+}
+
+pub async fn edit_bot(transfer: Arc<Transfer>, bot: i64) -> Result<Option<i64>, String> {
+    let Some(png) = pick().await? else {
+        return Ok(None);
+    };
+    transfer.set_bot_avatar(bot, &png).await.map(Some)
+}
+
+pub async fn edit(transfer: Arc<Transfer>, target: Avatar) -> Result<Option<i64>, String> {
+    let Some(png) = pick().await? else {
+        return Ok(None);
+    };
     let group = match target {
         Avatar::User(_) => None,
         Avatar::Group(g) => Some(g),

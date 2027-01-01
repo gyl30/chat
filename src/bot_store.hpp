@@ -1,6 +1,7 @@
 #ifndef CHAT_SRC_BOT_STORE_HPP
 #define CHAT_SRC_BOT_STORE_HPP
 
+#include <chat/conversation.hpp>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -21,14 +22,6 @@ struct bot_options
     static constexpr std::string_view kDefaultedFields[] = {"description", "can_receive", "can_upload"};
     std::string name, description;
     bool can_receive = true, can_upload = true;
-};
-
-struct bot_binding
-{
-    std::int64_t conversation;
-    std::string alias;
-    bool can_receive, can_send, can_upload;
-    std::int64_t visible_after;
 };
 
 struct bot_binding_options
@@ -52,7 +45,7 @@ struct bot_edit_result
 };
 
 std::expected<bool, sqlite_error> owns_bot(sqlite_database& db, std::int64_t owner, std::int64_t bot);
-std::expected<std::optional<std::vector<bot_binding>>, sqlite_error> list_bot_bindings(sqlite_database& db, std::int64_t owner, std::int64_t bot);
+std::expected<std::optional<chat::bot_bindings>, sqlite_error> list_bot_bindings(sqlite_database& db, std::int64_t owner, std::int64_t bot);
 std::expected<std::optional<bot_edit_result>, sqlite_error> edit_bot(sqlite_database& db, std::int64_t owner, std::int64_t bot, bot_edit const& change);
 
 struct issued_bot

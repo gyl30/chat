@@ -49,19 +49,29 @@ std::expected<bool, sqlite_error> owns_bot(sqlite_database& db, std::int64_t own
     return row_exists(db, "SELECT 1 FROM bots b JOIN users u ON u.id=b.user_id WHERE b.owner_id=? AND b.user_id=? AND u.deleted_at IS NULL", owner, bot);
 }
 
-std::expected<std::optional<std::vector<bot_binding>>, sqlite_error> list_bot_bindings(sqlite_database& db, std::int64_t owner, std::int64_t bot)
+std::expected<std::optional<chat::bot_bindings>, sqlite_error> list_bot_bindings(sqlite_database& db, std::int64_t owner, std::int64_t bot)
 {
     auto allowed = owns_bot(db, owner, bot);
     if (!allowed)
         return std::unexpected(allowed.error());
     if (!*allowed)
         return std::nullopt;
-    return query_rows(db, "SELECT conversation_id,alias,can_receive,can_send,can_upload,visible_after FROM bot_bindings WHERE bot_id=? ORDER BY conversation_id",
+    auto bindings = query_rows(db, "SELECT conversation_id,alias,can_receive,can_send,can_upload,visible_after FROM bot_bindings WHERE bot_id=? ORDER BY conversation_id",
                       [](sqlite_statement const& row)
                       {
-                          return bot_binding{row.column_int64(0), std::string(row.column_text(1)), row.column_int64(2) != 0,
+                          return chat::bot_binding{row.column_int64(0), std::string(row.column_text(1)), row.column_int64(2) != 0,
                                              row.column_int64(3) != 0, row.column_int64(4) != 0, row.column_int64(5)};
                       }, bot);
+    if (!bindings)
+        return std::unexpected(bindings.error());
+    auto targets = query_rows(db, "SELECT conversation,title,channel FROM bot_targets WHERE bot_id=? ORDER BY conversation",
+                              [](sqlite_statement const& row)
+                              {
+                                  return chat::bot_target{row.column_int64(0), std::string(row.column_text(1)), row.column_int64(2) != 0};
+                              }, bot);
+    if (!targets)
+        return std::unexpected(targets.error());
+    return chat::bot_bindings{std::move(*bindings), std::move(*targets)};
 }
 
 std::expected<std::optional<bot_edit_result>, sqlite_error> edit_bot(sqlite_database& db, std::int64_t owner, std::int64_t bot, bot_edit const& change)

@@ -117,7 +117,11 @@ pub(crate) fn list(ctx: &View<'_>, method: &str, params: &Value) -> RpcResult {
         }
         let Target { bot_id } = serde_json::from_value(params.clone())?;
         Bot::find(ctx.db, ctx.user, bot_id)?;
-        return Ok(json!({"bindings":bindings(ctx.db,bot_id)?}));
+        let targets=ctx.db.prepare_cached("SELECT conversation,title,channel FROM bot_targets WHERE bot_id=? ORDER BY conversation")?
+            .query_map([bot_id], |row| Ok(json!({"conversation":row.get::<_,i64>(0)?,
+                "title":row.get::<_,String>(1)?, "channel":row.get::<_,bool>(2)?})))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        return Ok(json!({"bindings":bindings(ctx.db,bot_id)?, "targets":targets}));
     }
     if !params.as_object().is_some_and(|p| p.is_empty()) {
         return Err(Error::Invalid);

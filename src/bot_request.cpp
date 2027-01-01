@@ -108,7 +108,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_bots(json_rpc_reque
             co_return serialize_json_rpc_server_error(std::move(request.id), response);
         if (!*bindings)
             co_return serialize_json_rpc_error(chat::rpc_error::kPermissionDenied, "Bot permission denied", std::move(request.id), response);
-        co_return serialize_json_rpc_field("bindings", **bindings, std::move(request.id), response);
+        co_return serialize_json_rpc_value(**bindings, std::move(request.id), response);
     }
 
     if (edit)

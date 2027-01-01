@@ -42,6 +42,9 @@ async def run():
         revision = (await owner.ok("finish_avatar_upload", upload=upload))["avatar_revision"]
         avatar = dict(user=bot, revision=revision, offset=0)
         assert "error" in await peer.ask("get_avatar", **avatar)
+        assert (await owner.ok("list_bot_bindings", **target))["targets"] == [
+            dict(conversation=channel, title="公告", channel=True)
+        ]
         await denied(owner, "set_bot_binding", **grant)
         await denied(owner, "set_bot_binding", **dict(grant, conversation=direct))
         await peer.ok("set_group_admin", conversation=group, user=1, admin=True)

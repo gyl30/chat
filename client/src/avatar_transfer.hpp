@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <chat/avatar.hpp>
@@ -17,8 +18,8 @@ class avatar_transfer
    public:
     explicit avatar_transfer(session_host& host) : host_(host) {}
 
-    void upload(std::string data, std::int64_t group, result_handler<avatar_state> handler);
-    void clear(std::int64_t group, result_handler<avatar_state> handler);
+    void upload(std::string data, std::int64_t group, result_handler<avatar_state> handler, std::optional<std::int64_t> bot = {});
+    void clear(std::int64_t group, result_handler<avatar_state> handler, std::optional<std::int64_t> bot = {});
     void download(std::int64_t user, std::int64_t group, std::int64_t revision, result_handler<avatar> handler);
 
    private:

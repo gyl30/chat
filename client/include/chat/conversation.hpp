@@ -70,6 +70,27 @@ struct bot_info
     bool active;
 };
 
+struct bot_binding
+{
+    std::int64_t conversation;
+    std::string alias;
+    bool can_receive, can_send, can_upload;
+    std::int64_t visible_after;
+};
+
+struct bot_target
+{
+    std::int64_t conversation;
+    std::string title;
+    bool channel;
+};
+
+struct bot_bindings
+{
+    std::vector<bot_binding> bindings;
+    std::vector<bot_target> targets;
+};
+
 struct bot_credentials
 {
     bot_info bot;

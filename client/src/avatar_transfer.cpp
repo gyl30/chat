@@ -77,7 +77,7 @@ void avatar_transfer::send_next_chunk(std::shared_ptr<upload_job> job)
         });
 }
 
-void avatar_transfer::upload(std::string data, std::int64_t group, result_handler<avatar_state> handler)
+void avatar_transfer::upload(std::string data, std::int64_t group, result_handler<avatar_state> handler, std::optional<std::int64_t> bot)
 {
     if (data.empty() || data.size() > kMaxAvatarSize)
     {
@@ -92,6 +92,8 @@ void avatar_transfer::upload(std::string data, std::int64_t group, result_handle
     {
         params.add("conversation", group);
     }
+    if (bot)
+        params.add("bot_id", *bot);
     host_.send_request("begin_avatar_upload",
                        std::move(params),
                        [this, job](auto response)
@@ -106,13 +108,15 @@ void avatar_transfer::upload(std::string data, std::int64_t group, result_handle
                        });
 }
 
-void avatar_transfer::clear(std::int64_t group, result_handler<avatar_state> handler)
+void avatar_transfer::clear(std::int64_t group, result_handler<avatar_state> handler, std::optional<std::int64_t> bot)
 {
     request_params params;
     if (group)
     {
         params.add("conversation", group);
     }
+    if (bot)
+        params.add("bot_id", *bot);
     host_.send_request("clear_avatar",
                        std::move(params),
                        [handler = std::move(handler)](auto response) mutable

@@ -180,6 +180,13 @@ class client
     void create_channel(std::string title, result_handler<std::int64_t> handler);
     void list_bots(result_handler<std::vector<bot_info>> handler);
     void create_bot(std::string name, std::string description, bool receive, bool upload, result_handler<bot_credentials> handler);
+    void update_bot(bot_info bot, result_handler<bool> handler);
+    void delete_bot(std::int64_t bot, result_handler<bool> handler);
+    void list_bot_bindings(std::int64_t bot, result_handler<bot_bindings> handler);
+    void set_bot_binding(std::int64_t bot, bot_binding binding, result_handler<bool> handler);
+    void remove_bot_binding(std::int64_t bot, std::int64_t conversation, result_handler<bool> handler);
+    void set_bot_avatar(std::int64_t bot, std::string data, result_handler<avatar_state> handler);
+    void clear_bot_avatar(std::int64_t bot, result_handler<avatar_state> handler);
     void rotate_bot_token(std::int64_t bot, result_handler<bot_credentials> handler);
     void revoke_bot_token(std::int64_t bot, result_handler<bool> handler);
     void list_publish_keys(std::int64_t conversation, result_handler<publish_keys> handler);

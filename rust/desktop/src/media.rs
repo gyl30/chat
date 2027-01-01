@@ -157,6 +157,7 @@ pub(super) enum MediaAction {
     Preview(bool),
     /// 选择头像图片，参数是群聊编号，没有时为自己的头像。
     Choose(Option<i64>),
+    ChooseBot(i64),
     Uploaded(u64, Avatar, Result<Option<i64>, String>),
     Fetched(u64, Avatar, i64, Option<(i64, Option<::image::RgbaImage>)>),
     Loaded(u64, i64, Result<Handle, Status>),
@@ -216,9 +217,10 @@ impl App {
             result,
         } = event
         {
+            let user = params["bot_id"].as_i64().unwrap_or(self.user);
             let key = params["conversation"]
                 .as_i64()
-                .map_or(Avatar::User(self.user), Avatar::Group);
+                .map_or(Avatar::User(user), Avatar::Group);
             return self.media.avatars.change(
                 key,
                 number(&result["avatar_revision"]),
@@ -249,6 +251,13 @@ impl App {
         };
         let id = session.id;
         match action {
+            ChooseBot(bot) if !self.media.avatars.editing => {
+                self.media.avatars.editing = true;
+                return Task::perform(
+                    chat_ui_media::avatar::edit_bot(session.transfer.clone(), bot),
+                    move |r| Action::Media(Uploaded(id, Avatar::User(bot), r)),
+                );
+            }
             Choose(group) if !self.media.avatars.editing => {
                 self.media.avatars.editing = true;
                 let key = group.map_or(Avatar::User(self.user), Avatar::Group);

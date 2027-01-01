@@ -1177,6 +1177,49 @@ void client::create_bot(std::string name, std::string description, bool receive,
     impl_->call("create_bot", std::move(params), std::move(handler));
 }
 
+void client::update_bot(bot_info bot, result_handler<bool> handler)
+{
+    auto params = make_params("bot_id", bot.id, "name", bot.name, "description", bot.description,
+                              "can_receive", bot.can_receive, "can_upload", bot.can_upload);
+    impl_->call("update_bot", std::move(params), "changed", std::move(handler));
+}
+
+void client::delete_bot(std::int64_t bot, result_handler<bool> handler)
+{
+    impl_->call("delete_bot", make_params("bot_id", bot), "changed", std::move(handler));
+}
+
+void client::list_bot_bindings(std::int64_t bot, result_handler<bot_bindings> handler)
+{
+    impl_->call("list_bot_bindings", make_params("bot_id", bot), std::move(handler));
+}
+
+void client::set_bot_binding(std::int64_t bot, bot_binding binding, result_handler<bool> handler)
+{
+    auto params = make_params("bot_id", bot, "conversation", binding.conversation, "alias", binding.alias,
+                              "can_receive", binding.can_receive, "can_send", binding.can_send, "can_upload", binding.can_upload);
+    impl_->call("set_bot_binding", std::move(params), "changed", std::move(handler));
+}
+
+void client::remove_bot_binding(std::int64_t bot, std::int64_t conversation, result_handler<bool> handler)
+{
+    impl_->call("remove_bot_binding", make_params("bot_id", bot, "conversation", conversation), "changed", std::move(handler));
+}
+
+void client::set_bot_avatar(std::int64_t bot, std::string data, result_handler<avatar_state> handler)
+{
+    impl_->post([this, bot, data = std::move(data), handler = std::move(handler)] mutable
+    {
+        if (!impl_->suppress_callbacks.load())
+            impl_->avatars.upload(std::move(data), 0, std::move(handler), bot);
+    });
+}
+
+void client::clear_bot_avatar(std::int64_t bot, result_handler<avatar_state> handler)
+{
+    impl_->post([this, bot, handler = std::move(handler)] mutable { impl_->avatars.clear(0, std::move(handler), bot); });
+}
+
 void client::rotate_bot_token(std::int64_t bot, result_handler<bot_credentials> handler)
 {
     impl_->call("rotate_bot_token", make_params("bot_id", bot), std::move(handler));

@@ -93,13 +93,22 @@ impl Transfer {
     }
 
     pub async fn set_avatar(&self, group: Option<i64>, png: &[u8]) -> Result<i64, String> {
-        if png.is_empty() || png.len() > MAX_SIZE {
-            return Err("头像大小无效".into());
-        }
-        let mut params = json!({"size":png.len()});
+        let mut params = json!({});
         if let Some(id) = group {
             params["conversation"] = json!(id);
         }
+        self.upload_avatar(params, png).await
+    }
+
+    pub async fn set_bot_avatar(&self, bot_id: i64, png: &[u8]) -> Result<i64, String> {
+        self.upload_avatar(json!({"bot_id":bot_id}), png).await
+    }
+
+    async fn upload_avatar(&self, mut params: Value, png: &[u8]) -> Result<i64, String> {
+        if png.is_empty() || png.len() > MAX_SIZE {
+            return Err("头像大小无效".into());
+        }
+        params["size"] = json!(png.len());
         let upload = self.rpc("begin_avatar_upload", params).await?["upload"]
             .as_i64()
             .filter(|n| *n > 0)

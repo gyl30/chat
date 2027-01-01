@@ -542,6 +542,14 @@ CREATE TABLE IF NOT EXISTS bot_bindings (
     UNIQUE(conversation_id,alias)
 );
 
+-- Shared by the settings picker and the write-time authorization check.
+CREATE VIEW IF NOT EXISTS bot_targets AS
+    SELECT b.user_id AS bot_id,b.owner_id,c.id AS conversation,c.title,c.kind='channel' AS channel
+    FROM bots b JOIN conversation_members m ON m.user_id=b.owner_id
+    JOIN conversations c ON c.id=m.conversation_id
+    WHERE c.owner_id IS NOT NULL AND (c.owner_id=b.owner_id OR (c.kind='group' AND m.is_admin))
+        AND NOT EXISTS (SELECT 1 FROM group_bans WHERE conversation_id=c.id AND user_id=b.user_id);
+
 -- Replace the original v5 direct-only guard without dropping existing bots.
 DROP TRIGGER IF EXISTS bot_private_membership;
 CREATE TRIGGER IF NOT EXISTS bot_scoped_membership BEFORE INSERT ON conversation_members
