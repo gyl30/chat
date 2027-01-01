@@ -1,5 +1,9 @@
 from contextlib import contextmanager
+import json
+from pathlib import Path
 import subprocess
+import tempfile
+from urllib.request import urlopen
 
 from captions import upload
 from desktop import until
@@ -8,9 +12,12 @@ from ui_sending import WIDTH, timeline
 
 
 @contextmanager
-def clipboard_content(text=None):
+def clipboard_content(text=None, *, files=None):
     require_xvfb()
-    if text is None:
+    if files:
+        kind = "text/uri-list"
+        data = "".join(f"{file.as_uri()}\r\n" for file in files).encode()
+    elif text is None:
         kind = "image/png"
         data = subprocess.check_output(["convert", "-size", "96x64", "xc:#fc4477", "png:-"], timeout=4)
     else:
@@ -158,3 +165,47 @@ async def check_pictures(win, writer, group, composer, click, type_text, xdo, ca
         await capture("picture-failure")
         raise
     print("PASS 连续粘贴文字和回车、断线保留图片、重连、保留说明首尾空白、等待回执时重复回车、发送后清理原草稿、Markdown 分开发送")
+    await check_picture_order(writer, group, composer, click, xdo, capture, gate, ("z-first.png", "a-second.png"))
+    await check_picture_order(writer, group, composer, click, xdo, capture, gate, ("error.png", "ok.png"), fail=True)
+
+
+async def check_picture_order(writer, group, composer, click, xdo, capture, gate, names, *, fail=False):
+    with tempfile.TemporaryDirectory() as directory:
+        files = [Path(directory) / name for name in names]
+        for image, color in zip(files, ("red", "green")):
+            subprocess.run(["convert", "-size", "96x64", f"xc:{color}", str(image)], check=True, timeout=5)
+        await click(composer)
+        gate.hold_requests.add("begin_attachment")
+        with clipboard_content(files=files):
+            xdo("key", "ctrl+v")
+            await until(lambda: len(gate.held_requests) == 2, "没有并行上传两张图片")
+        early = next(pair for pair in gate.held_requests if pair[1]["params"]["filename"] == files[1].name)
+        gate.held_requests.remove(early)
+        server, second = early
+        await server.send(json.dumps(second))
+        upload = second["params"]["client_id"]
+        await until(lambda: any(r["method"] == "confirm_attachment" and r["params"]["upload"] == upload
+                                for r in gate.messages), "第二张图片未独立上传")
+        await capture("picture-failed-first" if fail else "picture-out-of-order")
+        if fail:
+            gate.hold.add("begin_attachment")
+        await gate.release_requests("begin_attachment")
+        if fail:
+            await gate.caught("begin_attachment")
+            await gate.release("begin_attachment", error=True)
+
+        expected = files[1:] if fail else files
+
+        async def received():
+            messages = (await writer.ok("get_messages", conversation=group))["messages"]
+            images = [m for m in messages if (m.get("attachment") or {}).get("filename") in names]
+            return images if len(images) >= len(expected) else None
+
+        images = await until(received, "另一账号未收到图片")
+        actual = [m["attachment"]["filename"] for m in images]
+        assert actual == [path.name for path in expected], actual
+        for message, path in zip(images, expected):
+            grant = await writer.ok("get_attachment", conversation=group, message=message["id"])
+            with urlopen(grant["url"], timeout=5) as stream:
+                assert stream.read() == path.read_bytes(), path.name
+        print("PASS 首张上传失败后第二张仍能送达" if fail else "PASS 多图并行上传、首张延迟时按粘贴顺序送达")

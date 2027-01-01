@@ -2,6 +2,7 @@
 #define CHAT_CLIENT_SRC_ATTACHMENT_TRANSFER_HPP
 
 #include <cstdint>
+#include <deque>
 #include <expected>
 #include <functional>
 #include <memory>
@@ -44,12 +45,19 @@ class attachment_transfer
     bool retire_published_attachment(message const& receipt, std::optional<std::int64_t> size = std::nullopt);
 
    private:
+    enum class upload_phase
+    {
+        kPreparing,
+        kPutting,
+        kWaiting,
+        kPublishing,
+    };
     struct upload_job
     {
         pending_attachment task;
         inspected_file file;
         std::stop_source stop;
-        bool putting = false;
+        upload_phase phase = upload_phase::kPreparing;
         result_handler<message> handler;
         std::function<void(std::int64_t, std::int64_t)> progress;
     };
@@ -61,6 +69,7 @@ class attachment_transfer
     };
 
     sqlite_database& journal() { return host_.database(); }
+    void publish_ready(std::int64_t conversation);
     void end_upload(job_ptr const& job, std::expected<message, error> result);
     void accept_file_message(job_ptr const& job, simdjson::dom::element const& response);
     boost::capy::task<> transfer_part(job_ptr job, std::string url, int number, std::int64_t offset, std::int64_t length);
@@ -81,6 +90,7 @@ class attachment_transfer
     curl_transfers transfers_{64};
     transfer_slots slots_{2};
     std::unordered_map<std::int64_t, job_ptr> uploads_;
+    std::unordered_map<std::int64_t, std::deque<job_ptr>> publish_order_;
 };
 }
 

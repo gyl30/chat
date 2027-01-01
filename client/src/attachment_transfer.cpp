@@ -76,6 +76,20 @@ void attachment_transfer::end_upload(job_ptr const& job, std::expected<message, 
         return;
     }
     uploads_.erase(it);
+    auto const room = publish_order_.find(job->task.conversation);
+    auto& order = room->second;
+    if (order.front() == job)
+    {
+        order.pop_front();
+    }
+    else
+    {
+        std::erase(order, job);
+    }
+    if (order.empty())
+    {
+        publish_order_.erase(room);
+    }
     if (host_.shutting_down())
     {
         return;
@@ -89,6 +103,7 @@ void attachment_transfer::end_upload(job_ptr const& job, std::expected<message, 
         host_.send_request("pause_attachment", make_params("upload", job->task.client_id), [](auto) {});
     }
     job->handler(std::move(result));
+    publish_ready(job->task.conversation);
 }
 void attachment_transfer::accept_file_message(job_ptr const& job, dom::element const& response) { end_upload(job, host_.accept_message(response)); }
 boost::capy::task<> attachment_transfer::transfer_part(job_ptr job, std::string url, int number, std::int64_t offset, std::int64_t length)
@@ -97,7 +112,7 @@ boost::capy::task<> attachment_transfer::transfer_part(job_ptr job, std::string 
     {
         co_return;
     }
-    job->putting = true;
+    job->phase = upload_phase::kPutting;
     auto const client_id = job->task.client_id;
     auto payload =
         co_await file_worker_.run([&] { return read_part(job->task.path, job->file, offset, length, job->stop.get_token()); }, file_queue_error);
@@ -108,7 +123,7 @@ boost::capy::task<> attachment_transfer::transfer_part(job_ptr job, std::string 
         result =
             co_await put_part(transfers_, std::move(url), job->task.path, job->file, std::move(*payload), job->stop.get_token(), client_id, number);
     }
-    job->putting = false;
+    job->phase = upload_phase::kPreparing;
     diagnostics::log(
         "layer=sdk event=part_put client_id={} upload={} part={} part_size={} ok={}", client_id, client_id, number, length, bool(result));
     if (job->stop.stop_requested() || host_.shutting_down())
@@ -177,6 +192,23 @@ void attachment_transfer::on_grant(job_ptr const& job, std::expected<dom::elemen
         host_.spawn(transfer_part(job, std::move(grant.url), static_cast<int>(n), offset, length));
         return;
     }
+    job->phase = upload_phase::kWaiting;
+    publish_ready(job->task.conversation);
+}
+
+void attachment_transfer::publish_ready(std::int64_t conversation)
+{
+    auto const room = publish_order_.find(conversation);
+    if (room == publish_order_.end() || transfer_stop_.stop_requested())
+    {
+        return;
+    }
+    auto job = room->second.front();
+    if (job->phase != upload_phase::kWaiting)
+    {
+        return;
+    }
+    job->phase = upload_phase::kPublishing;
     request_params params = make_params("upload", job->task.client_id);
     if (job->task.reply_to)
     {
@@ -275,6 +307,7 @@ boost::capy::task<> attachment_transfer::upload(pending_attachment task,
     job->progress = std::move(progress);
     auto const& t = job->task;
     uploads_.emplace(t.client_id, job);
+    publish_order_[t.conversation].push_back(job);
     auto fail = [&](std::string msg) { end_upload(job, std::unexpected(make_error(error_kind::kFileTransfer, std::move(msg)))); };
     auto fp = file_snapshot(t.path);
     if (!fp)
@@ -433,7 +466,7 @@ boost::capy::task<> attachment_transfer::interrupt(std::int64_t id, bool cancel,
     {
         auto job = it->second;
         job->stop.request_stop();
-        if (!job->putting)
+        if (job->phase != upload_phase::kPutting)
         {
             end_upload(job, std::unexpected(make_error(error_kind::kFileTransfer, "上传已暂停")));
         }
@@ -541,7 +574,7 @@ void attachment_transfer::stop()
     for (auto const& [id, job] : jobs)
     {
         job->stop.request_stop();
-        if (!job->putting)
+        if (job->phase != upload_phase::kPutting)
         {
             end_upload(job, std::unexpected(make_error(error_kind::kTransport, "连接已断开，上传已暂停")));
         }
