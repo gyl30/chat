@@ -8,6 +8,8 @@ import re
 import subprocess
 import tempfile
 
+from bots import get
+from channel_post import post
 from isolated import Client, chat, connect, login, port
 
 
@@ -55,6 +57,10 @@ async def check_missing_upload(client, query_error):
         assert missing.get("error") == {"code": -32008, "message": reason}, missing
 
 
+def bot_api(url):
+    return url.replace("ws://", "http://").removesuffix("/ws") + "/api/v1/bot/"
+
+
 async def switch(db, first, second):
     device = "a" * 64
     with chat(db, STORAGE, server=first) as url:
@@ -85,6 +91,15 @@ async def switch(db, first, second):
             channel = await a.ok("create_channel", title="双端互通")
             await b.ok("subscribe_channel", **channel)
             await a.ok("send_message", **channel, client_id=13, text="频道消息")
+            group = (await a.ok("create_group", title="跨服务端话题", members=[2]))["conversation"]
+            invite = await a.ok("group_governance", conversation=group, action="issue", seconds=600, max_uses=1)
+            bot = await a.ok("create_bot", name="发布助手")
+            target = dict(bot_id=bot["bot"]["id"], conversation=group)
+            await a.ok("set_bot_binding", **target, alias="release", can_receive=True, can_send=True, can_upload=False)
+            root = await b.ok("send_message", conversation=group, client_id=21, text="@release 进度")
+            report = dict(text="已完成", reply_to=root["id"])
+            api = bot_api(url)
+            reply = post(api + "sendMessage", bot["token"], report, key="publish", conversation=group)
     with chat(db, STORAGE, server=second) as url:
         check_lock(db, first)
         async with AsyncExitStack() as stack:
@@ -98,6 +113,13 @@ async def switch(db, first, second):
             denied = await b.ask("send_message", **channel, client_id=14, text="订阅者")
             assert denied["error"]["code"] == -32006, denied
             await a.ok("send_message", **channel, client_id=15, text="继续发布")
+            api = bot_api(url)
+            updates = get(api + "getUpdates?scope=all", bot["token"])["updates"]
+            assert [u["update_id"] for u in updates] == [root["id"]]
+            assert post(api + "sendMessage", bot["token"], report, key="publish", conversation=group) == reply
+            await a.ok("remove_bot_binding", **target)
+            guest = await login(stack, url, "丙", "c", True)
+            assert (await guest.ok("join_group", token=invite["issued"]))["state"] == "joined"
     with chat(db, STORAGE, server=first) as url:
         async with AsyncExitStack() as stack:
             a = Client(await stack.enter_async_context(connect(url)))
@@ -107,6 +129,12 @@ async def switch(db, first, second):
             assert [row["text"] for row in rows] == ["切换前", "切换后"], rows
             rows = (await a.ok("get_messages", **channel))["messages"]
             assert [row["text"] for row in rows] == ["频道消息", "继续发布"], rows
+            rows = (await a.ok("get_messages", conversation=group, thread=reply))["messages"]
+            assert [m["id"] for m in rows] == [root["id"], reply]
+            assert not (await a.ok("group_governance", conversation=group, action="inspect"))["invites"]
+            api = bot_api(url)
+            post(api + "sendMessage", bot["token"], report, key="publish", conversation=group, status=403)
+    print("PASS shared Bot bindings, reply threads, idempotency, unbinding and invite quotas")
     print(f"PASS {first} -> {second} -> {first} lock, login, password change, resume, history, retry, upload errors and channels")
 
 
