@@ -99,14 +99,14 @@ def script_comments():
 REQUIRED_METHODS = {
     "authenticate", "begin_attachment", "cancel_attachment", "change_password", "confirm_attachment",
     "create_channel", "delete_account", "delete_channel", "dissolve_group", "finish_attachment",
-    "get_attachment", "get_forwarded_messages", "list_channels", "list_login_sessions", "resume_session",
+    "get_attachment", "get_forwarded_messages", "group_governance", "list_channels", "list_login_sessions", "resume_session",
     "revoke_login_session", "send_message", "set_group_member_mute", "set_group_mute",
 }
 ACCEPTANCE_ENTRIES = {
     "account_deletion.py", "avatars.py", "bookmarks.py", "bulk_read.py", "bundles.py", "captions.py",
     "channels.py", "clear.py", "clear_reconnect.py", "connection_limit.py", "content_races.py",
     "conversation_folders.py", "deep_reply.py", "desktop.py", "dialog_lifecycle.py", "downloads.py",
-    "draft_sync.py", "drafts.py", "folder_interaction.py", "group_moderation.py", "group_profiles.py",
+    "draft_sync.py", "drafts.py", "folder_interaction.py", "group_governance.py", "group_moderation.py", "group_profiles.py",
     "grouped_write_probe.cpp",
     "history.py", "history_filter_perf.py", "inflight_notifications.py", "invariants.py", "live_history.py",
     "local_copy.py", "login_sessions.py", "mention_all.py", "message_content.py", "message_content_probe.cpp",

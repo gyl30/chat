@@ -142,3 +142,26 @@ ops/with-sqlite-runtime.sh build/bench-sqlite python3 ops/acceptance/server_perf
 Windows 构建工作流继续输出原有的 `chat-windows-x64.zip`，另用 Inno Setup 6 生成 `Chat-Setup-<版本>-x64.exe`。安装包包含 Qt 和 Rust 两个桌面客户端、C++ 服务端及主题文件。默认只启动 Qt 客户端，服务端不会自动启动。版本号来自 Cargo 工作区的 `chat-desktop` 包。
 
 本地打包时先按 `.github/workflows/build.yml` 的 Windows 步骤把 Qt 应用、运行库、插件、主题和服务端放入 `dist`，再把 Rust Release 版的 `chat-desktop.exe` 放入同一目录。运行 `ISCC.exe /DMyAppVersion=0.1.0 installer/chat.iss`，将示例版本替换为实际版本。安装程序输出到 `dist-installer`。打包前请确保 `dist` 中只有本次分发的文件。
+
+## 群邀请与成员管理
+
+群主或管理员在 Qt、Rust Iced 桌面端打开群资料 →「群管理」→「邀请、封禁与日志」。选择临时邀请码有效小时数和使用次数，生成后复制给受邀人。多个邀请码独立生效，可分别撤销。原有的长期邀请码继续有效，需要在群管理页另行撤销。
+
+在成员菜单选择「封禁成员」会立即将普通成员移出群。封禁期间通过邀请码和好友邀请均无法入群。解除封禁后仍需重新加入。群主和管理员不能被封禁，只有群主能调整管理员身份。
+
+已登录的 WebSocket 客户端可调用 JSON-RPC 方法 `group_governance`。所有操作都要传群 ID `conversation` 和 `action`，例如生成有效期一天、可用三次的邀请。
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"group_governance","params":{"conversation":42,"action":"issue","seconds":86400,"max_uses":3}}
+```
+
+| action | 其他参数 | 用途 |
+|---|---|---|
+| `inspect` | 可选 `before` | 查询管理面板。封禁名单每页 50 人，用返回的 `next` 取下一页 |
+| `issue` | `seconds` 为 1–2592000，`max_uses` 为 1–10000 | 每群最多同时保留 50 个临时邀请码，新码在 `issued` |
+| `revoke` | `token` | 撤销一个临时邀请码，未审批的关联申请同时失效 |
+| `ban`、`unban` | `user` | 封禁或解除封禁指定用户 ID |
+
+返回值包含 `changed`、`issued`、可用临时邀请码 `invites`、封禁名单 `bans`、分页游标 `next` 和最近 50 条操作 `events`。日志记录操作人、动作、目标用户（0 表示无特定目标）和时间，不记录邀请码内容。时间均为 Unix 毫秒。
+
+受邀人仍调用 `join_group` 并传入去掉分隔符的 8 位 `token`。开启审批后，提交申请不占次数，批准时再次检查有效期和余量。审批前到期、用尽或撤销的临时邀请码无法再获批。重复加入、拒绝申请均不计次。同一用户在同一群只有一份待审申请，以最近使用的有效邀请码为准。

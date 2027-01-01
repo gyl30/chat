@@ -23,6 +23,7 @@ python3 ops/acceptance/build_probe.py "$build" "$work/sdk-probe" ops/acceptance/
 python3 ops/acceptance/sdk_sync.py "$work/sdk-probe"
 python3 ops/acceptance/local_copy.py "$work/probe"
 python3 ops/acceptance/login_sessions.py "$work/probe"
+python3 ops/acceptance/group_governance.py
 python3 ops/acceptance/group_moderation.py "$work/probe"
 python3 ops/acceptance/privacy_join.py "$work/probe"
 python3 ops/acceptance/ordering.py "$work/probe"

@@ -228,6 +228,18 @@ impl App {
         }
         if rights.mute {
             entries.push(Entry::plain("成员禁言", Event::AskMute(user).into()));
+            entries.push(Entry::plain(
+                "封禁成员",
+                Action::Ask(Confirm::new(
+                    "封禁成员",
+                    format!("将 {login} 移出群聊？解除封禁前，对方无法重新加入。"),
+                    "封禁成员",
+                    request(
+                        "group_governance",
+                        json!({"conversation":room,"action":"ban","user":user}),
+                    ),
+                )),
+            ));
         }
         entries
     }

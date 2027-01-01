@@ -141,6 +141,10 @@ impl App {
         ]
         .extend(self.notice_editor())
         .extend(self.invite_controls())
+        .push(
+            kit.button("邀请、封禁与日志", Look::Plain)
+                .on_press_maybe(when(RoomEvent::Show(super::room::Page::Governance).into())),
+        )
         .push(kit.section_heading("成员权限"))
         .push(kit.checkbox(
             "全员禁言（仅限制普通成员）",

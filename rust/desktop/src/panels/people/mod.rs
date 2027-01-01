@@ -2,6 +2,7 @@
 mod add_friend;
 mod channels;
 mod friends;
+mod governance;
 mod groups;
 mod history;
 mod join;

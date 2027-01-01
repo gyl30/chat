@@ -11,6 +11,7 @@ pub(crate) enum Page {
     #[default]
     Overview,
     Manage,
+    Governance,
     Requests,
 }
 
@@ -25,6 +26,7 @@ pub(crate) struct Room {
     pub(super) available: bool,
     pub(super) pending: bool,
     pub(super) invite: String,
+    pub(super) governance: super::governance::Governance,
     /// 生成邀请码后立即复制。
     copy_invite: bool,
     overview_y: f32,
@@ -74,6 +76,7 @@ pub(crate) enum Event {
     Announcement(text_editor::Action),
     Members(super::members::Event),
     Manage(super::manage::Event),
+    Governance(super::governance::Event),
 }
 
 impl From<Event> for Action {
@@ -230,6 +233,7 @@ impl App {
                     }
                     let state = &mut self.people.room;
                     state.invite.clear();
+                    state.governance = Default::default();
                     state.page = Page::Overview;
                     return avatars;
                 }
@@ -243,6 +247,17 @@ impl App {
                 Err(reason) => self.fail(reason),
             },
             Event::Loaded(..) | Event::InviteLoaded(..) => {}
+            Event::Show(Page::Governance) => {
+                if !self.room_ready() || !self.manages_room() {
+                    return Task::none();
+                }
+                self.people.room.page = Page::Governance;
+                self.people.room.governance.data = Value::Null;
+                return self.room_request(
+                    "group_governance",
+                    json!({"conversation":room,"action":"inspect"}),
+                );
+            }
             Event::Show(page) => {
                 state.page = page;
                 return kit::unfocus();
@@ -268,6 +283,7 @@ impl App {
             }
             Event::Announcement(_) => {}
             Event::Members(event) => return self.members_update(event),
+            Event::Governance(event) => return self.governance_update(event),
             Event::Manage(event) => return self.manage_update(event),
         }
         Task::none()
@@ -302,6 +318,7 @@ impl App {
             }
         };
         match method {
+            "group_governance" => state.governance.data = result,
             "create_group_invite" => {
                 state.invite = string(&result["token"]).into();
                 if copy {
@@ -335,6 +352,11 @@ impl App {
                 kit.bar_label("群管理".into(), Size::Title),
                 Some(Page::Overview),
                 self.manage_page(),
+            ),
+            Page::Governance => (
+                kit.bar_label("邀请、封禁与日志".into(), Size::Title),
+                Some(Page::Manage),
+                self.governance_page(),
             ),
             Page::Requests => (
                 kit.bar_label("入群申请".into(), Size::Title),
