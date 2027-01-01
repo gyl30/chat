@@ -9,7 +9,7 @@ from isolated_x11 import run_x11
 
 DEFAULT_CASES = ("topics", "poll", "menus", "bot")
 CASES = DEFAULT_CASES + (
-    "overlays", "history", "selection", "rich", "reply", "keyboard", "sidebar-search", "posting",
+    "overlays", "history", "idle", "selection", "rich", "reply", "keyboard", "sidebar-search", "posting",
     "receipts", "desktop", "offline", "pin", "sending", "typing", "preview", "picture-send",
 )
 

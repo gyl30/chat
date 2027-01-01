@@ -3,6 +3,7 @@ from contextlib import closing
 import json
 import os
 from pathlib import Path
+import signal
 import time
 
 from desktop import until
@@ -83,3 +84,34 @@ async def check_history(win, proc, group, writer, unread, gate, xdo, capture, st
                               scroll_ms=round(elapsed * 1000), scroll_cpu_ms=round(cost * 1000),
                               pages=len(cursors), final_rss_kib=resident_kib(proc.pid))), flush=True)
     print("PASS 历史分页游标递减、来信时保持阅读位置、返回底部恢复已读")
+
+
+async def check_idle(win, proc, group, writer, unread, capture):
+    async def read():
+        return await unread() == 0
+
+    before = await settled(win)
+    await asyncio.sleep(2)
+    rss = resident_kib(proc.pid)
+    cpu = cpu_seconds(proc.pid)
+    started = time.monotonic()
+    await asyncio.sleep(60)
+    elapsed = time.monotonic() - started
+    cost = cpu_seconds(proc.pid) - cpu
+    print(json.dumps(dict(idle_ms=round(elapsed * 1000), idle_cpu_ms=round(cost * 1000),
+                          rss_kib=rss, final_rss_kib=resident_kib(proc.pid))), flush=True)
+
+    proc.send_signal(signal.SIGSTOP)
+    try:
+        stat = Path(f"/proc/{proc.pid}/stat")
+        await until(lambda: stat.read_text().rsplit(")", 1)[1].split()[0] == "T", "未暂停客户端")
+        for i in range(3):
+            await writer.ok("send_message", conversation=group, client_id=5020 + i, text=f"暂停时收到的消息 {i}")
+        assert await unread() == 3, "暂停期间的未读数不正确"
+    finally:
+        proc.send_signal(signal.SIGCONT)
+    await until(read, "客户端恢复后没有读到末尾")
+    after = await settled(win)
+    await capture("resumed")
+    assert difference(before, after) > 3000, "恢复后会话正文没有更新"
+    print("PASS 静置后暂停客户端，恢复后显示新消息并更新已读")
