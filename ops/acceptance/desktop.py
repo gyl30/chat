@@ -669,6 +669,42 @@ async def images_after(images, count):
     return found if len(found) >= count else None
 
 
+async def transfer_order(ui, gate, reader, group, direct, root):
+    async def send(room, name):
+        path = root / name
+        path.write_bytes(name.encode())
+        await ui.call("upload", conv=room, path=str(path))
+
+    async def files(room):
+        rows = (await reader.ok("get_messages", conversation=room))["messages"]
+        return [msg["attachment"]["filename"] for msg in rows if msg.get("attachment")]
+
+    for i, action in enumerate(("取消上传", "暂停上传")):
+        first, second, other = [f"{i}-{name}.bin" for name in ("first", "second", "other")]
+        gate.hold.add("begin_attachment")
+        await send(group, first)
+        await gate.caught("begin_attachment")
+        gate.hold.discard("begin_attachment")
+        await send(group, second)
+        await send(direct, other)
+
+        async def crossed():
+            return other in await files(direct)
+
+        async def advanced():
+            return second in await files(group)
+
+        await until(crossed, "另一会话的附件被阻塞")
+        assert second not in await files(group), "同一会话的附件越序送达"
+        tasks = await ui.call("transfers")
+        label = next(x for x in tasks["labels"] if first in x)
+        assert (await ui.call("transfers", label=label, action=action)).get("triggered"), tasks
+        await until(advanced, f"{action}后第二个附件仍被阻塞")
+        await gate.release("begin_attachment")
+        assert first not in await files(group)
+        print(f"PASS {action}前同会话保序，其他会话不受影响，操作后第二个附件送达", flush=True)
+
+
 async def transfers(ui, gate, a, b, g, d, root, db, binary, entry, server):
     async with AsyncExitStack() as stack:
         c = await login(stack, server, "c", "c", True)
@@ -969,6 +1005,9 @@ async def main(root, binary):
                             return
                         if sys.argv[2:] == ["join-requests"]:
                             await join_request_cases(ui, stack, url, a)
+                            return
+                        if sys.argv[2:] == ["transfer-order"]:
+                            await transfer_order(ui, gate, b, g, d, root)
                             return
                         if sys.argv[2:] == ["transfers"]:
                             await transfers(ui, gate, a, b, g, d, root, db, binary, entry, url)
