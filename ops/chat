@@ -1,0 +1,35 @@
+#!/bin/sh
+set -eu
+
+usage() {
+    printf '%s\n' \
+        'chat server  cpp|rust <port> <max-connections> <sqlite-file> [--bind IP] [--tls-cert FILE --tls-key FILE]' \
+        'chat desktop cpp|rust [ws://host:port/ws]'
+}
+
+case ${1-} in
+    -h|--help) usage; exit 0 ;;
+esac
+client=
+case "${1-}/${2-}" in
+    server/cpp)   program=server ;;
+    server/rust)  program=chat-server ;;
+    desktop/cpp)  program=chat-qt; client=qt ;;
+    desktop/rust) program=chat-desktop; client=iced ;;
+    *) usage >&2; exit 2 ;;
+esac
+shift 2
+
+root=$(CDPATH="" cd -P "$(dirname "$0")" && pwd)
+if [ -f "$root/../Cargo.toml" ] && [ -f "$root/../CMakeLists.txt" ] && [ "${root##*/}" = ops ]; then
+    build=${CHAT_BUILD_DIR:-"$root/../build"}
+    case "$program" in
+        server) exec "$build/server" "$@" ;;
+        chat-qt) exec "$build/qt/client" "$@" ;;
+        *) exec "${CARGO_TARGET_DIR:-$root/../target}/release/$program" "$@" ;;
+    esac
+fi
+if [ -n "$client" ] && [ -f "$root/.updates/$program/state.json" ]; then
+    exec "$root/chat-update" --root "$root" run "$client" -- "$@"
+fi
+exec "$root/$program" "$@"

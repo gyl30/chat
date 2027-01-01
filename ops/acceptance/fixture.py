@@ -96,11 +96,11 @@ async def restartable_fixture(binary=None, stderr=None, *, storage=None, max_que
                 code = await asyncio.wait_for(server.wait(), 10)
                 assert code == 0 or (os.name == "nt" and code == 1), code
 
-        async def restart():
+        async def restart(next_binary=None):
             nonlocal server
             await stop()
             server = await asyncio.create_subprocess_exec(
-                binary or os.environ.get("CHAT_TEST_SERVER", "build/server"),
+                next_binary or binary or os.environ.get("CHAT_TEST_SERVER", "build/server"),
                 str(port), "16", str(db), env=env, stdout=asyncio.subprocess.DEVNULL, stderr=stderr,
             )
             for _ in range(200):

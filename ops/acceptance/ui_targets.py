@@ -640,7 +640,7 @@ async def run(args, storage=None):
                         await exercise(args, proc, gate, writer, reader, direct, group, channel, peers)
                         if args.check_sending:
                             from ui_sending import check_replay
-                            await check_replay(gate, proxy, group, restart, login, xdo)
+                            await check_replay(gate, proxy, group, lambda: restart(args.restart_server), login, xdo)
                         if args.check_recent or args.check_registration:
                             accounts = ["b", "a"] if args.check_recent else ["newuser"]
                             expected = {"accounts": accounts, "server": url}
@@ -708,6 +708,7 @@ if __name__ == "__main__":
     checks.add_argument("--check-rich", action="store_true", help="检查 Markdown 拖选、打开链接和复制代码")
     checks.add_argument("--check-tools", action="store_true", help="检查右键菜单")
     checks.add_argument("--check-desktop", action="store_true", help="在私有 D-Bus 上检查托盘和通知唤回")
+    parser.add_argument("--restart-server", type=Path, help="发送重试时切换到另一个服务端")
     options = parser.parse_args()
     if options.check_history is not None and options.check_history < 1:
         parser.error("历史检查至少需要一轮")

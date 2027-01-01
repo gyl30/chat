@@ -35,7 +35,9 @@ const QT_THEMES: &[&str] = &[
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Client {
+    #[value(alias = "cpp")]
     Qt,
+    #[value(alias = "rust")]
     Iced,
 }
 

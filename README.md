@@ -174,9 +174,20 @@ Windows 构建工作流继续输出原有的 `chat-windows-x64.zip`，另用 Inn
 
 客户端用 `get_messages` 传入 `conversation` 和 `thread`（讨论内任意一条消息的 ID）。每页最多 50 条，按 ID 升序返回。`has_more` 为真时，将本页第一条消息的 ID 作为 `before` 加载上一页。话题查询不能与搜索、分类、增量同步、未读定位或其他方向的游标混用。
 
+## Linux 客户端与服务端切换
+
+构建后使用统一入口 `ops/chat`。两个角色独立选择 `cpp` 或 `rust`，地址、端口、数据库、对象存储和更新目录都可以保持不变。下面示例沿用已配置的 `CHAT_S3_*` 环境。
+
+```bash
+ops/chat server cpp 18080 64 /var/lib/chat-server/chat.sqlite --bind 100.90.77.1
+ops/chat desktop rust ws://100.90.77.1:18080/ws
+```
+
+切换服务端时先停止原进程，等它释放数据库再启动另一个版本。客户端会短暂断线重连。切换桌面端时先让草稿和待发消息同步完成，再关闭原窗口，换用另一个版本登录。
+
 ## Linux 桌面端更新
 
-Qt 和 Iced 可通过 Rust 服务端在 Tailscale 内下载签名更新。新版本在下次启动时试运行，启动失败会自动退回旧版。详见[发布、接入和回退步骤](docs/desktop-updates.md)。
+Qt 和 Iced 均可通过 C++ 或 Rust 服务端在 Tailscale 内下载签名更新。新版本在下次启动时试运行，启动失败会自动退回旧版。详见[构建、切换、发布与回退步骤](docs/desktop-updates.md)。
 
 ## Linux 桌面端验收
 
@@ -194,12 +205,15 @@ python3 -B ops/acceptance/ui_suite.py --qt build/qt/client \
 常用的切换和阅读检查可按以下命令单独运行。示例沿用上面的默认程序路径。
 
 ```bash
+python3 -B ops/acceptance/rust_interop.py --cpp build/server --rust target/release/chat-server
 python3 -B ops/acceptance/ui_switch.py
+python3 -B ops/acceptance/ui_suite.py --case sending --server build/server --restart-server target/release/chat-server
 python3 -B ops/acceptance/ui_suite.py --case selection --case rich --case overlays --case offline
 python3 -B ops/acceptance/ui_suite.py --case history --history-rounds 15
 python3 -B ops/acceptance/ui_suite.py --case motion --case idle --case sending
 ```
 
+- `rust_interop.py` 使用同一地址、端口和数据库双向切换服务端，检查更新下载、会话恢复、消息去重、频道、群邀请和 Bot。给 `ui_suite.py --case sending` 加上 `--restart-server` 可以在丢失回执后换用另一个服务端，交换两个路径即可验证反向切换。
 - `ui_switch.py` 在同一临时用户目录按 Qt → Iced → Qt 的顺序启动客户端。它会验证账号和地址、主题、最近表情、发送键，以及两个账号的服务端草稿隔离。每次登录独立完成。
 - `history` 在群聊里预置 3,000 条记录。首轮上翻后反向滚动返回底部，后续轮次点击未读按钮。每轮检查收到新消息时的阅读位置和未读数。输出的 `mapped_ms` 从启动进程计到检测到窗口，`rss_kib` 和 `final_rss_kib` 为轮次前后的常驻内存，`scroll_cpu_ms` 是上翻期间的进程 CPU 时间。`scroll_ms` 包含滚轮事件注入和等待画面稳定的时间，不能用它推算帧率。
 - `motion` 需要 python-xlib。它在上翻期间反复采样消息区的一条窄带，输出采样次数 `samples`、内容变化次数 `changes` 和相邻变化的中位间隔 `median_gap_ms`。窄带可能漏掉局部更新，不能据此计算屏幕帧率。建议在相同机器和输入条件下重复运行，结合 CPU 时间和实际翻页数比较。

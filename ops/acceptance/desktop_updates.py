@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import resource
+import shutil
 import signal
 import socket
 import subprocess
@@ -46,6 +47,9 @@ def exercise(root, updater, server, qt, iced):
     feed.mkdir()
     os.environ.update(HOME=str(root), CHAT_DISABLE_DESKTOP_NOTIFICATIONS="1",
                       CHAT_DISABLE_SYSTEM_TRAY="1", PULSE_SERVER="unix:/nonexistent")
+    launcher = root / "chat"
+    shutil.copy2(Path(__file__).resolve().parents[1] / "chat", launcher)
+    (root / "chat-update").symlink_to(updater)
     command = [updater, "--root", root]
     public = root / "public"
     private = root / "private"
@@ -79,7 +83,11 @@ def exercise(root, updater, server, qt, iced):
         origin = url.replace("ws://", "http://").removesuffix("/ws")
         for client, name, binary in (("qt", "chat-qt", qt), ("iced", "chat-desktop", iced)):
             script(name, 'echo "baseline $1"\nif [ "$1" = hold ]; then exec sleep 30; fi')
-            cli("init", client, "--version", "1", "--server", origin, "--public", public)
+            language = "cpp" if client == "qt" else "rust"
+            desktop = [launcher, "desktop", language]
+            assert subprocess.check_output([*desktop, "two words"], text=True) == "baseline two words\n"
+            cli("init", language, "--version", "1", "--server", origin, "--public", public)
+            assert status(language) == status(client)
             publish(client, 2, binary)
             cli("check", client)
             assert status(client)["pending"] is None
@@ -92,10 +100,10 @@ def exercise(root, updater, server, qt, iced):
                 assert interrupted.returncode == -signal.SIGXFSZ
                 assert status(client)["pending"] is None
                 assert status(client)["highest"] == 1
-            with running([*command, "run", client, "--", "hold"]) as proc:
+            with running([*desktop, "hold"]) as proc:
                 wait(proc, lambda: status(client)["pending"] == 2)
                 assert status(client)["active"] == 1
-            with running([*command, "run", client, "--", url]) as proc:
+            with running([*desktop, url]) as proc:
                 wait(proc, lambda: status(client)["active"] == 2)
                 visible = subprocess.check_output(["xdotool", "search", "--onlyvisible", "--name", "Chat"])
                 assert visible.strip()
