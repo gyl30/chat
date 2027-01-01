@@ -40,18 +40,7 @@ impl App {
                 ..Face::default()
             }
         });
-        let topic_width = kit.width("发起话题", Size::Body, kit.regular_font()) + 36.;
-        let topic = (access == Access::Group && self.can_post_to(self.timeline.id)).then(|| {
-            kit.button("发起话题", Look::Plain)
-                .width(topic_width)
-                .on_press(Action::Show(Dialog::Topic(0)))
-        });
         let width = self.chat_width()
-            - if topic.is_some() {
-                topic_width + gap
-            } else {
-                0.
-            }
             - side
             - SIDE
             - 2. * gap
@@ -76,11 +65,14 @@ impl App {
         );
         self.header(
             container(
-                row![kit.tooltip(avatar, "查看资料"), titles, space::horizontal(),]
-                    .push(topic)
-                    .push(search)
-                    .spacing(gap)
-                    .align_y(Center),
+                row![
+                    kit.tooltip(avatar, "查看资料"),
+                    titles,
+                    space::horizontal(),
+                    search
+                ]
+                .spacing(gap)
+                .align_y(Center),
             )
             .padding(iced::Padding::ZERO.left(side).right(SIDE)),
         )

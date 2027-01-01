@@ -559,18 +559,25 @@ void message_composer::setup_attachment_menu()
     poll->setObjectName(QStringLiteral("createPollAction"));
     auto* topic = attachment_menu_->addAction(QStringLiteral("发起话题"), this, [this]
     {
-        auto const room = conversation_;
+        auto const current = room();
+        if (!current || !current->group())
+            return;
         bool accepted = false;
         QString title;
         do
         {
             title = prompt_text(this, QStringLiteral("发起话题"), QStringLiteral("输入 1 至 100 个字符的标题，将以「# 标题」发到群里"), title, accepted).trimmed();
-            if (!accepted || room != conversation_ || !group_ || !can_send())
+            if (!accepted || current->id != conversation_ || !can_send())
                 return;
         } while (title.isEmpty() || title.toUcs4().size() > 100);
         send_preserving_draft(0, QStringLiteral("# ") + title);
     });
     topic->setObjectName(QStringLiteral("createThreadAction"));
+    connect(attachment_menu_, &QMenu::aboutToShow, topic, [this, topic]
+    {
+        auto const current = room();
+        topic->setVisible(current && current->group());
+    });
     auto update_icons = [file, poll, topic]
     {
         topic->setIcon(svg_icon(u"reply", themed("text_secondary")));

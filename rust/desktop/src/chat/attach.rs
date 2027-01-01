@@ -22,15 +22,23 @@ pub(crate) enum AttachAction {
     Left,
 }
 
-pub(super) fn entries() -> Vec<Entry> {
-    vec![
+pub(super) fn entries(access: Access) -> Vec<Entry> {
+    let mut items = vec![
         Entry::new(
             icon!("attach"),
             "文件",
             Action::Files(files::FileAction::Pick),
         ),
         Entry::new(icon!("poll"), "投票", Action::Show(Dialog::Poll)),
-    ]
+    ];
+    if access == Access::Group {
+        items.push(Entry::new(
+            icon!("reply"),
+            "发起话题",
+            Action::Show(Dialog::Topic(0)),
+        ));
+    }
+    items
 }
 
 impl App {
@@ -53,7 +61,10 @@ impl App {
             }
             AttachAction::Open(turn, spot) => {
                 if turn == self.attach.turn && self.popup.is_none() && self.in_chat() {
-                    return Task::done(Popup::hovering(spot, entries()));
+                    return Task::done(Popup::hovering(
+                        spot,
+                        entries(self.access(self.timeline.id)),
+                    ));
                 }
             }
             AttachAction::Left => self.attach.blocked = false,
@@ -65,6 +76,17 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn topics_are_only_available_in_groups() {
+        let has_topic = |access| {
+            entries(access)
+                .iter()
+                .any(|entry| entry.label() == "发起话题")
+        };
+        assert!(has_topic(Access::Group));
+        assert!(!has_topic(Access::ChannelOwner));
+    }
 
     #[test]
     fn the_menu_opens_once_until_the_pointer_leaves_the_button() {
@@ -87,7 +109,7 @@ mod tests {
         hover(&mut app, true);
         let turn = app.attach.turn;
         assert_eq!(app.attach_update(AttachAction::Open(turn, spot)).units(), 1);
-        let _ = app.update(Popup::hovering(spot, entries()));
+        let _ = app.update(Popup::hovering(spot, entries(Access::Group)));
         hover(&mut app, false);
         let _ = app.update(Action::Escape);
         assert!(app.attach_update(AttachAction::Hover(Some(spot))).units() == 0);

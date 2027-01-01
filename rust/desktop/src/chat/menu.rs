@@ -154,6 +154,13 @@ impl App {
         if writable {
             first.push(Entry::new(icon!("reply"), "回复", Action::Reply(mid)));
         }
+        if self.connected && self.access(self.timeline.id) == Access::Group {
+            first.push(Entry::new(
+                icon!("reply"),
+                "查看话题",
+                Action::Show(Dialog::Topic(mid)),
+            ));
+        }
         if self.editable(m) {
             first.push(Entry::new(
                 icon!("edit"),
@@ -176,13 +183,6 @@ impl App {
                 icon!("forward"),
                 "转发",
                 Action::Show(Dialog::Forward(vec![mid])),
-            ));
-        }
-        if self.access(self.timeline.id) == Access::Group {
-            first.push(Entry::new(
-                icon!("chat"),
-                "查看话题",
-                Action::Show(Dialog::Topic(mid)),
             ));
         }
         first.extend(self.reaction_entry(m, writable));
@@ -494,9 +494,8 @@ mod tests {
         }
         let _ = app.update(Action::Context(10));
         let shown = labels(&app);
-        assert_eq!(shown[..4], ["回复", "编辑", "复制", "转发"]);
+        assert_eq!(shown[..5], ["回复", "查看话题", "编辑", "复制", "转发"]);
         assert_eq!(shown.last(), Some(&"撤回消息"));
-        assert!(shown.contains(&"查看话题"));
         let _ = app.update(Action::Events(vec![Event::Offline]));
         assert_eq!(labels(&app), ["复制"]);
         let _ = app.update(Action::Events(vec![Event::Notification(

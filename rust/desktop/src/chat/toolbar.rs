@@ -253,7 +253,7 @@ impl App {
                 Action::Files(files::FileAction::Pick)
             });
         }
-        let open = |spot| Popup::below(spot, attach::entries());
+        let open = move |spot| Popup::below(spot, attach::entries(access));
         let button = self
             .tool_button(
                 icon,
