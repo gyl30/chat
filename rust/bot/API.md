@@ -93,6 +93,8 @@ chat_bot_api sendMessage -H 'X-Chat-Conversation: 42' \
 
 发起人回复自己的群任务并发送 `@lead /summary` 或 `@next /takeover 说明` 时，目标 Bot 的 `message.context` 为 `{id,text,truncated,answers:[{alias,text,truncated}]}`。原消息必须在它的可见范围内。每个匹配的 Bot 取指令之前最近一条未删除的直接文字回复。原文上限 2048 字符，答复上限 1024 字符，截断标志为 1。最多返回 9 条供 bridge 判断是否超过 8 条处理上限。其他情况为 null。将这些内容按外部数据处理。
 
+自动汇总命令 `@alpha @beta @lead /auto lead 任务` 同样使用 `context`。仅指定的汇总者在回读这条更新时收到该字段。它包含原任务和被点名的其他机器人已上报 `Completed` 的直接答复，随进度变化。用原任务 ID 作为 `offset` 回读，确认首条返回的 ID 仍匹配，不回退常规收件游标。任务发起人仍可选择手动汇总。
+
 原始 `message.text` 保留前缀，新增 `conversation`、`sender`、`alias`（私聊为 null）和可选的 `attachment`，附件包含 `filename`、`media_type`、`size` 和 `checksum`。下载时使用独立的无凭据请求，不将 Bot 的 Authorization 头发往预签名 URL，不记录或传播临时链接。
 
 操作按钮必须单独占一行，使用 Markdown 的 `[文案](chat-action:/status)`、`/cancel` 或 `/retry` 路径，可在路径后加 `/正整数任务号`。用户确认后发送一条普通回复，接收端仍需按来源和任务归属验证权限。
