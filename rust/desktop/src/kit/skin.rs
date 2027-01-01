@@ -12,7 +12,7 @@ pub(super) const fn color(value: u32) -> Color {
     Color::from_rgb8((value >> 16) as u8, (value >> 8) as u8, value as u8)
 }
 
-type Stops = &'static [(f32, u32)];
+pub(super) type Stops = &'static [(f32, u32)];
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Fill {
@@ -107,6 +107,10 @@ impl Plate {
             self.sides.map(color)
         });
         match self.fill {
+            Fill::Down(stops) => Face {
+                art: Some(super::look::Art::Vertical(stops)),
+                ..face
+            },
             Fill::Stripes(first, second) => face.striped(color(first), color(second)),
             Fill::Glow(glow) => face.glowing(*glow),
             _ => face,

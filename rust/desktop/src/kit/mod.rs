@@ -3,6 +3,7 @@ mod area;
 mod dialog;
 mod feedback;
 mod fields;
+mod gradient;
 pub(crate) mod input;
 mod label;
 mod look;

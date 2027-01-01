@@ -31,6 +31,7 @@ pub struct Face {
 /// 线性渐变画不出的图案。
 #[derive(Clone, Copy, Debug)]
 pub enum Art {
+    Vertical(skin::Stops),
     Stripes(Color, Color),
     Glow(Glow),
     Icon(Glyph, f32, Color),
@@ -118,6 +119,30 @@ impl Face {
             };
             renderer.fill_quad(quad, color);
         };
+        if let Some(Art::Vertical(stops)) = self.art
+            && crate::UiScale::factor() == 1.
+            && bounds.height.fract() == 0.
+        {
+            let radius = self.border.radius;
+            let inset = radius
+                .top_left
+                .max(radius.top_right)
+                .max(radius.bottom_left)
+                .max(radius.bottom_right)
+                .max(self.border.width)
+                .min(bounds.width / 2.);
+            for (y, color) in
+                super::gradient::rows(stops, bounds.height as u32, self.border.width as u32)
+            {
+                line(
+                    bounds.x + inset,
+                    bounds.y + y as f32,
+                    bounds.width - 2. * inset,
+                    1.,
+                    color,
+                );
+            }
+        }
         if let Some(Art::Stripes(first, second)) = self.art {
             for row in 0..bounds.height as usize {
                 let color = if row % 2 == 0 { first } else { second };

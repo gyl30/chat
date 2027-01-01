@@ -120,7 +120,7 @@ impl App {
     fn list_hint<'a>(&self, label: &'a str) -> Ui<'a> {
         let kit = self.kit();
         let c = kit.colors();
-        let background = rgb(c.scrim).scale_alpha(0.68);
+        let background = kit.hint_background();
         let radius = f32::from(kit.metrics().radius.pill);
         let label = kit
             .semibold(label, kit::Size::Large)

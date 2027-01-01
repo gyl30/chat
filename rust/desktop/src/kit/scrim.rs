@@ -4,15 +4,19 @@ use iced::Color;
 
 impl Kit {
     pub(crate) fn scrim(self, progress: f32) -> Color {
-        let mut color = scrim(self.skin);
+        let mut color = scrim(self.skin, self.skin.opacity.scrim);
         color.a *= progress;
         color
     }
+
+    pub(crate) fn hint_background(self) -> Color {
+        scrim(self.skin, 0.68)
+    }
 }
 
-fn scrim(theme: &Theme) -> Color {
+fn scrim(theme: &Theme, alpha: f32) -> Color {
     let c = &theme.colors;
-    let opacity = (theme.opacity.scrim * 255.).round() as u16;
+    let opacity = (alpha * 255.).round() as u16;
     let source = c.scrim.channels();
     // Qt 将预乘色和背景分别除以 255 后四舍五入。tiny-skia 的 8 位路径向上取整除以 256。
     let qt = |bg: u8, i: usize| {
@@ -57,13 +61,18 @@ mod tests {
         for mode in chat_theme::Preference::ALL {
             let theme = mode.theme(false);
             let c = &theme.colors;
-            let color = scrim(theme);
-            let alpha = (theme.opacity.scrim * 255.).round() as u16;
-            let mut paint = tiny_skia::Paint::default();
-            paint.set_color(
-                tiny_skia::Color::from_rgba(color.r, color.g, color.b, color.a).unwrap(),
-            );
-            for base in [c.canvas, c.panel, c.surface] {
+            for (base, opacity) in [
+                (c.canvas, 0.68),
+                (c.canvas, theme.opacity.scrim),
+                (c.panel, theme.opacity.scrim),
+                (c.surface, theme.opacity.scrim),
+            ] {
+                let color = scrim(theme, opacity);
+                let alpha = (opacity * 255.).round() as u16;
+                let mut paint = tiny_skia::Paint::default();
+                paint.set_color(
+                    tiny_skia::Color::from_rgba(color.r, color.g, color.b, color.a).unwrap(),
+                );
                 let [r, g, b] = base.channels();
                 let mut pixmap = tiny_skia::Pixmap::new(16, 1).unwrap();
                 pixmap.fill(tiny_skia::Color::from_rgba8(r, g, b, 255));
@@ -78,7 +87,11 @@ mod tests {
                     let bg = u16::from(base.channels()[i]);
                     ((src * alpha + 127) / 255 + (bg * (255 - alpha) + 127) / 255) as u8
                 });
-                assert_eq!(&pixmap.data()[..3], &expected, "{mode:?} {base:?}");
+                assert_eq!(
+                    &pixmap.data()[..3],
+                    &expected,
+                    "{mode:?} {base:?} {opacity}"
+                );
             }
         }
     }
