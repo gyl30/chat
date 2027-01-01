@@ -31,6 +31,7 @@ pub(crate) use rim::Input;
 pub(crate) use rows::{Line, Person, presence_dot};
 pub(crate) use scroll::Place;
 pub(crate) use text::{LINE, Size};
+pub(crate) use tip::{DELAY as TIP_DELAY, InlineTip};
 
 use crate::appearance::rgb;
 use iced::{

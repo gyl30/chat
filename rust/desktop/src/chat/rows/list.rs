@@ -2,7 +2,7 @@ use super::{Event as RowEvent, Gesture, Part, Row, Target, body::Position, bubbl
 use crate::{
     Action,
     appearance::rgb,
-    kit::{Kit, Size, Spot, input::window_offset},
+    kit::{InlineTip, Kit, Spot, TIP_DELAY, input::window_offset},
     reading,
     records::card::{Choice, Mark},
 };
@@ -17,18 +17,16 @@ use iced::{
         layout::{Limits, Node},
         mouse, overlay,
         renderer::{self, Quad},
-        text::{Paragraph as _, Renderer as _},
         widget::{Operation, Tree, tree},
     },
-    border, keyboard, window,
+    keyboard, window,
 };
 use std::{
     cell::{Cell, OnceCell},
     collections::HashMap,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
-const TIP_DELAY: Duration = Duration::from_millis(700);
 const DRAG_DISTANCE: f32 = 10.;
 
 /// 整个消息列表。每行的排版保存在控件状态里，内容不变就不重新计算，
@@ -110,7 +108,7 @@ struct Tip {
     text: String,
     at: Point,
     due: Instant,
-    label: Option<Paragraph>,
+    label: Option<InlineTip>,
 }
 
 impl<'a> List<'a> {
@@ -614,8 +612,7 @@ impl Widget<Action, Theme, Renderer> for List<'_> {
                     && tip.label.is_none()
                 {
                     if tip.due <= *now {
-                        let style = super::scene::Style::new(self.kit, Size::Body);
-                        tip.label = Some(style.wrapped(&tip.text, 480.));
+                        tip.label = Some(InlineTip::new(self.kit, std::mem::take(&mut tip.text)));
                         shell.invalidate_layout();
                         shell.request_redraw();
                     } else {
@@ -725,70 +722,8 @@ impl Widget<Action, Theme, Renderer> for List<'_> {
         _: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Action, Theme, Renderer>> {
-        let tip = tree.state.downcast_ref::<State>().tip.as_ref()?;
-        let label = tip.label.as_ref()?;
-        Some(overlay::Element::new(Box::new(Bubble {
-            kit: self.kit,
-            label,
-            at: tip.at + translation,
-        })))
-    }
-}
-
-/// 跟随指针的说明文字。
-struct Bubble<'a> {
-    kit: Kit,
-    label: &'a Paragraph,
-    at: Point,
-}
-
-const TIP_PADDING: Vector = Vector::new(10., 6.);
-
-impl overlay::Overlay<Action, Theme, Renderer> for Bubble<'_> {
-    fn layout(&mut self, _: &Renderer, window: Extent) -> Node {
-        let text = self.label.min_bounds();
-        let size = Extent::new(
-            text.width.ceil() + 2. * TIP_PADDING.x,
-            text.height + 2. * TIP_PADDING.y,
-        );
-        let below = self.at + Vector::new(2., 16.);
-        let y = if below.y + size.height > window.height {
-            self.at.y - size.height - 4.
-        } else {
-            below.y
-        };
-        Node::new(size).move_to(Point::new(
-            below.x.min(window.width - size.width).max(0.),
-            y.max(0.),
-        ))
-    }
-
-    fn draw(
-        &self,
-        renderer: &mut Renderer,
-        _: &Theme,
-        _: &renderer::Style,
-        layout: Layout<'_>,
-        _: mouse::Cursor,
-    ) {
-        let c = self.kit.colors();
-        let bounds = layout.bounds();
-        renderer.fill_quad(
-            Quad {
-                bounds,
-                border: border::rounded(self.kit.metrics().radius.medium)
-                    .width(1)
-                    .color(rgb(c.border)),
-                ..Default::default()
-            },
-            rgb(c.panel),
-        );
-        renderer.fill_paragraph(
-            self.label,
-            bounds.position() + TIP_PADDING,
-            rgb(c.text),
-            bounds,
-        );
+        let tip = tree.state.downcast_mut::<State>().tip.as_mut()?;
+        Some(tip.label.as_mut()?.overlay(tip.at + translation))
     }
 }
 

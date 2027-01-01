@@ -11,8 +11,28 @@ use x11rb::{
     rust_connection::RustConnection,
 };
 
-static SERVER: LazyLock<Option<RustConnection>> =
-    LazyLock::new(|| Some(x11rb::connect(None).ok()?.0));
+static SERVER: LazyLock<Option<(RustConnection, usize)>> =
+    LazyLock::new(|| x11rb::connect(None).ok());
+
+/// Qt 仅在 X11 合成管理器接管当前屏幕时给菜单添加阴影。
+pub fn menu_shadows() -> bool {
+    static ENABLED: LazyLock<bool> = LazyLock::new(|| {
+        let Some((server, screen)) = SERVER.as_ref() else {
+            return false;
+        };
+        compositor_owner(server, *screen).is_ok_and(|owner| owner != x11rb::NONE)
+    });
+    *ENABLED
+}
+
+fn compositor_owner(server: &RustConnection, screen: usize) -> Result<u32, ReplyError> {
+    let name = format!("_NET_WM_CM_S{screen}");
+    let atom = server.intern_atom(true, name.as_bytes())?.reply()?.atom;
+    if atom == x11rb::NONE {
+        return Ok(x11rb::NONE);
+    }
+    Ok(server.get_selection_owner(atom)?.reply()?.owner)
+}
 
 /// `width` 是窗口的逻辑宽度，用来换算圆角的像素。半径为 0 时恢复直角。
 pub fn round_window(window: &(impl HasWindowHandle + ?Sized), width: f32, radius: f32) {
@@ -21,7 +41,7 @@ pub fn round_window(window: &(impl HasWindowHandle + ?Sized), width: f32, radius
         Ok(RawWindowHandle::Xcb(handle)) => handle.window.get(),
         _ => return,
     };
-    if let Some(server) = SERVER.as_ref() {
+    if let Some((server, _)) = SERVER.as_ref() {
         let _ = shape(server, id, width, radius);
     }
 }

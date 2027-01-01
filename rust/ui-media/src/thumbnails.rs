@@ -58,7 +58,7 @@ pub fn picture(message: &Value) -> Option<Status> {
     })
 }
 
-/// 居中放在透明画布上的图片，画布为 `SIZE` 的两倍，适合高分屏。
+/// 保留原图比例，最长边按图片框的两倍像素采样，居中由显示端负责。
 pub struct Thumbnail(RgbaImage);
 
 impl Thumbnail {
@@ -75,10 +75,7 @@ impl Thumbnail {
         } else {
             image.resize_exact(w, h, imageops::FilterType::Triangle)
         };
-        let mut pixels = RgbaImage::new(width, height);
-        let (x, y) = ((width - w) / 2, (height - h) / 2);
-        imageops::replace(&mut pixels, &image.into_rgba8(), x.into(), y.into());
-        Self(pixels)
+        Self(image.into_rgba8())
     }
 
     /// 优先读取本机保存的缩略图，没有时下载原图并保存。
@@ -126,11 +123,19 @@ impl Thumbnail {
         png.into_inner()
     }
 
-    /// 读取 `png` 的结果，尺寸不符时为空。
+    /// 完整解码前检查尺寸。旧版填满透明画布的缓存仍可离线读取。
     pub(crate) fn from_png(png: &[u8]) -> Option<Self> {
+        let (width, height) = image::ImageReader::with_format(Cursor::new(png), ImageFormat::Png)
+            .into_dimensions()
+            .ok()?;
+        if !(1..=PIXELS[0]).contains(&width)
+            || !(1..=PIXELS[1]).contains(&height)
+            || (width != PIXELS[0] && height != PIXELS[1])
+        {
+            return None;
+        }
         let pixels = image::load_from_memory_with_format(png, ImageFormat::Png).ok()?;
-        (pixels.width() == PIXELS[0] && pixels.height() == PIXELS[1])
-            .then(|| Self(pixels.into_rgba8()))
+        Some(Self(pixels.into_rgba8()))
     }
 }
 
@@ -241,7 +246,7 @@ mod tests {
     use image::Rgba;
 
     #[test]
-    fn pictures_keep_their_shape_inside_a_fixed_canvas() {
+    fn cached_thumbnails_keep_the_source_aspect_ratio() {
         let red = Rgba([255, 0, 0, 255]);
         for (source, shown) in [
             ((960, 360), (640, 240)),
@@ -249,12 +254,19 @@ mod tests {
             ((20, 10), (640, 320)),
         ] {
             let image = RgbaImage::from_pixel(source.0, source.1, red);
-            let pixels = Thumbnail::new(image.into()).into_pixels();
-            assert_eq!(pixels.dimensions(), (640, 480));
-            let row = pixels.rows().nth(240).unwrap();
-            assert_eq!(row.filter(|p| **p == red).count(), shown.0);
-            let column = (0..480).filter(|&y| *pixels.get_pixel(320, y) == red);
-            assert_eq!(column.count(), shown.1, "{source:?}");
+            let thumbnail = Thumbnail::new(image.into());
+            let pixels = Thumbnail::from_png(&thumbnail.png()).unwrap().into_pixels();
+            assert_eq!(pixels.dimensions(), shown, "{source:?}");
+            assert!(pixels.pixels().all(|pixel| *pixel == red));
+        }
+    }
+
+    #[test]
+    fn thumbnail_cache_accepts_old_canvases_and_rejects_invalid_sizes() {
+        let png = |w, h| Thumbnail(RgbaImage::new(w, h)).png();
+        assert!(Thumbnail::from_png(&png(640, 480)).is_some());
+        for (w, h) in [(641, 480), (640, 481), (320, 240)] {
+            assert!(Thumbnail::from_png(&png(w, h)).is_none());
         }
     }
 

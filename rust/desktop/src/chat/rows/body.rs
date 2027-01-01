@@ -383,7 +383,7 @@ impl Writer {
         }) = blocks.last()
         {
             // 时间写在文档末尾的空段落上，略低于文档的底边。
-            self.body.height += CODE_MARGIN + 1.;
+            self.body.height += CODE_MARGIN;
             self.body.end = Some((0., y + 10.));
         }
         self.body.width = self.body.width.min(width);
@@ -709,4 +709,32 @@ fn found(areas: &[(Rectangle, String)], point: Point) -> Option<&str> {
         .iter()
         .find(|(area, _)| area.contains(point))
         .map(|(_, text)| text.as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trailing_code_includes_the_separator_only_once() {
+        let mut kit = crate::App::default().kit();
+        kit.skin = chat_theme::Preference::Light.theme(false);
+        let height = |text: &str| {
+            let blocks = chat_ui_media::rich_text::markdown(text);
+            Body::markdown(
+                kit,
+                Scene::default(),
+                Point::ORIGIN,
+                &blocks,
+                &[],
+                500.,
+                false,
+            )
+            .1
+            .height
+        };
+        assert_eq!(height("```rust\nfn main() {}\n```"), 66.);
+        assert_eq!(height("开头\n\n```rust\nlet x = 1;\n```"), 90.);
+        assert_eq!(height("```\nhello\n```\n\n结尾"), 91.);
+    }
 }

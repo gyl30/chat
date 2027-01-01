@@ -637,6 +637,10 @@ impl Kit {
             .width(size.width)
             .height(size.height)
             .style(move |_| container::background(fill).border(edge));
+        #[cfg(target_os = "linux")]
+        if !chat_ui_media::desktop::menu_shadows() {
+            return opaque(panel);
+        }
         opaque(shade.behind(panel))
     }
 }

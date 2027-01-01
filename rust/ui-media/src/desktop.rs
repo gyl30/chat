@@ -9,7 +9,7 @@ pub use activation::ActivationToken;
 #[cfg(target_os = "linux")]
 mod outline;
 #[cfg(target_os = "linux")]
-pub use outline::round_window;
+pub use outline::{menu_shadows, round_window};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum WindowAction {

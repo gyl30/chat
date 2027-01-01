@@ -16,7 +16,7 @@ use iced::{
 };
 use std::time::Duration;
 
-const DELAY: Duration = Duration::from_millis(700);
+pub(crate) const DELAY: Duration = Duration::from_millis(700);
 /// 提示与指针的距离。
 const OFFSET: Vector = Vector::new(2., 24.);
 /// 右侧放不下时，提示移到指针左边，两者相隔这么远。
@@ -47,6 +47,13 @@ impl Kit {
         if hint.is_empty() {
             return content.into();
         }
+        Element::new(Tip {
+            content: content.into(),
+            hint: self.tip_label(hint, f32::INFINITY),
+        })
+    }
+
+    fn tip_label<'a>(self, hint: std::borrow::Cow<'a, str>, max_width: f32) -> Ui<'a> {
         let c = self.colors();
         let radius = self.metrics().radius.medium;
         let (face, padding) = match self.classic() {
@@ -65,13 +72,36 @@ impl Kit {
             .text(hint, Size::Body)
             .size(13)
             .line_height(iced::Pixels(19.));
-        Element::new(Tip {
-            content: content.into(),
-            hint: container(hint)
-                .padding(padding)
-                .style(move |_| face.container())
-                .into(),
-        })
+        container(hint)
+            .padding(padding)
+            .max_width(max_width)
+            .style(move |_| face.container())
+            .into()
+    }
+}
+
+/// 自绘控件的局部提示，与普通控件共用文字、样式及避让规则。
+pub(crate) struct InlineTip {
+    hint: Ui<'static>,
+    tree: Tree,
+}
+
+impl InlineTip {
+    pub(crate) fn new(kit: Kit, text: String) -> Self {
+        let hint = kit.tip_label(text.into(), 480.);
+        let tree = Tree::new(&hint);
+        Self { hint, tree }
+    }
+
+    pub(crate) fn overlay(
+        &mut self,
+        cursor: Point,
+    ) -> overlay::Element<'_, Action, iced::Theme, iced::Renderer> {
+        overlay::Element::new(Box::new(Shown {
+            hint: &mut self.hint,
+            tree: &mut self.tree,
+            cursor,
+        }))
     }
 }
 

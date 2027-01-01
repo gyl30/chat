@@ -227,7 +227,8 @@ impl Voice<'_> {
         let room = (row.width - BUTTON - GAP - label_width - 8.).max(0.);
         let bars = ((room / 4.) as usize).clamp(1, 48);
         let played = position as f32 / self.duration_ms.max(1) as f32;
-        let middle = row.center_y();
+        // Qt 的 24 像素波形使用 QRect::center，中心在第 12 个像素。
+        let middle = row.center_y().floor() - 1.;
         for bar in 0..bars {
             let sample = self
                 .waveform
@@ -247,12 +248,26 @@ impl Voice<'_> {
             let shape = Path::rounded_rectangle(at, iced::Size::new(2.5, tall), 1.25.into());
             scene.shape(Shape::fill(shape, color));
         }
-        let at = Point::new(
+        let right = area(
             row.x + row.width - width(&label),
-            row.y + ((row.height - height(&label)) / 2.).round(),
+            row.y,
+            width(&label),
+            row.height,
         );
-        scene.paragraph(label, at, rgb(c.text_secondary));
+        scene.centered(label, right, rgb(c.text_secondary));
     }
+}
+
+/// 普通气泡在布局时已限制图片框宽度，频道则可以占用整行。
+fn fitted_picture(frame: Rectangle, ratio: f32) -> Rectangle {
+    let wide = frame.width.min(frame.height * ratio);
+    let tall = wide / ratio;
+    area(
+        frame.x + ((frame.width - wide) / 2.).round(),
+        frame.y + ((frame.height - tall) / 2.).round(),
+        wide,
+        tall,
+    )
 }
 
 /// 图片框。加载前后大小相同，历史消息不会跳动。
@@ -267,16 +282,12 @@ pub fn picture(
     scene.face(frame, 8., rgb(c.subtle));
     if let Some(handle) = handle {
         let ratio = match handle {
-            Handle::Rgba { width, height, .. } if height > 0 => width as f32 / height as f32,
+            Handle::Rgba { width, height, .. } if width > 0 && height > 0 => {
+                width as f32 / height as f32
+            }
             _ => 4. / 3.,
         };
-        let wide = frame.width.min(320.).min(frame.height * ratio);
-        let tall = wide / ratio;
-        let at = Point::new(
-            frame.x + ((frame.width - wide) / 2.).round(),
-            frame.y + ((frame.height - tall) / 2.).round(),
-        );
-        scene.image(handle, area(at.x, at.y, wide, tall));
+        scene.image(handle, fitted_picture(frame, ratio));
         return;
     }
     let label = paragraph(
@@ -292,6 +303,15 @@ pub fn picture(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wide_channel_pictures_use_the_available_frame() {
+        let channel = area(20., 14., 800., 240.);
+        let chat = area(0., 0., 320., 240.);
+        assert_eq!(fitted_picture(channel, 2.), area(180., 14., 480., 240.));
+        assert_eq!(fitted_picture(chat, 2.), area(0., 40., 320., 160.));
+        assert_eq!(fitted_picture(channel, 0.5), area(360., 14., 120., 240.));
+    }
 
     #[test]
     fn transfers_describe_their_direction() {
