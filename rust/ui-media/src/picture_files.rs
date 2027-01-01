@@ -439,6 +439,9 @@ mod tests {
         let files = PictureFiles::new(&root.path().join("a"));
         save(&files, 7, 1);
         save(&files, 7, 3);
+        let source = files.room(7).join("1.jpg");
+        fs::write(&source, b"original").unwrap();
+        let pending = tempfile::NamedTempFile::new_in(files.room(7)).unwrap();
         let started = files.removals(7);
         files.observe(&Event::Notification(
             "conversation_view".into(),
@@ -449,6 +452,8 @@ mod tests {
         files.save(7, 2, &picture(), started).unwrap();
         files.save(7, 4, &picture(), started).unwrap();
         assert!(!saved(&files, 7, 2) && saved(&files, 7, 4));
+        assert_eq!(fs::read(source).unwrap(), b"original");
+        assert!(pending.path().exists());
     }
 
     #[test]
@@ -479,6 +484,33 @@ mod tests {
         files.prune(0).unwrap();
         assert!(!saved(&files, 7, 1));
         assert!(pending.path().exists(), "不能淘汰正在写入的临时文件");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pruning_skips_a_locked_room_to_meet_the_limit() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let files = PictureFiles::new(&root.path().join("a"));
+        save(&files, 7, 1);
+        save(&files, 8, 2);
+        let oldest = fs::File::options()
+            .write(true)
+            .open(files.path(7, 1))
+            .unwrap();
+        oldest
+            .set_modified(SystemTime::now() - Duration::from_secs(30))
+            .unwrap();
+        let size = oldest.metadata().unwrap().len();
+        fs::set_permissions(files.room(7), fs::Permissions::from_mode(0o500)).unwrap();
+        let result = files.prune(size);
+        fs::set_permissions(files.room(7), fs::Permissions::from_mode(0o700)).unwrap();
+        result.unwrap();
+        assert_ne!(
+            saved(&files, 7, 1),
+            saved(&files, 8, 2),
+            "容量只能保留一张图片"
+        );
     }
 
     #[test]
