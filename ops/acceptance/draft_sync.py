@@ -117,4 +117,5 @@ async def main(probe):
     print("PASS drafts sync across devices with last-edit-wins, tombstones, clamped clocks, reply validation and membership cleanup", flush=True)
 
 
-asyncio.run(main(sys.argv[1] if len(sys.argv) > 1 else None))
+if __name__ == "__main__":
+    asyncio.run(main(sys.argv[1] if len(sys.argv) > 1 else None))

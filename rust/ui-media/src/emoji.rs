@@ -72,12 +72,14 @@ pub struct Recent(Vec<&'static str>);
 impl Recent {
     pub fn load() -> Self {
         let mut recent = Self::default();
-        for item in preferences::load::<Vec<String>>(RECENT)
-            .unwrap_or_default()
-            .into_iter()
-            .take(LIMIT)
-            .rev()
-        {
+        let items = match preferences::load::<Vec<String>>(RECENT) {
+            Ok(items) => items,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                preferences::qt::list("emoji/recent")
+            }
+            Err(_) => return recent,
+        };
+        for item in items.into_iter().take(LIMIT).rev() {
             if let Some(value) = CATEGORIES
                 .iter()
                 .flat_map(|(_, _, list)| list.iter().copied())
