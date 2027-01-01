@@ -1,3 +1,5 @@
+mod updates;
+
 use crate::{
     Database, Error, Options, RpcResult,
     account::{self, Client},
@@ -61,6 +63,7 @@ pub async fn serve(options: Options, db: Database) -> Result<(), Box<dyn std::er
     if limit > Semaphore::MAX_PERMITS {
         return Err("max-connections too large".into());
     }
+    let updates = updates::routes(std::env::var_os("CHAT_UPDATE_DIR").map(Into::into), limit)?;
     let slots = Arc::new(Semaphore::new(limit));
     let rejections = Arc::new(Semaphore::new(64));
     let listener = TcpListener::bind((options.bind, options.port.get())).await?;
@@ -78,6 +81,7 @@ pub async fn serve(options: Options, db: Database) -> Result<(), Box<dyn std::er
         next += 1;
         let db = db.clone();
         let tls = tls.clone();
+        let updates = updates.clone();
         let slot = slots.clone().try_acquire_owned().ok().map(Arc::new);
         let overflow = if slot.is_none() {
             let Ok(ticket) = rejections.clone().try_acquire_owned() else {
@@ -97,7 +101,7 @@ pub async fn serve(options: Options, db: Database) -> Result<(), Box<dyn std::er
             let app = if let Some(slot) = slot {
                 let publisher = db.clone();
                 let bots = db.clone();
-                Router::new()
+                updates
                     .route(
                         "/api/v1/channels/{channel}/messages",
                         axum::routing::post(move |path, req| {
