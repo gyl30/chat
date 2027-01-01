@@ -61,8 +61,18 @@ async def run():
         await error(d, "join_group", -32014, token=expiring)
         assert not await respond(4)
         assert not (await owner.ok("get_group_join_requests", conversation=group))["requests"]
+        checkpoint = (await owner.ok("sync", since=0))["revision"]
         await d.ok("join_group", token=permanent)
+        delta = await owner.ok("sync", since=checkpoint)
+        assert any(room["id"] == group and room["join_requests"] == 1 for room in delta["conversations"]), delta
         assert await respond(4)
+        await owner.ok("set_group_join_approval", conversation=group, required=False)
+        for applicant in (member, d):
+            await applicant.ok("leave_group", conversation=group)
+        last = await issue()
+        replies = await asyncio.gather(*(applicant.ask("join_group", token=last) for applicant in (member, d)))
+        assert sum(r.get("result", {}).get("state") == "joined" for r in replies) == 1, replies
+        assert sum(r.get("error", {}).get("code") == -32014 for r in replies) == 1, replies
         result = await manage("inspect")
         assert result["invites"] == []
         assert {e["action"] for e in result["events"]} >= {"ban", "unban", "issue", "accept", "reject", "revoke", "promote"}

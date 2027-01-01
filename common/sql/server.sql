@@ -686,3 +686,11 @@ END;
 CREATE TRIGGER IF NOT EXISTS discard_dissolved_invites AFTER INSERT ON dissolved_groups BEGIN
     DELETE FROM group_invites WHERE conversation_id=NEW.conversation_id;
 END;
+
+-- Reapplying after expiry must advance sync revision and notify moderators again.
+CREATE TRIGGER IF NOT EXISTS replace_expired_group_request BEFORE INSERT ON group_join_requests
+WHEN EXISTS (SELECT 1 FROM group_invite_claims c WHERE c.conversation_id=NEW.conversation_id
+    AND c.user_id=NEW.user_id AND NOT EXISTS (SELECT 1 FROM active_group_invites i WHERE i.token=c.token))
+BEGIN
+    DELETE FROM group_join_requests WHERE conversation_id=NEW.conversation_id AND user_id=NEW.user_id;
+END;
