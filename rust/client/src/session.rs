@@ -96,7 +96,7 @@ pub async fn run(
 async fn call(wire: &mut Wire, method: &str, params: &Value) -> Result<Value> {
     let id = wire.start(method, params).await?;
     loop {
-        let frame = wire.read().await?;
+        let frame = wire.read().await.map_err(|_| Error::Disconnected)?;
         wire.dispatch(frame).await?;
         if let Some(reply) = wire.take_reply(id) {
             return reply.result;
@@ -408,6 +408,7 @@ impl<'a> Session<'a> {
             self.emit(self.whole_list(false)).await?;
         }
         match self.online(wire).await {
+            Err(error @ Error::Transport(_)) => self.emit(Event::Error(error.reason())).await?,
             Err(Error::Disconnected) => {}
             Err(Error::Revoked) => {
                 self.store.forget(false)?;

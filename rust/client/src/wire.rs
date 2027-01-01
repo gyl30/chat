@@ -13,7 +13,7 @@ use tokio::{
 };
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, connect_async,
-    tungstenite::{Error as WsError, Message},
+    tungstenite::{Error as WsError, Message, error::ProtocolError},
 };
 
 const HEARTBEAT: Duration = Duration::from_secs(30);
@@ -21,6 +21,7 @@ const GRACE: Duration = Duration::from_secs(10);
 
 pub enum Error {
     Disconnected,
+    Transport(&'static str),
     Rejected(String),
     Revoked,
     MissingUpload,
@@ -30,6 +31,7 @@ impl Error {
     pub fn reason(self) -> String {
         match self {
             Self::Disconnected => "连接已断开".into(),
+            Self::Transport(reason) => format!("无法连接服务器（{reason}）"),
             Self::Rejected(s) => s,
             Self::MissingUpload => "上传任务不存在或已失效".into(),
             Self::Revoked => "登录状态已失效，请重新登录".into(),
@@ -166,7 +168,19 @@ impl Wire {
         };
         self.idle = Instant::now() + HEARTBEAT;
         self.probing = false;
-        received.and_then(Result::ok).ok_or(Error::Disconnected)
+        match received {
+            Some(Ok(frame)) => Ok(frame),
+            Some(Err(WsError::Protocol(ProtocolError::ResetWithoutClosingHandshake))) => {
+                Err(Error::Transport("eof"))
+            }
+            Some(Err(WsError::Io(error))) => Err(Error::Transport(match error.kind() {
+                std::io::ErrorKind::UnexpectedEof => "eof",
+                std::io::ErrorKind::ConnectionReset => "连接被对方重置",
+                std::io::ErrorKind::TimedOut => "连接超时",
+                _ => "网络连接异常",
+            })),
+            _ => Err(Error::Disconnected),
+        }
     }
 
     async fn next_or_probe(&mut self) -> Result<Option<Result<Message, WsError>>, Error> {

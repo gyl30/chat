@@ -476,6 +476,42 @@ async fn rejection_of_a_forward_poll_or_deleted_peer_does_not_discard_later_repl
 }
 
 #[tokio::test]
+async fn only_an_abrupt_online_disconnect_reports_a_transport_error() {
+    for graceful in [true, false] {
+        with_session(async move |listener, tx, mut rx| {
+            let mut peer = Peer::accept(&listener, "authenticate").await;
+            let sync = peer.request("sync").await;
+            peer.synced(&sync, json!({})).await;
+            ready(&mut rx).await;
+            if graceful {
+                peer.0.close(None).await.unwrap();
+            }
+            drop(peer);
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut resume = Peer(accept_async(socket).await.unwrap());
+            resume.request("resume_session").await;
+            drop(resume);
+            let mut errors = Vec::new();
+            loop {
+                match rx.recv().await.unwrap() {
+                    Event::Error(message) => errors.push(message),
+                    Event::Progress(Progress::Waiting(1)) => break,
+                    _ => {}
+                }
+            }
+            if graceful {
+                assert!(errors.is_empty());
+            } else {
+                assert_eq!(errors, ["无法连接服务器（eof）"]);
+            }
+            tx.send(Command::Logout).await.unwrap();
+            assert!(matches!(event(&mut rx).await, Some(Event::LoggedOut(_))));
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
 async fn offline_retry_is_refused_but_removal_persists_on_reconnect() {
     with_session(async move |listener, tx, mut rx| {
         let mut peer = Peer::accept(&listener, "authenticate").await;
