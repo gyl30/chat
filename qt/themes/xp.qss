@@ -65,7 +65,7 @@ QLabel#toastText[error="true"] {
     color: #FFFFFF;
 }
 
-QDialog QPushButton, QWidget#sidebarSearchPanel QPushButton, QToolButton#unpinMessageButton,
+QDialog QPushButton, QWidget#sidebarSearchPanel QPushButton, QWidget#botCommands QPushButton, QToolButton#unpinMessageButton,
 QPushButton[primary="true"], QDialog#profileDialog QPushButton[primary="true"],
 QPushButton[dialogFooterButton="true"] {
     min-height: ${control.button};
@@ -84,20 +84,20 @@ QPushButton[dialogFooterButton="true"] {
 QPushButton[primary="true"], QDialog#profileDialog QPushButton[primary="true"] {
     border: 2px solid #4A7FD8;
 }
-QDialog QPushButton:hover:enabled, QWidget#sidebarSearchPanel QPushButton:hover:enabled, QToolButton#unpinMessageButton:hover:enabled,
+QDialog QPushButton:hover:enabled, QWidget#sidebarSearchPanel QPushButton:hover:enabled, QWidget#botCommands QPushButton:hover:enabled, QToolButton#unpinMessageButton:hover:enabled,
 QPushButton[primary="true"]:hover:enabled, QDialog#profileDialog QPushButton[primary="true"]:hover:enabled,
 QPushButton[dialogFooterButton="true"]:hover:enabled {
     border-color: #E59700;
     background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
         stop: 0 #FFFFFF, stop: 0.86 #F3F2EE, stop: 1 #E0DBD1);
 }
-QDialog QPushButton:pressed:enabled, QWidget#sidebarSearchPanel QPushButton:pressed:enabled, QToolButton#unpinMessageButton:pressed:enabled,
+QDialog QPushButton:pressed:enabled, QWidget#sidebarSearchPanel QPushButton:pressed:enabled, QWidget#botCommands QPushButton:pressed:enabled, QToolButton#unpinMessageButton:pressed:enabled,
 QPushButton[primary="true"]:pressed:enabled, QDialog#profileDialog QPushButton[primary="true"]:pressed:enabled,
 QPushButton[dialogFooterButton="true"]:pressed:enabled {
     background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
         stop: 0 #D6D0C5, stop: 0.14 #E5E3DB, stop: 1 #F2F1EC);
 }
-QDialog QPushButton:disabled, QWidget#sidebarSearchPanel QPushButton:disabled, QToolButton#unpinMessageButton:disabled,
+QDialog QPushButton:disabled, QWidget#sidebarSearchPanel QPushButton:disabled, QWidget#botCommands QPushButton:disabled, QToolButton#unpinMessageButton:disabled,
 QPushButton[primary="true"]:disabled, QDialog#profileDialog QPushButton[primary="true"]:disabled,
 QPushButton[dialogFooterButton="true"]:disabled {
     color: #ACA899;
@@ -254,7 +254,7 @@ QFrame#conversationHeader, QFrame#chatHeader, QWidget#messageSelectionBar, QWidg
         stop: 0 #FFFFFF, stop: 1 #ECE9D8);
     border-bottom: 1px solid ${border};
 }
-QFrame#inputBar, QFrame#voiceRecordBar, QWidget#replyBar, QWidget#composeImages {
+QFrame#inputBar, QFrame#voiceRecordBar, QWidget#replyBar, QWidget#botCommands, QWidget#composeImages {
     background: ${panel};
     border-top: 1px solid #FFFFFF;
 }

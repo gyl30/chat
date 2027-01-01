@@ -117,7 +117,7 @@ QLabel#toastText[error="true"] {
     color: #FFFFFF;
 }
 
-QDialog QPushButton, QWidget#sidebarSearchPanel QPushButton, QToolButton#unpinMessageButton,
+QDialog QPushButton, QWidget#sidebarSearchPanel QPushButton, QWidget#botCommands QPushButton, QToolButton#unpinMessageButton,
 QPushButton[primary="true"], QDialog#profileDialog QPushButton[primary="true"],
 QPushButton[dialogFooterButton="true"], QPushButton#historyDownButton, QToolButton[profileAction="true"] {
     min-height: ${control.button};
@@ -140,7 +140,7 @@ QPushButton[primary="true"], QDialog#profileDialog QPushButton[primary="true"] {
     background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
         stop: 0 #D2E4FA, stop: 0.5 #8DB9EE, stop: 0.51 #5E9AE6, stop: 1 #A9D0FA);
 }
-QDialog QPushButton:hover:enabled, QWidget#sidebarSearchPanel QPushButton:hover:enabled, QToolButton#unpinMessageButton:hover:enabled,
+QDialog QPushButton:hover:enabled, QWidget#sidebarSearchPanel QPushButton:hover:enabled, QWidget#botCommands QPushButton:hover:enabled, QToolButton#unpinMessageButton:hover:enabled,
 QPushButton[dialogFooterButton="true"]:hover:enabled, QPushButton#historyDownButton:hover:enabled, QToolButton[profileAction="true"]:hover:enabled {
     background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
         stop: 0 #FFFFFF, stop: 0.5 #F7F7F7, stop: 0.51 #EAEAEA, stop: 1 #FAFAFA);
@@ -149,7 +149,7 @@ QPushButton[primary="true"]:hover:enabled, QDialog#profileDialog QPushButton[pri
     background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
         stop: 0 #DDEBFC, stop: 0.5 #9DC4F2, stop: 0.51 #6EA6EB, stop: 1 #B8D9FC);
 }
-QDialog QPushButton:pressed:enabled, QWidget#sidebarSearchPanel QPushButton:pressed:enabled, QToolButton#unpinMessageButton:pressed:enabled,
+QDialog QPushButton:pressed:enabled, QWidget#sidebarSearchPanel QPushButton:pressed:enabled, QWidget#botCommands QPushButton:pressed:enabled, QToolButton#unpinMessageButton:pressed:enabled,
 QPushButton[dialogFooterButton="true"]:pressed:enabled, QPushButton#historyDownButton:pressed:enabled, QToolButton[profileAction="true"]:pressed:enabled {
     background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
         stop: 0 #CFCFCF, stop: 0.5 #C2C2C2, stop: 0.51 #B3B3B3, stop: 1 #D6D6D6);
@@ -158,7 +158,7 @@ QPushButton[primary="true"]:pressed:enabled, QDialog#profileDialog QPushButton[p
     background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
         stop: 0 #9EBFE8, stop: 0.5 #5C8FD6, stop: 0.51 #3A74C8, stop: 1 #7EAEE8);
 }
-QDialog QPushButton:disabled, QWidget#sidebarSearchPanel QPushButton:disabled, QToolButton#unpinMessageButton:disabled,
+QDialog QPushButton:disabled, QWidget#sidebarSearchPanel QPushButton:disabled, QWidget#botCommands QPushButton:disabled, QToolButton#unpinMessageButton:disabled,
 QPushButton[primary="true"]:disabled, QDialog#profileDialog QPushButton[primary="true"]:disabled,
 QPushButton[dialogFooterButton="true"]:disabled, QToolButton[profileAction="true"]:disabled {
     color: #A6A6A6;
@@ -357,7 +357,7 @@ QFrame#conversationHeader, QFrame#chatHeader, QWidget#messageSelectionBar, QWidg
         stop: 0 #E6E6E6, stop: 1 #CFCFCF);
     border-bottom: 1px solid #8F8F8F;
 }
-QFrame#inputBar, QFrame#voiceRecordBar, QWidget#replyBar, QWidget#composeImages {
+QFrame#inputBar, QFrame#voiceRecordBar, QWidget#replyBar, QWidget#botCommands, QWidget#composeImages {
     background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
         stop: 0 #E6E6E6, stop: 1 #D2D2D2);
     border-top: 1px solid #8F8F8F;

@@ -1,15 +1,16 @@
 #include "bot_commands.hpp"
 
 #include <QFile>
-#include <QGridLayout>
+#include <QBoxLayout>
 #include <QPushButton>
 
 bot_commands::bot_commands(QWidget& parent) : QWidget(&parent)
 {
-    auto* grid = new QGridLayout(this);
-    grid->setContentsMargins(10, 5, 10, 5);
-    grid->setSpacing(4);
-    grid->setColumnStretch(3, 1);
+    setObjectName(QStringLiteral("botCommands"));
+    setAttribute(Qt::WA_StyledBackground);
+    auto* rows = new QVBoxLayout(this);
+    rows->setContentsMargins(10, 5, 10, 5);
+    rows->setSpacing(4);
     QFile catalog(QStringLiteral(":/chat/bot_commands.tsv"));
     if (catalog.open(QIODevice::ReadOnly))
     {
@@ -43,7 +44,7 @@ void bot_commands::suggest(QString const& draft, bool direct, bool replying, QSt
     }
     prefix_ = draft.left(slash);
     auto const query = draft.mid(slash);
-    auto* grid = static_cast<QGridLayout*>(layout());
+    auto* rows = static_cast<QVBoxLayout*>(layout());
     int count = 0;
     for (auto* button : buttons_)
     {
@@ -51,7 +52,17 @@ void bot_commands::suggest(QString const& draft, bool direct, bool replying, QSt
         button->setVisible(match);
         if (match)
         {
-            grid->addWidget(button, count / 3, count % 3);
+            auto const line = count / 3;
+            if (line == rows->count())
+            {
+                auto* row = new QHBoxLayout;
+                row->setAlignment(Qt::AlignLeft);
+                row->setSpacing(4);
+                rows->addLayout(row);
+            }
+            auto* row = static_cast<QHBoxLayout*>(rows->itemAt(line)->layout());
+            if (row->indexOf(button) != count % 3)
+                row->insertWidget(count % 3, button);
             only_ = button;
             ++count;
         }

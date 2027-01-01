@@ -119,7 +119,7 @@ QMainWindow {
             border-radius: ${radius.medium};
             padding: 6px;
         }
-        QDialog QPushButton, QWidget#sidebarSearchPanel QPushButton, QToolButton#unpinMessageButton {
+        QDialog QPushButton, QWidget#sidebarSearchPanel QPushButton, QWidget#botCommands QPushButton, QToolButton#unpinMessageButton {
             min-height: ${control.button};
             padding: 0 12px;
             background: ${surface};
@@ -127,16 +127,16 @@ QMainWindow {
             border: 1px solid ${input_border};
             border-radius: ${radius.medium};
         }
-        QDialog QPushButton:hover:enabled, QWidget#sidebarSearchPanel QPushButton:hover:enabled, QToolButton#unpinMessageButton:hover:enabled {
+        QDialog QPushButton:hover:enabled, QWidget#sidebarSearchPanel QPushButton:hover:enabled, QWidget#botCommands QPushButton:hover:enabled, QToolButton#unpinMessageButton:hover:enabled {
             background: ${canvas_hover};
         }
-        QDialog QPushButton:pressed:enabled, QWidget#sidebarSearchPanel QPushButton:pressed:enabled, QToolButton#unpinMessageButton:pressed:enabled {
+        QDialog QPushButton:pressed:enabled, QWidget#sidebarSearchPanel QPushButton:pressed:enabled, QWidget#botCommands QPushButton:pressed:enabled, QToolButton#unpinMessageButton:pressed:enabled {
             background: ${selected};
         }
-        QDialog QPushButton[keyboardFocus="true"], QWidget#sidebarSearchPanel QPushButton[keyboardFocus="true"], QToolButton#unpinMessageButton[keyboardFocus="true"] {
+        QDialog QPushButton[keyboardFocus="true"], QWidget#sidebarSearchPanel QPushButton[keyboardFocus="true"], QWidget#botCommands QPushButton[keyboardFocus="true"], QToolButton#unpinMessageButton[keyboardFocus="true"] {
             border-color: ${focus};
         }
-        QDialog QPushButton:disabled, QWidget#sidebarSearchPanel QPushButton:disabled, QToolButton#unpinMessageButton:disabled {
+        QDialog QPushButton:disabled, QWidget#sidebarSearchPanel QPushButton:disabled, QWidget#botCommands QPushButton:disabled, QToolButton#unpinMessageButton:disabled {
             color: ${text_muted};
             border-color: ${border};
         }
@@ -548,7 +548,7 @@ QMainWindow {
         QScrollBar::add-page, QScrollBar::sub-page {
             background: transparent;
         }
-        QFrame#inputBar, QFrame#voiceRecordBar, QWidget#replyBar, QWidget#composeImages, QLabel#groupSpeechNotice {
+        QFrame#inputBar, QFrame#voiceRecordBar, QWidget#replyBar, QWidget#botCommands, QWidget#composeImages, QLabel#groupSpeechNotice {
             background: ${panel};
             border-top: 1px solid ${border};
         }
