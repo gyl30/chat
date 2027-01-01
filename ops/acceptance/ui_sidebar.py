@@ -4,6 +4,7 @@ from desktop import until
 
 
 async def check_search(writer, direct, group, controls, click, type_text, xdo, capture, gate):
+    messages = await seed_navigation(writer, direct)
     await writer.ok("send_message", conversation=group, client_id=9120, text="oldfind")
     match = await writer.ok("send_message", conversation=direct, client_id=9121, text="quickfind")
     await writer.ok("send_message", conversation=direct, client_id=9122, text="latest message")
@@ -31,11 +32,11 @@ async def check_search(writer, direct, group, controls, click, type_text, xdo, c
     assert requests[0]["conversation"] == direct and requests[0]["around"] == match["id"], requests
     await capture("quick-located")
     print("PASS 侧栏跨会话全文检索、忽略旧结果、回车定位非末条消息")
-    await check_navigation(writer, direct, type_text, xdo, gate, capture)
+    await check_navigation(messages, direct, type_text, xdo, gate, capture)
     print("PASS 新会话限定搜索、跨页 F3 和 Shift+F3、首尾不回绕")
 
 
-async def check_navigation(writer, room, type_text, xdo, gate, capture):
+async def seed_navigation(writer, room):
     messages = []
     gap_beyond_cache = 350
     for i in range(52):
@@ -43,7 +44,10 @@ async def check_navigation(writer, room, type_text, xdo, gate, capture):
         messages.append(row["id"])
         for j in range(gap_beyond_cache if i < 3 else 0):
             await writer.ok("send_message", conversation=room, client_id=9300 + gap_beyond_cache * i + j, text="other")
-    messages.reverse()
+    return messages[::-1]
+
+
+async def check_navigation(messages, room, type_text, xdo, gate, capture):
     await asyncio.sleep(.6)
     start = len(gate.messages)
 
@@ -96,9 +100,10 @@ async def check_posting(writer, reader, direct, controls, click, type_text, xdo,
     await type_text("draft")
 
     async def block(enabled):
-        start = len(gate.messages)
+        gate.hold.add("blocks_changed")
         await reader.ok("block_user" if enabled else "unblock_user", user=1)
-        await until(lambda: requested("list_blocked_users", start=start), "没有刷新黑名单")
+        await gate.caught("blocks_changed")
+        await gate.release("blocks_changed")
         await capture("blocked" if enabled else "unblocked")
 
     await block(True)

@@ -80,6 +80,9 @@ class Desktop:
         env.pop("CHAT_DISABLE_DESKTOP_NOTIFICATIONS", None)
         env.pop("CHAT_DISABLE_SYSTEM_TRAY", None)
         env["DBUS_SESSION_BUS_ADDRESS"] = self.address
+        qt = Path(env["XDG_CONFIG_HOME"]) / "chat"
+        qt.mkdir(exist_ok=True)
+        (qt / "chat_qt.conf").write_text("[window]\nclose_behavior=tray\n")
         config = Path(env["XDG_CONFIG_HOME"]) / "chat-rust"
         config.mkdir(exist_ok=True)
         (config / "close-to-tray.json").write_text("true")

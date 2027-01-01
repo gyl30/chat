@@ -588,7 +588,10 @@ async def run(args, storage=None):
                            PULSE_SERVER="unix:/nonexistent")
                 env.pop("WAYLAND_DISPLAY", None)
                 if args.check_rich:
-                    browser = Path(data) / "browser"
+                    tools = Path(data) / "bin"
+                    tools.mkdir()
+                    browser = tools / "xdg-open"
+                    env["PATH"] = str(tools) + os.pathsep + env["PATH"]
                     browser.write_text(f'#!/bin/sh\nprintf %s "$1" > "{data}/opened"\n')
                     browser.chmod(0o755)
                     env["BROWSER"] = str(browser)
