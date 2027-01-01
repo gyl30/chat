@@ -1,4 +1,4 @@
-use super::queue::{Origin, Task};
+use super::queue::{Origin, Phase, Task};
 use crate::api::{Bot, Edit};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -31,6 +31,7 @@ pub(super) struct Webhook {
     #[serde(default)]
     require_approval: bool,
     webhook: String,
+    timeout_seconds: Option<u64>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -63,7 +64,39 @@ impl Session {
         }
     }
 
+    fn timeout_seconds(&self) -> u64 {
+        match self {
+            Self::Local(program) => program.timeout_seconds.unwrap_or(300),
+            Self::Callback(callback) => callback.timeout_seconds.unwrap_or(30),
+        }
+    }
+
+    pub fn failure(&self, error: &anyhow::Error) -> (Phase, String) {
+        if error.is::<tokio::time::error::Elapsed>()
+            || error
+                .downcast_ref::<reqwest::Error>()
+                .is_some_and(reqwest::Error::is_timeout)
+        {
+            return (
+                Phase::TimedOut,
+                format!(
+                    "任务超时，已超过 {} 秒。重试前请先确认任务是否已生效。",
+                    self.timeout_seconds()
+                ),
+            );
+        }
+        let message = match self {
+            Self::Local(_) => "Agent 执行失败。请检查本机程序的配置、权限和输出格式。",
+            Self::Callback(_) => "本机回调失败。请检查回调服务状态和响应格式。",
+        };
+        (Phase::Failed, message.into())
+    }
+
     pub fn validate(&self) -> Result<()> {
+        ensure!(
+            (1..=86400).contains(&self.timeout_seconds()),
+            "timeout_seconds 超出范围"
+        );
         match self {
             Self::Local(program) => program.validate(),
             Self::Callback(callback) => callback.url().map(|_| ()),
@@ -81,13 +114,14 @@ impl Session {
         bot: Bot,
         private: i64,
     ) -> Result<Answer> {
+        let limit = Duration::from_secs(self.timeout_seconds());
         let answer = match self {
             Self::Local(program) => {
                 program
-                    .invoke(&task, thread.as_ref(), &bot, private)
+                    .invoke(&task, thread.as_ref(), &bot, private, limit)
                     .await?
             }
-            Self::Callback(callback) => callback.invoke(&task, private).await?,
+            Self::Callback(callback) => callback.invoke(&task, private, limit).await?,
         };
         ensure!(
             !answer.text.trim().is_empty() && !answer.text.contains('\0'),
@@ -120,7 +154,7 @@ impl Webhook {
         Ok(url)
     }
 
-    async fn invoke(&self, task: &Task, private: i64) -> Result<Answer> {
+    async fn invoke(&self, task: &Task, private: i64, limit: Duration) -> Result<Answer> {
         let sender = match task.origin {
             Origin::Private => None,
             Origin::Group { sender, .. } => Some(sender),
@@ -128,7 +162,7 @@ impl Webhook {
         let mut response = reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(30))
+            .timeout(limit)
             .build()?
             .post(self.url()?)
             .header("Idempotency-Key", format!("bridge-{}", task.id))
@@ -184,9 +218,6 @@ impl Program {
                 "仅 Codex 可指定有效的 thread_id"
             );
         }
-        if let Some(seconds) = self.timeout_seconds {
-            ensure!((1..=86400).contains(&seconds), "timeout_seconds 超出范围");
-        }
         ensure!(
             matches!(self.adapter, Adapter::Text) || self.args.is_empty(),
             "Codex 适配器不接受额外参数"
@@ -200,6 +231,7 @@ impl Program {
         thread: Option<&String>,
         bot: &Bot,
         private: i64,
+        limit: Duration,
     ) -> Result<Answer> {
         let thread = thread.or(match task.origin {
             Origin::Private => self.thread_id.as_ref(),
@@ -312,11 +344,13 @@ impl Program {
             ensure!(child.wait().await?.success(), "Agent 返回失败");
             Ok::<_, anyhow::Error>(())
         };
-        timeout(
-            Duration::from_secs(self.timeout_seconds.unwrap_or(300)),
-            execution,
-        )
-        .await??;
+        match timeout(limit, execution).await {
+            Ok(result) => result?,
+            Err(elapsed) => {
+                let _ = child.kill().await;
+                return Err(elapsed.into());
+            }
+        }
         let output = String::from_utf8(bytes)?;
         let answer = match self.adapter {
             Adapter::Text => Answer {

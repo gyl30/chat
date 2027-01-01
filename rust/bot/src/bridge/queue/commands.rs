@@ -28,7 +28,7 @@ impl Queue {
                 Phase::PendingApproval => pending.push(format!("#{}", task.id)),
                 Phase::Queued | Phase::Approved => queued += 1,
                 Phase::Running => running += 1,
-                Phase::Failed => failed += 1,
+                Phase::Failed | Phase::TimedOut => failed += 1,
                 _ => {}
             }
         }
@@ -62,9 +62,9 @@ impl Queue {
             return "没有匹配的待审批任务。".into();
         };
         if action == "approve" {
-            task.phase = Phase::Approved;
+            task.transition(Phase::Approved);
         } else {
-            task.phase = Phase::Rejected;
+            task.transition(Phase::Rejected);
             task.prompt.clear();
             task.attachment = None;
             if task.origin != Origin::Private {
@@ -120,14 +120,14 @@ impl Queue {
         };
         match action {
             "cancel" if task.phase.active() => {
-                task.phase = Phase::Cancelled;
+                task.transition(Phase::Cancelled);
                 if task.progress.is_some() {
                     self.outbox.push_back(task.reply(task.status()));
                 }
                 Some(task.status())
             }
             "retry" if task.phase.retryable() => {
-                task.phase = Phase::Retried;
+                task.transition(Phase::Retried);
                 let retry = Task {
                     id,
                     phase: Phase::Queued,

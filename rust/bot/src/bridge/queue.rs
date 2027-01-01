@@ -2,7 +2,10 @@ mod commands;
 
 use super::{Config, State, Update};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, VecDeque};
+use std::{
+    collections::{BTreeSet, VecDeque},
+    time::SystemTime,
+};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -43,6 +46,7 @@ pub(super) enum Phase {
     Running,
     Completed,
     Failed,
+    TimedOut,
     Cancelled,
     Retried,
 }
@@ -56,7 +60,7 @@ impl Phase {
     }
 
     fn retryable(self) -> bool {
-        matches!(self, Self::Failed | Self::Cancelled)
+        matches!(self, Self::Failed | Self::TimedOut | Self::Cancelled)
     }
 
     fn label(self) -> &'static str {
@@ -67,6 +71,7 @@ impl Phase {
             Self::Queued => "排队中",
             Self::Running => "执行中",
             Self::Completed => "已完成",
+            Self::TimedOut => "已超时",
             Self::Failed => "失败或中断",
             Self::Cancelled => "已取消",
             Self::Retried => "已重新排队",
@@ -87,6 +92,20 @@ pub(super) struct Task {
 }
 
 impl Task {
+    pub fn transition(&mut self, phase: Phase) {
+        self.phase = phase;
+        eprintln!(
+            "{}",
+            serde_json::json!({
+                "event":"bridge_task",
+                "timestamp_ms":SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis(),
+                "task_id":self.id,
+                "source_id":self.source_id,
+                "phase":phase,
+            })
+        );
+    }
+
     pub fn thread_key(&self) -> String {
         match self.origin {
             Origin::Private => self.session.clone(),
@@ -126,7 +145,7 @@ impl Task {
     }
 
     pub fn request_approval(&mut self, outbox: &mut VecDeque<Reply>) {
-        self.phase = Phase::PendingApproval;
+        self.transition(Phase::PendingApproval);
         if let Origin::Group {
             conversation,
             sender,

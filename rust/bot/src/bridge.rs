@@ -185,7 +185,7 @@ impl State {
             if task.phase == Phase::Queued && config.sessions[&task.session].requires_approval() {
                 task.request_approval(&mut self.queue.outbox);
             } else if task.phase == Phase::Running {
-                task.phase = Phase::Failed;
+                task.transition(Phase::Failed);
                 self.queue
                     .outbox
                     .push_back(task.reply(format!("{INTERRUPTED}\n\n{}", task.status())));
@@ -210,13 +210,13 @@ impl State {
                     .publish(bot, config, true)
                     .await?;
                 if task.progress.is_none() {
-                    task.phase = Phase::Cancelled;
+                    task.transition(Phase::Cancelled);
                     task.prompt.clear();
                     self.save(&config.state)?;
                     continue;
                 }
             }
-            task.phase = Phase::Running;
+            task.transition(Phase::Running);
             let thread = self.threads.get(&task.thread_key()).cloned();
             let job = task.clone();
             self.save(&config.state)?;
@@ -240,18 +240,15 @@ impl State {
                 if let Some(id) = answer.thread_id {
                     self.threads.insert(task.thread_key(), id);
                 }
-                task.phase = Phase::Completed;
+                task.transition(Phase::Completed);
                 task.prompt.clear();
                 task.attachment = None;
                 answer.text
             }
             Err(e) => {
-                eprintln!("处理消息 {} 时出错，{e}", task.id);
-                task.phase = Phase::Failed;
-                format!(
-                    "Agent 执行失败或超时。请在本机检查任务状态。\n\n{}",
-                    task.status()
-                )
+                let (phase, message) = config.sessions[&task.session].failure(&e);
+                task.transition(phase);
+                format!("{message}\n\n{}", task.status())
             }
         };
         self.queue.outbox.push_back(task.reply(text));
