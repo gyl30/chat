@@ -385,7 +385,8 @@ fn delete_account(ctx: &mut Context<'_>) -> RpcResult {
     audience.extend(&peers);
     ctx.notify(peers, "friendship", Value::Null);
     ctx.revoked = ids("DELETE FROM login_sessions WHERE user_id=? RETURNING id")?;
-    let groups=db.prepare("SELECT c.id,c.owner_id=?1,(SELECT user_id FROM conversation_members WHERE c.kind='group' AND conversation_id=c.id AND user_id<>?1 ORDER BY is_admin DESC,rowid LIMIT 1)
+    let groups=db.prepare("SELECT c.id,c.owner_id=?1,(SELECT user_id FROM conversation_members s WHERE c.kind='group' AND s.conversation_id=c.id AND s.user_id<>?1
+            AND NOT EXISTS(SELECT 1 FROM bots WHERE user_id=s.user_id) ORDER BY s.is_admin DESC,s.rowid LIMIT 1)
         FROM conversations c JOIN conversation_members m ON c.id=m.conversation_id WHERE m.user_id=?1 AND c.kind IN ('group','channel')")?
         .query_map([u],|r|Ok((r.get(0)?,r.get::<_,bool>(1)?,r.get::<_,Option<i64>>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for (group, owner, next) in groups {

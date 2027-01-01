@@ -22,6 +22,7 @@ sqlite_error leave_conversations(sqlite_database& db, std::int64_t user, account
         db,
         R"SQL(
         SELECT c.id,c.owner_id=?1,(SELECT s.user_id FROM conversation_members s WHERE c.kind='group' AND s.conversation_id=c.id AND s.user_id<>?1
+                                   AND NOT EXISTS(SELECT 1 FROM bots WHERE user_id=s.user_id)
                                    ORDER BY s.is_admin DESC,s.rowid LIMIT 1)
         FROM conversation_members m JOIN conversations c ON c.id=m.conversation_id AND c.kind IN ('group','channel')
         WHERE m.user_id=?1 ORDER BY c.id
