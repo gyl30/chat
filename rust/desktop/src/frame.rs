@@ -227,11 +227,10 @@ impl App {
                 login_gradient(&self.skin().colors, self.window.height),
                 window
             ]
+        } else if login {
+            stack![window.style(|theme| container::background(rgb(skin(theme).colors.panel)))]
         } else {
-            stack![window.style(move |theme| {
-                let colors = &skin(theme).colors;
-                container::background(rgb(if login { colors.panel } else { colors.canvas }))
-            })]
+            stack![window]
         };
         if !SYSTEM_BAR && !self.maximized {
             let sizes = &self.skin().metrics.window;
