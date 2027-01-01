@@ -29,11 +29,11 @@ impl App {
             return workspace;
         }
         let kit = self.kit();
-        let (color, alpha) = (rgb(kit.colors().scrim), kit.skin.opacity.scrim);
+        let color = kit.scrim(fade.value());
         let shade = container(space::horizontal())
             .width(Fill)
             .height(Fill)
-            .style(move |_| container::background(color.scale_alpha(alpha * fade.value())));
+            .style(move |_| container::background(color));
         let shade = mouse_area(shade).on_press(Action::Sidebar(SidebarAction::Drawer(false)));
         let sheet = container(opaque(self.drawer_sheet()))
             .id(DRAWER)

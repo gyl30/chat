@@ -462,12 +462,11 @@ impl App {
         self.behind.set(false);
         if self.shade.visible() {
             let shade = self.shade;
-            let color = rgb(kit.colors().scrim);
-            let alpha = kit.skin.opacity.scrim;
+            let color = kit.scrim(shade.value());
             let scrim = container(space::horizontal())
                 .width(Fill)
                 .height(Fill)
-                .style(move |_| container::background(color.scale_alpha(alpha * shade.value())));
+                .style(move |_| container::background(color));
             let scrim = opaque(mouse_area(scrim).on_press(Action::Close));
             layers = layers.push(animate(scrim, shade, Effect::Fade));
         }

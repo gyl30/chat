@@ -12,6 +12,7 @@ mod panel;
 mod press;
 mod rim;
 mod rows;
+mod scrim;
 mod scroll;
 mod shade;
 mod skin;

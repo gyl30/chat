@@ -102,13 +102,17 @@ pub struct Colors {
 }
 
 impl Colors {
+    const CHANNEL_TINTS: [u32; 7] = [
+        0x577fa3, 0x9f7951, 0x52897b, 0x8874a3, 0x788954, 0xa3737c, 0x478997,
+    ];
+    pub fn channel_backgrounds(&self) -> impl Iterator<Item = Rgb> {
+        (0..Self::CHANNEL_TINTS.len()).map(|i| self.channel_background(i))
+    }
+
     pub fn channel_background(&self, position: usize) -> Rgb {
         const ALPHA: u16 = 20;
-        const TINTS: [u32; 7] = [
-            0x577fa3, 0x9f7951, 0x52897b, 0x8874a3, 0x788954, 0xa3737c, 0x478997,
-        ];
         let base = self.surface.channels();
-        let tint = Rgb(TINTS[position % TINTS.len()]).channels();
+        let tint = Rgb(Self::CHANNEL_TINTS[position % Self::CHANNEL_TINTS.len()]).channels();
         let [r, g, b] = std::array::from_fn(|i| {
             let sum = u16::from(base[i]) * (255 - ALPHA) + u16::from(tint[i]) * ALPHA;
             ((sum + 127) / 255) as u8
