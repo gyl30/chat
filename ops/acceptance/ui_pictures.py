@@ -4,7 +4,7 @@ import subprocess
 from captions import upload
 from desktop import until
 from ui_capture import require_xvfb
-from ui_sending import timeline
+from ui_sending import WIDTH, timeline
 
 
 @contextmanager
@@ -35,11 +35,10 @@ def painted(rgb):
 
 
 def changed_area(before, after):
-    width = 700
     pixels = [i for i in range(0, len(before), 3)
               if max(abs(a - b) for a, b in zip(before[i:i + 3], after[i:i + 3])) > 24]
-    columns = [i // 3 % width for i in pixels]
-    rows = [i // 3 // width for i in pixels]
+    columns = [i // 3 % WIDTH for i in pixels]
+    rows = [i // 3 // WIDTH for i in pixels]
     return min(columns), min(rows), max(columns) + 1, max(rows) + 1
 
 

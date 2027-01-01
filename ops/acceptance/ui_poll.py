@@ -2,19 +2,19 @@ from desktop import until
 
 
 async def check_poll(reader, writer, group, win, click, type_text, xdo, capture, gate):
-    await click((364, 714))
-    await click((609, 663))
-    await click((504, 142))
+    await click((364, 734))
+    await click((405, 690))
     await type_text("When?")
     xdo("key", "Tab")
     await type_text("9,30|10")
     xdo("key", "Tab")
     await type_text("11,00")
-    xdo("mousemove", "--window", win, 396, 216, "mousedown", 1, "sleep", 0.15,
-        "mousemove", "--window", win, 396, 263, "sleep", 0.15, "mouseup", 1)
-    await click((466, 356))
+    xdo("mousemove", "--window", win, 419, 298, "mousedown", 1, "sleep", 0.15,
+        "mousemove", "--window", win, 419, 330, "sleep", 0.15,
+        "mousemove", "--window", win, 419, 362, "sleep", 0.15, "mouseup", 1)
+    await click((756, 597))
     await capture("poll-form")
-    await click((421, 396))
+    await click((764, 669))
 
     async def posted():
         rows = (await writer.ok("get_messages", conversation=group))["messages"]
@@ -32,15 +32,17 @@ async def check_poll(reader, writer, group, win, click, type_text, xdo, capture,
         rows = (await reader.ok("get_messages", conversation=group))["messages"]
         return next(m["poll"]["selection"] for m in rows if m["id"] == poll["id"])
 
-    await click((970, 355))
-    await click((968, 392))
+    await click((870, 374))
+    await click((870, 415))
     await capture("poll-choices")
     assert not votes() and await selection() == 0, "多选尚未确认就提交了投票"
-    await click((966, 447))
+    await click((925, 461))
     await until(selection, "其他设备未收到多选结果")
     await capture("poll-voted")
     assert votes() == [3] and await selection() == 3
-    await click((950, 422))
+    xdo("mousemove", "--window", win, 1040, 318, "click", 3)
+    await capture("poll-menu")
+    await click((1115, 461))
 
     async def retracted():
         return await selection() == 0

@@ -3,20 +3,10 @@ import asyncio
 from websockets.asyncio.server import serve
 
 from desktop import until
-from ui_sending import WIDTH, difference, timeline
+from ui_sending import WIDTH, difference, settled, timeline
 
 COUNT = 70
 PILL = 29 * WIDTH * 3
-
-
-async def settled(win):
-    before = timeline(win)
-    while True:
-        await asyncio.sleep(0.4)
-        after = timeline(win)
-        if difference(before, after) < 50:
-            return after
-        before = after
 
 
 async def scroll(win, xdo, button):
@@ -67,8 +57,9 @@ async def check_offline(win, writer, group, controls, click, type_text, xdo, cap
         await until(lambda: calls("sync"), "没有重新连接")
         assert calls("sync")[0]["since"] > 0, "重新读取了整个会话列表"
         await until(lambda: difference(before, timeline(win)) > 300, "没有显示离线期间的消息")
-        pages = [p for p in calls("get_messages") if p["conversation"] == group]
-        assert pages and all(p.get("since", 0) > 0 for p in pages), pages
+        pages = await until(lambda: [p for p in calls("get_messages") if p["conversation"] == group],
+                            "重连后没有请求增量消息")
+        assert all(p.get("since", 0) > 0 for p in pages), pages
         await capture("reconnected")
         await click(controls.composer)
         await type_text("back online")

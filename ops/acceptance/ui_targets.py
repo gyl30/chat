@@ -109,7 +109,8 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
     await asyncio.sleep(1)
     await capture("login")
     if args.check_theme:
-        check_theme(win, args.check_theme, ("canvas", "panel"))
+        background = "panel" if args.check_theme in ("xp", "platinum", "aqua") else "canvas"
+        check_theme(win, args.check_theme, (background, "surface", "accent"))
     if args.check_registration:
         await click(controls.username)
         await type_text("previous")
@@ -356,12 +357,19 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
     assert not requested("get_messages", start=start), "主菜单开启时切换了会话"
     xdo("key", "Escape")
     await asyncio.sleep(0.35)
+    from ui_selection import choose_incoming
+    emoji_button = (1107, 734)
     for point, label, client_id in [
         ((435, 180), "选中消息", 2007),
-        ((363, 714), "展开附件菜单", 2008),
-        ((1005, 714), "打开表情", 2009),
+        ((363, 734), "展开附件菜单", 2008),
+        (emoji_button, "打开表情", 2009),
     ]:
-        await click(point)
+        if client_id == 2007:
+            idle = header_pixels(win)
+            await choose_incoming(win, xdo, capture, point)
+            await until(lambda: header_pixels(win) != idle, "未进入消息选择状态")
+        else:
+            await click(point)
         if client_id == 2009:
             await capture("emoji")
         await writer.ok("send_message", conversation=group, client_id=client_id, text=label)
@@ -445,10 +453,10 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
     await click(controls.composer)
     await type_text("ab")
     xdo("key", "Left")
-    await click((1005, 714))
-    await click((838, 459))
+    await click(emoji_button)
+    await click((939, 479))
     await capture("animals")
-    await click((718, 498))
+    await click((819, 520))
     xdo("key", "Return")
 
     async def received_emoji():
@@ -456,14 +464,17 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
         return rows[-1]["text"] == "a🐶b" and rows[-1]["from"] == 2
 
     await until(received_emoji, "选择表情后没有在光标处插入并恢复焦点")
-    await click((1005, 714))
+    await click(emoji_button)
     await capture("recent")
     xdo("key", "Escape")
     await asyncio.sleep(0.3)
     await click((32, 59))
-    await click((45, 380))
-    await click((392, 602))
+    await click((45, 262))
+    await click((474, 545))
+    await click((386, 515))
     await capture("settings")
+    xdo("key", "Escape")
+    await asyncio.sleep(0.3)
     xdo("key", "Escape")
     await asyncio.sleep(0.3)
     await click(controls.composer)

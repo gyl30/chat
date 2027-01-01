@@ -37,11 +37,12 @@ async def check_search(writer, direct, group, controls, click, type_text, xdo, c
 
 async def check_navigation(writer, room, type_text, xdo, gate, capture):
     messages = []
+    gap_beyond_cache = 350
     for i in range(52):
         row = await writer.ok("send_message", conversation=room, client_id=9200 + i, text=f"findnav {i}")
         messages.append(row["id"])
-        for j in range(150 if i < 3 else 0):
-            await writer.ok("send_message", conversation=room, client_id=9300 + 150 * i + j, text="other")
+        for j in range(gap_beyond_cache if i < 3 else 0):
+            await writer.ok("send_message", conversation=room, client_id=9300 + gap_beyond_cache * i + j, text="other")
     messages.reverse()
     await asyncio.sleep(.6)
     start = len(gate.messages)

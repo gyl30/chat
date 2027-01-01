@@ -7,6 +7,12 @@ from desktop import until
 TEXT_Y = 307
 
 
+async def choose_incoming(win, xdo, capture, point):
+    xdo("mousemove", "--window", win, *point, "click", 3)
+    await capture("menu")
+    xdo("key", "Up", "Return")
+
+
 async def drag_copy(win, xdo, capture, body, start, end, y):
     xdo("mousemove", "--window", win, start, y, "mousedown", 1)
     try:
@@ -49,9 +55,7 @@ async def check_selection(win, writer, group, read, xdo, capture):
     assert header() == idle, "点按气泡误进入了选择状态"
 
     async def choose():
-        xdo("mousemove", "--window", win, 485, TEXT_Y, "click", 3)
-        await capture("menu")
-        xdo("mousemove", "--window", win, 563, TEXT_Y + 246, "click", 1)
+        await choose_incoming(win, xdo, capture, (485, TEXT_Y))
         await until(lambda: header() != idle, "右键菜单没有进入选择状态")
 
     async def leave():

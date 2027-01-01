@@ -29,7 +29,7 @@ async def check_capture(win, xdo, click, capture, requested):
         if key in ("X", "Y")
     }
     bright, red = b"\xff\xe1\x63", b"\xf5\x22\x2d"
-    inside, outside = (20, 400), (20, 830)
+    inside, outside = (display["X"] - 20, 400), (20, 830)
 
     async def screen(*crop):
         await asyncio.sleep(.1)
