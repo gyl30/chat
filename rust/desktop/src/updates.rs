@@ -637,12 +637,7 @@ impl App {
                     self.go_latest();
                 }
             }
-            "pin_group_message" | "unpin_group_message" => {}
-            "hide_conversation" => {
-                if active {
-                    self.close_timeline();
-                }
-            }
+            "hide_conversation" if active => self.close_timeline(),
             _ => {}
         }
         Task::none()

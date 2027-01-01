@@ -1,5 +1,6 @@
 use image::RgbaImage;
 use rfd::AsyncFileDialog;
+use std::io;
 use std::sync::{Arc, Weak};
 
 pub fn dialog(name: &str) -> AsyncFileDialog {
@@ -19,32 +20,33 @@ pub async fn save(
     dialog: AsyncFileDialog,
     image: Arc<RgbaImage>,
     session: Weak<()>,
-) -> Result<bool, ()> {
+) -> io::Result<bool> {
     let Some(file) = dialog.save_file().await else {
         return Ok(false);
     };
-    tokio::task::spawn_blocking(move || write_image(file.path(), &image, session))
-        .await
-        .map_err(|_| ())?
+    tokio::task::spawn_blocking(move || write_image(file.path(), &image, session)).await?
 }
 
-fn write_image(path: &std::path::Path, image: &RgbaImage, session: Weak<()>) -> Result<bool, ()> {
+fn write_image(path: &std::path::Path, image: &RgbaImage, session: Weak<()>) -> io::Result<bool> {
     use image::{DynamicImage, ImageFormat};
     if session.upgrade().is_none() {
         return Ok(false);
     }
-    let format = ImageFormat::from_path(path).map_err(|_| ())?;
+    let format = ImageFormat::from_path(path).map_err(io::Error::other)?;
     let image: DynamicImage = match format {
         ImageFormat::Png => image.clone().into(),
         ImageFormat::Jpeg => DynamicImage::from(image.clone()).into_rgb8().into(),
-        _ => return Err(()),
+        _ => return Err(io::ErrorKind::InvalidInput.into()),
     };
-    let mut temp = tempfile::NamedTempFile::new_in(path.parent().ok_or(())?).map_err(|_| ())?;
-    image.write_to(&mut temp, format).map_err(|_| ())?;
+    let mut temp =
+        tempfile::NamedTempFile::new_in(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    image
+        .write_to(&mut temp, format)
+        .map_err(io::Error::other)?;
     if session.upgrade().is_none() {
         return Ok(false);
     }
-    temp.persist(path).map_err(|_| ())?;
+    temp.persist(path)?;
     Ok(true)
 }
 

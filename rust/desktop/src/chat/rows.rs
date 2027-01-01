@@ -236,7 +236,9 @@ fn same_group(previous: &Value, current: &Value) -> bool {
 fn waveform(voice: &Value) -> Vec<u8> {
     string(&voice["waveform"])
         .as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .filter_map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
         .collect()
 }

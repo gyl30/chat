@@ -83,7 +83,7 @@ fn read(connection: &impl Connection, screen: &Screen, area: Monitor) -> Result<
         )?
         .reply()?
         .data;
-    for pixel in bytes.chunks_exact_mut(4) {
+    for pixel in bytes.as_chunks_mut::<4>().0 {
         if setup.image_byte_order == ImageOrder::MSB_FIRST {
             pixel.reverse();
         }

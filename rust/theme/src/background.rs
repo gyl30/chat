@@ -157,8 +157,9 @@ mod tests {
                 let result = cache.pattern(choice, theme, |w, h, pixels| {
                     assert_eq!((w, h), (tile, tile));
                     assert_eq!(pixels.len(), (w * h * 4) as usize);
-                    assert!(pixels.chunks_exact(4).any(|p| p[3] > 0));
-                    assert!(pixels.chunks_exact(4).any(|p| p[3] == 0));
+                    let (rgba, _) = pixels.as_chunks::<4>();
+                    assert!(rgba.iter().any(|p| p[3] > 0));
+                    assert!(rgba.iter().any(|p| p[3] == 0));
                 });
                 assert_eq!(result.is_some(), choice != Background::Solid);
                 if let Some(layout) = result {

@@ -280,7 +280,10 @@ impl App {
                         Task::perform(
                             annotation::save(dialog, image.clone(), ticket.clone()),
                             move |result| {
-                                Action::Capture(CaptureAction::Saved(done.clone(), result))
+                                Action::Capture(CaptureAction::Saved(
+                                    done.clone(),
+                                    result.map_err(|_| ()),
+                                ))
                             },
                         )
                     },

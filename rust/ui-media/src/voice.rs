@@ -26,9 +26,9 @@ fn ffmpeg() -> Command {
 
 fn waveform(raw: &[u8]) -> String {
     let mut peaks = [0u16; 64];
-    for (i, pair) in raw.chunks_exact(2).enumerate() {
+    for (i, pair) in raw.as_chunks::<2>().0.iter().enumerate() {
         let bucket = i * 64 / (raw.len() / 2);
-        let volume = i16::from_le_bytes([pair[0], pair[1]]).unsigned_abs();
+        let volume = i16::from_le_bytes(*pair).unsigned_abs();
         peaks[bucket] = peaks[bucket].max(volume);
     }
     let loudest = u32::from(*peaks.iter().max().unwrap_or(&1)).max(1);

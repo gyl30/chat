@@ -786,7 +786,6 @@ dependencies = [
  "tokio-stream",
  "unicode-script",
  "unicode-segmentation",
- "unicode-width",
 ]
 
 [[package]]
@@ -827,7 +826,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-rustls",
- "unicode-segmentation",
  "windows-sys 0.61.2",
 ]
 
