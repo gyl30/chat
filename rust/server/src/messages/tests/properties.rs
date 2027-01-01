@@ -81,7 +81,7 @@ proptest! {
         let cleared = cleared * step;
         let (mut state, _inbox) = room();
         let archives = tempfile::tempdir().unwrap();
-        crate::storage::register_functions(&state.db, Some(archives.path().to_owned())).unwrap();
+        crate::storage::register_functions(&state.db, Some(archives.path().canonicalize().unwrap())).unwrap();
         let tx = state.db.transaction().unwrap();
         for id in 2..=rooms {
             tx.execute("INSERT INTO conversations(id,kind,title,owner_id,activity) VALUES(?,'group','x',2,1)", [id]).unwrap();

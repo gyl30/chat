@@ -7,6 +7,7 @@
 #else
 #include <cerrno>
 #include <fcntl.h>
+#include <filesystem>
 #include <sys/file.h>
 #include <unistd.h>
 #endif
@@ -71,7 +72,21 @@ exclusive_file_lock::~exclusive_file_lock()
 
 std::expected<exclusive_file_lock, std::error_code> exclusive_file_lock::acquire(std::string const& path)
 {
-    auto const descriptor = open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    auto descriptor = open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+#if defined(__APPLE__)
+    if (descriptor < 0)
+    {
+        return std::unexpected(std::error_code(errno, std::generic_category()));
+    }
+    close(descriptor);
+    std::error_code error;
+    auto const database = std::filesystem::canonical(path, error);
+    if (error)
+    {
+        return std::unexpected(error);
+    }
+    descriptor = open((database.string() + ".server.lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
+#endif
     if (descriptor < 0)
     {
         return std::unexpected(std::error_code(errno, std::generic_category()));

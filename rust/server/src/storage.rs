@@ -42,6 +42,13 @@ impl Database {
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let lock = options.open(path)?;
+        #[cfg(target_os = "macos")]
+        let lock = {
+            drop(lock);
+            let mut name = path.canonicalize()?.into_os_string();
+            name.push(".server.lock");
+            options.open(name)?
+        };
         #[cfg(windows)]
         lock_server_region(&lock)?;
         #[cfg(not(windows))]
@@ -353,6 +360,20 @@ fn digits<'a>(input: &mut &'a [u8]) -> &'a [u8] {
 mod tests {
     use proptest::prelude::*;
     use rusqlite::StatementStatus;
+
+    #[test]
+    fn only_one_server_can_own_a_database() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("chat.sqlite");
+        let _server = super::Database::start(&path).unwrap();
+        assert!(super::Database::start(&path).is_err());
+        #[cfg(unix)]
+        {
+            let alias = directory.path().join("alias");
+            std::os::unix::fs::symlink(directory.path(), &alias).unwrap();
+            assert!(super::Database::start(&alias.join("chat.sqlite")).is_err());
+        }
+    }
 
     proptest! {
         #[test]
