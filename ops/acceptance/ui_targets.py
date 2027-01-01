@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 from typing import NamedTuple
 
 from websockets.asyncio.server import serve
@@ -83,6 +84,7 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
             return None
 
     win = await until(window, "找不到聊天窗口")
+    startup = time.monotonic() - args.started
     xdo("windowfocus", win)
 
     async def capture(stage):
@@ -194,6 +196,10 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
         print(f"PASS {args.check_theme} 主题")
         return
     await until(read, "打开群聊后未读数未清零")
+    if args.check_history:
+        from ui_history import check_history
+        await check_history(win, proc, group, writer, unread, gate, xdo, capture, startup, args.check_history)
+        return
     if args.check_offline:
         from ui_offline import fill
         args.shown = await fill(win, writer, group, controls, click, xdo, capture)
@@ -554,7 +560,7 @@ async def run(args, storage=None):
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
     server = os.environ.get("CHAT_TEST_SERVER", "target/debug/chat-server")
-    async with fixture(server, storage=storage) as (_, login, writer, reader, direct, _):
+    async with fixture(server, storage=storage) as (db, login, writer, reader, direct, _):
         members = [1]
         peers = []
         if args.check_typing or args.check_receipts or args.check_tools:
@@ -576,6 +582,9 @@ async def run(args, storage=None):
         group = (await reader.ok("create_group", title="产品设计", members=members))["conversation"]
         for i, body in enumerate(["下午一起评审吧。", "新方案放在群文件里了。", "三点见！"]):
             await writer.ok("send_message", conversation=group, client_id=i + 1000, text=body)
+        if args.check_history:
+            from ui_history import seed
+            await seed(db, group, writer, reader)
         gate = Gate(f"ws://127.0.0.1:{writer.ws.remote_address[1]}/ws")
         async with serve(gate.handle, "127.0.0.1", 0) as proxy:
             args.port = proxy.sockets[0].getsockname()[1]
@@ -619,6 +628,7 @@ async def run(args, storage=None):
                     if args.check_offline and args.restarted:
                         proxy.close()
                         await proxy.wait_closed()
+                    args.started = time.monotonic()
                     proc = await asyncio.create_subprocess_exec(args.binary, url, env=env, start_new_session=True)
                     try:
                         await exercise(args, proc, gate, writer, reader, direct, group, channel, peers)
@@ -672,6 +682,8 @@ if __name__ == "__main__":
     checks.add_argument("--check-appearance", action="store_true", help="检查 125% 缩放和青绿聊天背景")
     checks.add_argument("--check-compose", choices=("enter", "ctrl"), help="检查换行与指定发送快捷键")
     checks.add_argument("--check-sending", action="store_true", help="检查待发送消息立即显示和切回会话时的内容")
+    checks.add_argument("--check-history", type=int, nargs="?", const=1, metavar="轮数",
+                        help="验证长会话滚动和阅读位置，采集进程资源")
     checks.add_argument("--check-offline", action="store_true", help="检查离线启动、翻阅本机历史和重连后的增量同步")
     checks.add_argument("--check-theme", choices=THEMES, help="只检查登录和群聊主题，跳过收发流程")
     parser.add_argument("--xvfb", action="store_true", help=argparse.SUPPRESS)
@@ -685,6 +697,8 @@ if __name__ == "__main__":
     checks.add_argument("--check-tools", action="store_true", help="检查右键菜单")
     checks.add_argument("--check-desktop", action="store_true", help="在私有 D-Bus 上检查托盘和通知唤回")
     options = parser.parse_args()
+    if options.check_history is not None and options.check_history < 1:
+        parser.error("历史检查至少需要一轮")
     if not options.xvfb:
         screen = "1920x1200" if options.check_appearance else "1280x840"
         os.execvp("xvfb-run", ["xvfb-run", "-a", "-s", f"-screen 0 {screen}x24 -nolisten tcp",
