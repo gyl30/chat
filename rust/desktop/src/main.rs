@@ -30,15 +30,24 @@ use kit::{Confirm, Prompt};
 use serde_json::{Value, json};
 use sidebar::{Sidebar, SidebarAction};
 use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
 use std::time::Instant;
 
 fn main() -> iced::Result {
-    if let Some((name, value)) = UiScale::window_system_choice() {
-        // SAFETY: 此时还没有启动其他线程。
-        unsafe { std::env::set_var(name, value) };
+    let ready = std::env::var_os("CHAT_UPDATE_READY").map(PathBuf::from);
+    // SAFETY: 此时还没有启动其他线程。
+    unsafe {
+        if ready.is_some() {
+            std::env::remove_var("CHAT_UPDATE_READY");
+        }
+        if let Some((name, value)) = UiScale::window_system_choice() {
+            std::env::set_var(name, value);
+        }
     }
+    let ready = ready.filter(|path| path.is_absolute() && path.ends_with("ready"));
     appearance::prepare_fonts();
-    iced::daemon(App::boot, App::update, App::window_view)
+    let boot = move || App::boot(ready.clone());
+    iced::daemon(boot, App::update, App::window_view)
         .title("Chat")
         .font(include_bytes!("../assets/mask.ttf"))
         .default_font(appearance::default_font())
@@ -325,7 +334,7 @@ fn now() -> i64 {
 }
 
 impl App {
-    fn boot() -> (Self, Task<Action>) {
+    fn boot(ready: Option<PathBuf>) -> (Self, Task<Action>) {
         let (main_window, opened) = iced::window::open(frame::settings());
         let mut app = Self {
             main_window: Some(main_window),
@@ -346,7 +355,12 @@ impl App {
             Task::batch([
                 iced::system::theme().map(Action::SystemTheme),
                 Task::perform(prefers_reduced_motion(), Action::SystemStill),
-                opened.then(move |_| operation::focus(focus)),
+                opened.then(move |_| {
+                    if let Some(path) = &ready {
+                        let _ = std::fs::File::create_new(path);
+                    }
+                    operation::focus(focus)
+                }),
             ]),
         )
     }

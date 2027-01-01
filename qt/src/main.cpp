@@ -2,8 +2,11 @@
 #include <utility>
 
 #include <QApplication>
-#include <QString>
+#include <QFile>
+#include <QFileInfo>
 #include <QMessageBox>
+#include <QString>
+#include <QTimer>
 
 #include "icons.hpp"
 #include "main_window.hpp"
@@ -13,6 +16,11 @@
 
 int main(int argc, char* argv[])
 {
+    auto const ready = qEnvironmentVariable("CHAT_UPDATE_READY");
+    if (!ready.isNull())
+    {
+        qunsetenv("CHAT_UPDATE_READY");
+    }
     QApplication::setOrganizationName(QStringLiteral("chat"));
     QApplication::setApplicationName(QStringLiteral("chat_qt"));
     ui_scale::apply_saved_before_application();
@@ -55,6 +63,13 @@ int main(int argc, char* argv[])
     if (!themes.last_error().isEmpty())
     {
         report_theme_error(themes.last_error());
+    }
+    else if (QFileInfo const path(ready); path.isAbsolute() && path.fileName() == QStringLiteral("ready"))
+    {
+        QTimer::singleShot(0, &window, [ready] {
+            QFile marker(ready);
+            static_cast<void>(marker.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+        });
     }
     return application.exec();
 }
