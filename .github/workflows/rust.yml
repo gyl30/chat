@@ -34,6 +34,14 @@ jobs:
         run: |
           python ops/acceptance/rust_interop.py
           python ops/acceptance/channels.py
+          python ops/acceptance/group_delivery.py
+          python ops/acceptance/group_governance.py
+          python ops/acceptance/message_threads.py
+          python ops/acceptance/bot_management.py
+          python ops/acceptance/bot_groups.py
+          cargo build --locked -p chat-bot --example reply
+          python -m unittest discover -s python
+          python ops/acceptance/bot_sdks.py
           CHAT_BOT_BIN="$PWD/target/debug/chat-bot" python ops/acceptance/bots.py
           python ops/acceptance/clear.py
           python ops/acceptance/schema_version.py

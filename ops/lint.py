@@ -107,7 +107,7 @@ ACCEPTANCE_ENTRIES = {
     "bot_groups.py", "bot_management.py", "bots.py", "message_threads.py",
     "channels.py", "clear.py", "clear_reconnect.py", "connection_limit.py", "content_races.py",
     "conversation_folders.py", "deep_reply.py", "desktop.py", "dialog_lifecycle.py", "downloads.py",
-    "draft_sync.py", "drafts.py", "folder_interaction.py", "group_governance.py", "group_moderation.py", "group_profiles.py",
+    "draft_sync.py", "drafts.py", "folder_interaction.py", "group_delivery.py", "group_governance.py", "group_moderation.py", "group_profiles.py",
     "grouped_write_probe.cpp",
     "history.py", "history_filter_perf.py", "inflight_notifications.py", "invariants.py", "live_history.py",
     "local_copy.py", "login_sessions.py", "mention_all.py", "message_content.py", "message_content_probe.cpp",

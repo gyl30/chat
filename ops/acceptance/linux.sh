@@ -24,6 +24,7 @@ python3 ops/acceptance/sdk_sync.py "$work/sdk-probe"
 python3 ops/acceptance/local_copy.py "$work/probe"
 python3 ops/acceptance/login_sessions.py "$work/probe"
 python3 ops/acceptance/group_governance.py
+python3 ops/acceptance/group_delivery.py
 python3 ops/acceptance/message_threads.py
 python3 ops/acceptance/bot_groups.py
 python3 ops/acceptance/bot_management.py
