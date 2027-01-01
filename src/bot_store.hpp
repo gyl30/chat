@@ -76,24 +76,22 @@ struct bot_identity
 
 std::expected<std::optional<bot_identity>, sqlite_error> lookup_bot(sqlite_database& db, std::string_view digest);
 
-struct bot_message
+struct bot_query
 {
-    std::int64_t id;
-    std::string text;
-    std::int64_t timestamp;
-    std::optional<std::int64_t> reply_to;
+    std::optional<std::int64_t> offset;
+    bool extended = false, file = false;
 };
 
-struct bot_update
+struct bot_file
 {
-    std::int64_t update_id;
-    bot_message message;
+    std::string key;
+    std::int64_t size;
+    std::string checksum;
 };
 
 struct bot_updates
 {
-    bool ok = true;
-    std::vector<bot_update> updates;
+    std::string items;
 };
 
 struct bot_profile
@@ -102,7 +100,7 @@ struct bot_profile
     bot_info bot;
 };
 
-using bot_query_result = std::variant<bot_profile, bot_updates, int>;
-std::expected<bot_query_result, sqlite_error> read_bot(sqlite_database& db, std::string_view digest, std::optional<std::int64_t> offset);
+using bot_query_result = std::variant<bot_profile, bot_updates, bot_file, int>;
+std::expected<bot_query_result, sqlite_error> read_bot(sqlite_database& db, std::string_view digest, bot_query const& query);
 
 #endif

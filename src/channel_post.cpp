@@ -85,6 +85,12 @@ int headers(boost::http::route_params& request, channel_post& post)
         if (!parse_number(path, post.conversation) || !post.conversation)
             return 400;
     }
+    if (req.count("X-Chat-Conversation"))
+    {
+        if (post.target == publish_target::kChannel || req.count("X-Chat-Conversation") != 1 ||
+            !parse_number(req.at("X-Chat-Conversation"), post.conversation) || !post.conversation)
+            return 400;
+    }
     if (auto status = authorize(request, post.digest))
         return status;
     if (req.count("Idempotency-Key"))
@@ -192,10 +198,15 @@ boost::capy::task<post_result> process(boost::http::route_params& request, datab
     co_return result;
 }
 
-boost::capy::task<int> get_bot(boost::http::route_params& request, database& db, std::string& body)
+boost::capy::task<int> get_bot(boost::http::route_params& request, database& db, s3_objects& objects, std::string& body)
 {
+    if (request.req.count("X-Chat-Conversation"))
+        co_return 400;
     auto const profile = request.url.encoded_path() == "/api/v1/bot/getMe";
-    if (!profile && request.url.encoded_path() != "/api/v1/bot/getUpdates")
+    bot_query query;
+    query.file = request.url.encoded_path() == "/api/v1/bot/getFile";
+    query.extended = query.file;
+    if (!profile && !query.file && request.url.encoded_path() != "/api/v1/bot/getUpdates")
         co_return 404;
     std::string digest;
     if (auto status = authorize(request, digest))
@@ -203,37 +214,67 @@ boost::capy::task<int> get_bot(boost::http::route_params& request, database& db,
     permit slot(polls);
     if (!slot.gate)
         co_return 429;
-    std::optional<std::int64_t> offset, timeout;
+    std::optional<std::int64_t> timeout;
     for (auto const& param : request.url.encoded_params())
     {
         if (profile)
             break;
+        if (!query.extended && param.key == "scope" && param.value == "all")
+        {
+            query.extended = true;
+            continue;
+        }
         std::int64_t value;
         if (!parse_number(param.value, value))
             co_return 400;
-        if (param.key == "offset" && !offset)
-            offset = value;
+        if (query.file)
+        {
+            if (param.key != "message_id" || query.offset || !value)
+                co_return 400;
+            query.offset = value;
+        }
+        else if (param.key == "offset" && !query.offset)
+            query.offset = value;
         else if (param.key == "timeout" && !timeout && value <= 30)
             timeout = value;
         else
             co_return 400;
     }
-    if (!profile && !offset)
-        offset = 0;
+    if (query.file && !query.offset)
+        co_return 400;
+    if (!profile && !query.offset)
+        query.offset = 0;
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeout.value_or(0));
     for (;;)
     {
-        auto result = co_await db.read([&](sqlite_database& sql) { return read_bot(sql, digest, offset); });
+        auto result = co_await db.read([&](sqlite_database& sql) { return read_bot(sql, digest, query); });
         if (!result)
             co_return 503;
         if (auto status = std::get_if<int>(&*result))
             co_return *status;
         if (auto me = std::get_if<bot_profile>(&*result))
             co_return json_codec::to_string(*me).get(body) ? 503 : 200;
+        if (auto file = std::get_if<bot_file>(&*result))
+        {
+            auto url = objects.signed_url(file->key);
+            if (!url)
+                co_return 503;
+            struct download
+            {
+                bool ok;
+                std::string url;
+                std::int64_t size;
+                std::string checksum;
+            };
+            co_return json_codec::to_string(download{true, std::move(*url), file->size, file->checksum}).get(body) ? 503 : 200;
+        }
         auto const& page = std::get<bot_updates>(*result);
         auto now = std::chrono::steady_clock::now();
-        if (!page.updates.empty() || now >= deadline)
-            co_return json_codec::to_string(page).get(body) ? 503 : 200;
+        if (!page.items.empty() || now >= deadline)
+        {
+            body = R"({"ok":true,"updates":[)" + page.items + "]}";
+            co_return 200;
+        }
         auto [ec] = co_await boost::corosio::delay(std::min(deadline, now + std::chrono::milliseconds(500)) - now);
         if (ec)
             co_return 503;
@@ -273,7 +314,7 @@ boost::capy::task<void> handle_publish_request(boost::http::route_params& reques
     post_result result;
     auto const query = request.req.method() == boost::http::method::get;
     if (query)
-        result.status = co_await get_bot(request, db, body);
+        result.status = co_await get_bot(request, db, objects, body);
     else
         result = co_await process(request, db, objects, post);
     for (auto const& [user, omit_quote] : result.audience)

@@ -11,8 +11,10 @@ import urllib.request
 from isolated import Store, chat, login
 
 
-def post(url, token, body, mime="application/json", key=None, status=200):
+def post(url, token, body, mime="application/json", key=None, status=200, conversation=None):
     headers = {"Content-Type": mime}
+    if conversation is not None:
+        headers["X-Chat-Conversation"] = str(conversation)
     if token:
         headers["Authorization"] = "Bearer " + token
     if key:

@@ -45,6 +45,10 @@ fn objects() -> Result<&'static s3::Store, Error> {
     OBJECTS.get().ok_or(Error::Server)
 }
 
+pub(crate) fn download_url(key: &str) -> Result<String, Error> {
+    Ok(objects()?.download(key))
+}
+
 pub async fn initialize(db: &Database) -> Result<(), Box<dyn std::error::Error>> {
     let (required, reference) = db
         .run(|s| {

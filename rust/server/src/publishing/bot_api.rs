@@ -1,4 +1,7 @@
-use super::{BUSY, Failure, REQUESTS, SendKind, UNAUTHORIZED, authorization, bots::Grant, send};
+use super::{
+    BUSY, Failure, REQUESTS, SendKind, UNAUTHORIZED, authorization, bots::Grant, keys::BotAction,
+    send,
+};
 use crate::{Database, conversations, messages};
 use axum::{
     Json,
@@ -47,12 +50,26 @@ async fn body<T: DeserializeOwned>(req: Request) -> Result<T, Failure> {
     super::body::json_object(&bytes)
 }
 
-fn cursor(query: Option<&str>) -> Result<(i64, Duration), Failure> {
+fn positive(value: &str) -> Option<i64> {
+    value
+        .bytes()
+        .all(|c| c.is_ascii_digit())
+        .then(|| value.parse().ok())
+        .flatten()
+        .filter(|id| *id > 0)
+}
+
+fn cursor(query: Option<&str>) -> Result<(i64, Duration, bool), Failure> {
+    let mut extended = false;
     let invalid = Failure(StatusCode::BAD_REQUEST, "invalid_query");
     let (mut offset, mut seconds) = (None, None);
     if let Some(query) = query.filter(|s| !s.is_empty()) {
         for field in query.split('&') {
             let (name, value) = field.split_once('=').ok_or(invalid)?;
+            if name == "scope" && value == "all" && !extended {
+                extended = true;
+                continue;
+            }
             if !value.bytes().all(|c| c.is_ascii_digit()) {
                 return Err(invalid);
             }
@@ -69,20 +86,22 @@ fn cursor(query: Option<&str>) -> Result<(i64, Duration), Failure> {
     if wait > 30 {
         return Err(invalid);
     }
-    Ok((offset.unwrap_or(0), Duration::from_secs(wait)))
+    Ok((offset.unwrap_or(0), Duration::from_secs(wait), extended))
 }
 
 async fn updates(db: Database, grant: Grant, query: Option<&str>) -> Result<Json<Value>, Failure> {
     if !grant.bot.can_receive {
         return Err(FORBIDDEN);
     }
-    let (offset, wait) = cursor(query)?;
+    let (offset, wait, extended) = cursor(query)?;
     let _permit = POLLS.try_acquire().map_err(|_| BUSY)?;
     let deadline = Instant::now() + wait;
     let grant = Arc::new(grant);
     loop {
         let current = Arc::clone(&grant);
-        let rows = db.read(move |db| current.updates(db, offset)).await?;
+        let rows = db
+            .read(move |db| current.updates(db, offset, extended))
+            .await?;
         if !rows.is_empty() || Instant::now() >= deadline {
             return Ok(Json(json!({"ok":true,"updates":rows})));
         }
@@ -108,9 +127,25 @@ pub(crate) async fn request(
 async fn handle(db: Database, method: &str, req: Request) -> Result<Json<Value>, Failure> {
     let digest = authorization(req.headers())?;
     let grant = db.read(move |db| Grant::authenticate(db, &digest)).await?;
-    let conversation = grant.sender.conversation;
+    let mut targets = req.headers().get_all("x-chat-conversation").iter();
+    let conversation = match targets.next() {
+        None => grant.sender.conversation,
+        Some(value) if req.method() == Method::POST && targets.next().is_none() => {
+            positive(value.to_str().map_err(|_| INVALID)?).ok_or(INVALID)?
+        }
+        _ => return Err(INVALID),
+    };
     let kind = match (req.method(), method) {
         (&Method::GET, "getMe") => return Ok(Json(json!({"ok":true,"bot":grant.bot}))),
+        (&Method::GET, "getFile") => {
+            let id = req
+                .uri()
+                .query()
+                .and_then(|s| s.strip_prefix("message_id="))
+                .and_then(positive)
+                .ok_or(Failure(StatusCode::BAD_REQUEST, "invalid_query"))?;
+            return Ok(Json(db.read(move |db| grant.file(db, id)).await?));
+        }
         (&Method::GET, "getUpdates") => return updates(db, grant, req.uri().query()).await,
         (&Method::POST, "sendMessage") => SendKind::Message,
         (&Method::POST, "sendPhoto" | "sendDocument") if !grant.bot.can_upload => {
@@ -126,7 +161,11 @@ async fn handle(db: Database, method: &str, req: Request) -> Result<Json<Value>,
             }
             let id = edit.message_id;
             db.run(move |state| {
-                state.publish_as(&grant.sender, |ctx| {
+                let publisher =
+                    grant
+                        .sender
+                        .target(&state.db, conversation, BotAction::Edit(id))?;
+                state.publish_as(&publisher, |ctx| {
                     conversations::can_send(ctx, conversation)?;
                     messages::change(ctx, conversation, id, Some(&edit.text), edit.markdown)
                 })
@@ -138,7 +177,10 @@ async fn handle(db: Database, method: &str, req: Request) -> Result<Json<Value>,
             let _slot = REQUESTS.try_acquire().map_err(|_| BUSY)?;
             let action: Action = body(req).await?;
             db.run(move |state| {
-                state.publish_as(&grant.sender, |ctx| {
+                let publisher = grant
+                    .sender
+                    .target(&state.db, conversation, BotAction::Typing)?;
+                state.publish_as(&publisher, |ctx| {
                     conversations::typing_event(ctx, conversation, action.typing)
                 })
             })
@@ -147,7 +189,15 @@ async fn handle(db: Database, method: &str, req: Request) -> Result<Json<Value>,
         }
         _ => return Err(Failure(StatusCode::NOT_FOUND, "unknown_method")),
     };
-    let id = send(db, grant.sender, req, kind).await?;
+    let action = if matches!(kind, SendKind::Message) {
+        BotAction::Send
+    } else {
+        BotAction::Upload
+    };
+    let who = db
+        .read(move |db| grant.sender.target(db, conversation, action))
+        .await?;
+    let id = send(db, who, req, kind).await?;
     Ok(sent(conversation, id))
 }
 

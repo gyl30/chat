@@ -90,12 +90,23 @@ pub(crate) fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResul
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum BotAction {
+    Send,
+    Upload,
+    Edit(i64),
+    Typing,
+}
+
+const FORBIDDEN: Error = Error::Rpc(-32020, "Bot permission denied");
+
 #[derive(Clone)]
 pub(crate) struct Publisher {
     pub key: i64,
     pub conversation: i64,
     pub user: i64,
     pub username: String,
+    pub(super) action: Option<BotAction>,
 }
 
 impl Publisher {
@@ -112,12 +123,51 @@ impl Publisher {
                 conversation: channel,
                 user: r.get(1)?,
                 username: r.get(2)?,
+                action: None,
             })
         })
         .optional()?
         .ok_or(DENIED)
     }
+    fn actor(&self, db: &Connection, action: BotAction) -> Result<(i64, String), Error> {
+        let edit = match action {
+            BotAction::Edit(id) => id,
+            _ => 0,
+        };
+        db.prepare_cached(include_str!("../../../../common/sql/bot_target.sql"))?
+            .query_row(
+                params![
+                    self.key,
+                    self.conversation,
+                    matches!(action, BotAction::Upload),
+                    edit,
+                    matches!(action, BotAction::Typing)
+                ],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .ok_or(FORBIDDEN)
+    }
+
+    pub(super) fn target(
+        mut self,
+        db: &Connection,
+        conversation: i64,
+        action: BotAction,
+    ) -> Result<Self, Error> {
+        self.conversation = conversation;
+        (self.user, self.username) = self.actor(db, action)?;
+        self.action = Some(action);
+        Ok(self)
+    }
+
     pub fn verify(&self, db: &Connection) -> Result<(), Error> {
+        if let Some(action) = self.action {
+            if self.actor(db, action)?.0 != self.user {
+                return Err(FORBIDDEN);
+            }
+            return Ok(());
+        }
         let active = db
             .prepare_cached(
                 "SELECT 1 FROM channel_publish_keys k

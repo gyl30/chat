@@ -2,6 +2,7 @@
 #include "publish_store.hpp"
 #include <chat/typing.hpp>
 #include "bot_store.hpp"
+#include "server_sql.hpp"
 #include "message_changes.hpp"
 #include "login_session_store.hpp"
 #include "message_store.hpp"
@@ -73,18 +74,24 @@ post_outcome check_publication(sqlite_database& db, channel_post& post)
         if (!*found)
             return post_result{401};
         identity = std::move(*found);
-        auto const& bot = identity->bot;
-        if (!bot.can_upload && (post.target == publish_target::kPhoto || post.target == publish_target::kDocument))
-            return post_result{403};
         post.key_id = identity->key_id;
-        post.sender = bot.id;
-        post.conversation = bot.conversation;
+        if (!post.conversation)
+            post.conversation = identity->bot.conversation;
+        bool const upload = post.target == publish_target::kPhoto || post.target == publish_target::kDocument;
+        auto actor = query_row(db, kBotTarget, [](sqlite_statement const& row) { return row.column_int64(0); },
+                               post.key_id, post.conversation, int(upload), post.edit_id, int(post.target == publish_target::kTyping));
+        if (!actor)
+            return std::unexpected(actor.error());
+        if (!*actor)
+            return post_result{403};
+        post.sender = **actor;
     }
     if (!post.fingerprint.empty() && !post.request_id.empty())
     {
         auto found = query_row(
-            db, "SELECT message_id,fingerprint FROM channel_publications WHERE key_id=? AND request_id=?",
-            [](sqlite_statement const& row) { return std::pair{row.column_int64(0), std::string(row.column_text(1))}; }, post.key_id,
+            db, "SELECT p.message_id,CASE WHEN m.conversation_id=? THEN p.fingerprint ELSE '' END FROM channel_publications p "
+                "JOIN messages m ON m.id=p.message_id WHERE p.key_id=? AND p.request_id=?",
+            [](sqlite_statement const& row) { return std::pair{row.column_int64(0), std::string(row.column_text(1))}; }, post.conversation, post.key_id,
             post.request_id);
         if (!found)
             return std::unexpected(found.error());
@@ -104,7 +111,10 @@ post_outcome check_publication(sqlite_database& db, channel_post& post)
             chat::typing_event typing{post.conversation, post.sender, identity->username, *post.typing};
             if (json_rpc_notification("typing", typing).get(event.notification.json))
                 return post_result{503};
-            event.audience.emplace_back(identity->owner, false);
+            auto audience = read_conversation_audience(db, post.conversation, post.sender, 0, 0);
+            if (!audience)
+                return std::unexpected(audience.error());
+            event.audience = std::move(*audience);
             return event;
         }
     }

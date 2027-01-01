@@ -47,7 +47,7 @@ impl From<Error> for Failure {
             Error::Invalid | Error::Rpc(-32007, _) => {
                 Self(StatusCode::BAD_REQUEST, "invalid_message")
             }
-            Error::Rpc(-32020 | -32021, _) => bot_api::FORBIDDEN,
+            Error::Rpc(-32020 | -32021 | -32015, _) => bot_api::FORBIDDEN,
             Error::Rpc(-32009 | -32006, _) => UNAUTHORIZED,
             _ => Self(StatusCode::SERVICE_UNAVAILABLE, "publish_failed"),
         }
@@ -86,8 +86,9 @@ impl Publication {
     fn check(&self, ctx: &Context<'_>) -> Result<Option<i64>, Error> {
         if let Some(request) = &self.request_id {
             let previous = ctx.db.query_row(
-                "SELECT message_id,fingerprint FROM channel_publications WHERE key_id=? AND request_id=?",
-                params![self.who.key, request],
+                "SELECT p.message_id,CASE WHEN m.conversation_id=? THEN p.fingerprint ELSE '' END
+                 FROM channel_publications p JOIN messages m ON m.id=p.message_id WHERE p.key_id=? AND p.request_id=?",
+                params![self.who.conversation, self.who.key, request],
                 |r| Ok((r.get(0)?, r.get::<_, String>(1)?)),
             ).optional()?;
             if let Some((id, hash)) = previous {
@@ -148,6 +149,9 @@ pub(crate) async fn post(
     Path(channel): Path<i64>,
     req: Request,
 ) -> Result<Json<Value>, Failure> {
+    if req.headers().contains_key("x-chat-conversation") {
+        return Err(Failure(StatusCode::BAD_REQUEST, "invalid_message"));
+    }
     let digest = authorization(req.headers())?;
     let who = db
         .read(move |db| Publisher::lookup(db, channel, &digest))

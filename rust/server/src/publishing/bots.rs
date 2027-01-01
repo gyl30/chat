@@ -298,7 +298,6 @@ pub(crate) fn handle(ctx: &mut Context<'_>, method: &str, p: &Value) -> RpcResul
 
 pub(super) struct Grant {
     pub bot: Bot,
-    owner: i64,
     pub sender: keys::Publisher,
 }
 
@@ -316,12 +315,12 @@ impl Grant {
         .query_row([digest], |row| {
             let bot = Bot::row(row)?;
             Ok(Self {
-                owner: row.get(7)?,
                 sender: keys::Publisher {
                     key: row.get(8)?,
                     conversation: bot.conversation,
                     user: bot.id,
                     username: row.get(9)?,
+                    action: None,
                 },
                 bot,
             })
@@ -330,26 +329,51 @@ impl Grant {
         .ok_or(DENIED)
     }
 
-    pub fn updates(&self, db: &mut Connection, offset: i64) -> Result<Vec<Value>, Error> {
+    fn inbox<'a>(&self, db: &'a mut Connection) -> Result<rusqlite::Transaction<'a>, Error> {
         let tx = db.transaction()?;
         self.sender.verify(&tx)?;
-        let updates = tx
-            .prepare_cached(
-                "SELECT m.id,m.body,m.created_at,m.reply_to_id FROM readable_messages m
-             WHERE m.conversation_id=?1 AND m.sender_id=?2 AND m.id>=?3
-             AND m.content='message' AND NOT m.deleted
-             AND NOT EXISTS(SELECT 1 FROM message_attachments WHERE message_id=m.id)
-             ORDER BY m.id LIMIT 50",
-            )?
-            .query_map(params![self.bot.conversation, self.owner, offset], |r| {
-                let id: i64 = r.get(0)?;
-                Ok(json!({"update_id":id,"message":{
-                    "id":id,"text":r.get::<_,String>(1)?,"timestamp":r.get::<_,i64>(2)?,
-                    "reply_to":r.get::<_,Option<i64>>(3)?
-                }}))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        tx.commit()?;
+        if !tx
+            .prepare_cached("SELECT 1 FROM bots WHERE user_id=? AND can_receive")?
+            .exists([self.bot.id])?
+        {
+            return Err(INBOX_DENIED);
+        }
+        Ok(tx)
+    }
+
+    pub fn updates(
+        &self,
+        db: &mut Connection,
+        offset: i64,
+        extended: bool,
+    ) -> Result<Vec<Value>, Error> {
+        let tx = self.inbox(db)?;
+        let mut stmt = tx.prepare_cached(INBOX)?;
+        let mut rows = stmt.query(params![self.bot.id, offset, extended, false])?;
+        let mut updates = Vec::new();
+        while let Some(row) = rows.next()? {
+            updates.push(serde_json::from_str(&row.get::<_, String>(0)?)?);
+        }
         Ok(updates)
     }
+
+    pub fn file(&self, db: &mut Connection, id: i64) -> Result<Value, Error> {
+        let tx = self.inbox(db)?;
+        let (key, size, checksum) = tx
+            .prepare_cached(INBOX)?
+            .query_row(params![self.bot.id, id, true, true], |r| {
+                Ok((
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, Option<i64>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                ))
+            })
+            .optional()?
+            .ok_or(INBOX_DENIED)?;
+        let url = crate::attachments::download_url(&key.ok_or(INBOX_DENIED)?)?;
+        Ok(json!({"ok":true,"url":url,"size":size,"checksum":checksum}))
+    }
 }
+
+const INBOX: &str = include_str!("../../../../common/sql/bot_inbox.sql");
+const INBOX_DENIED: Error = Error::Rpc(-32020, "Bot inbox unavailable");

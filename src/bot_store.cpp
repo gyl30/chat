@@ -179,7 +179,7 @@ std::expected<std::optional<bot_identity>, sqlite_error> lookup_bot(sqlite_datab
     }, digest);
 }
 
-std::expected<bot_query_result, sqlite_error> read_bot(sqlite_database& db, std::string_view digest, std::optional<std::int64_t> offset)
+std::expected<bot_query_result, sqlite_error> read_bot(sqlite_database& db, std::string_view digest, bot_query const& query)
 {
     auto tx = sqlite_transaction::begin_read(db);
     if (!tx)
@@ -190,22 +190,29 @@ std::expected<bot_query_result, sqlite_error> read_bot(sqlite_database& db, std:
     if (!*found)
         return 401;
     auto& identity = **found;
-    if (!offset)
+    if (!query.offset)
         return bot_profile{true, std::move(identity.bot)};
     if (!identity.bot.can_receive)
         return 403;
-    auto updates = query_rows(db, R"SQL(
-        SELECT m.id,m.body,m.created_at,m.reply_to_id FROM readable_messages m
-        WHERE m.conversation_id=?1 AND m.sender_id=?2 AND m.id>=?3 AND m.content='message' AND NOT m.deleted
-          AND NOT EXISTS(SELECT 1 FROM message_attachments WHERE message_id=m.id)
-        ORDER BY m.id LIMIT 50
-    )SQL", [](sqlite_statement const& row)
+    bot_updates updates;
+    std::optional<bot_file> file;
+    auto rows = for_each_row(db, kBotInbox, [&](sqlite_statement const& row)
     {
-        auto const id = row.column_int64(0);
-        auto const reply = row.column_int64(3);
-        return bot_update{id, {id, std::string(row.column_text(1)), row.column_int64(2), reply ? std::optional(reply) : std::nullopt}};
-    }, identity.bot.conversation, identity.owner, *offset);
-    if (!updates)
-        return std::unexpected(updates.error());
-    return bot_updates{true, std::move(*updates)};
+        if (query.file)
+        {
+            if (!row.column_text(1).empty())
+                file = bot_file{std::string(row.column_text(1)), row.column_int64(2), std::string(row.column_text(3))};
+            return;
+        }
+        if (!updates.items.empty())
+            updates.items.push_back(',');
+        updates.items.append(row.column_text(0));
+    }, identity.bot.id, *query.offset, int(query.extended), int(query.file));
+    if (!rows)
+        return std::unexpected(rows.error());
+    if (!query.file)
+        return updates;
+    if (!file)
+        return 403;
+    return std::move(*file);
 }
