@@ -52,6 +52,7 @@ jobs:
         run: |
           mkdir -p dist
           cp build/server.exe build/qt/client.exe dist/
+          cp -r build/qt/themes dist/
           "$(ls /ucrt64/bin/windeployqt* | head -1)" --release --no-translations dist/client.exe
           for pass in 1 2; do
             find dist -name '*.exe' -o -name '*.dll' | while read -r file; do
@@ -64,6 +65,42 @@ jobs:
         with:
           name: chat-windows-x64
           path: chat-windows-x64.zip
+
+      - name: Build Rust desktop and Windows installer
+        shell: pwsh
+        run: |
+          cargo build --locked --release --bin chat-desktop
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          $version = ($metadata.packages | Where-Object name -eq 'chat-desktop').version
+          Copy-Item "$($metadata.target_directory)/release/chat-desktop.exe" dist/
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          & $iscc "/DMyAppVersion=$version" installer/chat.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $install = Join-Path $env:RUNNER_TEMP 'Chat installation'
+          $setup = "dist-installer/Chat-Setup-$version-x64.exe"
+          $process = Start-Process $setup -ArgumentList "/VERYSILENT /NORESTART /DIR=`"$install`"" -Wait -PassThru
+          if ($process.ExitCode) { exit $process.ExitCode }
+          $files = 'client.exe','chat-desktop.exe','server.exe','themes/metrics.json','platforms/qwindows.dll'
+          foreach ($file in $files) {
+            if (!(Test-Path (Join-Path $install $file))) { throw "Missing installed file $file" }
+          }
+          & "$install/server.exe" --sqlite-version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $process = Start-Process "$install/unins000.exe" -ArgumentList '/VERYSILENT /NORESTART' -Wait -PassThru
+          if ($process.ExitCode) { exit $process.ExitCode }
+          foreach ($file in $files) {
+            if (Test-Path (Join-Path $install $file)) { throw "Uninstall left $file behind" }
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: chat-windows-installer
+          path: dist-installer/Chat-Setup-*-x64.exe
+          if-no-files-found: error
 
   macos:
     strategy:

@@ -1,4 +1,7 @@
 /build/
+/build-ucrt64/
+/dist/
+/dist-installer/
 
 .cache
 

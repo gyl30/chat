@@ -117,3 +117,28 @@ chat_publish build-824-report -F 'file=@report.pdf' \
 | 408 / 5xx | 检查网络、服务端和存储状态。对暂时性故障按上述规则重试。 |
 
 接口回归用例见 [频道发布验收测试](ops/acceptance/channel_post.py)。
+
+## 服务端性能对比
+
+用 Release 构建的 C++ 和 Rust 服务端运行同一批回环 WebSocket 请求。脚本给每个进程创建独立的临时数据库和测试账号，退出时删除临时数据。请在隔离的开发环境中运行，不需要连接线上数据库或对象存储。
+
+Python 需要 `websockets>=14,<17`，SQLite 需要支持 FTS5、`contentless_delete` 和 `concat_ws`。Linux 可以加载仓库随附的 SQLite，避免 Python 和服务端的数据库能力不一致。以下命令在仓库根目录执行，SQLite 安装目录首次使用时必须不存在。
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target server
+cargo build --locked --release --bin chat-server
+ops/build-sqlite-runtime.sh build/bench-sqlite
+ops/with-sqlite-runtime.sh build/bench-sqlite python3 ops/acceptance/server_perf.py \
+  build/server target/release/chat-server --out build/server-perf.json
+```
+
+如果 Python 自带的 SQLite 满足要求，可直接执行 `python ops/acceptance/server_perf.py <服务端路径> ...`。Windows 下传入对应的 `.exe` 路径。可重复指定 `--case` 单独对比场景，例如 `--case history_before --case history_after`。用 `--help` 查看全部参数。
+
+默认填充 120 个群共 40,000 条消息，另有 5,000 条私聊消息。普通请求预热 3 次、采样 20 次。分页游标从私聊的真实消息 ID 中选取，并校验返回顺序和页边界。延迟单位为毫秒，吞吐量按每秒请求数或消息数计算。并发写入和搜索单独按批次计时。重叠次数只统计客户端请求区间相交的样本，不能据此判断服务端线程是否同时执行。对比版本时建议交换二进制顺序复测，保留机器负载和构建参数。
+
+## Windows 安装包
+
+Windows 构建工作流继续输出原有的 `chat-windows-x64.zip`，另用 Inno Setup 6 生成 `Chat-Setup-<版本>-x64.exe`。安装包包含 Qt 和 Rust 两个桌面客户端、C++ 服务端及主题文件。默认只启动 Qt 客户端，服务端不会自动启动。版本号来自 Cargo 工作区的 `chat-desktop` 包。
+
+本地打包时先按 `.github/workflows/build.yml` 的 Windows 步骤把 Qt 应用、运行库、插件、主题和服务端放入 `dist`，再把 Rust Release 版的 `chat-desktop.exe` 放入同一目录。运行 `ISCC.exe /DMyAppVersion=0.1.0 installer/chat.iss`，将示例版本替换为实际版本。安装程序输出到 `dist-installer`。打包前请确保 `dist` 中只有本次分发的文件。
