@@ -12,7 +12,12 @@ use std::{
 };
 use tokio::{io::AsyncWriteExt, net::TcpListener, process::Command, time::timeout};
 
+#[cfg(unix)]
+#[path = "commands/bridge.rs"]
+mod bridge;
+
 struct Calls {
+    messages: Arc<Mutex<Vec<Value>>>,
     url: String,
     conversations: Arc<Mutex<Vec<Option<String>>>>,
     log: Arc<Mutex<Vec<(String, String, String)>>>,
@@ -35,12 +40,13 @@ impl Calls {
         let targets = conversations.clone();
         let log = Arc::new(Mutex::new(vec![]));
         let records = log.clone();
-        let messages = Arc::new(messages);
+        let updates = Arc::new(Mutex::new(messages));
+        let messages = updates.clone();
         let fail = Arc::new(std::sync::atomic::AtomicBool::new(fail_once));
         let router = Router::new().fallback(move |uri: Uri, headers: HeaderMap, body: Bytes| {
             let records = records.clone();
             let targets = targets.clone();
-            let messages = messages.clone();
+            let messages = messages.lock().unwrap().clone();
             let fail = fail.clone();
             async move {
                 assert_eq!(headers["authorization"], "Bearer TEST_ONLY");
@@ -107,6 +113,7 @@ impl Calls {
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         Self {
+            messages: updates,
             url,
             log,
             conversations,

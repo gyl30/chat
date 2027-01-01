@@ -4,7 +4,7 @@ mod queue;
 use crate::api::{Bot, Edit, Message, Receive, Scope};
 use agent::{Answer, Session};
 use anyhow::{Context, Result, ensure};
-use queue::{Attachment, Group, Origin, Phase, Queue, Reply};
+use queue::{Attachment, Group, Origin, Phase, Queue, Reply, ReplyKind};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -90,7 +90,12 @@ const INTERRUPTED: &str = "上次执行中断，结果未知。请检查任务�
 
 impl Reply {
     async fn publish(&self, bot: &Bot, config: &Config, starting: bool) -> Result<Option<i64>> {
-        let conversation = self.origin.conversation();
+        let owner_notice = self.kind == ReplyKind::OwnerApproval;
+        let conversation = if owner_notice {
+            None
+        } else {
+            self.origin.conversation()
+        };
         let delivery = if let Some(message_id) = self.edit {
             bot.edit(Edit {
                 message_id,
@@ -100,18 +105,18 @@ impl Reply {
             })
             .await
         } else {
-            let prefix = if starting {
-                "bridge-start"
-            } else if self.control {
-                "bridge-control"
-            } else {
-                "bridge"
+            let prefix = match self.kind {
+                ReplyKind::OwnerApproval => "bridge-approval",
+                ReplyKind::Pending => "bridge-pending",
+                ReplyKind::Control => "bridge-control",
+                ReplyKind::Answer if starting => "bridge-start",
+                ReplyKind::Answer => "bridge",
             };
             bot.send(Message {
                 text: self.text.clone(),
                 markdown: true,
                 conversation,
-                reply_to: Some(self.id),
+                reply_to: (!owner_notice).then_some(self.id),
                 key: Some(format!("{prefix}-{}", self.id)),
             })
             .await
@@ -165,7 +170,7 @@ impl State {
                 text,
                 origin: Origin::Private,
                 edit: None,
-                control: false,
+                kind: ReplyKind::Answer,
                 session: None,
             });
             self.offset += 1;
@@ -177,7 +182,9 @@ impl State {
             .outbox
             .retain(|reply| config.allowed(reply.origin, reply.session.as_deref()));
         for task in &mut self.queue.tasks {
-            if task.phase == Phase::Running {
+            if task.phase == Phase::Queued && config.sessions[&task.session].requires_approval() {
+                task.request_approval(&mut self.queue.outbox);
+            } else if task.phase == Phase::Running {
                 task.phase = Phase::Failed;
                 self.queue
                     .outbox
@@ -192,7 +199,7 @@ impl State {
             .queue
             .tasks
             .iter_mut()
-            .find(|t| t.phase == Phase::Queued)
+            .find(|t| matches!(t.phase, Phase::Queued | Phase::Approved))
         {
             let session = config.sessions[&task.session].clone();
             if session.streams() {
@@ -261,7 +268,17 @@ impl State {
         polled: &mut bool,
     ) -> Result<bool> {
         while let Some(reply) = self.queue.outbox.front() {
-            reply.publish(bot, config, false).await?;
+            let needs_approval =
+                matches!(reply.kind, ReplyKind::Pending | ReplyKind::OwnerApproval);
+            if !needs_approval
+                || self
+                    .queue
+                    .tasks
+                    .iter()
+                    .any(|t| t.id == reply.id && t.phase == Phase::PendingApproval)
+            {
+                reply.publish(bot, config, false).await?;
+            }
             self.queue.outbox.pop_front();
             self.save(&config.state)?;
         }

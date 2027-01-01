@@ -28,12 +28,16 @@ pub(super) enum Session {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Webhook {
+    #[serde(default)]
+    require_approval: bool,
     webhook: String,
 }
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Program {
+    #[serde(default)]
+    require_approval: bool,
     #[serde(default)]
     stream: bool,
     program: PathBuf,
@@ -52,6 +56,13 @@ pub(super) struct Answer {
 }
 
 impl Session {
+    pub fn requires_approval(&self) -> bool {
+        match self {
+            Self::Local(program) => program.require_approval,
+            Self::Callback(callback) => callback.require_approval,
+        }
+    }
+
     pub fn validate(&self) -> Result<()> {
         match self {
             Self::Local(program) => program.validate(),

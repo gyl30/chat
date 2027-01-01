@@ -1,3 +1,5 @@
+mod commands;
+
 use super::{Config, State, Update};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, VecDeque};
@@ -34,6 +36,9 @@ pub(super) struct Attachment {
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 pub(super) enum Phase {
+    PendingApproval,
+    Approved,
+    Rejected,
     Queued,
     Running,
     Completed,
@@ -44,7 +49,10 @@ pub(super) enum Phase {
 
 impl Phase {
     fn active(self) -> bool {
-        matches!(self, Self::Queued | Self::Running)
+        matches!(
+            self,
+            Self::PendingApproval | Self::Approved | Self::Queued | Self::Running
+        )
     }
 
     fn retryable(self) -> bool {
@@ -53,6 +61,9 @@ impl Phase {
 
     fn label(self) -> &'static str {
         match self {
+            Self::PendingApproval => "待审批",
+            Self::Approved => "已批准，排队中",
+            Self::Rejected => "已拒绝",
             Self::Queued => "排队中",
             Self::Running => "执行中",
             Self::Completed => "已完成",
@@ -93,6 +104,9 @@ impl Task {
             self.session,
             self.phase.label()
         );
+        if self.phase == Phase::PendingApproval && self.origin == Origin::Private {
+            text += &self.approval_actions();
+        }
         if self.phase.active() {
             text += &format!(
                 "\n\n[查看状态](chat-action:/status/{0})\n[取消任务](chat-action:/cancel/{0})",
@@ -104,16 +118,72 @@ impl Task {
         text
     }
 
+    fn approval_actions(&self) -> String {
+        format!(
+            "\n\n[批准执行](chat-action:/approve/{0})\n[拒绝执行](chat-action:/reject/{0})\n\n也可发送 `/approve {0}` 或 `/reject {0}`。",
+            self.id
+        )
+    }
+
+    pub fn request_approval(&mut self, outbox: &mut VecDeque<Reply>) {
+        self.phase = Phase::PendingApproval;
+        if let Origin::Group {
+            conversation,
+            sender,
+        } = self.origin
+        {
+            let text = format!(
+                "任务 #{} · {} · 待审批\n\n请先核对群 {} 内用户 {} 的原消息 #{}。{}",
+                self.id,
+                self.session,
+                conversation,
+                sender,
+                self.source_id,
+                self.approval_actions()
+            );
+            outbox.push_back(Reply {
+                kind: ReplyKind::OwnerApproval,
+                ..self.reply(text)
+            });
+        }
+        outbox.push_back(Reply {
+            kind: ReplyKind::Pending,
+            ..self.reply(self.status())
+        });
+    }
+
     pub fn reply(&self, text: String) -> Reply {
         Reply {
             id: self.id,
             origin: self.origin,
             text,
             edit: self.progress,
-            control: false,
+            kind: ReplyKind::Answer,
             session: Some(self.session.clone()),
         }
     }
+}
+
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
+pub(super) enum ReplyKind {
+    Answer,
+    Control,
+    OwnerApproval,
+    Pending,
+}
+
+fn reply_kind<'de, D: serde::Deserializer<'de>>(input: D) -> Result<ReplyKind, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Kind(ReplyKind),
+        Control(bool),
+    }
+    Ok(match Stored::deserialize(input)? {
+        Stored::Kind(kind) => kind,
+        Stored::Control(true) => ReplyKind::Control,
+        Stored::Control(false) => ReplyKind::Answer,
+    })
 }
 
 #[derive(Deserialize, Serialize)]
@@ -122,7 +192,8 @@ pub(super) struct Reply {
     pub origin: Origin,
     pub text: String,
     pub edit: Option<i64>,
-    pub control: bool,
+    #[serde(alias = "control", deserialize_with = "reply_kind")]
+    pub kind: ReplyKind,
     pub session: Option<String>,
 }
 
@@ -159,15 +230,6 @@ impl Config {
     }
 }
 
-fn command(text: &str) -> Option<(&str, Option<i64>)> {
-    let text = text.trim().strip_prefix('/')?;
-    let (name, number) = text
-        .split_once(|ch: char| ch == '/' || ch.is_whitespace())
-        .map_or((text, None), |(name, n)| (name, Some(n.trim())));
-    matches!(name, "status" | "cancel" | "retry")
-        .then(|| (name, number.map(|s| s.parse().unwrap_or(0))))
-}
-
 const LIMIT: usize = 64;
 
 #[derive(Default, Deserialize, Serialize)]
@@ -177,51 +239,15 @@ pub(super) struct Queue {
 }
 
 impl Queue {
-    fn control(&mut self, origin: Origin, id: i64, action: &str, target: Option<i64>) -> String {
-        if action == "retry" && self.full() {
-            return "任务队列已满，请稍后再试。".into();
+    fn enqueue(&mut self, config: &Config, mut task: Task) -> Option<String> {
+        let mut reply = None;
+        if config.sessions[&task.session].requires_approval() {
+            task.request_approval(&mut self.outbox);
+        } else if task.source_id != task.id {
+            reply = Some(task.status());
         }
-        let mut candidates = self
-            .tasks
-            .iter_mut()
-            .rev()
-            .filter(|task| task.origin == origin);
-        let Some(task) = candidates.find(|task| {
-            if let Some(target) = target {
-                return task.id == target;
-            }
-            match action {
-                "retry" => task.phase.retryable(),
-                "cancel" => task.phase.active(),
-                _ => true,
-            }
-        }) else {
-            return "没有匹配的任务。".into();
-        };
-        match action {
-            "cancel" if task.phase.active() => {
-                task.phase = Phase::Cancelled;
-                if task.progress.is_some() {
-                    self.outbox.push_back(task.reply(task.status()));
-                }
-                task.status()
-            }
-            "retry" if task.phase.retryable() => {
-                task.phase = Phase::Retried;
-                let retry = Task {
-                    id,
-                    phase: Phase::Queued,
-                    progress: None,
-                    prompt: std::mem::take(&mut task.prompt),
-                    attachment: task.attachment.take(),
-                    ..task.clone()
-                };
-                let text = retry.status();
-                self.tasks.push_back(retry);
-                text
-            }
-            _ => task.status(),
-        }
+        self.tasks.push_back(task);
+        reply
     }
 
     fn dispatch(
@@ -232,11 +258,8 @@ impl Queue {
         text: &str,
         attachment: Option<Attachment>,
     ) -> Option<String> {
-        if text == "/sessions" {
-            return Some(config.sessions_for(origin));
-        }
-        if let Some((action, target)) = command(text) {
-            return Some(self.control(origin, id, action, target));
+        if let Some((action, target)) = commands::command(text) {
+            return self.control(config, origin, id, action, target);
         }
         let (name, prompt) = match text.strip_prefix('@') {
             Some(target) => target
@@ -253,17 +276,19 @@ impl Queue {
         if self.full() {
             return Some("任务队列已满，请稍后再试。".into());
         }
-        self.tasks.push_back(Task {
-            source_id: id,
-            id,
-            origin,
-            session: name.to_owned(),
-            prompt: prompt.to_owned(),
-            attachment,
-            phase: Phase::Queued,
-            progress: None,
-        });
-        None
+        self.enqueue(
+            config,
+            Task {
+                source_id: id,
+                id,
+                origin,
+                session: name.to_owned(),
+                prompt: prompt.to_owned(),
+                attachment,
+                phase: Phase::Queued,
+                progress: None,
+            },
+        )
     }
 
     fn full(&self) -> bool {
@@ -324,7 +349,7 @@ impl State {
                 origin,
                 text,
                 edit: None,
-                control: true,
+                kind: ReplyKind::Control,
                 session: None,
             });
         }
