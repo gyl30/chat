@@ -142,7 +142,6 @@ impl App {
 
     pub fn insert_mention(&mut self, username: &str) -> Task<Action> {
         if let Some(alias) = username.strip_prefix("bot@") {
-            // 只有消息开头的别名才会投递给机器人，保留已经输入的正文。
             self.editor.perform(text_editor::Action::Move(
                 text_editor::Motion::DocumentStart,
             ));

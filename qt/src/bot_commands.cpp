@@ -3,6 +3,8 @@
 #include <QFile>
 #include <QBoxLayout>
 #include <QPushButton>
+#include <QRegularExpression>
+#include <algorithm>
 
 bot_commands::bot_commands(QWidget& parent) : QWidget(&parent)
 {
@@ -21,7 +23,7 @@ bot_commands::bot_commands(QWidget& parent) : QWidget(&parent)
                 continue;
             auto* button = new QPushButton(fields[0], this);
             button->setToolTip(fields[1]);
-            button->setProperty("privateOnly", fields[2] != QStringLiteral("all"));
+            button->setProperty("scope", fields[2]);
             button->setFocusPolicy(Qt::NoFocus);
             connect(button, &QPushButton::clicked, this, [this, button] { insert(button->text()); });
             button->hide();
@@ -35,20 +37,31 @@ void bot_commands::suggest(QString const& draft, bool direct, bool replying, QSt
 {
     only_ = nullptr;
     auto const slash = draft.indexOf(u'/');
-    if (slash < 0 || (slash == 0 && !direct && !replying) ||
-        (slash > 0 && (!draft.startsWith(u'@') || draft[slash - 1] != u' ' ||
-                       !aliases.contains(draft.mid(1, slash - 2), Qt::CaseInsensitive))))
+    if (slash < 0 || (slash == 0 && !direct && !replying))
     {
         hide();
         return;
     }
+    static QRegularExpression const separator(QStringLiteral("[ ,，、:：]"));
+    static QRegularExpression const single(QStringLiteral("^@[A-Za-z0-9_]+ $"));
     prefix_ = draft.left(slash);
+    auto const words = prefix_.split(separator, Qt::SkipEmptyParts);
+    auto const known = [&](QString const& word)
+    { return word.startsWith(u'@') && aliases.contains(word.mid(1), Qt::CaseInsensitive); };
+    if (slash > 0 && (direct || !prefix_.startsWith(u'@') || !prefix_.endsWith(u' ') || !std::ranges::all_of(words, known)))
+    {
+        hide();
+        return;
+    }
+    auto const single_target = single.match(prefix_).hasMatch();
     auto const query = draft.mid(slash);
     auto* rows = static_cast<QVBoxLayout*>(layout());
     int count = 0;
     for (auto* button : buttons_)
     {
-        bool const match = (direct || !button->property("privateOnly").toBool()) && button->text().startsWith(query);
+        auto const scope = button->property("scope").toString();
+        bool const allowed = scope == u"all" || (direct && scope == u"private") || (single_target && scope == u"group");
+        bool const match = allowed && button->text().startsWith(query);
         button->setVisible(match);
         if (match)
         {

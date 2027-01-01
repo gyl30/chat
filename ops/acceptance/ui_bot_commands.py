@@ -97,6 +97,8 @@ async def exercise(process, received, private, group, inbox, screenshots):
     empty = await open_room(1, group)
     await complete("@sdk_bot /sta", empty)
     await send(group, "@sdk_bot /status")
+    await complete("@sdk_bot @other_bot /sta", empty)
+    await send(group, "@sdk_bot @other_bot /status")
     for prefix in ("app", "rej"):
         await type_text("@sdk_bot /")
         await until(lambda: command_row() != empty, "群内提及 Bot 后未显示指令列表")
@@ -115,6 +117,9 @@ async def run(binary, home, screenshots):
         group = (await owner.ok("create_group", title="开发", members=[1]))["conversation"]
         await owner.ok("set_bot_binding", bot_id=issued["bot"]["id"], conversation=group,
                        alias="sdk_bot", can_send=True, can_receive=True, can_upload=False)
+        other = await owner.ok("create_bot", name="助手二")
+        await owner.ok("set_bot_binding", bot_id=other["bot"]["id"], conversation=group,
+                       alias="other_bot", can_send=True, can_receive=True, can_upload=False)
         await peer.ok("send_message", conversation=group, client_id=1, text="群聊")
         seed = await owner.ok("send_message", conversation=private, client_id=2, text="私聊")
         host = f"127.0.0.1:{owner.ws.remote_address[1]}"

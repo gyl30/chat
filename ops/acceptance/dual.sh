@@ -17,6 +17,7 @@ for server in "$cpp" "$rust"; do
     export CHAT_TEST_SERVER="$server"
     restart="$cpp"
     if [[ "$server" == "$cpp" ]]; then restart="$rust"; fi
+    CHAT_RESTART_SERVER="$restart" python3 ops/acceptance/bot_mentions.py
     for test in bots bot_management bot_groups; do
         python3 "ops/acceptance/$test.py"
     done

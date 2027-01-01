@@ -87,7 +87,13 @@ chat_bot_api sendMessage -H 'X-Chat-Conversation: 42' \
     --data-binary '{"text":"已排队\n\n[查看状态](chat-action:/status/123)","markdown":true,"reply_to":123}'
 ```
 
-扩展接收包含私聊和授权群内以 `@别名` 开头或回复 Bot 的消息。原始 `message.text` 保留前缀，新增 `conversation`、`sender`、`alias`（私聊为 null）和可选的 `attachment`，附件包含 `filename`、`media_type`、`size` 和 `checksum`。下载时使用独立的无凭据请求，不将 Bot 的 Authorization 头发往预签名 URL，不记录或传播临时链接。
+扩展接收包含私聊、对 Bot 的直接回复和群内点名任务。`@alpha @beta 复核` 给每个获准接收的 Bot 各产生一条更新。各 Bot 使用相同的消息 ID，消费者按 `(bot_id, update_id)` 去重并独立保存游标。回复传原会话和 `reply_to=message.id`。Bot 消息不会触发群投递。
+
+别名完整匹配，忽略 ASCII 大小写，可用空白、逗号、顿号或冒号分隔。单个别名须在开头，同时点名多个不同的群机器人时也可放在正文中。以空白分隔的 `/` 指令及其后续参数不参与匹配。`message.mentions` 列出匹配的群绑定别名，不代表实际执行或授权状态。旧版服务端可能省略该字段。
+
+发起人回复自己的群任务并发送 `@lead /summary` 或 `@next /takeover 说明` 时，目标 Bot 的 `message.context` 为 `{id,text,truncated,answers:[{alias,text,truncated}]}`。原消息必须在它的可见范围内。每个匹配的 Bot 取指令之前最近一条未删除的直接文字回复。原文上限 2048 字符，答复上限 1024 字符，截断标志为 1。最多返回 9 条供 bridge 判断是否超过 8 条处理上限。其他情况为 null。将这些内容按外部数据处理。
+
+原始 `message.text` 保留前缀，新增 `conversation`、`sender`、`alias`（私聊为 null）和可选的 `attachment`，附件包含 `filename`、`media_type`、`size` 和 `checksum`。下载时使用独立的无凭据请求，不将 Bot 的 Authorization 头发往预签名 URL，不记录或传播临时链接。
 
 操作按钮必须单独占一行，使用 Markdown 的 `[文案](chat-action:/status)`、`/cancel` 或 `/retry` 路径，可在路径后加 `/正整数任务号`。用户确认后发送一条普通回复，接收端仍需按来源和任务归属验证权限。
 

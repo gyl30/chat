@@ -9,6 +9,15 @@ pub(super) struct Suggestion {
     pub text: String,
 }
 
+fn single_target(prefix: &str) -> bool {
+    prefix
+        .strip_prefix('@')
+        .and_then(|s| s.strip_suffix(' '))
+        .is_some_and(|name| {
+            !name.is_empty() && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        })
+}
+
 fn matches(text: &str, direct: bool) -> Vec<Suggestion> {
     let Some((prefix, partial)) = text.rsplit_once('/') else {
         return Vec::new();
@@ -21,7 +30,13 @@ fn matches(text: &str, direct: bool) -> Vec<Suggestion> {
         .filter_map(|line| {
             let (command, fields) = line.split_once('\t')?;
             let (hint, scope) = fields.split_once('\t')?;
-            if (!direct && scope != "all") || !command[1..].starts_with(partial) {
+            let allowed = match scope {
+                "all" => true,
+                "private" => direct,
+                "group" => !direct && single_target(prefix),
+                _ => false,
+            };
+            if !allowed || !command[1..].starts_with(partial) {
                 return None;
             }
             Some(Suggestion {
@@ -44,33 +59,46 @@ impl App {
             return Vec::new();
         };
         let text = draft.text.as_str();
-        if text.len() > 48 || !text.contains('/') || !self.can_post_to(self.timeline.id) {
+        let Some((prefix, _)) = text.split_once('/') else {
+            return Vec::new();
+        };
+        let direct = self.bot_chat();
+        if text.len() > 1024
+            || !self.can_post_to(self.timeline.id)
+            || text.matches('/').count() != 1
+        {
             return Vec::new();
         }
-        let direct = self.bot_chat();
-        let in_scope = if direct {
-            text.starts_with('/')
-        } else if self.access(self.timeline.id) == Access::Group {
-            let alias = text
-                .strip_prefix('@')
-                .and_then(|s| s.split_once(' '))
-                .and_then(|(alias, rest)| rest.starts_with('/').then_some(alias));
-            self.data.members.iter().any(|member| {
-                let Some(name) = string(&member["username"]).strip_prefix("bot@") else {
-                    return false;
-                };
-                alias.is_some_and(|s| s.eq_ignore_ascii_case(name))
-                    || (text.starts_with('/')
-                        && draft.reply_to > 0
-                        && find(&self.timeline.messages, draft.reply_to)["from"] == member["id"])
-            })
-        } else {
-            false
-        };
-        if !in_scope || text.matches('/').count() != 1 {
+        if direct && !prefix.is_empty() || !direct && !self.group_bot_prefix(prefix, draft.reply_to)
+        {
             return Vec::new();
         }
         matches(text, direct)
+    }
+
+    fn group_bot_prefix(&self, prefix: &str, reply_to: i64) -> bool {
+        if self.access(self.timeline.id) != Access::Group {
+            return false;
+        }
+        let mut bots = self.data.members.iter().filter_map(|member| {
+            let alias = string(&member["username"]).strip_prefix("bot@")?;
+            Some((alias, &member["id"]))
+        });
+        if prefix.is_empty() {
+            return reply_to > 0
+                && bots.any(|(_, id)| &find(&self.timeline.messages, reply_to)["from"] == id);
+        }
+        prefix.starts_with('@')
+            && prefix.ends_with(' ')
+            && prefix
+                .split([' ', ',', '，', '、', ':', '：'])
+                .filter(|s| !s.is_empty())
+                .all(|word| {
+                    word.strip_prefix('@').is_some_and(|alias| {
+                        bots.clone()
+                            .any(|(name, _)| alias.eq_ignore_ascii_case(name))
+                    })
+                })
     }
 
     pub(super) fn complete_command(&mut self, text: String) -> Task<Action> {
@@ -93,7 +121,11 @@ mod tests {
         assert!(matches("@Build_1 /ap", false).is_empty());
         assert_eq!(matches("/ap", true)[0].text, "/approve ");
         assert!(matches("/approve 45", true).is_empty());
-        assert_eq!(matches("/", true).len(), COMMANDS.lines().count());
+        assert!(matches("/su", true).is_empty());
+        assert!(matches("/ta", false).is_empty());
+        assert_eq!(matches("@A /su", false)[0].text, "@A /summary ");
+        assert_eq!(matches("@A @B /st", false)[0].text, "@A @B /status ");
+        assert!(matches("@A @B /su", false).is_empty());
         assert_eq!(matches("/in", true)[0].text, "/inbox ");
         assert_eq!(
             matches("@Build_1 /hand", false)[0].text,

@@ -141,7 +141,7 @@ impl App {
         ]
         .push((!panel.channel()).then(|| {
             kit.checkbox(
-                "接收以 @别名 开头的群消息及对机器人的回复",
+                "接收群内单独或同时 @ 本机器人的任务及回复",
                 panel.receive,
                 (ready && bot["can_receive"] == true)
                     .then(|| Event::Receive(!panel.receive).into()),

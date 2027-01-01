@@ -1,6 +1,6 @@
 use super::{Config, Origin, Phase, Queue, Task};
 
-const HELP: &str = "发送任务到默认会话，或用 `@会话名 任务内容` 指定会话。\n\n/inbox 查看收件箱\n/continue ID 回复内容\n/handoff ID @会话 交接说明\n/close ID 关闭话题\n/reopen ID 重开话题\n/sessions 查看会话\n/health 查看运行状态\n/status [ID] 查看任务\n/cancel [ID] 取消任务\n/retry [ID] 重试任务\n/help 查看帮助";
+const HELP: &str = "发送任务到默认会话，或用 `@会话名 任务内容` 指定会话。\n\n/inbox 查看收件箱\n/continue ID 回复内容\n/handoff ID @会话 交接说明\n/close ID 关闭话题\n/reopen ID 重开话题\n/role 会话名 任务内容\n/sessions 查看会话\n/health 查看运行状态\n/status [ID] 查看任务\n/cancel [ID] 取消任务\n/retry [ID] 重试任务\n/help 查看帮助";
 
 pub(super) fn command(text: &str) -> Option<(&str, Option<i64>)> {
     let text = text.trim().strip_prefix('/')?;
@@ -222,6 +222,8 @@ impl Queue {
                 let mut text = HELP.to_owned();
                 if origin == Origin::Private {
                     text += "\n/approve ID 批准任务\n/reject ID 拒绝任务";
+                } else {
+                    text += "\n群内可同时 @多个机器人。回复原任务并点名一个机器人，使用 /summary 汇总或 /takeover 交接说明。";
                 }
                 return Some(text);
             }

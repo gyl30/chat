@@ -1,5 +1,22 @@
-WITH candidates AS (
+-- Match whole aliases only. Slash command arguments (notably /handoff @role)
+-- are local to their recipient. A lone mid-sentence reference is not a task.
+WITH whitespace AS NOT MATERIALIZED (
+    SELECT id,conversation_id,
+           replace(replace(replace(replace(upper(coalesce(caption,body,'')),
+                   char(9),' '),char(10),' '),char(13),' '),'　',' ') AS line
+    FROM readable_messages WHERE content='message' AND NOT deleted
+), normalized AS NOT MATERIALIZED (
+    SELECT id,conversation_id,
+           trim(replace(replace(replace(replace(replace(line,'，',' '),',',' '),'、',' '),'：',' '),':',' ')) AS words
+    FROM whitespace
+), targets AS NOT MATERIALIZED (
+    SELECT n.id,t.bot_id,t.alias,instr(n.words||' ','@'||upper(t.alias)||' ')=1 AS leading
+    FROM normalized n JOIN bot_bindings t ON t.conversation_id=n.conversation_id
+    WHERE substr(n.words,1,1)<>'/'
+      AND instr(' '||substr(n.words,1,instr(n.words||' /',' /')-1)||' ',' @'||upper(t.alias)||' ')>0
+), candidates AS MATERIALIZED (
     SELECT m.id,m.created_at,m.reply_to_id,m.conversation_id,m.sender_id,x.alias,
+           max(own.visible_after,x.visible_after) AS floor,
            CASE WHEN f.object_key IS NULL THEN m.body ELSE coalesce(m.caption,'') END AS text,
            f.filename,f.media_type,f.size,f.checksum,f.object_key
     FROM bots b
@@ -15,15 +32,43 @@ WITH candidates AS (
           AND NOT EXISTS (SELECT 1 FROM bots WHERE user_id=m.sender_id)
           AND (EXISTS (SELECT 1 FROM messages r WHERE r.id=m.reply_to_id AND r.conversation_id=m.conversation_id
                        AND r.sender_id=b.user_id AND r.id>max(own.visible_after,x.visible_after) AND NOT r.deleted)
-            OR (substr(text,1,1)='@' AND x.alias=substr(text,2,length(x.alias))
-                AND substr(text,2+length(x.alias),1) IN ('',' ',char(9),char(10),char(13))))))
+            OR (instr(text,'@')>0 AND EXISTS (
+                SELECT 1 FROM targets t WHERE t.id=m.id AND t.bot_id=b.user_id
+                  AND (t.leading OR EXISTS (SELECT 1 FROM targets other WHERE other.id=m.id AND other.bot_id<>b.user_id)))))))
     ORDER BY m.id LIMIT 50
+), requests AS (
+    -- Only a direct, single-recipient reply can share earlier results.
+    SELECT c.*,CASE WHEN c.alias IS NOT NULL AND c.reply_to_id>c.floor AND
+         (instr(upper(c.text)||' ','@'||upper(c.alias)||' /SUMMARY ')=1
+          OR instr(upper(c.text)||' ','@'||upper(c.alias)||' /TAKEOVER ')=1)
+        THEN c.reply_to_id END AS source
+    FROM candidates c
 )
 SELECT json_object('update_id',id,'message',json(
          CASE WHEN ?3 THEN json_object('id',id,'timestamp',created_at,'reply_to',reply_to_id,'text',text,
-              'conversation',conversation_id,'sender',sender_id,'alias',alias,'attachment',
-              CASE WHEN object_key IS NOT NULL THEN json_object(
+              'conversation',conversation_id,'sender',sender_id,'alias',alias,
+              'mentions',json(CASE WHEN alias IS NULL THEN '[]' ELSE
+                 (SELECT json_group_array(t.alias ORDER BY t.bot_id) FROM targets t WHERE t.id=q.id) END),
+              'context',json(CASE WHEN source IS NOT NULL THEN (
+                  SELECT json_object('id',s.id,'text',substr(coalesce(s.caption,s.body,''),1,2048),
+                      'truncated',length(coalesce(s.caption,s.body,''))>2048,
+                      'answers',json((
+                        SELECT json_group_array(json_object('alias',answer.alias,'text',substr(answer.body,1,1024),
+                            'truncated',length(answer.body)>1024))
+                        FROM (
+                          SELECT t.alias,r.body FROM targets t JOIN readable_messages r ON r.id=(
+                             SELECT max(m.id) FROM messages m
+                             WHERE m.reply_to_id=s.id AND m.conversation_id=q.conversation_id AND NOT m.deleted
+                               AND m.id>s.id
+                               AND m.sender_id=t.bot_id AND m.id<q.id AND m.content='message')
+                          WHERE t.id=s.id AND r.body IS NOT NULL ORDER BY t.bot_id LIMIT 9
+                        ) answer
+                      )))
+                  FROM readable_messages s WHERE s.id=q.source AND s.conversation_id=q.conversation_id
+                    AND s.sender_id=q.sender_id AND NOT s.deleted AND s.content='message'
+              ) END),
+              'attachment',CASE WHEN object_key IS NOT NULL THEN json_object(
                   'filename',filename,'media_type',media_type,'size',size,'checksum',checksum) END)
          ELSE json_object('id',id,'timestamp',created_at,'reply_to',reply_to_id,'text',text) END)),
        object_key,size,checksum
-FROM candidates ORDER BY id
+FROM requests q ORDER BY id

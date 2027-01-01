@@ -11,3 +11,6 @@
 /handoff	交接任务，填写任务号、@会话和说明	all
 /close	关闭话题，需填写任务号	all
 /reopen	重开话题，需填写任务号	all
+/role	使用本地角色，填写角色名和任务	all
+/summary	回复自己发起的群任务，汇总已有答复	group
+/takeover	回复自己发起的群任务，填写交接说明	group

@@ -39,6 +39,7 @@ jobs:
           python ops/acceptance/message_threads.py
           python ops/acceptance/bot_management.py
           python ops/acceptance/bot_groups.py
+          python ops/acceptance/bot_mentions.py
           cargo build --locked -p chat-bot --example reply
           python -m unittest discover -s python
           python ops/acceptance/bot_sdks.py

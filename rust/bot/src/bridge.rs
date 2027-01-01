@@ -63,6 +63,9 @@ struct Incoming {
     sender: Option<i64>,
     attachment: Option<Attachment>,
     alias: Option<String>,
+    #[serde(default)]
+    mentions: Vec<String>,
+    context: Option<queue::routing::Context>,
 }
 
 #[derive(Deserialize, Serialize, PartialEq)]

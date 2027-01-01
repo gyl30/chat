@@ -25,7 +25,7 @@ void show_bot_bindings(QWidget* parent, client_bridge& client, chat::bot_info co
     alias->setPlaceholderText(QStringLiteral("别名（1 至 32 位字母、数字或下划线）"));
     alias->setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral("[A-Za-z0-9_]{1,32}")), alias));
     layout->addWidget(alias);
-    auto* receive = new QCheckBox(QStringLiteral("接收以 @别名 开头的群消息及对机器人的回复"));
+    auto* receive = new QCheckBox(QStringLiteral("接收群内单独或同时 @ 本机器人的任务及回复"));
     auto* send = new QCheckBox(QStringLiteral("允许发送消息"));
     auto* upload = new QCheckBox(QStringLiteral("允许发送图片和文件"));
     for (auto* option : {receive, send, upload})

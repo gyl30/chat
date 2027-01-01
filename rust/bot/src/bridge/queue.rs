@@ -1,4 +1,5 @@
 mod commands;
+pub(super) mod routing;
 
 use super::{Config, State, Update};
 use serde::{Deserialize, Serialize};
@@ -314,6 +315,7 @@ impl Queue {
         id: i64,
         text: &str,
         attachment: Option<Attachment>,
+        context: Option<routing::Context>,
     ) -> Option<String> {
         if let Some((action, args)) = commands::follow_up(text) {
             return self.follow_up(config, origin, id, action, args, attachment);
@@ -321,17 +323,11 @@ impl Queue {
         if let Some((action, target)) = commands::command(text) {
             return self.control(config, origin, id, action, target);
         }
-        let (name, prompt) = match text.strip_prefix('@') {
-            Some(target) => target
-                .split_once(char::is_whitespace)
-                .unwrap_or((target, "")),
-            None => (config.default.as_str(), text),
+        let route = match routing::route(config, origin, text, context) {
+            Ok(route) => route,
+            Err(error) => return Some(error.to_string()),
         };
-        let name = config.resolve(name);
-        if !config.allowed(origin, Some(name)) {
-            return Some("找不到该会话。发送 /sessions 查看可用会话。".into());
-        }
-        if prompt.trim().is_empty() && attachment.is_none() {
+        if route.prompt.trim().is_empty() && attachment.is_none() {
             return Some("请提供任务内容。".into());
         }
         if self.full() {
@@ -341,13 +337,13 @@ impl Queue {
             config,
             Task {
                 closed: false,
-                topic: None,
-                parent: None,
+                topic: route.parent,
+                parent: route.parent,
                 source_id: id,
                 id,
                 origin,
-                session: name.to_owned(),
-                prompt: prompt.to_owned(),
+                session: route.session,
+                prompt: route.prompt,
                 attachment,
                 phase: Phase::Queued,
                 progress: None,
@@ -388,14 +384,7 @@ impl State {
                     return;
                 };
                 let alias = alias.trim_start_matches('@');
-                if let Some((prefix, rest)) = text
-                    .strip_prefix('@')
-                    .and_then(|s| s.split_at_checked(alias.len()))
-                    && prefix.eq_ignore_ascii_case(alias)
-                    && (rest.is_empty() || rest.starts_with(char::is_whitespace))
-                {
-                    text = rest.trim_start();
-                }
+                text = routing::addressed(text, alias, &m.mentions);
                 Origin::Group {
                     conversation: c,
                     sender,
@@ -407,7 +396,10 @@ impl State {
         if !config.allowed(origin, None) {
             return;
         }
-        if let Some(text) = self.queue.dispatch(config, origin, id, text, m.attachment) {
+        if let Some(text) = self
+            .queue
+            .dispatch(config, origin, id, text, m.attachment, m.context)
+        {
             self.queue.outbox.push_back(Reply {
                 id,
                 origin,
