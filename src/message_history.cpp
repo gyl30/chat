@@ -90,11 +90,11 @@ std::string page_range(std::string_view column, page_direction direction)
     switch (direction)
     {
         case page_direction::kOlder:
-            return c + "<=coalesce(?3-1,9223372036854775807) ORDER BY " + c + " DESC";
+            return c + ">?7 AND " + c + "<=coalesce(?3-1,9223372036854775807) ORDER BY " + c + " DESC";
         case page_direction::kNewer:
-            return c + ">?3 ORDER BY " + c + " ASC";
+            return c + ">max(?3,?7) ORDER BY " + c + " ASC";
         case page_direction::kFrom:
-            return c + ">=?3 ORDER BY " + c + " ASC";
+            return c + ">max(?3-1,?7) ORDER BY " + c + " ASC";
     }
     return {};
 }
@@ -388,7 +388,7 @@ std::expected<std::optional<message_page>, sqlite_error> read_message_history(sq
     auto read_page = [&](page_direction direction, std::optional<std::int64_t> cursor, std::size_t limit) -> std::expected<bool, sqlite_error>
     {
         auto sql = kind ? attachment_query() : indexed->empty() ? message_query() : message_query(kIndexedMessages);
-        sql += "WHERE m.conversation_id=?2 AND m.id>?7 AND (?5='' OR (m.deleted=0 AND " + matches("5") + "))";
+        sql += "WHERE m.conversation_id=?2 AND (?5='' OR (m.deleted=0 AND " + matches("5") + "))";
         sql += indexed->empty() ? " AND ?6=''" : " AND message_index MATCH ?6";
         if (kind)
         {

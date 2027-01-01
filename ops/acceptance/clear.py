@@ -7,6 +7,7 @@ from fixture import fixture
 async def run():
     async with fixture() as (db, login, sender, peer, direct, _):
         second = await login("a", "c")
+        older = (await sender.ok("send_message", conversation=direct, text="旧游标", client_id=74))["id"]
         params = dict(conversation=direct, text="确认丢失", client_id=75)
         cutoff = (await sender.ok("send_message", **params))["id"]
 
@@ -24,6 +25,16 @@ async def run():
 
         assert await clear(cutoff) == cutoff
         new = (await peer.ok("send_message", conversation=direct, text="之后", client_id=5))["id"]
+        for bounds, expected in (
+            ({"after": older}, [new]),
+            ({"after": cutoff}, [new]),
+            ({"after": new}, []),
+            ({"before": new}, []),
+            ({"around": new}, [new]),
+        ):
+            page = await sender.ok("get_messages", conversation=direct, **bounds)
+            assert [item["id"] for item in page["messages"]] == expected, (bounds, page)
+            assert not page["has_more"] and not page["has_newer"], (bounds, page)
         await sender.ok("set_unread_mark", conversation=direct, marked=True)
         assert await clear(cutoff) == cutoff
         (snapshot,) = await sender.conversations()
