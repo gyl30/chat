@@ -551,12 +551,14 @@ impl Body {
 
     /// 拖动选择时离指针最近的文字位置。
     pub fn nearest(&self, point: Point) -> Option<Position> {
-        let piece = self
+        let row_last = self
             .pieces
-            .iter()
-            .rposition(|piece| piece.at.y <= point.y)
-            .unwrap_or(0);
-        let found = self.pieces.get(piece)?;
+            .partition_point(|piece| piece.at.y <= point.y)
+            .saturating_sub(1);
+        let top = self.pieces.get(row_last)?.at.y;
+        let piece = self.pieces[..row_last]
+            .partition_point(|p| p.at.y < top || p.at.x + p.paragraph.bounds().width <= point.x);
+        let found = &self.pieces[piece];
         let hit = found
             .paragraph
             .buffer()
@@ -719,6 +721,31 @@ fn found(areas: &[(Rectangle, String)], point: Point) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dragging_in_a_table_stays_in_the_cell_under_the_pointer() {
+        let blocks = chat_ui_media::rich_text::markdown(
+            "| A | B | C |\n| --- | --- | --- |\n| first | second | third |",
+        );
+        let (_, body) = Body::markdown(
+            crate::App::default().kit(),
+            Scene::default(),
+            Point::ORIGIN,
+            &blocks,
+            &[],
+            500.,
+            false,
+        );
+        assert_eq!(body.pieces.len(), 6);
+        for (cell, text) in body.pieces[3..].iter().zip(["first", "second", "third"]) {
+            let bounds = cell.bounds();
+            let start = body.at(Point::new(bounds.x, bounds.center_y())).unwrap();
+            let end = body
+                .nearest(Point::new(bounds.x + bounds.width, bounds.center_y()))
+                .unwrap();
+            assert_eq!(body.text(start, end), text);
+        }
+    }
 
     #[test]
     fn trailing_code_includes_the_separator_only_once() {

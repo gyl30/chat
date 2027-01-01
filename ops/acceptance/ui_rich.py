@@ -36,4 +36,11 @@ async def check_rich(win, writer, group, read, xdo, click, capture, opened):
         return result.stdout == b"example code"
 
     await until(copied, "没有复制代码块的内容")
-    print("PASS Markdown 链接内选段、跨样式拖选、打开链接和复制代码")
+    table = "| First | Second | Third |\n| --- | --- | --- |\n| ABCDEFGHIJKLMNOP | beta | gamma |"
+    await writer.ok("send_message", conversation=group, client_id=2305, text=table, markdown=True)
+    await capture("rich-table")
+    await until(read, "表格消息没有显示为已读")
+    for start, end in ((433, 494), (494, 433)):
+        part = await drag_copy(win, xdo, capture, "ABCDEFGHIJKLMNOP", start, end, 485)
+        assert "EFG" in part, f"未选中表格首列的指定片段 {part!r}"
+    print("PASS Markdown 跨样式拖选、打开链接、复制代码及表格单元格双向选段")
