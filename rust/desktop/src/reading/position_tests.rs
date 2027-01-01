@@ -288,13 +288,17 @@ fn clearing_the_history_empties_and_reloads_the_chat() {
 }
 
 #[test]
-fn selection_and_emoji_delay_reading_until_escape() {
+fn overlays_delay_reading_until_escape() {
     let mut screen = Screen::open();
     let emoji = Action::Panel(kit::PanelEvent::Toggle(
         Panel::Emoji(screen.app.recent_emoji.first_tab()),
         Rectangle::default(),
     ));
-    for action in [Action::ToggleSelection(120), emoji] {
+    for action in [
+        Action::ToggleSelection(120),
+        emoji,
+        Action::Sidebar(SidebarAction::Drawer(true)),
+    ] {
         let task = screen.app.update(action);
         screen.run(task);
         let id = screen.last() + 1;

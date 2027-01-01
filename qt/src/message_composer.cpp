@@ -689,6 +689,7 @@ void message_composer::show_emoji_picker()
         return;
     }
     auto* picker = new emoji_panel(this);
+    connect(picker, &QObject::destroyed, this, &message_composer::popup_closed);
     connect(picker,
             &emoji_panel::chosen,
             this,

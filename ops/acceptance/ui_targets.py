@@ -365,11 +365,15 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
     xdo("mousemove", "--window", win, 430, 365)
     await capture("account")
     start = len(gate.messages)
-    xdo("key", "alt+Down")
-    await asyncio.sleep(0.5)
+    for key in ("alt+Down", "alt+Up", "ctrl+Tab", "ctrl+shift+Tab"):
+        xdo("key", key)
+        await asyncio.sleep(0.2)
     assert not requested("get_messages", start=start), "主菜单开启时切换了会话"
+    await writer.ok("send_message", conversation=group, client_id=2003, text="主菜单内保留未读")
+    await asyncio.sleep(0.8)
+    assert await unread() == 1, "主菜单遮挡时误标已读"
     xdo("key", "Escape")
-    await asyncio.sleep(0.35)
+    await until(read, "主菜单关闭后未恢复已读")
     from ui_selection import choose_incoming
     emoji_button = (1107, 734)
     for point, label, client_id in [
@@ -390,6 +394,9 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
         assert await unread() == 1, f"{label}时误标已读"
         xdo("key", "Escape")
         await until(read, f"退出{label}后未恢复已读")
+    if args.check_overlays:
+        print("PASS 主菜单隔离会话快捷键，主菜单、消息多选、附件和表情面板关闭后恢复已读")
+        return
     await click(controls.composer)
     await type_text("draft42")
     await writer.ok("send_message", conversation=group, client_id=2004, text="收到请回复")
@@ -651,6 +658,7 @@ if __name__ == "__main__":
     checks.add_argument("--check-receipts", action="store_true", help="检查消息已读状态和频道隐私")
     checks.add_argument("--check-registration", action="store_true", help="检查注册密码二次确认和登录")
     checks.add_argument("--check-topics", action="store_true", help="检查群话题发布、查看、回复和草稿保留")
+    checks.add_argument("--check-overlays", action="store_true", help="检查面板打开时的会话快捷键和未读保护")
     checks.add_argument("--check-menus", action="store_true", help="检查消息菜单的复制、回复、编辑和撤回确认")
     checks.add_argument("--check-poll", action="store_true", help="检查投票创建和多选提交")
     checks.add_argument("--check-recent", action="store_true", help="检查最近账号预填与登录历史保存")

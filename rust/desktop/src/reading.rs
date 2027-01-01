@@ -216,6 +216,7 @@ impl App {
             && !self.desktop.hidden()
             && self.focused
             && self.in_chat()
+            && !self.sidebar.drawer_open()
             && self.opened().is_none()
             && self.records.results.is_none()
             && !self.timeline.choosing()

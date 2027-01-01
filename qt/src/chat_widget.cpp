@@ -74,6 +74,7 @@
 #include <QSize>
 #include <QSizePolicy>
 #include <QSignalBlocker>
+#include <QPointer>
 #include <QShortcut>
 #include <QStackedWidget>
 #include <QTabWidget>
@@ -104,6 +105,7 @@
 #include "empty_state.hpp"
 #include "loading_indicator.hpp"
 #include "navigation_drawer.hpp"
+#include "popup_layer.hpp"
 #include "theme.hpp"
 #include "tool_tips.hpp"
 #include "user_delegate.hpp"
@@ -150,7 +152,16 @@ void chat_widget::connect_composer()
         auto* shortcut = new QShortcut(this);
         shortcut->setKeys(keys);
         shortcut->setContext(Qt::WidgetWithChildrenShortcut);
-        connect(shortcut, &QShortcut::activated, this, [this, step] { conversation_list_->choose_adjacent(active_conversation_, step); });
+        connect(shortcut,
+                &QShortcut::activated,
+                this,
+                [this, step]
+                {
+                    if (!drawer_->isVisible())
+                    {
+                        conversation_list_->choose_adjacent(active_conversation_, step);
+                    }
+                });
     };
     adjacent({QKeySequence(Qt::CTRL | Qt::Key_Tab), QKeySequence(Qt::ALT | Qt::Key_Down)}, 1);
     adjacent({QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab), QKeySequence(Qt::ALT | Qt::Key_Up)}, -1);
@@ -607,8 +618,19 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
     empty_conversation_hint_->setAttribute(Qt::WA_TransparentForMouseEvents);
     empty_conversation_hint_->setAlignment(Qt::AlignCenter);
     hint_layout->addWidget(empty_conversation_hint_, 0, 0, Qt::AlignCenter);
+    QPointer<popup_layer> const layer = popup_layer::find(*this);
     reading_ = new reading_navigator(
-        *list, *messages_, *conversations_, [this](qint64 id) { return history_floor(id); }, [this] { return poll_page_ != nullptr; }, this);
+        *list,
+        *messages_,
+        *conversations_,
+        [this](qint64 id) { return history_floor(id); },
+        [this, layer] { return poll_page_ || drawer_->isVisible() || (layer && layer->isVisible()) || (selection_ && selection_->selecting()); },
+        this);
+    drawer_->installEventFilter(reading_);
+    if (layer)
+    {
+        layer->installEventFilter(reading_);
+    }
     connect(reading_, &reading_navigator::history_requested, this, &chat_widget::history_requested);
     connect(reading_, &reading_navigator::read_requested, this, &chat_widget::read_requested);
     connect(reading_, &reading_navigator::status, this, &chat_widget::set_message_status);

@@ -57,6 +57,10 @@ bool reading_navigator::eventFilter(QObject* object, QEvent* event)
             QTimer::singleShot(0, &view_, [this] { mark_visible(); });
         }
     }
+    else if (event->type() == QEvent::Hide)
+    {
+        QTimer::singleShot(0, this, &reading_navigator::mark_visible);
+    }
     return QObject::eventFilter(object, event);
 }
 
