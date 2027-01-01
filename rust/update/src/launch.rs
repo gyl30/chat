@@ -118,7 +118,7 @@ pub fn run(install: Install, args: Vec<OsString>) -> Result<ExitCode> {
     let mut running = launch(&install, &args)?;
     thread::spawn(move || {
         loop {
-            if let Err(error) = download::stage(&install) {
+            if let Err(error) = download::stage(&install, None) {
                 eprintln!("检查更新失败 {error:#}");
             }
             thread::sleep(Duration::from_secs(6 * 3600));

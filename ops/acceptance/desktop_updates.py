@@ -131,8 +131,15 @@ def exercise(root, updater, server, qt, iced):
             artifact.write_bytes(broken)
             cli("stage", "iced", fail=True)
             assert status("iced")["highest"] == 2
+        cache = root / "artifacts"
+        cache.mkdir()
+        local = cache / artifact.name
+        local.write_bytes(b"x" * bad.stat().st_size)
+        cli("stage", "iced", "--artifacts", cache, fail=True)
+        assert status("iced")["highest"] == 2
+        local.write_bytes(bad.read_bytes())
+        cli("stage", "iced", "--artifacts", cache)
         artifact.write_bytes(bad.read_bytes())
-        cli("stage", "iced")
         assert "baseline two words" in cli("run", "iced", "--", "two words")
         assert status("iced")["active"] == 1
         manifest.write_bytes(old)

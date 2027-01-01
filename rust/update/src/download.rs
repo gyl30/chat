@@ -68,12 +68,28 @@ impl Source {
         Ok((release, bytes))
     }
 
-    fn fetch(&self, dir: &Path, entry: &release::Artifact, executable: bool) -> Result<()> {
+    fn fetch(
+        &self,
+        dir: &Path,
+        entry: &release::Artifact,
+        executable: bool,
+        artifacts: Option<&Path>,
+    ) -> Result<()> {
         let path = dir.join(&entry.path);
         let mut output = File::create_new(&path)?;
-        if entry.size > 0 {
-            let url = self.base.join(&format!("{}.bin", entry.sha256))?;
-            let response = self.http.get(url).send()?;
+        let name = format!("{}.bin", entry.sha256);
+        if let Some(root) = artifacts.filter(|_| entry.size > 0) {
+            let file = root.join(name);
+            ensure!(file.symlink_metadata()?.is_file(), "发布包必须是普通文件");
+            io::copy(&mut File::open(file)?.take(entry.size + 1), &mut output)?;
+        } else if entry.size > 0 {
+            let url = self.base.join(&name)?;
+            let seconds = (30 + entry.size.div_ceil(64 * 1024)).clamp(180, 1800);
+            let response = self
+                .http
+                .get(url)
+                .timeout(Duration::from_secs(seconds))
+                .send()?;
             ensure!(
                 response.status() == StatusCode::OK,
                 "下载失败 {}",
@@ -112,7 +128,7 @@ pub fn check(install: &Install) -> Result<()> {
     Ok(())
 }
 
-pub fn stage(install: &Install) -> Result<()> {
+pub fn stage(install: &Install, artifacts: Option<&Path>) -> Result<()> {
     let lock = install.lock_file("download.lock")?;
     match lock.try_lock() {
         Ok(()) => {}
@@ -141,7 +157,12 @@ pub fn stage(install: &Install) -> Result<()> {
         }
         for entry in &release.files {
             source
-                .fetch(&incoming, entry, entry.path == install.client.binary())
+                .fetch(
+                    &incoming,
+                    entry,
+                    entry.path == install.client.binary(),
+                    artifacts,
+                )
                 .with_context(|| format!("下载 {} 失败", entry.path))?;
         }
         if install.client == release::Client::Qt {

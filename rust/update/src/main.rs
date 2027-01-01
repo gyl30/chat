@@ -57,7 +57,12 @@ enum Command {
     /// 查询并验证服务器清单，不下载程序
     Check { client: Client },
     /// 下载并校验，留待下次启动
-    Stage { client: Client },
+    Stage {
+        client: Client,
+        /// 从指定的发布目录读取包，仍从服务器取得并验证清单
+        #[arg(long)]
+        artifacts: Option<PathBuf>,
+    },
     /// 启动客户端并在后台检查更新
     Run {
         client: Client,
@@ -101,7 +106,9 @@ fn main() -> Result<ExitCode> {
         }
         Command::Status { client } => install(client).status()?,
         Command::Check { client } => download::check(&install(client))?,
-        Command::Stage { client } => download::stage(&install(client))?,
+        Command::Stage { client, artifacts } => {
+            download::stage(&install(client), artifacts.as_deref())?
+        }
         Command::Run { client, args } => return launch::run(install(client), args),
         Command::Rollback { client } => install(client).rollback()?,
     }
