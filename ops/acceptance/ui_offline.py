@@ -7,6 +7,7 @@ from ui_sending import WIDTH, difference, settled, timeline
 
 COUNT = 70
 PILL = 29 * WIDTH * 3
+MAX_RETRY_SECONDS = 15
 
 
 async def scroll(win, xdo, button):
@@ -53,8 +54,15 @@ async def check_offline(win, writer, group, controls, click, type_text, xdo, cap
     await scroll(win, xdo, 5)
     await writer.ok("send_message", conversation=group, client_id=4000, text="sent while away")
     before = timeline(win)
-    async with serve(gate.handle, "127.0.0.1", port):
-        await until(lambda: calls("sync"), "没有重新连接")
+    connected = asyncio.Event()
+
+    async def reconnect(socket):
+        connected.set()
+        await gate.handle(socket)
+
+    async with serve(reconnect, "127.0.0.1", port):
+        await asyncio.wait_for(connected.wait(), MAX_RETRY_SECONDS + 5)
+        await until(lambda: calls("sync"), "重连后没有同步会话")
         assert calls("sync")[0]["since"] > 0, "重新读取了整个会话列表"
         await until(lambda: difference(before, timeline(win)) > 300, "没有显示离线期间的消息")
         pages = await until(lambda: [p for p in calls("get_messages") if p["conversation"] == group],
