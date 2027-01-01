@@ -37,10 +37,11 @@ impl App {
     }
 
     fn workspace(&self) -> Ui<'_> {
+        let divider = self.kit().sidebar_divider();
         let window = row![
             self.sidebar(),
             container(space::horizontal().width(1).height(Fill))
-                .style(|t| container::background(rgb(skin(t).colors.border))),
+                .style(move |_| container::background(divider)),
             container(self.with_results(self.chat()))
                 .width(Fill)
                 .height(Fill)

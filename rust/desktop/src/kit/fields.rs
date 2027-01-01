@@ -143,10 +143,12 @@ impl Kit {
 
     /// 指定高度的单行输入框，用于登录页。
     pub(crate) fn tall_input<'a>(self, placeholder: &str, value: &str, height: f32) -> Input<'a> {
-        Input(self.rim(
+        let mut rim = self.rim(
             self.sized_field(placeholder, value, Size::Title, height),
             false,
-        ))
+        );
+        rim.idle = [rgb(self.colors().input_border); 4];
+        Input(rim)
     }
 
     /// 密码输入框。iced 固定用「•」代替字符，专用字体把它画成 Qt 的大圆点。

@@ -335,6 +335,15 @@ impl Kit {
             .map_or(rgb(plain), |skin| skin::color(skin.heading))
     }
 
+    pub(crate) fn sidebar_divider(self) -> Color {
+        let colors = self.colors();
+        rgb(if self.classic().is_some() {
+            colors.border
+        } else {
+            colors.canvas_hover
+        })
+    }
+
     /// 经典主题用凹槽分隔内容，返回上边线的颜色，下边线是白色。
     pub(crate) fn groove(self) -> Option<Color> {
         self.classic().map(|skin| skin::color(skin.groove))
