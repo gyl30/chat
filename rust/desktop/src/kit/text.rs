@@ -90,6 +90,13 @@ impl Kit {
             .height
     }
 
+    /// 可以选择的文字换行后的高度，每行按 `wrapped_line` 计算。
+    pub(super) fn lines_height(self, value: &str, size: Size, font: iced::Font, width: f32) -> f32 {
+        let bounds = iced::Size::new(width, f32::INFINITY);
+        let height = self.measure(value, size, font, bounds).height;
+        (height / self.line(size)).round() * Self::wrapped_line(self.px(size))
+    }
+
     fn measure(self, value: &str, size: Size, font: iced::Font, bounds: iced::Size) -> iced::Size {
         use iced::advanced::{
             graphics::text::Paragraph,

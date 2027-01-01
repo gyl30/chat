@@ -205,7 +205,7 @@ struct Builder {
     runs: Runs,
     lists: Vec<List>,
     marker: Option<Marker>,
-    quote: u8,
+    quote: usize,
     style: Style,
     link: Option<String>,
     /// 链接和图片说明里的文字不再识别网址。
@@ -216,7 +216,7 @@ impl Builder {
     fn push(&mut self, kind: Kind) {
         self.blocks.push(Block {
             kind,
-            quote: self.quote.min(6),
+            quote: self.quote.min(6) as u8,
             indent: self.lists.len().min(6) as u8,
             marker: self.marker.take(),
             runs: std::mem::take(&mut self.runs),
@@ -446,6 +446,15 @@ mod tests {
                 ("用".into(), 0, 2, None),
                 ("尾".into(), 0, 0, None),
             ]
+        );
+    }
+
+    #[test]
+    fn deep_quotes_cap_visual_indent_and_restore_the_outer_depth() {
+        let blocks = markdown(&format!("{} 嵌套\n\n> 单层\n\n尾", ">".repeat(256)));
+        assert_eq!(
+            blocks.iter().map(|b| b.quote).collect::<Vec<_>>(),
+            [6, 1, 0]
         );
     }
 

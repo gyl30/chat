@@ -262,6 +262,7 @@ pub(super) struct Skin {
     pub button_radius: f32,
     pub button_padding: f32,
     pub primary_bold: bool,
+    pub tile_height: u16,
     pub footer_width: f32,
     pub footer_padding: f32,
     /// 跳转按钮的高度和左右留白。
@@ -274,7 +275,6 @@ pub(super) struct Skin {
     pub search_focus: Option<u32>,
     pub search_radius: f32,
     pub search_padding: f32,
-    pub compose: Sides,
     pub selection: Color,
     pub combo: Combo,
     pub mark: Mark,
@@ -288,7 +288,6 @@ pub(super) struct Skin {
     pub bar_faded: Bar,
     pub bar_bold: bool,
     pub header: Strip,
-    pub footer: Strip,
     pub drawer: Drawer,
     pub rail: Rail,
     pub heading: u32,
@@ -407,6 +406,7 @@ static XP: Skin = Skin {
     },
     button_radius: 3.,
     button_padding: 12.,
+    tile_height: 60,
     primary_bold: false,
     footer_width: 75.,
     footer_padding: 10.,
@@ -418,7 +418,6 @@ static XP: Skin = Skin {
     search_focus: Some(0x7f9db9),
     search_radius: 0.,
     search_padding: 6.,
-    compose: even(0x7f9db9),
     selection: Color::from_rgba8(0x31, 0x6a, 0xc5, 0.4),
     combo: Combo {
         plate: plate(Fill::Flat(0xffffff), even(0x7f9db9)),
@@ -510,10 +509,6 @@ static XP: Skin = Skin {
     header: Strip {
         fill: Fill::Down(&[(0., 0xffffff), (1., 0xece9d8)]),
         line: 0xaca899,
-    },
-    footer: Strip {
-        fill: Fill::Flat(0xece9d8),
-        line: 0xffffff,
     },
     drawer: Drawer {
         account: Fill::Down(&[(0., 0x3c8cf6), (0.12, 0x1462dd), (1., 0x0a4fc4)]),
@@ -611,6 +606,7 @@ static PLATINUM: Skin = Skin {
     },
     button_radius: 4.,
     button_padding: 12.,
+    tile_height: 51,
     primary_bold: true,
     footer_width: 69.,
     footer_padding: 12.,
@@ -622,7 +618,6 @@ static PLATINUM: Skin = Skin {
     search_focus: None,
     search_radius: 0.,
     search_padding: 6.,
-    compose: MAC_SUNK,
     selection: color(0xccccff),
     combo: Combo {
         plate: plate(MAC_UP, even(0)),
@@ -698,10 +693,6 @@ static PLATINUM: Skin = Skin {
     bar_bold: true,
     header: Strip {
         fill: Fill::Down(&[(0., 0xeeeeee), (1., 0xd4d4d4)]),
-        line: 0x777777,
-    },
-    footer: Strip {
-        fill: Fill::Flat(0xdddddd),
         line: 0x777777,
     },
     drawer: Drawer {
@@ -906,6 +897,7 @@ static AQUA: Skin = Skin {
     },
     button_radius: 11.,
     button_padding: 14.,
+    tile_height: 52,
     primary_bold: false,
     footer_width: 69.,
     footer_padding: 14.,
@@ -917,7 +909,6 @@ static AQUA: Skin = Skin {
     search_focus: None,
     search_radius: 11.,
     search_padding: 8.,
-    compose: [0x8c8c8c, 0xa6a6a6, 0xa6a6a6, 0xa6a6a6],
     selection: color(0xb5d5ff),
     combo: Combo {
         plate: plate(AQUA_UP, AQUA_EDGE),
@@ -1021,10 +1012,6 @@ static AQUA: Skin = Skin {
     bar_bold: false,
     header: Strip {
         fill: Fill::Down(&[(0., 0xe6e6e6), (1., 0xcfcfcf)]),
-        line: 0x8f8f8f,
-    },
-    footer: Strip {
-        fill: Fill::Down(&[(0., 0xe6e6e6), (1., 0xd2d2d2)]),
         line: 0x8f8f8f,
     },
     drawer: Drawer {

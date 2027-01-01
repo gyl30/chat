@@ -9,6 +9,7 @@ const MAX_LABEL: usize = 32;
 
 #[derive(Default)]
 pub(crate) struct Friends {
+    above: std::cell::Cell<f32>,
     query: String,
     collapsed: BTreeSet<String>,
     pub(super) dragging: Option<i64>,
@@ -132,6 +133,7 @@ impl App {
             Event::Query(query) => {
                 self.people.friends.query = query;
                 self.people.current = None;
+                return super::rows::reset_scroll(LIST, &self.people.friends.above);
             }
             Event::OpenFirst => {
                 let first = self.friends().into_iter().find_map(|row| match row {
@@ -243,18 +245,42 @@ impl App {
             }
             Event::Removed(Ok(())) => self.reload_contacts(),
             Event::Removed(Err(reason)) => self.fail(format!("删除好友失败：{reason}")),
-            Event::Drag(user) => {
-                self.people.friends.dragging = self.connected.then_some(user);
+            Event::Drag(user) if self.connected => {
+                self.people.current = Some(format!("friend:{user}"));
+                self.people.friends.dragging = Some(user);
             }
+            Event::Drag(_) => {}
             Event::Drop(group) => {
+                let moves = self.moves_to(&group);
                 if let Some(user) = self.people.friends.dragging.take()
-                    && find(items(&self.data.contacts["users"]), user)["group"] != group
+                    && moves
                 {
                     return self.change_contacts("move_friend", json!({"user":user,"group":group}));
                 }
             }
         }
         Task::none()
+    }
+
+    /// 正在拖动的好友放到这个分组后会不会换组。
+    fn moves_to(&self, group: &str) -> bool {
+        self.connected
+            && self.people.friends.dragging.is_some_and(|user| {
+                let contact = find(items(&self.data.contacts["users"]), user);
+                !contact.is_null() && string(&contact["group"]) != group
+            })
+    }
+
+    /// 列表行同时是拖放的目标，松开后好友移到该行所在的分组。
+    fn drop_target<'a>(&self, row: Press<'a>, group: &str) -> Ui<'a> {
+        let row = if self.moves_to(group) {
+            row.outline_hovered(rgb(self.kit().colors().text))
+        } else {
+            row
+        };
+        mouse_area(row)
+            .on_release(Event::Drop(group.into()).into())
+            .into()
     }
 
     fn friend_menu(&self, id: i64) -> Vec<Entry> {
@@ -328,7 +354,11 @@ impl App {
                     Row::Friend(user) => self.friend_row(user, id, index == 0),
                 }
             }));
-            kit.scroll(list).id(LIST).height(Fill).into()
+            kit.scroll(list)
+                .id(LIST)
+                .remember_y(&self.people.friends.above)
+                .height(Fill)
+                .into()
         };
         let content = press(content)
             .width(Fill)
@@ -378,9 +408,7 @@ impl App {
             .on_press(Event::Toggle(named.clone()).into())
             .on_context(move |spot| Event::GroupMenu(named.clone(), spot).into());
         let header = self.list_row(header, id, first).look(kit, Look::Row);
-        mouse_area(header)
-            .on_release(Event::Drop(group.into()).into())
-            .into()
+        self.drop_target(header, group)
     }
 
     fn friend_row<'a>(&'a self, user: &'a Value, id: String, first: bool) -> Ui<'a> {
@@ -393,9 +421,7 @@ impl App {
         if self.connected {
             row = row.on_press(PeopleAction::Chat(friend).into());
         }
-        mouse_area(self.list_row(row, id, first))
-            .on_release(Event::Drop(string(&user["group"]).into()).into())
-            .into()
+        self.drop_target(self.list_row(row, id, first), string(&user["group"]))
     }
 }
 
@@ -429,6 +455,25 @@ mod tests {
             .iter()
             .map(Row::id)
             .collect()
+    }
+
+    #[test]
+    fn dragging_only_highlights_a_different_group_for_a_current_friend() {
+        let mut app = App {
+            connected: true,
+            ..App::default()
+        };
+        app.data.contacts = contacts();
+        assert!(!app.moves_to("家人"));
+        let _ = app.friends_update(Event::Drag(2));
+        assert!(!app.moves_to("同事"));
+        assert!(app.moves_to("家人"));
+        assert!(app.moves_to(""));
+        app.connected = false;
+        assert!(!app.moves_to("家人"));
+        app.connected = true;
+        app.data.contacts = Value::Null;
+        assert!(!app.moves_to("家人"));
     }
 
     #[test]

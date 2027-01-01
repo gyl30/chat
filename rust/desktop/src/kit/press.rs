@@ -50,6 +50,7 @@ pub struct Press<'a> {
     on_hover: Option<Box<dyn Fn(Option<Spot>) -> Action + 'a>>,
     on_drag: Option<Handler<'a>>,
     on_drop: Option<Action>,
+    on_key: fn(Named) -> Option<Action>,
     after_move: bool,
     width: Length,
     height: Length,
@@ -95,6 +96,7 @@ pub(crate) fn press<'a>(content: impl Into<Ui<'a>>) -> Press<'a> {
         on_hover: None,
         on_drag: None,
         on_drop: None,
+        on_key: |_| None,
         after_move: false,
         width: Length::Shrink,
         height: Length::Shrink,
@@ -173,6 +175,12 @@ impl<'a> Press<'a> {
         self
     }
 
+    /// 持有焦点时处理的其他按键，例如列表的翻页键。
+    pub(crate) fn on_key(mut self, action: fn(Named) -> Option<Action>) -> Self {
+        self.on_key = action;
+        self
+    }
+
     pub(crate) fn width(mut self, width: impl Into<Length>) -> Self {
         self.width = width.into();
         self
@@ -192,6 +200,10 @@ impl<'a> Press<'a> {
     pub(crate) fn skip_focus(mut self) -> Self {
         self.focusable = false;
         self
+    }
+
+    fn can_focus(&self) -> bool {
+        self.focusable && self.on_press.is_some()
     }
 
     /// 菜单或面板打开期间，它的按钮保持悬停时的样子。`anchor` 是打开时按钮的位置。
@@ -214,6 +226,18 @@ impl<'a> Press<'a> {
     pub(crate) fn paint(mut self, paint: impl Fn(Status, bool) -> Face + 'a) -> Self {
         self.paint = Box::new(paint);
         self
+    }
+
+    /// 悬停时加上单线外框，用来标出拖放的目标。
+    pub(crate) fn outline_hovered(mut self, color: Color) -> Self {
+        let paint = std::mem::replace(&mut self.paint, Box::new(|_, _| Face::default()));
+        self.paint(move |status, focused| {
+            let mut face = paint(status, focused);
+            if status == Status::Hovered {
+                face.border = iced::border::rounded(0).width(1).color(color);
+            }
+            face
+        })
     }
 
     pub(super) fn indicator(
@@ -254,6 +278,10 @@ impl Widget<Action, iced::Theme, iced::Renderer> for Press<'_> {
     }
 
     fn diff(&self, tree: &mut Tree) {
+        // 列表只让当前行参与焦点遍历，切换后旧行收不到 focus 操作的失焦通知。
+        if !self.can_focus() {
+            tree.state.downcast_mut::<State>().unfocus();
+        }
         tree.diff_children(std::slice::from_ref(&self.content));
     }
 
@@ -282,7 +310,7 @@ impl Widget<Action, iced::Theme, iced::Renderer> for Press<'_> {
         operation: &mut dyn Operation,
     ) {
         operation.container(self.id.as_ref(), layout.bounds());
-        if self.focusable && self.on_press.is_some() {
+        if self.can_focus() {
             let state = tree.state.downcast_mut::<State>();
             operation.focusable(self.id.as_ref(), layout.bounds(), state);
         }
@@ -382,7 +410,7 @@ impl Widget<Action, iced::Theme, iced::Renderer> for Press<'_> {
                     }
                 }
                 Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. })
-                    if state.focused =>
+                    if state.focused && self.can_focus() =>
                 {
                     let chosen = matches!(
                         key.as_ref(),
@@ -407,6 +435,12 @@ impl Widget<Action, iced::Theme, iced::Renderer> for Press<'_> {
                             ),
                             ..spot
                         }));
+                        shell.capture_event();
+                    } else if let keyboard::Key::Named(key) = key
+                        && modifiers.is_empty()
+                        && let Some(action) = (self.on_key)(*key)
+                    {
+                        shell.publish(action);
                         shell.capture_event();
                     }
                 }
@@ -625,11 +659,7 @@ impl Kit {
         hint: &'a str,
         action: Option<Action>,
     ) -> Ui<'a> {
-        let color = if action.is_none() {
-            self.colors().text_muted
-        } else {
-            color
-        };
+        let color = self.icon_ink(color, action.is_some());
         let icon_side = match self.classic() {
             Some(skin) if matches!(look, Look::Close | Look::Back) => {
                 icon_side.min(side - 2 * skin.caps.dialog_margin as u16 - 2)

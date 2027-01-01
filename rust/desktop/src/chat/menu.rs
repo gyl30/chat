@@ -16,6 +16,7 @@ pub(crate) enum Bookmark {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Subject {
     pub message: i64,
+    pub edited_at: i64,
     pub link: Option<String>,
     pub code: Option<String>,
     /// 用指针选中的文字。
@@ -47,7 +48,7 @@ impl App {
         }
     }
 
-    pub(crate) fn message_menu(&mut self, subject: Subject, spot: Spot) -> Task<Action> {
+    pub(crate) fn message_menu(&mut self, mut subject: Subject, spot: Spot) -> Task<Action> {
         if !self.in_chat() {
             return Task::none();
         }
@@ -59,6 +60,7 @@ impl App {
             return Task::none();
         }
         self.timeline.selected = subject.message;
+        subject.edited_at = number(&message["edited_at"]);
         self.timeline.subject = Some(subject);
         self.query_bookmark();
         let entries = self.message_entries();
@@ -123,8 +125,10 @@ impl App {
         let Some(subject) = &self.timeline.subject else {
             return;
         };
-        let entries = if find(&self.timeline.messages, subject.message)["deleted"] == true
-            || find(&self.timeline.messages, subject.message).is_null()
+        let message = find(&self.timeline.messages, subject.message);
+        let entries = if message.is_null()
+            || message["deleted"] == true
+            || number(&message["edited_at"]) != subject.edited_at
         {
             Vec::new()
         } else {
@@ -434,6 +438,34 @@ mod tests {
             json!({"id":10,"conversation":7,"deleted":true}),
         )]));
         assert_eq!(app.dialog(), None);
+    }
+
+    #[test]
+    fn editing_the_target_discards_stale_links_and_selections() {
+        let mut app = App {
+            user: 1,
+            connected: true,
+            ..Default::default()
+        };
+        app.timeline.id = 7;
+        app.data.conversations = vec![json!({"id":7,"kind":"group"})];
+        let mut message = json!({"id":10,"from":2,"conversation":7,"text":"https://example.org","content":"message"});
+        app.timeline.messages.push(message.clone());
+        let subject = Subject {
+            message: 10,
+            link: Some("https://example.org".into()),
+            selection: "example".into(),
+            ..Subject::default()
+        };
+        let _ = app.message_menu(subject, app.chat_centre());
+        assert!(labels(&app).contains(&"复制选中文字"));
+        message["edited_at"] = 1.into();
+        message["text"] = "新内容".into();
+        let _ = app.update(Action::Events(vec![Event::Notification(
+            "message_updated".into(),
+            message,
+        )]));
+        assert!(app.popup.is_none() && app.timeline.subject.is_none());
     }
 
     #[test]

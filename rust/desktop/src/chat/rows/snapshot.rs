@@ -51,7 +51,9 @@ struct Snapshot<'a> {
 #[derive(Default)]
 struct State {
     built: Option<(Key, Scene, Body)>,
+    copied: Vec<String>,
     selection: Option<Selection>,
+    pressed: Option<Point>,
     last_click: Option<mouse::Click>,
 }
 
@@ -60,7 +62,7 @@ struct Key {
     width: f32,
     skin: *const chat_theme::Theme,
     text: String,
-    copied: Vec<String>,
+    markdown: bool,
 }
 
 struct Selection {
@@ -108,6 +110,7 @@ impl State {
 
     fn press(&mut self, kit: Kit, local: Point) {
         self.selection = None;
+        self.pressed = Some(local);
         let click = mouse::Click::new(local, mouse::Button::Left, self.last_click);
         self.last_click = Some(click);
         let Some(at) = self.body().at(local) else {
@@ -152,15 +155,23 @@ impl State {
         std::mem::replace(&mut selection.head, head) != head
     }
 
-    /// 松开时是否没有拖动，即一次点按。
-    fn release(&mut self) -> bool {
-        match &mut self.selection {
-            Some(selection) => {
-                selection.held = false;
-                !selection.dragging
+    fn release(&mut self, at: Option<Point>) -> Option<SnapshotEvent> {
+        let start = self.pressed.take()?;
+        if let Some(selection) = &mut self.selection {
+            selection.held = false;
+            if selection.dragging {
+                return None;
             }
-            None => true,
         }
+        let end = at?;
+        let body = self.body();
+        if let Some(code) = body.copy(start)
+            && body.copy(end) == Some(code)
+        {
+            return Some(SnapshotEvent::CopyCode(code.into()));
+        }
+        let link = body.link(start)?;
+        (body.link(end) == Some(link)).then(|| SnapshotEvent::Link(link.into()))
     }
 }
 
@@ -184,9 +195,10 @@ impl Widget<Action, Theme, Renderer> for Snapshot<'_> {
             width,
             skin: std::ptr::from_ref(self.kit.skin),
             text: self.text.to_owned(),
-            copied: self.copied.clone(),
+            markdown: self.markdown,
         };
-        if state.built.as_ref().is_none_or(|(known, ..)| *known != key) {
+        let changed = state.built.as_ref().is_none_or(|(known, ..)| *known != key);
+        if changed || self.copied != state.copied {
             let scene = Scene::default();
             let (scene, body) = if self.markdown {
                 let blocks = rich_text::markdown(self.text);
@@ -203,10 +215,11 @@ impl Widget<Action, Theme, Renderer> for Snapshot<'_> {
                 let runs = rich_text::linked(self.text);
                 Body::plain(self.kit, scene, Point::ORIGIN, &runs, width)
             };
-            let known = state.built.as_ref();
-            if known.is_none_or(|(known, ..)| known.text != key.text || known.width != key.width) {
+            if changed {
                 state.selection = None;
+                state.pressed = None;
             }
+            state.copied.clone_from(&self.copied);
             state.built = Some((key, scene, body));
         }
         Node::new(Size::new(width, state.body().height + 2.))
@@ -237,8 +250,10 @@ impl Widget<Action, Theme, Renderer> for Snapshot<'_> {
                     shell.capture_event();
                 }
                 None => {
+                    state.pressed = None;
                     if let Some(selection) = &mut state.selection {
                         selection.active = false;
+                        selection.held = false;
                     }
                 }
             },
@@ -265,15 +280,9 @@ impl Widget<Action, Theme, Renderer> for Snapshot<'_> {
                 }
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                if !state.release() {
-                    return;
-                }
-                let Some(at) = over.map(local) else { return };
-                let body = state.body();
-                if let Some(code) = body.copy(at) {
-                    shell.publish((self.on_event)(SnapshotEvent::CopyCode(code.into())));
-                } else if let Some(link) = body.link(at) {
-                    shell.publish((self.on_event)(SnapshotEvent::Link(link.into())));
+                if let Some(event) = state.release(over.map(local)) {
+                    shell.publish((self.on_event)(event));
+                    shell.capture_event();
                 }
             }
             Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. })
@@ -331,7 +340,7 @@ impl Widget<Action, Theme, Renderer> for Snapshot<'_> {
         let Some((_, scene, body)) = &state.built else {
             return;
         };
-        scene.draw(renderer, bounds, visible);
+        scene.draw(renderer, bounds, visible, None);
         if let Some(selection) = &state.selection
             && let Some(range) = selection.range()
         {
@@ -344,5 +353,41 @@ impl Widget<Action, Theme, Renderer> for Snapshot<'_> {
                 rgb(self.kit.colors().accent),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_only_activate_when_pressed_and_released_on_the_same_target() {
+        let kit = crate::App::default().kit();
+        let key = Key {
+            width: 400.,
+            skin: std::ptr::from_ref(kit.skin),
+            text: "https://example.org".into(),
+            markdown: false,
+        };
+        let runs = rich_text::linked(&key.text);
+        let (scene, body) = Body::plain(kit, Scene::default(), Point::ORIGIN, &runs, key.width);
+        let mut state = State {
+            built: Some((key, scene, body)),
+            ..Default::default()
+        };
+        let link = Point::new(5., 8.);
+        let blank = Point::new(390., 8.);
+        assert!(state.release(Some(link)).is_none());
+        state.press(kit, blank);
+        assert!(state.release(Some(link)).is_none());
+        state.press(kit, link);
+        assert!(state.release(Some(blank)).is_none());
+        state.last_click = None;
+        state.press(kit, link);
+        assert!(matches!(
+            state.release(Some(link)),
+            Some(SnapshotEvent::Link(_))
+        ));
+        assert!(state.release(Some(link)).is_none());
     }
 }

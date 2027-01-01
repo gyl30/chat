@@ -33,6 +33,7 @@ impl App {
         self.show_toast(message.into(), true);
     }
 
+    #[cfg(test)]
     pub(crate) fn message(&self) -> &str {
         if self.user == 0 {
             &self.status

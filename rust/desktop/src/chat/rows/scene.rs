@@ -9,7 +9,7 @@ use iced::{
         Renderer as _,
         graphics::{
             geometry::{Cache, Fill, Frame, LineCap, LineJoin, Path, Renderer as _, Stroke},
-            text::Paragraph,
+            text::{Paragraph, Raw, Renderer as _, cosmic_text::Buffer},
         },
         image::{self, Handle, Renderer as _},
         renderer::Quad,
@@ -20,6 +20,7 @@ use iced::{
     alignment::Vertical,
     border::{self, Radius},
 };
+use std::{cell::OnceCell, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Qt 把彩色表情的宽度缩到字号，文字渲染器则保留字体自己的宽度。
@@ -162,8 +163,33 @@ fn polyline(points: &[(f32, f32)], close: bool) -> Path {
 
 struct Label {
     paragraph: Paragraph,
+    buffer: OnceCell<Arc<Buffer>>,
     at: Point,
     color: Color,
+}
+
+impl Label {
+    fn draw(&self, renderer: &mut Renderer, offset: Vector, clip: Rectangle, scroll: Option<f32>) {
+        let position = self.at + offset;
+        let Some(scroll) = scroll else {
+            renderer.fill_paragraph(&self.paragraph, position, self.color, clip);
+            return;
+        };
+        // Iced 0.14 比较段落时只比较排版尺寸。平移消息窗口后，等宽的不同
+        // 消息会占据同一位置。直接绘制字形缓冲区，让渲染器更新这块文字。
+        let bounds = Rectangle::new(position, self.paragraph.min_bounds()).expand(1.);
+        if let Some(visible) = bounds.intersection(&clip) {
+            let buffer = self
+                .buffer
+                .get_or_init(|| Arc::new(self.paragraph.buffer().clone()));
+            renderer.fill_raw(Raw {
+                buffer: Arc::downgrade(buffer),
+                position,
+                color: self.color,
+                clip_bounds: visible - Vector::new(0., scroll),
+            });
+        }
+    }
 }
 
 struct Face {
@@ -233,6 +259,7 @@ impl Scene {
     pub fn paragraph(&mut self, paragraph: Paragraph, at: Point, color: Color) {
         let at = at - Vector::new(0., lift(&paragraph));
         self.labels.push(Label {
+            buffer: OnceCell::new(),
             paragraph,
             at,
             color,
@@ -253,6 +280,7 @@ impl Scene {
                 border: None,
             },
             Label {
+                buffer: OnceCell::new(),
                 paragraph,
                 at,
                 color,
@@ -314,7 +342,13 @@ impl Scene {
         self.paragraph(paragraph, at, color);
     }
 
-    pub fn draw(&self, renderer: &mut Renderer, bounds: Rectangle, clip: Rectangle) {
+    pub fn draw(
+        &self,
+        renderer: &mut Renderer,
+        bounds: Rectangle,
+        clip: Rectangle,
+        scroll: Option<f32>,
+    ) {
         let offset = bounds.position() - Point::ORIGIN;
         for face in &self.faces {
             face.draw(renderer, offset);
@@ -331,12 +365,12 @@ impl Scene {
             renderer.draw_image(image::Image::new(handle.clone()), *area + offset, clip);
         }
         for label in &self.labels {
-            renderer.fill_paragraph(&label.paragraph, label.at + offset, label.color, clip);
+            label.draw(renderer, offset, clip, scroll);
         }
         if let Some((face, label)) = &self.badge {
             renderer.with_layer(face.bounds + offset, |renderer| {
                 face.draw(renderer, offset);
-                renderer.fill_paragraph(&label.paragraph, label.at + offset, label.color, clip);
+                label.draw(renderer, offset, clip, scroll);
             });
         }
     }

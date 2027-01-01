@@ -142,6 +142,10 @@ impl Kit {
         .into()
     }
 
+    pub(crate) const ENTRY_HEIGHT: f32 = 46.;
+    /// common.qss 的个人资料按钮边框为 2px，上下各比普通条目多 1px。
+    pub(crate) const PROFILE_ENTRY_HEIGHT: f32 = Self::ENTRY_HEIGHT + 2.;
+
     /// 图标在左、文字在 60 像素处的整行条目。
     pub(crate) fn entry<'a>(self, line: Line<'a>) -> Press<'a> {
         let c = self.colors();
@@ -152,13 +156,17 @@ impl Kit {
         } else {
             c.text
         };
-        let tint = if line.danger || line.action.is_none() {
-            ink
+        let tint = if line.danger {
+            c.danger
         } else {
             c.text_secondary
         };
         let mut content = row![
-            self.glyph(line.icon, 24, rgb(tint)),
+            self.glyph(
+                line.icon,
+                24,
+                rgb(self.icon_ink(tint, line.action.is_some()))
+            ),
             space::horizontal().width(22),
             self.tinted(line.label, Size::Body, ink),
             space::horizontal(),
@@ -176,10 +184,17 @@ impl Kit {
         }
         press(container(content).center_y(Fill))
             .width(Fill)
-            .height(46)
+            .height(Self::ENTRY_HEIGHT)
             .padding([0, 14])
             .on_press_maybe(line.action)
             .look(self, Look::Entry)
+    }
+
+    pub(crate) fn tile_height(self) -> u16 {
+        self.classic()
+            .map_or(self.metrics().profile.action_height, |skin| {
+                skin.tile_height
+            })
     }
 
     /// 图标在上、文字在下的方块按钮。
@@ -201,7 +216,7 @@ impl Kit {
         let content = column![
             self.glyph(
                 icon,
-                24,
+                self.metrics().profile.action_icon,
                 rgb(if danger || action.is_none() {
                     ink
                 } else {
@@ -214,7 +229,7 @@ impl Kit {
         .align_x(Center);
         press(container(content).center(Fill))
             .width(Fill)
-            .height(60)
+            .height(f32::from(self.tile_height()))
             .on_press_maybe(action)
             .look(
                 self,

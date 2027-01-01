@@ -21,7 +21,8 @@ const MAX_OPTIONS: usize = 10;
 const AREA: &str = "poll-form";
 const FIELD: f32 = 24.;
 /// 经典主题中问题和解析输入框只有一行时的高度。
-const BOX: f32 = 30.;
+const BOX: f32 = 33.;
+const EMPTY_EDITOR: f32 = 30.;
 const QUESTION: Limit = Limit {
     most: 256,
     warn: 80,
@@ -307,6 +308,15 @@ impl App {
         {
             return Task::none();
         }
+        // 删除或收起尾部空行后，上一帧的控件仍可能发来事件。
+        if let FormAction::Remove(index)
+        | FormAction::Next(index)
+        | FormAction::Drag(index)
+        | FormAction::Correct(index) = action
+            && index >= form.options.len()
+        {
+            return Task::none();
+        }
         if !matches!(action, FormAction::Created(..)) {
             form.feedback.clear();
         }
@@ -555,7 +565,7 @@ impl App {
         };
         let band = if text.is_empty() {
             if let Some(groove) = groove {
-                return container(column![line(groove), line(iced::Color::WHITE)])
+                return container(column![line(groove), line(iced::Color::WHITE)].spacing(2))
                     .padding([6, 12])
                     .into();
             }
@@ -590,11 +600,13 @@ impl App {
         let line = kit.line(size);
         let extra = f32::from(kit.metrics().poll.edit_padding);
         let quiz = id == "poll-explanation";
-        let heights = if boxed {
-            [BOX, BOX + line * 3.]
+        let single = if boxed { BOX } else { line + extra };
+        let minimum = if content.is_empty() {
+            EMPTY_EDITOR
         } else {
-            [line + extra, line * 4. + extra]
+            single
         };
+        let heights = [minimum, single + line * 3.];
         let make = move |editor: iced::widget::TextEditor<'a, _, _>| {
             let editor = editor
                 .id(id)
@@ -613,7 +625,7 @@ impl App {
                 placeholder,
                 content,
                 heights,
-                Padding::from([(BOX - line) / 2., 7.]),
+                Padding::from([(minimum - line) / 2., 7.]),
                 make,
                 move |hovered, focused| kit.area_face(hovered, focused),
             )
@@ -713,11 +725,19 @@ impl App {
                 .on_press_maybe(set(FormAction::Remove(index)))
                 .look(kit, Look::Compose)
                 .skip_focus();
+            if boxed {
+                content = content.push(space::horizontal().width(7));
+            }
             content = content.push(kit.tooltip(remove, "删除选项"));
         }
         let [left, top, right, bottom] = sizes.solution_line_margins.map(f32::from);
-        // 空行比填好的行高一些，与 Qt 相同。
-        let height = top + bottom + if filled { FIELD } else { FIELD + 6. };
+        // 细线样式的空行比填好的行高一些，与 Qt 相同。
+        let (field, tail) = match (boxed, filled) {
+            (true, filled) => (FIELD + 2., if filled { 7. } else { 21. }),
+            (false, true) => (FIELD, 2.),
+            (false, false) => (FIELD + 6., 2.),
+        };
+        let height = top + bottom + field;
         let underline = container(space::horizontal())
             .width(Fill)
             .height(1)
@@ -730,11 +750,7 @@ impl App {
             });
         let body = column![
             container(content)
-                .padding(
-                    Padding::ZERO
-                        .left(left)
-                        .right(right + if boxed { 21. } else { 2. })
-                )
+                .padding(Padding::ZERO.left(left).right(right + tail))
                 .center_y(height),
             underline
         ];
@@ -853,6 +869,26 @@ mod tests {
         assert_eq!(poll.correct, Some(2));
         poll.drag_over(0, 0.2);
         assert_eq!(poll.options, ["甲", "乙", "丙", ""]);
+    }
+
+    #[test]
+    fn removed_poll_rows_ignore_queued_events() {
+        let mut app = App::default();
+        app.records.form = form("问", &["甲", "乙", "丙"]);
+        app.records.form.quiz = true;
+        let _ = app.form_update(FormAction::Correct(0));
+        let _ = app.form_update(FormAction::Remove(2));
+        for action in [
+            FormAction::Correct(3),
+            FormAction::Remove(3),
+            FormAction::Drag(3),
+        ] {
+            let _ = app.form_update(action);
+        }
+        let poll = &app.records.form;
+        assert_eq!(poll.correct, Some(0));
+        assert_eq!(poll.dragging, None);
+        assert!(poll.read(1).is_ok());
     }
 
     #[test]

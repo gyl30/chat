@@ -95,15 +95,6 @@ impl App {
         turn
     }
 
-    /// 在账号安全弹窗中显示操作的结果。
-    pub(super) fn session_action_finished(&mut self, turn: u64, text: String) -> Task<Action> {
-        if !self.account.sessions.action.finish(turn) {
-            return Task::none();
-        }
-        self.account.sessions.status = text;
-        self.load_sessions()
-    }
-
     fn revoke(&mut self, method: &'static str, params: Value, done: &'static str) -> Task<Action> {
         if self.account.sessions.action.busy() {
             return Task::none();
@@ -128,11 +119,12 @@ impl App {
                 }
             }
             Event::Select(id) => self.pick_row(Some(row_id(id))),
-            Event::Menu(id, spot) => {
+            Event::Menu(id, spot) if !self.account.sessions.action.busy() => {
                 self.pick_row(Some(row_id(id)));
                 let revoke = Entry::plain("退出设备", Event::AskRevoke(id).into());
                 return self.handle(Popup::at_cursor(spot, vec![revoke]));
             }
+            Event::Menu(..) => {}
             Event::AskRevoke(id) => {
                 let sessions = &self.account.sessions;
                 let Some(session) = sessions.others().find(|session| session["id"] == id) else {
@@ -159,8 +151,22 @@ impl App {
                 return self.revoke("revoke_other_login_sessions", json!({}), "其他会话已退出");
             }
             Event::Finished(turn, done, result) => {
-                let text = result.err().unwrap_or_else(|| done.into());
-                return self.session_action_finished(turn, text);
+                if !self.account.sessions.action.finish(turn) {
+                    return Task::none();
+                }
+                let password = self.dialog() == Some(&Dialog::Password);
+                if let Err(reason) = result {
+                    if password {
+                        self.account.password.error.clone_from(&reason);
+                    }
+                    self.account.sessions.status = reason;
+                } else {
+                    if password {
+                        self.remove_dialog(&Dialog::Password);
+                    }
+                    self.account.sessions.status = done.into();
+                    return self.load_sessions();
+                }
             }
         }
         Task::none()
@@ -301,6 +307,34 @@ mod tests {
         ] {
             assert_eq!(platform(client).0, shown);
         }
+    }
+
+    #[test]
+    fn old_password_results_cannot_close_a_new_password_form() {
+        let mut app = App {
+            user: 1,
+            connected: true,
+            ..App::default()
+        };
+        let _ = app.update(Action::Show(Dialog::Sessions));
+        let _ = app.update(Action::Show(Dialog::Password));
+        let old = app.begin_session_action();
+        let _ = app.update(Action::Close);
+        let _ = app.update(Action::Close);
+        let _ = app.update(Action::Show(Dialog::Sessions));
+        let _ = app.update(Action::Show(Dialog::Password));
+        let current = app.begin_session_action();
+        let _ = app.update(Event::Finished(old, "完成", Ok(())).into());
+        assert_eq!(app.dialog(), Some(&Dialog::Password));
+        assert!(app.account.sessions.action.busy());
+        let _ = app.update(Event::Finished(current, "完成", Err("密码错误".into())).into());
+        assert_eq!(app.dialog(), Some(&Dialog::Password));
+        assert_eq!(app.account.password.error, "密码错误");
+        assert_eq!(app.account.sessions.status, "密码错误");
+        let current = app.begin_session_action();
+        let _ = app.update(Event::Finished(current, "完成", Ok(())).into());
+        assert_eq!(app.dialog(), Some(&Dialog::Sessions));
+        assert_eq!(app.account.sessions.status, "完成");
     }
 
     #[test]

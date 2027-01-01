@@ -1,11 +1,40 @@
 //! 会话列表。
 use super::*;
-use crate::kit::{Face, Press, Status, presence_dot};
+use crate::kit::{Face, Kit, Press, Status, presence_dot};
 use iced::Color;
 use iced::widget::column;
+use std::cell::RefCell;
 
 const FOLDER_HEIGHT: f32 = 42.;
 const CHEVRON: u16 = 16;
+
+const TIME_WIDTH_LIMIT: usize = 256;
+type TimeKey = (String, iced::Font, u8);
+thread_local! {
+    static TIME_WIDTHS: RefCell<HashMap<TimeKey, f32>> = RefCell::default();
+}
+
+/// 跨天后标签会改变，按实际显示的时间和字体复用宽度。
+fn time_label(kit: Kit, millis: i64) -> Option<(String, f32)> {
+    let label = chat_theme::conversation::timestamp(millis);
+    if label.is_empty() {
+        return None;
+    }
+    let font = kit.regular_font();
+    let key = (label, font, kit.metrics().font.small);
+    let width = TIME_WIDTHS.with_borrow_mut(|widths| {
+        if let Some(&width) = widths.get(&key) {
+            return width;
+        }
+        let width = kit.width(&key.0, Size::Small, font).ceil();
+        if widths.len() >= TIME_WIDTH_LIMIT {
+            widths.clear();
+        }
+        widths.insert(key.clone(), width);
+        width
+    });
+    Some((key.0, width))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Row {
@@ -446,9 +475,8 @@ impl App {
                 );
             }
         }
-        let time = chat_theme::conversation::timestamp(number(&room["last"]["timestamp"]));
-        if !time.is_empty() {
-            title_width -= kit.width(&time, Size::Small, kit.regular_font()).ceil() + 8.;
+        if let Some((time, width)) = time_label(kit, number(&room["last"]["timestamp"])) {
+            title_width -= width + 8.;
             marks = marks.push(
                 container(kit.muted(time, Size::Small)).padding(Padding::ZERO.left(8).top(1)),
             );
@@ -528,5 +556,34 @@ impl App {
                 }
             })
             .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chat_theme::Preference;
+
+    #[test]
+    fn time_widths_follow_the_displayed_label_and_font() {
+        let mut kit = App::default().kit();
+        let instant = 946_728_000_000;
+        TIME_WIDTHS.with_borrow_mut(HashMap::clear);
+        assert_eq!(time_label(kit, 0), None);
+        for theme in [Preference::Light, Preference::Xp, Preference::Aqua] {
+            kit.skin = theme.theme(false);
+            let (label, width) = time_label(kit, instant).unwrap();
+            assert_eq!(
+                width,
+                kit.width(&label, Size::Small, kit.regular_font()).ceil()
+            );
+            let count = TIME_WIDTHS.with_borrow(HashMap::len);
+            assert_eq!(time_label(kit, instant + 1), Some((label, width)));
+            assert_eq!(TIME_WIDTHS.with_borrow(HashMap::len), count);
+        }
+        for day in 1..=TIME_WIDTH_LIMIT {
+            let _ = time_label(kit, instant + day as i64 * 172_800_000);
+        }
+        assert!(TIME_WIDTHS.with_borrow(HashMap::len) <= TIME_WIDTH_LIMIT);
     }
 }

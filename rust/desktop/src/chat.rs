@@ -73,13 +73,8 @@ impl App {
             && !self.pending.iter().any(|p| p.params["conversation"] == id)
             && self.outgoing(id).is_empty();
         let choosing = self.timeline.choosing();
-        let rows = self.timeline.messages.iter().filter(|_| choosing);
         let picker = picker::Picker {
             content: history,
-            rows: rows
-                .map(|m| number(&m["id"]))
-                .map(|id| (reading::bubble(id), id))
-                .collect(),
             active: choosing,
         };
         let list = kit
@@ -87,8 +82,7 @@ impl App {
             .overlay()
             .id("messages")
             .width(Fill)
-            .height(Fill)
-            .on_scroll(|_| Action::Scrolled);
+            .height(Fill);
         let mut layers = iced::widget::stack![list];
         if empty {
             layers = layers.push(if self.timeline.loading {

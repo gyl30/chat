@@ -288,6 +288,41 @@ fn clearing_the_history_empties_and_reloads_the_chat() {
 }
 
 #[test]
+fn selection_and_emoji_delay_reading_until_escape() {
+    let mut screen = Screen::open();
+    let emoji = Action::Panel(kit::PanelEvent::Toggle(
+        Panel::Emoji(screen.app.recent_emoji.first_tab()),
+        Rectangle::default(),
+    ));
+    for action in [Action::ToggleSelection(120), emoji] {
+        let task = screen.app.update(action);
+        screen.run(task);
+        let id = screen.last() + 1;
+        screen.notify("message", message(id));
+        assert_eq!(screen.read, id - 1);
+        let task = screen.app.update(Action::Escape);
+        screen.run(task);
+        assert_eq!(screen.read, id);
+    }
+}
+
+#[test]
+fn reading_stops_at_the_last_visible_incoming_message() {
+    let mut screen = Screen::open();
+    screen.app.timeline.choose(120);
+    screen.notify("message", message(121));
+    let mut own = message(122);
+    own["from"] = ME.into();
+    screen.notify("message", own);
+    let mut deleted = message(123);
+    retract(&mut deleted);
+    screen.notify("message", deleted);
+    let task = screen.app.update(Action::Escape);
+    screen.run(task);
+    assert_eq!(screen.read, 121);
+}
+
+#[test]
 fn reconnecting_returns_to_the_first_visible_message() {
     let mut screen = Screen::open_in_the_middle();
     let before = screen.top();

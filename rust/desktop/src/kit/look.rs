@@ -281,6 +281,32 @@ fn plate(button: &Button, status: Status) -> skin::Plate {
 }
 
 impl Kit {
+    /// Qt 给没有专用禁用图的 QIcon 按原图灰度和窗口底色重新着色。
+    /// 起点是各套配色下用 generatedIconPixmap 测得的纯黑图标色阶。
+    pub(crate) fn icon_ink(self, ink: Rgb, enabled: bool) -> Rgb {
+        use chat_theme::Preference;
+        if enabled {
+            return ink;
+        }
+        let base = match self.mode {
+            Preference::Dark => 140,
+            Preference::Platinum => 54,
+            _ => 53,
+        };
+        let [r, g, b] = ink.channels().map(u32::from);
+        let gray = (r * 11 + g * 16 + b * 5) / 32;
+        let level = base + gray / 3;
+        let [r, g, b] = self.colors().canvas.channels().map(|component| {
+            let value = u32::from(component);
+            if level <= 128 {
+                value * level / 128
+            } else {
+                (value + (level - 128) * 2).min(255)
+            }
+        });
+        Rgb((r << 16) | (g << 8) | b)
+    }
+
     /// 列表行：当前行只用选中底色表示，不画焦点框。
     pub(crate) fn list_row(self, selected: bool) -> impl Fn(Status, bool) -> Face {
         move |status, focused| {
@@ -322,7 +348,8 @@ impl Kit {
     pub(super) fn semibold_look(self, look: Look) -> bool {
         match (look, self.classic()) {
             (Look::Primary, Some(skin)) => skin.primary_bold,
-            (Look::Primary | Look::Footer, None) => true,
+            // Qt 在红色按钮上画的白字比 iced 粗。
+            (Look::Primary | Look::Footer | Look::Danger, None) => true,
             _ => false,
         }
     }
@@ -497,35 +524,6 @@ impl Kit {
     /// 侧栏和聊天顶部的横条，`plain` 是没有渐变的主题使用的底色。
     pub(crate) fn header_face(self, plain: Rgb) -> Face {
         let strip = self.classic().map(|skin| skin.header);
-        self.strip_face(strip, plain, |line| {
-            [
-                Color::TRANSPARENT,
-                Color::TRANSPARENT,
-                line,
-                Color::TRANSPARENT,
-            ]
-        })
-    }
-
-    /// 输入栏、回复栏等底部横条，分隔线在上方。
-    pub(crate) fn footer_face(self) -> Face {
-        let strip = self.classic().map(|skin| skin.footer);
-        self.strip_face(strip, self.colors().panel, |line| {
-            [
-                line,
-                Color::TRANSPARENT,
-                Color::TRANSPARENT,
-                Color::TRANSPARENT,
-            ]
-        })
-    }
-
-    fn strip_face(
-        self,
-        strip: Option<skin::Strip>,
-        plain: Rgb,
-        sides: impl Fn(Color) -> [Color; 4],
-    ) -> Face {
         let (background, line) = match strip {
             Some(strip) => (strip.fill.background(), skin::color(strip.line)),
             None => (Some(rgb(plain).into()), rgb(self.colors().border)),
@@ -534,10 +532,20 @@ impl Kit {
             background,
             ..Face::default()
         }
-        .edged(sides(line))
+        .edged([
+            Color::TRANSPARENT,
+            Color::TRANSPARENT,
+            line,
+            Color::TRANSPARENT,
+        ])
     }
 
     pub(crate) fn face(self, look: Look, status: Status, focused: bool) -> Face {
+        // historyDownButton 的禁用态只变更图标，保留按钮底色、边框和数字。
+        let status = match (look, status) {
+            (Look::Jump, Status::Disabled) => Status::Idle,
+            _ => status,
+        };
         if let Some(face) = self.classic_face(look, status, focused) {
             return face;
         }
@@ -698,6 +706,45 @@ impl Kit {
                 border: outline(1., ring(rgb(c.border)), radius.medium),
                 ..Face::default()
             },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chat_theme::Preference::*;
+
+    #[test]
+    fn offline_icons_and_jump_button_match_qt() {
+        // Qt 6.12 generatedIconPixmap(Disabled) 对三种原色的输出。
+        for (mode, toolbar, secondary, arrow) in [
+            (Xp, 0x9499a0, 0x8a8e95, 0x5d6065),
+            (Platinum, 0x7f7f7f, 0x7f7f7f, 0x616161),
+            (Aqua, 0x8d8d8d, 0x8d8d8d, 0x606060),
+            (Dark, 0xc8d0db, 0x9ea6b1, 0xc8d0db),
+            (Light, 0x6d6f71, 0x989c9e, 0x6d6f71),
+        ] {
+            let kit = Kit {
+                skin: mode.theme(false),
+                mode,
+                still: true,
+                faded: false,
+            };
+            let c = kit.colors();
+            for (ink, expected) in [
+                (c.toolbar_icon, toolbar),
+                (c.text_secondary, secondary),
+                (c.text, arrow),
+            ] {
+                assert_eq!(kit.icon_ink(ink, false), Rgb(expected), "{mode:?}");
+                assert_eq!(kit.icon_ink(ink, true), ink);
+            }
+            let idle = kit.face(Look::Jump, Status::Idle, false);
+            let disabled = kit.face(Look::Jump, Status::Disabled, false);
+            assert_eq!(disabled.background, idle.background);
+            assert_eq!(disabled.border, idle.border);
+            assert_eq!(disabled.text, idle.text);
         }
     }
 }

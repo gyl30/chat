@@ -57,12 +57,9 @@ impl Account {
 }
 
 impl App {
-    pub(super) fn open_registration(&mut self) {
+    pub(super) fn open_registration(&mut self) -> Task<Action> {
         self.account.registration = Form::default();
-        self.status.clear();
-    }
-
-    pub(crate) fn focus_registration() -> Task<Action> {
+        self.show_status("");
         operation::focus(USERNAME)
     }
 
@@ -173,7 +170,9 @@ mod tests {
         let mut app = App::default();
         app.account.username = "小林".into();
         app.account.server = "ws://localhost/ws".into();
+        app.fail("用户名或密码错误");
         let _ = app.update(Action::Show(Dialog::Registration));
+        assert!(app.message().is_empty() && !app.status_error);
         for event in [
             Event::Username("新人".into()),
             Event::Password("pass".into()),

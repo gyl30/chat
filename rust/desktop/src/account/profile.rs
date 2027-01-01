@@ -66,18 +66,22 @@ impl App {
                     (self.connected && !self.updating_avatar()).then(|| Event::RemoveAvatar.into()),
                 )
         });
-        let saved = kit.entry(Line {
-            chevron: false,
-            ..Line::new(
-                icon!("bookmark"),
-                "消息收藏",
-                self.connected.then_some(Action::Show(Dialog::Bookmarks)),
-            )
-        });
+        let saved = kit
+            .entry(Line {
+                chevron: false,
+                ..Line::new(
+                    icon!("bookmark"),
+                    "消息收藏",
+                    self.connected.then_some(Action::Show(Dialog::Bookmarks)),
+                )
+            })
+            .height(Kit::PROFILE_ENTRY_HEIGHT);
+        let status = &self.account.avatar_status;
+        let status = (!status.is_empty()).then(|| kit.text(status, Size::Body));
         let [left, _, right, bottom] = sizes.info_margins;
         column![]
             .push(remove)
-            .push(kit.text(&self.account.avatar_status, Size::Body))
+            .push(status)
             .push(saved)
             .spacing(f32::from(sizes.info_spacing))
             .padding(margins([left, 0, right, bottom]))

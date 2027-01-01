@@ -7,7 +7,7 @@ use iced::{
     },
 };
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Position {
     pub id: i64,
     pub offset: f32,
@@ -40,7 +40,7 @@ impl Aim {
     }
 }
 
-#[derive(Default, Debug, Clone, Copy)]
+#[derive(Default, Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Metrics {
     conversation: i64,
     top: Option<Position>,
@@ -54,12 +54,36 @@ pub(crate) struct Metrics {
     prefetch: bool,
 }
 
-pub(crate) fn bubble(id: i64) -> Id {
-    format!("message-{id}").into()
+impl Metrics {
+    pub(crate) fn scrolled(conversation: i64, previous: f32, height: f32, content: f32) -> Self {
+        Self {
+            conversation,
+            previous,
+            height,
+            remaining: (content - height - previous).max(0.),
+            prefetch: true,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn observe(&mut self, mid: i64, top: f32, bottom: f32) {
+        let height = self.height;
+        if top < height && bottom > 0. {
+            self.top.get_or_insert(Position {
+                id: mid,
+                offset: top,
+            });
+            if bottom <= height + 0.5 {
+                self.last_visible = mid;
+            }
+        }
+    }
 }
 
+/// 列表在测量和拖选时直接传递消息编号，待发送行没有此标记。
+pub(crate) struct Bubble(pub i64);
+
 struct Measure {
-    messages: HashMap<Id, i64>,
     target: Option<Aim>,
     view: Option<Rectangle>,
     metrics: Metrics,
@@ -86,9 +110,9 @@ impl Operation<Metrics> for Measure {
         }
     }
 
-    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+    fn custom(&mut self, _: Option<&Id>, bounds: Rectangle, state: &mut dyn std::any::Any) {
         let Some(view) = self.view else { return };
-        let Some(&mid) = id.and_then(|id| self.messages.get(id)) else {
+        let Some(&Bubble(mid)) = state.downcast_ref::<Bubble>() else {
             return;
         };
         let top = bounds.y - view.y - self.metrics.previous;
@@ -102,15 +126,7 @@ impl Operation<Metrics> for Measure {
             self.metrics.passed =
                 matches!(target, Aim::Next(_)) && (0. ..view.height).contains(&top);
         }
-        if top < view.height && bottom > 0. {
-            self.metrics.top.get_or_insert(Position {
-                id: mid,
-                offset: top,
-            });
-            if bottom <= view.height + 0.5 {
-                self.metrics.last_visible = mid;
-            }
-        }
+        self.metrics.observe(mid, top, bottom);
     }
 
     fn finish(&self) -> Outcome<Metrics> {
@@ -123,17 +139,22 @@ impl Operation<Metrics> for Measure {
 }
 
 impl Timeline {
-    pub fn measure(&self, target: Option<Aim>, prefetch: bool) -> Task<Action> {
-        let messages = self
+    fn visible_incoming(&self, metric: Metrics, user: i64) -> Option<i64> {
+        let first = metric.top?.id;
+        let last = self
             .messages
+            .binary_search_by_key(&metric.last_visible, |m| number(&m["id"]))
+            .ok()?;
+        self.messages[..=last]
             .iter()
-            .map(|m| {
-                let id = number(&m["id"]);
-                (bubble(id), id)
-            })
-            .collect();
+            .rev()
+            .take_while(|m| number(&m["id"]) >= first)
+            .find(|m| m["from"] != user && m["deleted"] != true)
+            .map(|m| number(&m["id"]))
+    }
+
+    pub fn measure(&self, target: Option<Aim>, prefetch: bool) -> Task<Action> {
         widget::operate(Measure {
-            messages,
             target,
             view: None,
             metrics: Metrics {
@@ -195,7 +216,8 @@ impl App {
             && !self.desktop.hidden()
             && self.focused
             && self.in_chat()
-            && self.popup.is_none()
+            && self.opened().is_none()
+            && self.records.results.is_none()
             && !self.timeline.choosing()
     }
 
@@ -250,10 +272,11 @@ impl App {
                 self.timeline.loading = self.submit(Command::Call("get_messages", params));
             }
         }
-        let seen = metric.last_visible;
-        if seen > self.timeline.last_read
+        if metric.last_visible > self.timeline.last_read
             && !self.timeline.opening
             && self.can_read()
+            && let Some(seen) = self.timeline.visible_incoming(metric, self.user)
+            && seen > self.timeline.last_read
             && self.submit(Command::Call(
                 "mark_read",
                 json!({"conversation":metric.conversation,"message":seen}),
@@ -424,7 +447,6 @@ mod tests {
             app.timeline.first_unread = Some(8);
             app.timeline.has_newer = has_newer;
             let mut op = Measure {
-                messages: [(bubble(8), 8)].into(),
                 target: Some(Aim::Unread(8)),
                 view: Some(Rectangle {
                     height: 300.,
@@ -432,18 +454,20 @@ mod tests {
                 }),
                 metrics: Metrics {
                     conversation: 42,
+                    height: 300.,
                     previous: 10.,
                     remaining,
                     ..Default::default()
                 },
             };
-            op.container(
-                Some(&bubble(8)),
+            op.custom(
+                None,
                 Rectangle {
                     y: 60.,
                     height: 40.,
                     ..Default::default()
                 },
+                &mut Bubble(8),
             );
             let _ = app.measured(op.metrics);
             assert_eq!(app.timeline.first_unread.is_some(), keep);
@@ -466,6 +490,7 @@ mod tests {
         };
         let _ = app.measured(Metrics {
             conversation: 42,
+            top: Some(Position { id: 8, offset: 0. }),
             last_visible: 8,
             prefetch: true,
             ..Default::default()
@@ -477,7 +502,6 @@ mod tests {
     #[test]
     fn reads_only_visible_ends_and_restores_a_clipped_first_bubble() {
         let mut op = Measure {
-            messages: (1..=3).map(|id| (bubble(id), id)).collect(),
             view: Some(Rectangle {
                 x: 0.,
                 y: 130.,
@@ -486,6 +510,7 @@ mod tests {
             }),
             metrics: Metrics {
                 previous: 40.,
+                height: 220.,
                 ..Default::default()
             },
             target: Some(Aim::At(Position {
@@ -494,14 +519,15 @@ mod tests {
             })),
         };
         for (mid, y, height) in [(1, 135., 65.), (2, 220., 135.), (3, 370., 70.)] {
-            op.container(
-                Some(&bubble(mid)),
+            op.custom(
+                None,
                 Rectangle {
                     x: 0.,
                     y,
                     width: 400.,
                     height,
                 },
+                &mut Bubble(mid),
             )
         }
         assert_eq!(op.metrics.top.unwrap().offset, -35.);

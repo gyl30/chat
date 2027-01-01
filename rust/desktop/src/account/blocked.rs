@@ -158,7 +158,7 @@ impl App {
         let id = number(&user["id"]);
         let row = kit
             .person(Person {
-                avatar: self.user_avatar(name(user), id, AVATAR),
+                avatar: self.list_avatar(name(user), id, AVATAR),
                 avatar_size: AVATAR,
                 on_avatar: None,
                 name: name(user).to_owned(),

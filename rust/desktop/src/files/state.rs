@@ -4,7 +4,7 @@ use chat_ui_media::downloads::Status;
 use iced::widget::image::Handle;
 
 /// 一个附件的传输进度，由消息气泡画成圆环和文字。
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Hash)]
 pub enum Phase {
     /// 没有正在进行的传输。
     #[default]
@@ -40,7 +40,7 @@ pub struct Outgoing {
 }
 
 /// 语音消息的播放状态，`position` 的单位是毫秒。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Playback {
     pub loading: bool,
     pub playing: bool,

@@ -53,6 +53,7 @@ impl App {
         let entry = |icon, label, dialog, enabled: bool| {
             self.drawer_line(
                 icon,
+                enabled,
                 label,
                 c.text_muted,
                 space::horizontal().width(0).into(),
@@ -82,7 +83,7 @@ impl App {
             entry(icon!("bookmark"), "收藏", Dialog::Bookmarks, self.connected),
             entry(icon!("settings"), "设置", Dialog::Settings, true),
             space::vertical(),
-            self.drawer_line(icon!("moon"), "夜间模式", c.text, night),
+            self.drawer_line(icon!("moon"), true, "夜间模式", c.text, night),
         ]
         .padding(margins(sizes.margins))
         .width(Fill);
@@ -99,6 +100,7 @@ impl App {
     fn drawer_line<'a>(
         &self,
         icon: Glyph,
+        enabled: bool,
         label: &'a str,
         ink: chat_theme::Rgb,
         trailing: Ui<'a>,
@@ -106,7 +108,11 @@ impl App {
         let kit = self.kit();
         let sizes = &kit.metrics().drawer;
         let line = row![
-            kit.quiet_glyph(icon, kit.metrics().icon.action),
+            kit.glyph(
+                icon,
+                kit.metrics().icon.action,
+                rgb(kit.icon_ink(kit.colors().navigation_icon, enabled))
+            ),
             container(kit.tinted(label, Size::Body, ink)).width(Fill),
             trailing
         ]

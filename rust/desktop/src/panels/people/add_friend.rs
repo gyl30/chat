@@ -6,6 +6,7 @@ const SEARCH: &str = "found-users-search";
 
 #[derive(Default)]
 pub(crate) struct AddFriend {
+    above: std::cell::Cell<f32>,
     query: String,
     turn: u64,
     /// 正在查找的内容，查找结束后为 None。
@@ -46,12 +47,12 @@ impl AddFriend {
         }
     }
 
-    fn receive(&mut self, turn: u64, result: Answer) {
+    fn receive(&mut self, turn: u64, result: Answer) -> bool {
         if turn != self.turn {
-            return;
+            return false;
         }
         let Some(query) = self.searching.take() else {
-            return;
+            return false;
         };
         let users = result.map(|result| {
             let mut users = items(&result["users"]).to_vec();
@@ -59,6 +60,7 @@ impl AddFriend {
             users
         });
         self.answer = Some((query, users));
+        true
     }
 }
 
@@ -103,9 +105,14 @@ impl App {
                 });
             }
             Event::Found(turn, result) => {
-                self.people.add_friend.receive(turn, result);
+                if !self.people.add_friend.receive(turn, result) {
+                    return Task::none();
+                }
                 let users = self.people.add_friend.found().to_vec();
-                return self.observe_avatars(&users);
+                return Task::batch([
+                    self.observe_avatars(&users),
+                    super::rows::reset_scroll(LIST, &self.people.add_friend.above),
+                ]);
             }
             Event::Sent(user, result) => return self.friend_requested(user, result),
         }
@@ -169,7 +176,11 @@ impl App {
                             .enumerate()
                             .map(|(index, user)| self.found_row(user, index == 0)),
                     );
-                    kit.scroll(list).id(LIST).height(Fill).into()
+                    kit.scroll(list)
+                        .id(LIST)
+                        .remember_y(&self.people.add_friend.above)
+                        .height(Fill)
+                        .into()
                 }
             }
         };
@@ -229,9 +240,9 @@ mod tests {
             ..AddFriend::default()
         };
         let found = json!({"users":[{"id":1,"username":"alice"}]});
-        state.receive(1, Ok(found.clone()));
+        assert!(!state.receive(1, Ok(found.clone())));
         assert!(state.answer.is_none() && state.searching.is_some());
-        state.receive(2, Ok(found));
+        assert!(state.receive(2, Ok(found)));
         assert_eq!(state.found().len(), 1);
         assert!(state.searching.is_none());
     }

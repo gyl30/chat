@@ -12,6 +12,7 @@ const FOCUS_HEIGHT: f32 = 265.;
 /// 公开频道的列表，或一个频道的信息。
 #[derive(Default)]
 pub(crate) struct Channels {
+    above: std::cell::Cell<f32>,
     turn: u64,
     /// 只显示这一个频道，0 表示浏览全部。
     pub(super) focus: i64,
@@ -191,9 +192,17 @@ impl App {
         state.turn = turn;
         state.busy = true;
         state.status = "正在加载…".into();
-        self.ask("list_channels", params, move |result| {
+        let load = self.ask("list_channels", params, move |result| {
             PeopleAction::Channels(Event::Loaded(turn, result))
-        })
+        });
+        if more {
+            load
+        } else {
+            Task::batch([
+                load,
+                super::rows::reset_scroll(LIST, &self.people.channels.above),
+            ])
+        }
     }
 
     /// 执行会关闭弹窗的操作，成功后打开 `opened` 从结果中取得的频道。
@@ -221,9 +230,13 @@ impl App {
             Event::Search => return self.load_channels(false),
             Event::More => return self.load_channels(true),
             Event::Loaded(turn, result) => {
+                if state.turn != turn {
+                    return Task::none();
+                }
                 state.receive(turn, result);
-                if let Some(channel) = state.current() {
-                    return operation::focus(row_id(channel));
+                self.people.current = state.current().map(row_id);
+                if let Some(id) = &self.people.current {
+                    return operation::focus(id.clone());
                 }
             }
             Event::Select(index) => {
@@ -343,7 +356,16 @@ impl App {
             .enumerate()
             .map(|(index, channel)| self.channel_row(index, channel));
         body = body
-            .push(container(kit.scroll(column(rows)).id(LIST).width(Fill).height(Fill)).padding(1))
+            .push(
+                container(
+                    kit.scroll(column(rows))
+                        .id(LIST)
+                        .remember_y(&state.above)
+                        .width(Fill)
+                        .height(Fill),
+                )
+                .padding(1),
+            )
             .push(kit.text(state.status.as_str(), Size::Body))
             .push(self.channel_buttons());
         let (title, height) = if browsing {
@@ -414,7 +436,7 @@ impl App {
                 ..crate::kit::Face::default()
             });
         let row = if selected { row } else { row.skip_focus() };
-        kit.tooltip(row.id(row_id(channel)), label)
+        kit.tooltip(row.id(row_id(channel)).on_key(super::rows::list_key), label)
     }
 
     fn channel_buttons(&self) -> Ui<'_> {

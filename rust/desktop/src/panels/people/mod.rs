@@ -36,7 +36,7 @@ pub(crate) struct People {
     add_friend: add_friend::AddFriend,
     profile: profile::Profile,
     groups: groups::Groups,
-    history: history::History,
+    histories: Vec<history::History>,
     requests: requests::Requests,
     room: room::Room,
     picker: picker::Picker,
@@ -58,7 +58,9 @@ pub(crate) enum PeopleAction {
     Join(join::Event),
     Channels(channels::Event),
     Publish(publish::Event),
-    Arrow(bool),
+    Step(sidebar::Step),
+    /// 翻页找到的目标行。
+    Enter(String),
     /// 打开与该好友的会话。
     Chat(i64),
     /// 复制文字，不显示提示。
@@ -170,7 +172,8 @@ impl App {
             PeopleAction::Join(event) => self.join_update(event),
             PeopleAction::Channels(event) => self.channels_update(event),
             PeopleAction::Publish(event) => self.publish_update(event),
-            PeopleAction::Arrow(up) => self.move_row(up),
+            PeopleAction::Step(step) => self.move_row(step),
+            PeopleAction::Enter(row) => self.enter_row(row),
             PeopleAction::Chat(user) => self.chat_with(user),
             PeopleAction::Copy(text) => iced::clipboard::write(text),
             PeopleAction::Changed(result) => {
@@ -195,12 +198,13 @@ impl App {
                 self.room_changed();
                 self.requests_changed()
             }
+            Event::Online(_) => self.history_connection(true),
             Event::Offline => {
                 self.requests_offline();
                 self.room_offline();
                 self.join_offline();
                 self.channels_offline();
-                Task::none()
+                self.history_connection(false)
             }
             _ => Task::none(),
         }

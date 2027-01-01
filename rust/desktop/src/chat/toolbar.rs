@@ -53,10 +53,11 @@ impl App {
     ) -> kit::Press<'a> {
         let kit = self.kit();
         let sizes = &kit.metrics().compose;
-        let ink = if action.is_some() {
-            color
-        } else {
+        // Qt 的发送按钮单独指定了禁用图标，其他图标由控件样式着色。
+        let ink = if action.is_none() && icon == icon!("send") {
             kit.colors().text_muted
+        } else {
+            kit.icon_ink(color, action.is_some())
         };
         let glyph = kit.glyph(icon, kit.metrics().icon.toolbar, rgb(ink));
         let button = kit::press(

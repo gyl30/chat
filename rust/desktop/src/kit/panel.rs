@@ -5,15 +5,6 @@ use iced::{
     widget::{container, mouse_area, opaque, pin, responsive, space, stack},
 };
 
-/// 面板相对按钮的位置，数值是两者的间距。
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Side {
-    /// 在按钮上方，右边缘对齐。
-    Above(f32),
-    /// 在按钮下方，左边缘对齐。
-    Below(f32),
-}
-
 /// 贴着按钮弹出的面板，点按外部或按 Esc 关闭。
 #[derive(Clone, Debug)]
 pub struct Floating {
@@ -31,16 +22,14 @@ pub enum PanelEvent {
 }
 
 /// 首选位置放不下时翻到另一侧，再收进窗口内。
-fn place(anchor: Rectangle, panel: Size, side: Side, window: Size) -> Point {
-    let bottom = anchor.y + anchor.height;
-    let above = |gap: f32| anchor.y - gap - panel.height;
-    let (x, y) = match side {
-        Side::Above(gap) if above(gap) >= 0. => (anchor.x + anchor.width - panel.width, above(gap)),
-        Side::Above(gap) => (anchor.x + anchor.width - panel.width, bottom + gap),
-        Side::Below(gap) if bottom + gap + panel.height <= window.height => {
-            (anchor.x, bottom + gap)
-        }
-        Side::Below(gap) => (anchor.x, above(gap)),
+fn place(anchor: Rectangle, panel: Size, window: Size) -> Point {
+    let gap = 6.;
+    let x = anchor.x + anchor.width - panel.width;
+    let above = anchor.y - gap - panel.height;
+    let y = if above >= 0. {
+        above
+    } else {
+        anchor.y + anchor.height + gap
     };
     Point::new(
         x.min(window.width - panel.width).max(0.),
@@ -91,8 +80,8 @@ impl App {
     pub(crate) fn panel_layer(&self) -> Option<Ui<'_>> {
         let floating = self.floating.as_ref()?;
         let layer = responsive(move |window| {
-            let (view, size, side) = self.panel_view(&floating.panel);
-            let at = place(floating.anchor, size, side, window);
+            let (view, size) = self.panel_view(&floating.panel);
+            let at = place(floating.anchor, size, window);
             let backdrop = mouse_area(space::horizontal().width(Fill).height(Fill))
                 .on_press(Action::Panel(PanelEvent::Close))
                 .on_right_press(Action::Panel(PanelEvent::Close));
@@ -111,10 +100,9 @@ mod tests {
         let window = Size::new(400., 300.);
         let panel = Size::new(200., 150.);
         let button = |x, y| Rectangle::new(Point::new(x, y), Size::new(40., 40.));
-        let at = |x, y, side| place(button(x, y), panel, side, window);
-        assert_eq!(at(300., 250., Side::Above(6.)), Point::new(140., 94.));
-        assert_eq!(at(20., 50., Side::Above(6.)), Point::new(0., 96.));
-        assert_eq!(at(20., 50., Side::Below(4.)), Point::new(20., 94.));
-        assert_eq!(at(300., 250., Side::Below(4.)), Point::new(200., 96.));
+        let at = |x, y| place(button(x, y), panel, window);
+        assert_eq!(at(300., 250.), Point::new(140., 94.));
+        assert_eq!(at(20., 50.), Point::new(0., 96.));
+        assert_eq!(at(390., 30.), Point::new(200., 76.));
     }
 }

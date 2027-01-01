@@ -71,14 +71,11 @@ impl App {
         }
         let kit = self.kit();
         let enabled = self.connected && !timeline.loading;
-        let ink = if enabled {
-            kit.colors().text
-        } else {
-            kit.colors().text_muted
-        };
+        let ink = kit.colors().text;
+        let arrow = kit.icon_ink(ink, enabled);
         let count =
             (unread > 0 && !returning).then(|| kit.tinted(unread.to_string(), Size::Body, ink));
-        let content = row![kit.glyph(kit::icon!("chevron-down"), 20, rgb(ink))]
+        let content = row![kit.glyph(kit::icon!("chevron-down"), 20, rgb(arrow))]
             .push(count)
             .spacing(4)
             .align_y(Center);

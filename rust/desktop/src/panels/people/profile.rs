@@ -3,13 +3,17 @@ use iced::widget::column;
 
 const MIN_HEIGHT: f32 = 365.;
 const MAX_HEIGHT: f32 = 620.;
+/// Qt 为标题栏和边距预留的高度，各主题相同。
+const FRAME_HEIGHT: f32 = 48.;
 
 #[derive(Default)]
 pub(crate) struct Profile {
+    above: std::cell::Cell<f32>,
     turn: u64,
     user: i64,
     data: Value,
     pending: bool,
+    height: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +30,7 @@ pub(super) enum Relation {
 #[derive(Clone, Debug)]
 pub(crate) enum Event {
     Loaded(u64, Answer),
+    Measured(u64, f32),
     Request(i64),
     Respond(i64, bool),
     Responded(i64, bool, Result<(), String>),
@@ -87,7 +92,7 @@ impl App {
         };
         let load = self.load_profile();
         let room = number(&self.direct_room(user)["id"]);
-        Task::batch([load, self.probe_history(room)])
+        Task::batch([load, self.probe_history(Dialog::User(user), room)])
     }
 
     /// 资料返回之前先用已有的名称。
@@ -151,7 +156,10 @@ impl App {
                 Ok(profile) => self.people.profile.data = profile,
                 Err(reason) => self.fail(reason),
             },
-            Event::Loaded(..) => {}
+            Event::Measured(turn, height) if turn == self.people.profile.turn => {
+                self.people.profile.height = Some(height.clamp(MIN_HEIGHT, MAX_HEIGHT));
+            }
+            Event::Loaded(..) | Event::Measured(..) => {}
             Event::Request(user) => {
                 self.people.profile.pending = true;
                 return self.ask("send_friend_request", json!({"user":user}), move |result| {
@@ -233,41 +241,86 @@ impl App {
         let sizes = &kit.metrics().profile;
         let contact = find(items(&self.data.contacts["users"]), user);
         let relation = self.relation(user);
-        let mut entries = self.history_entries();
-        entries.extend(self.contact_entries(user, relation));
+        let shared = self.history_entries(Dialog::User(user));
+        let mut extra = 0.;
         let mut body = column![self.profile_header(user, relation)]
             .spacing(f32::from(sizes.body_spacing))
             .padding(margins(sizes.body_margins));
         let details = fields(&self.people.profile.data, string(&contact["remark"]));
+        let surplus = self.profile_surplus(user, &details);
         if !details.is_empty() {
             body = body.push(self.profile_fields(details));
         }
         if relation == Relation::Own {
             body = body.push(self.own_entries());
-        } else if !entries.is_empty() {
-            body = body.push(column(entries).padding(margins(sizes.shared_margins)));
+        } else {
+            if relation == Relation::Friend && !shared.is_empty() {
+                extra = kit::Kit::PROFILE_ENTRY_HEIGHT * shared.len() as f32
+                    + f32::from(sizes.body_spacing);
+                body = body.push(column(shared).padding(margins(sizes.shared_margins)));
+            }
+            body = body.extend(self.contact_entries(user, relation));
         }
-        self.profile_dialog(body)
+        // Qt 先按资料内容确定高度，随后出现的共享入口放入滚动区，不撑高弹窗。
+        let turn = self.people.profile.turn;
+        let measure = move |size: iced::Size| {
+            Event::Measured(turn, size.height - extra + FRAME_HEIGHT + surplus).into()
+        };
+        let body = iced::widget::sensor(body).on_resize(measure);
+        self.profile_dialog(body.into(), surplus)
+    }
+
+    /// Qt 按文字的建议宽度决定弹窗高度，实际显示得更宽、行数更少，多出的高度留在底部。
+    fn profile_surplus(&self, user: i64, details: &[(&str, String)]) -> f32 {
+        let kit = self.kit();
+        let sizes = &kit.metrics().profile;
+        let room = f32::from(kit.metrics().dialog.medium_width) - 2. - kit.rail_width();
+        let header = margins(sizes.header_margins);
+        let info = margins(sizes.info_margins);
+        let name = kit.hinted_surplus(
+            self.profile_name(user),
+            Size::Display,
+            kit.semibold_font(),
+            room - header.x(),
+        );
+        let font = kit.regular_font();
+        let values = details
+            .iter()
+            .map(|(_, value)| kit.hinted_surplus(value, Size::Body, font, room - info.x()));
+        name + values.sum::<f32>()
+    }
+
+    fn profile_name(&self, user: i64) -> &str {
+        let contact = find(items(&self.data.contacts["users"]), user);
+        match string(&contact["remark"]) {
+            "" => name(&self.people.profile.data),
+            remark => remark,
+        }
     }
 
     /// 标题栏以下是灰色背景的滚动区，高度随内容变化。
-    fn profile_dialog<'a>(&self, body: iced::widget::Column<'a, Action>) -> Ui<'a> {
+    fn profile_dialog<'a>(&'a self, body: Ui<'a>, surplus: f32) -> Ui<'a> {
         let kit = self.kit();
         let sizes = &kit.metrics().profile;
         let canvas = rgb(kit.colors().canvas);
         let edges = margins(sizes.margins);
         let bar = margins(kit.metrics().dialog.title_margins);
         let title = f32::from(kit.metrics().dialog.close_button) + bar.top + bar.bottom;
-        let least = MIN_HEIGHT - title - edges.top - edges.bottom;
+        let frame = title + edges.top + edges.bottom;
+        let least = MIN_HEIGHT - frame;
+        let spare = (FRAME_HEIGHT - frame + surplus).max(0.);
         let page = container(row![
             space::horizontal().width(0).height(least),
-            kit.scroll(body).width(Fill).height(iced::Shrink)
+            kit.scroll(column![body, space::vertical().height(spare)])
+                .remember_y(&self.people.profile.above)
+                .width(Fill)
+                .height(iced::Shrink)
         ])
         .style(move |_| container::background(canvas));
         let content = column![kit.dialog_title("", None), page].padding(edges);
         let width = f32::from(kit.metrics().dialog.medium_width);
         container(kit.dialog_box(content, width, iced::Shrink))
-            .max_height(MAX_HEIGHT)
+            .max_height(self.people.profile.height.unwrap_or(MAX_HEIGHT))
             .into()
     }
 
@@ -275,12 +328,6 @@ impl App {
         let kit = self.kit();
         let sizes = &kit.metrics().profile;
         let profile = &self.people.profile.data;
-        let contact = find(items(&self.data.contacts["users"]), user);
-        let shown = if string(&contact["remark"]).is_empty() {
-            name(profile)
-        } else {
-            string(&contact["remark"])
-        };
         let status = match relation {
             Relation::Own => "我的账号",
             Relation::Friend if self.data.presence.is_online(user) => "在线",
@@ -291,15 +338,25 @@ impl App {
         };
         let mut header = column![
             self.avatar_sized(string(&profile["username"]), user, false, sizes.avatar),
-            kit.semibold(shown.to_owned(), Size::Display)
-                .align_x(Center),
+            kit.selectable(
+                self.profile_name(user),
+                Size::Display,
+                kit.semibold_font(),
+                kit.colors().text,
+                true
+            ),
         ]
         .width(Fill)
         .align_x(Center)
         .spacing(f32::from(sizes.header_spacing))
         .padding(margins(sizes.header_margins));
         if !status.is_empty() {
-            header = header.push(kit.secondary(status, Size::Body));
+            // Qt 关系标签启用了自动换行，行高与可选文本一致。
+            let line = kit::Kit::wrapped_line(kit.px(Size::Body));
+            header = header.push(
+                kit.secondary(status, Size::Body)
+                    .line_height(iced::widget::text::LineHeight::Absolute(iced::Pixels(line))),
+            );
         }
         let enabled = self.connected && !self.people.profile.pending;
         if let Some(actions) = self.profile_actions(user, relation, enabled) {
@@ -374,7 +431,13 @@ impl App {
                 )
             });
             let labels = column![
-                kit.text(value, Size::Body),
+                kit.selectable(
+                    value,
+                    Size::Body,
+                    kit.regular_font(),
+                    kit.colors().text,
+                    false
+                ),
                 kit.secondary(label, Size::Meta)
             ]
             .spacing(f32::from(sizes.label_spacing))
@@ -400,6 +463,7 @@ impl App {
                 chevron: false,
                 ..Line::new(icon, label, enabled.then_some(action))
             })
+            .height(kit::Kit::PROFILE_ENTRY_HEIGHT)
             .into()
         };
         let mut entries = Vec::new();
@@ -436,6 +500,18 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_size_stays_in_bounds_and_ignores_measurements_for_an_old_user() {
+        let mut app = App::default();
+        app.people.profile.turn = 3;
+        let _ = app.profile_update(Event::Measured(3, 350.));
+        assert_eq!(app.people.profile.height, Some(MIN_HEIGHT));
+        let _ = app.profile_update(Event::Measured(2, 480.));
+        assert_eq!(app.people.profile.height, Some(MIN_HEIGHT));
+        let _ = app.profile_update(Event::Measured(3, 800.));
+        assert_eq!(app.people.profile.height, Some(MAX_HEIGHT));
+    }
 
     #[test]
     fn repeated_and_empty_values_are_not_listed() {

@@ -1,7 +1,6 @@
 use super::*;
 use iced::widget::column;
 
-const NICKNAME: &str = "nickname";
 const NICKNAME_LABEL: &str = "昵称（最多 32 个字符）";
 const SIGNATURE_LABEL: &str = "个性签名（最多 128 个字符）";
 
@@ -41,7 +40,7 @@ impl App {
             nickname: string(&profile["nickname"]).into(),
             signature: string(&profile["signature"]).into(),
         };
-        operation::focus(NICKNAME)
+        Task::none()
     }
 
     pub(super) fn editor_update(&mut self, event: Event) -> Task<Action> {
@@ -83,9 +82,9 @@ impl App {
             "编辑个人资料",
             width,
             column![
-                kit.text(NICKNAME_LABEL, Size::Body),
-                field(&form.nickname, Event::Nickname).id(NICKNAME),
-                kit.text(SIGNATURE_LABEL, Size::Body),
+                passage(kit, NICKNAME_LABEL, Size::Body),
+                field(&form.nickname, Event::Nickname),
+                passage(kit, SIGNATURE_LABEL, Size::Body),
                 field(&form.signature, Event::Signature),
             ],
             [

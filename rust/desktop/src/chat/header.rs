@@ -123,11 +123,7 @@ impl App {
         action: Option<Action>,
     ) -> Ui<'a> {
         let kit = self.kit();
-        let color = if action.is_some() {
-            color
-        } else {
-            kit.colors().text_muted
-        };
+        let color = kit.icon_ink(color, action.is_some());
         let glyph = kit.glyph(icon, icon_side, rgb(color));
         kit.tooltip(
             kit::press(container(glyph).center(f32::from(side)))

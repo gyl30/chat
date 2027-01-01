@@ -24,7 +24,6 @@ struct Shape {
     separator_inset: f32,
     text_left: f32,
     text_right: f32,
-    icons: bool,
     /// 下拉列表的当前项。
     current: Option<usize>,
 }
@@ -450,7 +449,6 @@ impl Kit {
                 separator_inset: 0.,
                 text_left: outer + 7.,
                 text_right: outer + 7.,
-                icons: false,
                 current: Some(current),
             };
         }
@@ -467,7 +465,6 @@ impl Kit {
                     separator_inset: menu.inset,
                     text_left: menu.inset + 20. + left,
                     text_right: menu.inset + 24. + right,
-                    icons,
                     current: None,
                 }
             }
@@ -480,7 +477,6 @@ impl Kit {
                 separator_inset: 14.,
                 text_left: 22. + left,
                 text_right: 30. + right,
-                icons,
                 current: None,
             },
         }

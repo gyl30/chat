@@ -113,7 +113,7 @@ pub(crate) enum SharedAction {
     Tab(Category),
     Loaded(u64, Result<Value, String>),
     More,
-    Scrolled(Place),
+    Scrolled(u64, Place),
     Select(i64),
     Activate(i64),
     Menu(i64, Spot),
@@ -419,7 +419,8 @@ impl App {
                 return self.load_pictures();
             }
             SharedAction::More => return self.fetch_shared(),
-            SharedAction::Scrolled(place) => {
+            SharedAction::Scrolled(turn, _) if turn != state.turn => {}
+            SharedAction::Scrolled(_, place) => {
                 state.above = place.above;
                 let more = if place.above > 0. && place.below <= 0. {
                     self.fetch_shared()
@@ -525,9 +526,11 @@ impl App {
                 Category::Files => self.shared_list(Self::shared_file),
                 Category::Links => self.shared_list(Self::shared_link),
             };
+            let turn = state.turn;
             kit.scroll(rows)
                 .id(LIST)
-                .on_scroll(|place| SharedAction::Scrolled(place).into())
+                .initial_y(state.above)
+                .on_scroll(move |place| SharedAction::Scrolled(turn, place).into())
                 .width(Fill)
                 .height(Fill)
                 .into()
@@ -712,6 +715,30 @@ mod tests {
         assert_eq!(ids(&state), [9, 6, 5]);
         assert_eq!(state.rows[2]["edited_at"], 1);
         assert_eq!(state.before, 4);
+    }
+
+    #[test]
+    fn shared_position_survives_a_preview_but_not_a_new_category_or_dialog() {
+        let mut app = App::default();
+        let _ = app.open_shared(7, Category::Images);
+        let turn = app.records.shared.turn;
+        let place = Place {
+            above: 410.,
+            below: 90.,
+        };
+        let _ = app.shared_update(SharedAction::Scrolled(turn, place));
+        app.push_dialog(Dialog::Preview);
+        app.pop_dialog();
+        assert_eq!(app.records.shared.above, 410.);
+        let _ = app.shared_update(SharedAction::Tab(Category::Files));
+        let _ = app.shared_update(SharedAction::Scrolled(turn, place));
+        assert_eq!(app.records.shared.above, 0.);
+        let turn = app.records.shared.turn;
+        let _ = app.shared_update(SharedAction::Scrolled(turn, place));
+        app.close_shared();
+        let _ = app.open_shared(7, Category::Files);
+        let _ = app.shared_update(SharedAction::Scrolled(turn, place));
+        assert_eq!(app.records.shared.above, 0.);
     }
 
     #[test]

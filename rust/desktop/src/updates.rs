@@ -161,8 +161,6 @@ impl App {
         }
         let opened = if matches!(dialog, Dialog::Prompt(_)) {
             Self::focus_prompt()
-        } else if dialog == Dialog::Registration {
-            Self::focus_registration()
         } else {
             Task::batch([opened, self.open_account(&dialog)])
         };
@@ -465,7 +463,9 @@ impl App {
             },
             "conversation_view" | "conversation" => {
                 if p["action"] == "clear" {
-                    self.recent.take(number(&p["conversation"]));
+                    let room = number(&p["conversation"]);
+                    self.recent.take(room);
+                    self.discard_pin(room, number(&p["through"]));
                 }
                 if p["removed"] == true {
                     self.remove_conversation(number(&p["conversation"]));
@@ -662,6 +662,35 @@ pub(crate) fn listed(rows: Value) -> Event {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn rejected_requests_report_failure_to_the_waiting_dialog() {
+        use iced::futures::StreamExt;
+        use iced_runtime::task;
+
+        async fn check(app: &mut App, reason: &'static str) {
+            let request = app.request("list_bots", json!({}), move |result| {
+                assert_eq!(result.unwrap_err(), reason);
+                Action::Ignore
+            });
+            let mut actions = task::into_stream(request).expect("弹窗必须收到错误");
+            assert!(matches!(
+                actions.next().await,
+                Some(iced_runtime::Action::Output(Action::Ignore))
+            ));
+        }
+
+        let mut app = App::default();
+        check(&mut app, "连接已断开").await;
+        let (commands, receiver) = tokio::sync::mpsc::channel(1);
+        commands
+            .try_send(Command::Call("get_presence", json!({})))
+            .unwrap();
+        app.client = Some(Client::from_parts(commands, Default::default()));
+        check(&mut app, "请求过多，请稍后重试").await;
+        drop(receiver);
+        check(&mut app, "连接已关闭").await;
+    }
 
     #[test]
     fn bookmark_replies_only_change_the_matching_open_menu() {

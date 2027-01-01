@@ -260,7 +260,7 @@ impl App {
         } else {
             row.skip_focus()
         };
-        row.id(id).into()
+        row.id(id).on_key(super::rows::list_key).into()
     }
 }
 

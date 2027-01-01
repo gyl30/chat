@@ -14,11 +14,16 @@ use iced::{
     },
     border, window,
 };
-use std::time::{Duration, Instant};
+use std::{
+    cell::Cell,
+    time::{Duration, Instant},
+};
 
 /// Qt 每格滚轮移动三行，每行 24 像素。
 const NOTCH: f32 = 72.;
 const HANDLE_MIN: f32 = 36.;
+/// 软件渲染没有垂直同步，避免每次位置回报引发下一轮重绘。
+const FRAME: Duration = Duration::from_millis(16);
 const LINGER: Duration = Duration::from_millis(900);
 
 /// 滚动位置：已滚过的距离和离末尾的距离。
@@ -38,6 +43,8 @@ pub struct Scroll<'a> {
     width: Length,
     height: Length,
     overlay: bool,
+    initial_y: f32,
+    saved_y: Option<&'a Cell<f32>>,
     on_scroll: Option<OnScroll<'a>>,
 }
 
@@ -51,8 +58,15 @@ struct Glide {
     from: f32,
     to: f32,
     started: Instant,
+    frame: Instant,
     /// 上一帧设置的位置；与当前位置不同说明有别的操作移动了列表。
     last: f32,
+}
+
+impl Glide {
+    fn next_frame(&self) -> Instant {
+        (self.frame + FRAME).min(self.started + Duration::from_millis(STANDARD))
+    }
 }
 
 struct State {
@@ -110,9 +124,9 @@ impl Extent {
 }
 
 impl State {
-    fn new() -> Self {
+    fn new(initial_y: f32) -> Self {
         Self {
-            offset: Offset::At(0.),
+            offset: Offset::At(initial_y),
             glide: None,
             grabbed: None,
             hovered: false,
@@ -145,9 +159,10 @@ impl State {
     /// 返回滚轮是否移动了内容；已到尽头时交给外层处理。
     fn wheel(&mut self, delta: f32, eased: bool, extent: Extent, now: Instant) -> bool {
         let current = self.y(extent);
-        let base = match &self.glide {
-            Some(glide) if glide.last == current => glide.to,
-            _ => current,
+        // 同一帧的滚轮输入合并到目标位置，不能反复重置这一帧的起点。
+        let (base, frame) = match &self.glide {
+            Some(glide) if glide.last == current => (glide.to, glide.frame),
+            _ => (current, now),
         };
         let to = (base - delta).clamp(0., extent.end);
         if to == base {
@@ -158,7 +173,8 @@ impl State {
             self.glide = Some(Glide {
                 from: current,
                 to,
-                started: now,
+                started: frame,
+                frame,
                 last: current,
             });
         } else {
@@ -177,6 +193,10 @@ impl State {
             self.glide = None;
             return false;
         }
+        if now < glide.next_frame() {
+            return true;
+        }
+        glide.frame = now;
         let elapsed = now.saturating_duration_since(glide.started).as_secs_f32() * 1000.;
         let rest = (1. - elapsed / STANDARD as f32).max(0.);
         let y = glide.to + (glide.from - glide.to) * rest * rest * rest;
@@ -232,6 +252,8 @@ impl Kit {
             width,
             height: Length::Shrink,
             overlay: false,
+            initial_y: 0.,
+            saved_y: None,
             on_scroll: None,
         }
     }
@@ -305,6 +327,18 @@ impl<'a> Scroll<'a> {
         self
     }
 
+    /// 仅在滚动区重新创建时恢复。之后由滚轮、拖动和滚动命令控制。
+    pub(crate) fn initial_y(mut self, y: f32) -> Self {
+        self.initial_y = y;
+        self
+    }
+
+    /// 弹窗被覆盖和重新显示时会重建滚动区。用弹窗自己的位置恢复，无需逐帧发送消息。
+    pub(crate) fn remember_y(mut self, position: &'a Cell<f32>) -> Self {
+        self.saved_y = Some(position);
+        self.initial_y(position.get())
+    }
+
     /// 位置或内容高度变化后触发。
     pub(crate) fn on_scroll(mut self, action: impl Fn(Place) -> Action + 'a) -> Self {
         self.on_scroll = Some(Box::new(action));
@@ -340,6 +374,7 @@ impl<'a> Scroll<'a> {
                 } else if at.y > handle.y + handle.height {
                     state.jump(offset + extent.view.height, extent);
                 } else {
+                    state.jump(offset, extent);
                     state.grabbed = Some(at.y - handle.y);
                 }
                 true
@@ -369,12 +404,16 @@ impl<'a> Scroll<'a> {
         now: Instant,
         shell: &mut Shell<'_, Action>,
     ) {
-        if state.advance(extent, now) {
-            shell.request_redraw();
+        state.advance(extent, now);
+        if let Some(glide) = &state.glide {
+            shell.request_redraw_at(glide.next_frame());
         }
         let place = state.place(extent);
         let shown = (place, extent.view.height);
         if state.reported != Some(shown) {
+            if let Some(position) = self.saved_y {
+                position.set(place.above);
+            }
             let moved = state
                 .reported
                 .is_some_and(|(before, _)| before.above != place.above);
@@ -400,7 +439,7 @@ impl Widget<Action, iced::Theme, iced::Renderer> for Scroll<'_> {
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(State::new())
+        tree::State::new(State::new(self.initial_y))
     }
 
     fn children(&self) -> Vec<Tree> {
@@ -486,7 +525,6 @@ impl Widget<Action, iced::Theme, iced::Renderer> for Scroll<'_> {
         let view = layout.bounds();
         let content = layout.children().next().unwrap();
         let extent = Extent::new(view, content.bounds());
-        let before = state.y(extent);
         if let Event::Window(window::Event::RedrawRequested(now)) = event {
             self.frame(state, extent, *now, shell);
         }
@@ -533,11 +571,12 @@ impl Widget<Action, iced::Theme, iced::Renderer> for Scroll<'_> {
             };
             if state.wheel(delta, eased, extent, Instant::now()) {
                 shell.capture_event();
-                shell.request_redraw();
+                if let Some(glide) = &state.glide {
+                    shell.request_redraw_at(glide.next_frame());
+                } else {
+                    shell.request_redraw();
+                }
             }
-        }
-        if state.y(extent) != before {
-            shell.request_redraw();
         }
     }
 
@@ -665,9 +704,27 @@ mod tests {
     }
 
     #[test]
+    fn a_recreated_scroll_area_restores_its_position_within_the_current_bounds() {
+        let extent = extent();
+        let mut state = State::new(320.);
+        assert_eq!(state.place(extent).above, 320.);
+        assert_eq!(
+            state
+                .place(Extent {
+                    end: 240.,
+                    ..extent
+                })
+                .above,
+            240.
+        );
+        assert!(state.wheel(NOTCH, false, extent, Instant::now()));
+        assert_eq!(state.place(extent).above, 320. - NOTCH);
+    }
+
+    #[test]
     fn wheel_steps_add_up_while_gliding_and_stop_at_the_ends() {
         let (extent, start) = (extent(), Instant::now());
-        let mut state = State::new();
+        let mut state = State::new(0.);
         assert!(!state.wheel(NOTCH, true, extent, start), "已在开头");
         assert!(state.wheel(-NOTCH, true, extent, start));
         let half = start + Duration::from_millis(60);
@@ -683,9 +740,42 @@ mod tests {
     }
 
     #[test]
+    fn wheel_events_share_a_deadline_and_extra_redraws_do_not_advance() {
+        let (extent, start) = (extent(), Instant::now());
+        let mut state = State::new(0.);
+        state.wheel(-NOTCH, true, extent, start);
+        state.wheel(-NOTCH, true, extent, start + FRAME / 2);
+        state.advance(extent, start + FRAME / 2);
+        assert_eq!(state.y(extent), 0.);
+        state.advance(extent, start + FRAME);
+        let first = state.y(extent);
+        assert!(first > 0.);
+        state.advance(extent, start + FRAME + FRAME / 2);
+        assert_eq!(state.y(extent), first);
+        state.advance(extent, start + FRAME + Duration::from_millis(STANDARD));
+        assert_eq!(state.y(extent), 2. * NOTCH);
+    }
+
+    #[test]
+    fn wheel_input_at_each_frame_deadline_keeps_moving() {
+        let (extent, start) = (extent(), Instant::now());
+        let mut state = State::new(0.);
+        state.wheel(-NOTCH, true, extent, start);
+        for n in 1..=6 {
+            let now = start + FRAME * n;
+            let before = state.y(extent);
+            state.wheel(-NOTCH, true, extent, now);
+            state.advance(extent, now);
+            assert!(state.y(extent) > before);
+        }
+        state.advance(extent, start + FRAME * 6 + Duration::from_millis(STANDARD));
+        assert_eq!(state.y(extent), 7. * NOTCH);
+    }
+
+    #[test]
     fn another_movement_cancels_the_glide() {
         let (extent, start) = (extent(), Instant::now());
-        let mut state = State::new();
+        let mut state = State::new(0.);
         state.wheel(-NOTCH, true, extent, start);
         state.scroll_to(AbsoluteOffset {
             x: None,
@@ -707,7 +797,7 @@ mod tests {
 
     #[test]
     fn a_list_at_its_end_follows_new_content() {
-        let mut state = State::new();
+        let mut state = State::new(0.);
         state.snap_to(RelativeOffset {
             x: None,
             y: Some(1.),

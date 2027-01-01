@@ -8,6 +8,7 @@ const MAX_NAME: usize = 128;
 /// 频道的发布地址和密钥。新密钥只保存在这里，关闭弹窗后不再可见。
 #[derive(Default)]
 pub(crate) struct Publish {
+    above: std::cell::Cell<f32>,
     turn: u64,
     room: i64,
     url: String,
@@ -153,6 +154,7 @@ impl App {
         });
         let keys = kit
             .scroll(column(state.keys.iter().map(|key| self.key_row(key))))
+            .remember_y(&state.above)
             .width(Fill)
             .height(Fill);
         let mut body = column![

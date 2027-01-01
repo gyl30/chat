@@ -198,10 +198,11 @@ impl App {
                 "已撤销"
             };
             let label = format!("{}  ·  #{id}  ·  {state}", string(&bot["name"]));
-            let row = press(container(kit.text(label, Size::Body)).center_y(Fill))
+            let label = kit.tinted(label, Size::Body, kit.colors().text);
+            let row = press(container(label).center_y(Fill))
                 .width(Fill)
-                .height(kit.line(Size::Body) + 12.)
-                .padding([0, 8])
+                .height(Kit::wrapped_line(kit.px(Size::Body)))
+                .padding([0, 3])
                 .on_press(Event::Select(id).into());
             self.list_row(row, row_id(id), index == 0).into()
         });

@@ -8,7 +8,7 @@ use iced::{
 };
 
 impl App {
-    pub fn panel_view(&self, panel: &Panel) -> (Ui<'_>, iced::Size, crate::kit::Side) {
+    pub fn panel_view(&self, panel: &Panel) -> (Ui<'_>, iced::Size) {
         match *panel {
             Panel::Emoji(tab) => self.emoji_panel(tab),
         }

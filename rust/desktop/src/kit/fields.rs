@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{Action, appearance::rgb, view::margins};
 use iced::{
-    Center, Color, Fill, Length, Padding, Pixels, Point, Rectangle, Renderer, Theme, border, mouse,
+    Center, Color, Fill, Padding, Pixels, Point, Rectangle, Renderer, Theme, border, mouse,
     widget::{
         TextInput, canvas, column, container, row, space, stack, text::LineHeight, text_input,
     },
@@ -78,19 +78,6 @@ impl Kit {
             if hovered { hot } else { idle },
             focused,
         )
-    }
-
-    /// 消息输入框的外框，只有经典主题才画。
-    pub(crate) fn compose_face(self, hovered: bool, focused: bool) -> Face {
-        let Some(skin) = self.classic() else {
-            return Face::default();
-        };
-        let sides = if hovered {
-            [rgb(self.colors().input_hover); 4]
-        } else {
-            skin.compose.map(color)
-        };
-        self.framed(skin.search_radius, sides, focused)
     }
 
     fn framed(self, radius: f32, sides: [Color; 4], focused: bool) -> Face {
@@ -275,11 +262,9 @@ impl Kit {
         .width(Fill);
         press(
             row![
-                container(badge).height(Fill),
-                labels,
+                row![badge, labels].spacing(f32::from(sizes.row_spacing)),
                 self.toggle(on, action.clone())
             ]
-            .height(Length::Shrink)
             .spacing(f32::from(sizes.row_spacing))
             .align_y(Center),
         )

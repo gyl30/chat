@@ -46,6 +46,7 @@ struct Section {
 /// 入群申请弹窗，或群资料中的入群申请页。
 #[derive(Default)]
 pub(crate) struct Requests {
+    above: std::cell::Cell<f32>,
     /// 只显示这一个群，None 表示我管理的所有群。
     room: Option<i64>,
     sections: Vec<Section>,
@@ -153,7 +154,7 @@ impl App {
     pub(super) fn open_requests(&mut self, room: Option<i64>) -> Task<Action> {
         self.people.requests = Requests {
             room,
-            sections: Vec::new(),
+            ..Requests::default()
         };
         self.requests_changed()
     }
@@ -369,6 +370,7 @@ impl App {
             }
         }
         kit.scroll(list)
+            .remember_y(&self.people.requests.above)
             .height(Fill)
             .on_scroll(|place| Event::Scrolled(place.below).into())
             .into()

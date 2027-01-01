@@ -22,6 +22,9 @@ use iced::{
         text::{LineHeight, Text},
     },
 };
+/// 编辑资料弹窗的默认按钮。
+pub(crate) const SAVE_PROFILE: AccountAction = AccountAction::Editor(editor::Event::Save);
+
 pub(crate) use login::{TOGGLE_SERVER, first_focus};
 
 type Answer = Result<Value, String>;
@@ -116,7 +119,7 @@ impl Account {
 impl App {
     pub(crate) fn open_account(&mut self, dialog: &Dialog) -> Task<Action> {
         match dialog {
-            Dialog::Registration => self.open_registration(),
+            Dialog::Registration => return self.open_registration(),
             Dialog::Settings => self.account.page = settings::Page::Home,
             Dialog::Profile => self.account.avatar_status.clear(),
             Dialog::EditProfile => return self.open_editor(),
@@ -146,17 +149,17 @@ impl App {
 
     pub(crate) fn account_update(&mut self, action: AccountAction) -> Task<Action> {
         match action {
-            AccountAction::Login(event) => return self.login_update(event),
-            AccountAction::Registration(event) => return self.registration_update(event),
-            AccountAction::Page(page) => return self.show_settings_page(page),
-            AccountAction::Profile(event) => return self.own_update(event),
-            AccountAction::Editor(event) => return self.editor_update(event),
-            AccountAction::Sessions(event) => return self.sessions_update(event),
-            AccountAction::Password(event) => return self.password_update(event),
-            AccountAction::Deletion(event) => return self.deletion_update(event),
-            AccountAction::Blocked(event) => return self.blocked_update(event),
-            AccountAction::Bots(event) => return self.bots_update(event),
-            AccountAction::Closing(event) => return self.closing_update(event),
+            AccountAction::Login(event) => self.login_update(event),
+            AccountAction::Registration(event) => self.registration_update(event),
+            AccountAction::Page(page) => self.show_settings_page(page),
+            AccountAction::Profile(event) => self.own_update(event),
+            AccountAction::Editor(event) => self.editor_update(event),
+            AccountAction::Sessions(event) => self.sessions_update(event),
+            AccountAction::Password(event) => self.password_update(event),
+            AccountAction::Deletion(event) => self.deletion_update(event),
+            AccountAction::Blocked(event) => self.blocked_update(event),
+            AccountAction::Bots(event) => self.bots_update(event),
+            AccountAction::Closing(event) => self.closing_update(event),
         }
     }
 

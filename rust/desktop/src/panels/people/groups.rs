@@ -6,6 +6,7 @@ const SEARCH: &str = "groups-search";
 
 #[derive(Default)]
 pub(crate) struct Groups {
+    above: std::cell::Cell<f32>,
     query: String,
 }
 
@@ -83,6 +84,7 @@ impl App {
             Event::Query(query) => {
                 self.people.groups.query = query;
                 self.people.current = None;
+                return super::rows::reset_scroll(LIST, &self.people.groups.above);
             }
             Event::OpenFirst => {
                 let first = self.groups(&self.people.groups.query);
@@ -126,7 +128,11 @@ impl App {
                     .enumerate()
                     .map(|(index, room)| self.group_row(room, index == 0)),
             );
-            kit.scroll(list).id(LIST).height(Fill).into()
+            kit.scroll(list)
+                .id(LIST)
+                .remember_y(&self.people.groups.above)
+                .height(Fill)
+                .into()
         };
         let button = |label, dialog| {
             kit.button(label, Look::Footer)
@@ -175,6 +181,61 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn group_list_restores_on_return_and_resets_for_a_search_or_reopening() {
+        use iced::{
+            Font, Pixels, Renderer,
+            advanced::{clipboard, mouse, renderer::Headless, widget::operation::scrollable},
+        };
+        use iced_runtime::{UserInterface, user_interface::Cache};
+
+        let mut app = App::default();
+        app.data.conversations = (1..=30)
+            .map(|id| json!({"id":id,"kind":"group","username":format!("项目组{id}")}))
+            .collect();
+        let mut renderer = <Renderer as Headless>::new(Font::DEFAULT, Pixels(16.), None)
+            .await
+            .unwrap();
+        // 模拟嵌套弹窗改变层级，每次都从全新的控件树读取第一帧的位置。
+        let mut position = |app: &App, delta: f32| {
+            let mut ui = UserInterface::build(
+                app.groups_view(),
+                iced::Size::new(960., 720.),
+                Cache::new(),
+                &mut renderer,
+            );
+            if delta != 0. {
+                ui.operate(
+                    &renderer,
+                    &mut scrollable::scroll_by(
+                        LIST.into(),
+                        scrollable::AbsoluteOffset { x: 0., y: delta },
+                    ),
+                );
+            }
+            let redraw = iced::window::Event::RedrawRequested(std::time::Instant::now());
+            let _ = ui.update(
+                &[iced::Event::Window(redraw)],
+                mouse::Cursor::Unavailable,
+                &mut renderer,
+                &mut clipboard::Null,
+                &mut Vec::new(),
+            );
+            app.people.groups.above.get()
+        };
+        let _ = app.show(Dialog::Groups);
+        assert_eq!(position(&app, 410.), 410.);
+        let _ = app.show(Dialog::Room(8));
+        app.pop_dialog();
+        assert_eq!(position(&app, 0.), 410.);
+        let _ = app.groups_update(Event::Query("项目".into()));
+        assert_eq!(position(&app, 0.), 0.);
+        assert_eq!(position(&app, 320.), 320.);
+        app.pop_dialog();
+        let _ = app.show(Dialog::Groups);
+        assert_eq!(position(&app, 0.), 0.);
+    }
 
     #[test]
     fn the_detail_names_the_role_mute_and_waiting_requests() {

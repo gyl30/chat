@@ -14,13 +14,17 @@ async fn login(username: String) -> (Client, tokio::sync::mpsc::Receiver<Event>,
     })
     .unwrap();
     let mut events = events.into_inner();
-    let event = timeout(Duration::from_secs(15), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    let Event::Online(user) = event else {
-        panic!("{event:?}")
-    };
+    let user = timeout(Duration::from_secs(15), async {
+        loop {
+            match events.recv().await.expect("登录期间连接中断") {
+                Event::Progress(_) => continue,
+                Event::Online(user) => break user,
+                event => panic!("登录期间收到意外事件 {event:?}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
     (client, events, user)
 }
 

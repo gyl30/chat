@@ -1,5 +1,5 @@
 use super::*;
-use crate::kit::{Look, PanelEvent, Side, Ui, press};
+use crate::kit::{Look, PanelEvent, Ui, press};
 use iced::{
     Pixels,
     widget::{column, container, row, text},
@@ -26,7 +26,7 @@ impl App {
     }
 
     /// 表情面板的内容、尺寸和位置。
-    pub fn emoji_panel(&self, tab: Tab) -> (Ui<'_>, iced::Size, Side) {
+    pub fn emoji_panel(&self, tab: Tab) -> (Ui<'_>, iced::Size) {
         let kit = self.kit();
         let metrics = kit.metrics();
         let sizes = &metrics.emoji;
@@ -83,6 +83,6 @@ impl App {
         let content = column![tabs, grid]
             .spacing(spacing)
             .padding(view::margins(sizes.margins.map(|margin| margin + 1)));
-        (kit.panel_box(content, size), size, Side::Above(6.))
+        (kit.panel_box(content, size), size)
     }
 }

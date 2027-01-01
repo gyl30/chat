@@ -12,27 +12,24 @@ const STEP: f32 = 24.;
 
 pub(super) struct Picker<'a> {
     pub content: Ui<'a>,
-    /// 可以选择的消息，不在选择时为空。
-    pub rows: Vec<(Id, i64)>,
     pub active: bool,
 }
 
-struct Find<'a> {
-    rows: &'a [(Id, i64)],
+struct Find {
     y: f32,
     found: Option<i64>,
 }
 
-impl Operation for Find<'_> {
+impl Operation for Find {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
         operate(self);
     }
 
-    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+    fn custom(&mut self, _: Option<&Id>, bounds: Rectangle, state: &mut dyn std::any::Any) {
         if (bounds.y..bounds.y + bounds.height).contains(&self.y)
-            && let Some((_, message)) = self.rows.iter().find(|(row, _)| Some(row) == id)
+            && let Some(&reading::Bubble(message)) = state.downcast_ref::<reading::Bubble>()
         {
-            self.found = Some(*message);
+            self.found = Some(message);
         }
     }
 }
@@ -45,11 +42,7 @@ impl Picker<'_> {
         renderer: &iced::Renderer,
         y: f32,
     ) -> Option<i64> {
-        let mut find = Find {
-            rows: &self.rows,
-            y,
-            found: None,
-        };
+        let mut find = Find { y, found: None };
         self.content.as_widget_mut().operate(
             &mut tree.children[0],
             layout.children().next()?,

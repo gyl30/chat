@@ -9,7 +9,6 @@ mod connection;
 mod emoji;
 mod files;
 mod frame;
-#[allow(dead_code, unused_imports)]
 mod kit;
 mod media;
 mod panels;
@@ -162,7 +161,6 @@ enum Action {
     Adjacent(bool),
     MentionEveryone,
     ToggleSelection(i64),
-    Scrolled,
     Modifiers(keyboard::Modifiers),
     CopySelection,
     NextHit(bool),
@@ -507,8 +505,13 @@ impl App {
         then: impl FnOnce(Result<Value, String>) -> Action + Send + 'static,
     ) -> Task<Action> {
         let (reply, result) = tokio::sync::oneshot::channel();
-        if !self.submit(Command::Request(method, params, reply)) {
-            return Task::none();
+        let queued = self
+            .client
+            .as_ref()
+            .ok_or("连接已断开")
+            .and_then(|client| client.submit(Command::Request(method, params, reply)));
+        if let Err(reason) = queued {
+            return Task::done(then(Err(reason.into())));
         }
         Task::perform(result, move |result| {
             then(
@@ -620,7 +623,12 @@ impl App {
                 return self.round_window();
             }
             Action::Sidebar(SidebarAction::Arrow(up)) if !self.in_chat() => {
-                return self.people_update(panels::people::PeopleAction::Arrow(up));
+                let step = if up {
+                    sidebar::Step::Up
+                } else {
+                    sidebar::Step::Down
+                };
+                return self.people_update(panels::people::PeopleAction::Step(step));
             }
             Action::Sidebar(action) => return self.sidebar_update(action),
             Action::CancelDrag => {
@@ -826,7 +834,6 @@ impl App {
                 self.change_draft(action);
                 return operation::focus("compose");
             }
-            Action::Scrolled => return self.timeline.measure(None, true),
             Action::Measured(metrics) => return self.measured(metrics),
             Action::JumpBack => {
                 let task = self.navigate();
@@ -857,6 +864,9 @@ impl App {
             Action::CopySelection => {}
             Action::NextHit(reverse) => return self.step_hit(reverse),
             Action::Detail if self.in_chat() => return self.open_record(self.timeline.selected),
+            Action::Detail if self.dialog() == Some(&Dialog::EditProfile) => {
+                return self.account_update(account::SAVE_PROFILE);
+            }
             // 与 Qt 相同，确认框的默认按钮是取消。
             Action::Detail if matches!(self.dialog(), Some(Dialog::Confirm(_))) => {
                 return self.close_top();

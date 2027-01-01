@@ -10,7 +10,7 @@ pub(super) struct Form {
     current: String,
     new: String,
     repeat: String,
-    error: String,
+    pub(super) error: String,
 }
 
 #[derive(Clone, Debug)]
@@ -19,7 +19,6 @@ pub enum Event {
     New(String),
     Repeat(String),
     Submit,
-    Finished(u64, Result<(), String>),
 }
 
 impl From<Event> for Action {
@@ -60,17 +59,9 @@ impl App {
                 let params = json!({"current_password":form.current,"new_password":form.new});
                 let turn = self.begin_session_action();
                 return self.request("change_password", params, move |result| {
-                    Event::Finished(turn, result.map(drop)).into()
+                    sessions::Event::Finished(turn, "密码已修改，其他会话已退出", result.map(drop))
+                        .into()
                 });
-            }
-            Event::Finished(turn, Ok(())) => {
-                self.remove_dialog(&Dialog::Password);
-                return self.session_action_finished(turn, "密码已修改，其他会话已退出".into());
-            }
-            Event::Finished(turn, Err(reason)) => {
-                if self.account.sessions.action.finish(turn) {
-                    form.error = reason;
-                }
             }
         }
         Task::none()

@@ -153,7 +153,8 @@ impl Row<'_> {
         self.copied.hash(&mut hash);
         self.channel.hash(&mut hash);
         self.voice.hash(&mut hash);
-        format!("{:?}{:?}", self.phase, self.playback).hash(&mut hash);
+        self.phase.hash(&mut hash);
+        self.playback.hash(&mut hash);
         (
             self.outgoing,
             self.sender,
@@ -273,7 +274,12 @@ impl App {
                 row.post(position);
             }
         }
-        Element::new(list::List::new(self.kit(), rows, self.popup.is_some()))
+        Element::new(list::List::new(
+            self.kit(),
+            self.timeline.id,
+            rows,
+            self.popup.is_some(),
+        ))
     }
 
     fn remark(&self, user: i64) -> Option<&str> {

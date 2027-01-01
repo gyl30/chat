@@ -27,7 +27,7 @@ pub(crate) struct Room {
     pub(super) invite: String,
     /// 生成邀请码后立即复制。
     copy_invite: bool,
-    scrolled: bool,
+    overview_y: f32,
     /// 成员搜索的内容，None 表示没有打开搜索框。
     pub(super) query: Option<String>,
     pub(super) hovered: i64,
@@ -65,7 +65,7 @@ pub(crate) enum Event {
     Loaded(u64, Answer),
     InviteLoaded(u64, Answer),
     Show(Page),
-    Scrolled(bool),
+    Scrolled(i64, f32),
     /// 执行群操作，完成前其他操作不可用。
     Do(&'static str, Value),
     Done(i64, &'static str, Answer),
@@ -128,7 +128,7 @@ impl App {
         let manages = number(&self.room()["speech_role"]) > 0;
         Task::batch([
             self.load_members(),
-            self.probe_history(id),
+            self.probe_history(Dialog::Room(id), id),
             if manages {
                 self.open_requests(Some(id))
             } else {
@@ -193,6 +193,16 @@ impl App {
         Task::none()
     }
 
+    /// 清空记录后不再显示已经清掉的置顶消息，不等会话列表同步。
+    pub(crate) fn discard_pin(&mut self, room: i64, through: i64) {
+        let mut rooms = self.data.conversations.iter_mut();
+        if let Some(room) = rooms.find(|other| other["id"] == room)
+            && number(&room["pinned_message"]["id"]) <= through
+        {
+            room["pinned_message"] = Value::Null;
+        }
+    }
+
     pub(super) fn room_offline(&mut self) {
         let open = self.people.room.is_open(&self.dialogs);
         let state = &mut self.people.room;
@@ -235,10 +245,10 @@ impl App {
             Event::Loaded(..) | Event::InviteLoaded(..) => {}
             Event::Show(page) => {
                 state.page = page;
-                state.scrolled = false;
                 return kit::unfocus();
             }
-            Event::Scrolled(scrolled) => state.scrolled = scrolled,
+            Event::Scrolled(id, y) if id == room => state.overview_y = y,
+            Event::Scrolled(..) => {}
             Event::Do(method, params) => return self.room_request(method, params),
             Event::Done(target, method, result) if target == room => {
                 return self.room_finished(method, result);
@@ -361,10 +371,15 @@ impl App {
     /// 顶部滚出可见范围后，标题栏显示群名和人数。
     fn overview_title(&self) -> Ui<'_> {
         let kit = self.kit();
-        if !self.people.room.scrolled {
+        let sizes = kit.metrics();
+        let header = f32::from(sizes.group.identity_margins[1])
+            + f32::from(kit.metrics().profile.avatar)
+            + 2. * f32::from(sizes.group.identity_spacing)
+            + kit.line(Size::Display)
+            + kit.line(Size::Body);
+        if self.people.room.overview_y < header {
             return space::horizontal().into();
         }
-        let sizes = kit.metrics();
         let room = f32::from(sizes.dialog.medium_width)
             - 24.
             - 2. * f32::from(sizes.dialog.close_button + sizes.group.header_button);
@@ -394,36 +409,30 @@ impl App {
             .spacing(f32::from(sizes.overview_spacing))
             .padding(margins(sizes.overview_margins));
         body = body.push(self.room_details());
-        let mut entries = self.history_entries();
-        if self.people.room.available && self.manages_room() {
-            entries.push(
-                kit.entry(Line {
-                    chevron: false,
-                    ..Line::new(
-                        icon!("user-plus"),
-                        self.people.requests.count_label(),
-                        Some(Event::Show(Page::Requests).into()),
-                    )
-                })
-                .into(),
-            );
-        }
+        let entries = self.history_entries(Dialog::Room(self.people.room.id));
         if !entries.is_empty() {
             body = body.push(column(entries));
         }
+        if self.people.room.available && self.manages_room() {
+            body = body.push(kit.entry(Line {
+                chevron: false,
+                ..Line::new(
+                    icon!("user-plus"),
+                    self.people.requests.count_label(),
+                    Some(Event::Show(Page::Requests).into()),
+                )
+            }));
+        }
         body = body.push(self.members_section());
-        let header = f32::from(sizes.identity_margins[1])
-            + f32::from(kit.metrics().profile.avatar)
-            + 2. * f32::from(sizes.identity_spacing)
-            + kit.line(Size::Display)
-            + kit.line(Size::Body);
         let canvas = rgb(kit.colors().canvas);
+        let room = self.people.room.id;
         let page = kit
             .scroll(column![self.identity(), body])
+            .initial_y(self.people.room.overview_y)
             .id(SCROLL)
             .width(Fill)
             .height(Fill)
-            .on_scroll(move |place| Event::Scrolled(place.above >= header).into());
+            .on_scroll(move |place| Event::Scrolled(room, place.above).into());
         container(page)
             .style(move |_| container::background(canvas))
             .into()
@@ -492,10 +501,16 @@ impl App {
             let width = self.body_width();
             parts.push(kit.section_heading("群公告"));
             parts.push(
-                container(kit.text(notice, Size::Body))
-                    .max_height(limit)
-                    .clip(true)
-                    .into(),
+                container(kit.selectable(
+                    notice,
+                    Size::Body,
+                    kit.regular_font(),
+                    kit.colors().text,
+                    false,
+                ))
+                .max_height(limit)
+                .clip(true)
+                .into(),
             );
             if kit.wrapped_height(notice, Size::Body, width) > limit {
                 parts.push(
@@ -566,7 +581,12 @@ impl App {
             .button(label, Look::Plain)
             .on_press_maybe(self.room_ready().then_some(Event::CopyInvite.into()));
         let code = (!invite.is_empty()).then(|| {
-            kit.secondary(format!("邀请码 · {}", format_token(invite)), Size::Meta)
+            let text = format!("邀请码 · {}", format_token(invite));
+            let font = kit.regular_font();
+            let width = kit.hinted_width(&text, Size::Meta, font);
+            let color = kit.colors().text_secondary;
+            container(kit.selectable(text, Size::Meta, font, color, false))
+                .max_width(width)
                 .into()
         });
         Some(
@@ -605,6 +625,44 @@ mod tests {
         title.follow("研发中心");
         assert_eq!(title.text, "研发二组");
         assert_eq!(title.saved, "研发中心");
+    }
+
+    #[test]
+    fn a_pin_disappears_only_when_the_cleared_history_reaches_it() {
+        let mut app = App::default();
+        app.data.conversations = vec![
+            json!({"id":7,"pinned_message":{"id":42}}),
+            json!({"id":8,"pinned_message":{"id":5}}),
+        ];
+        let clear = |app: &mut App, through: i64| {
+            let cleared = json!({"conversation":7,"action":"clear","through":through});
+            let _ = app.event(chat_client::Event::Notification(
+                "conversation_view".into(),
+                cleared,
+            ));
+            app.data.conversations[0]["pinned_message"]["id"].as_i64()
+        };
+        assert_eq!(clear(&mut app, 41), Some(42));
+        assert_eq!(clear(&mut app, 42), None);
+        assert_eq!(app.data.conversations[1]["pinned_message"]["id"], 5);
+    }
+
+    #[test]
+    fn returning_from_a_member_preserves_only_the_current_groups_scroll_position() {
+        let mut app = App::default();
+        app.data.conversations = vec![
+            json!({"id":7,"kind":"group"}),
+            json!({"id":8,"kind":"group"}),
+        ];
+        let _ = app.show(Dialog::Room(7));
+        let _ = app.room_update(Event::Scrolled(7, 420.));
+        let _ = app.show(Dialog::User(2));
+        app.pop_dialog();
+        assert_eq!(app.people.room.overview_y, 420.);
+        app.pop_dialog();
+        let _ = app.show(Dialog::Room(8));
+        let _ = app.room_update(Event::Scrolled(7, 230.));
+        assert_eq!(app.people.room.overview_y, 0.);
     }
 
     #[test]

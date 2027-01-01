@@ -23,6 +23,7 @@ use iced::{
     border, keyboard, window,
 };
 use std::{
+    cell::{Cell, OnceCell},
     collections::HashMap,
     time::{Duration, Instant},
 };
@@ -34,16 +35,43 @@ const DRAG_DISTANCE: f32 = 10.;
 /// 看不见的行不参与绘制。
 pub struct List<'a> {
     kit: Kit,
+    conversation: i64,
     rows: Vec<(u64, Row<'a>)>,
     /// 菜单打开时仍突出显示原来指着的消息。
     held: bool,
 }
 
+/// 屏幕外只需保留高度。再次绘制或命中时，按同一宽度和主题恢复排版。
+struct Cached {
+    signature: u64,
+    height: f32,
+    drawing: OnceCell<Box<Built>>,
+}
+
+impl Cached {
+    fn new(signature: u64, built: Built) -> Self {
+        Self {
+            signature,
+            height: built.height,
+            drawing: OnceCell::from(Box::new(built)),
+        }
+    }
+
+    fn get(&self, row: &Row<'_>, kit: Kit, width: f32) -> &Built {
+        self.drawing.get_or_init(|| Box::new(row.build(kit, width)))
+    }
+}
+
 #[derive(Default)]
 struct State {
-    built: HashMap<Target, (u64, Built)>,
+    built: HashMap<Target, Cached>,
+    retained: std::ops::Range<usize>,
+    shifted_at: Cell<Option<f32>>,
+    /// 与 tops 同序，滚动时直接沿用各行坐标和绘制缓存。
+    order: Vec<(Target, u64)>,
     /// 各行顶部的位置，末尾另有总高度。
     tops: Vec<f32>,
+    reported: Option<(i64, f32, f32, f32)>,
     width: f32,
     skin: Option<*const chat_theme::Theme>,
     hovered: Option<(usize, Part)>,
@@ -86,11 +114,30 @@ struct Tip {
 }
 
 impl<'a> List<'a> {
-    pub fn new(kit: Kit, rows: Vec<Row<'a>>, held: bool) -> Self {
+    pub fn new(kit: Kit, conversation: i64, rows: Vec<Row<'a>>, held: bool) -> Self {
         Self {
             kit,
+            conversation,
             rows: rows.into_iter().map(|row| (row.signature(), row)).collect(),
             held,
+        }
+    }
+
+    fn keys(&self) -> impl Iterator<Item = (Target, u64)> + '_ {
+        self.rows
+            .iter()
+            .map(|(signature, row)| (row.target, *signature))
+    }
+
+    fn cached_height(&self, state: &State, width: f32) -> Option<f32> {
+        if state.width == width
+            && state.skin == Some(std::ptr::from_ref(self.kit.skin))
+            && state.order.len() == self.rows.len()
+            && self.keys().eq(state.order.iter().copied())
+        {
+            state.tops.last().copied()
+        } else {
+            None
         }
     }
 
@@ -102,6 +149,58 @@ impl<'a> List<'a> {
 }
 
 impl State {
+    /// 可见区上下各留一屏。只回收离开缓存区的行，保留拖选或复制中的正文。
+    fn trim(&mut self, offset: f32, height: f32) {
+        let first = self
+            .tops
+            .partition_point(|&y| y <= offset - height)
+            .saturating_sub(1);
+        let end = self
+            .tops
+            .partition_point(|&y| y < offset + height * 2.)
+            .min(self.order.len());
+        let old = std::mem::replace(&mut self.retained, first..end);
+        let selected = self.selection.as_ref().map(|s| s.target);
+        for index in (old.start..old.end.min(first)).chain(old.start.max(end)..old.end) {
+            let target = self.order[index].0;
+            if Some(target) != selected
+                && let Some(row) = self.built.get_mut(&target)
+            {
+                row.drawing.take();
+            }
+        }
+    }
+
+    /// 滚动区已经把视口平移到内容坐标，直接查可见行即可。
+    fn scrolled(
+        &mut self,
+        conversation: i64,
+        bounds: Rectangle,
+        viewport: Rectangle,
+    ) -> Option<reading::Metrics> {
+        let offset = viewport.y - bounds.y;
+        self.trim(offset, viewport.height);
+        let shown = (conversation, offset, viewport.height, bounds.height);
+        if self.reported == Some(shown) {
+            return None;
+        }
+        self.reported = Some(shown);
+        let mut metrics =
+            reading::Metrics::scrolled(conversation, offset, viewport.height, bounds.height);
+        if let Some(first) = self.row_at(offset) {
+            for (index, (target, _)) in self.order.iter().enumerate().skip(first) {
+                let top = self.tops[index] - offset;
+                if top >= viewport.height {
+                    break;
+                }
+                if let Target::Message(id) = target {
+                    metrics.observe(*id, top, self.tops[index + 1] - offset);
+                }
+            }
+        }
+        Some(metrics)
+    }
+
     fn row_at(&self, y: f32) -> Option<usize> {
         let count = self.tops.len().checked_sub(1)?;
         let index = self.tops.partition_point(|&top| top <= y).checked_sub(1)?;
@@ -115,8 +214,12 @@ impl State {
         if target.is_some_and(|target| target != selection.target) {
             return String::new();
         }
-        match (selection.range(), self.built.get(&selection.target)) {
-            (Some((from, to)), Some((_, built))) => built.body().text(from, to),
+        let built = self
+            .built
+            .get(&selection.target)
+            .and_then(|row| row.drawing.get());
+        match (selection.range(), built) {
+            (Some((from, to)), Some(built)) => built.body().text(from, to),
             _ => String::new(),
         }
     }
@@ -128,7 +231,10 @@ impl List<'_> {
         let index = state.row_at(point.y - bounds.y)?;
         let target = self.rows[index].1.target;
         let local = Point::new(point.x - bounds.x, point.y - bounds.y - state.tops[index]);
-        let built = &state.built.get(&target)?.1;
+        let built = state
+            .built
+            .get(&target)?
+            .get(&self.rows[index].1, self.kit, state.width);
         if built.separated(local) {
             return None;
         }
@@ -153,7 +259,7 @@ impl List<'_> {
     ) {
         let row = Vector::new(bounds.x, bounds.y + state.tops[found.index]);
         let area = state.built[&found.target]
-            .1
+            .get(&self.rows[found.index].1, self.kit, state.width)
             .area(&found.part)
             .map_or(Rectangle::new(cursor, Extent::ZERO), |area| area + row);
         let offset = window_offset(cursor);
@@ -181,6 +287,8 @@ impl List<'_> {
         cursor: Point,
     ) {
         if state.selection.take().is_some() {
+            // 原选区可能已经随滚动移到缓存区之外。
+            state.retained = 0..state.order.len();
             shell.request_redraw();
         }
         let Some(found) = self.find(state, bounds, cursor) else {
@@ -194,7 +302,8 @@ impl List<'_> {
             return;
         }
         let double = click.kind() == mouse::click::Kind::Double;
-        let built = &state.built[&found.target].1;
+        let built =
+            state.built[&found.target].get(&self.rows[found.index].1, self.kit, state.width);
         let body = built.body();
         if let Some(at) = body.at(found.local - built.body_origin()) {
             let word = if double { body.word(at) } else { None };
@@ -240,7 +349,7 @@ impl List<'_> {
         else {
             return;
         };
-        let built = &state.built[&selection.target].1;
+        let built = state.built[&selection.target].get(&self.rows[index].1, self.kit, state.width);
         if !selection.dragging {
             selection.dragging = true;
             selection.recolored = built.body().recolored(self.kit);
@@ -358,30 +467,47 @@ impl Widget<Action, Theme, Renderer> for List<'_> {
     fn layout(&mut self, tree: &mut Tree, _: &Renderer, limits: &Limits) -> Node {
         let state = tree.state.downcast_mut::<State>();
         let width = limits.max().width;
+        if let Some(height) = self.cached_height(state, width) {
+            return Node::new(Extent::new(width, height));
+        }
         let skin = std::ptr::from_ref(self.kit.skin);
         if state.width != width || state.skin != Some(skin) {
             state.width = width;
             state.skin = Some(skin);
             state.built.clear();
         }
-        let mut previous = std::mem::take(&mut state.built);
+        // 历史窗口移除首行时，余下的段落仍在缓存中，却占用了其他消息的原坐标。
+        if let Some((room, offset, _, _)) = state.reported
+            && self.conversation == room
+            && self
+                .keys()
+                .zip(&state.order)
+                .any(|((target, _), old)| target != old.0 && state.built.contains_key(&target))
+        {
+            state.shifted_at.set(Some(offset));
+        }
+        state.order.clear();
+        state.order.extend(self.keys());
+        state.retained = 0..self.rows.len();
+        let mut previous =
+            std::mem::replace(&mut state.built, HashMap::with_capacity(self.rows.len()));
         state.tops.clear();
         let mut top = 0.;
         for (signature, row) in &self.rows {
             state.tops.push(top);
             let built = match previous.remove(&row.target) {
-                Some((known, built)) if known == *signature => built,
+                Some(built) if built.signature == *signature => built,
                 _ => {
                     if let Some(selection) = &state.selection
                         && selection.target == row.target
                     {
                         state.selection = None;
                     }
-                    row.build(self.kit, width)
+                    Cached::new(*signature, row.build(self.kit, width))
                 }
             };
             top += built.height;
-            state.built.insert(row.target, (*signature, built));
+            state.built.insert(row.target, built);
         }
         state.tops.push(top);
         if state
@@ -411,7 +537,7 @@ impl Widget<Action, Theme, Renderer> for List<'_> {
                     height: state.tops[index + 1] - top,
                     ..bounds
                 };
-                operation.container(Some(&reading::bubble(id)), area);
+                operation.custom(None, area, &mut reading::Bubble(id));
             }
         }
     }
@@ -429,6 +555,11 @@ impl Widget<Action, Theme, Renderer> for List<'_> {
     ) {
         let state = tree.state.downcast_mut::<State>();
         let bounds = layout.bounds();
+        if matches!(event, Event::Window(window::Event::RedrawRequested(_)))
+            && let Some(metrics) = state.scrolled(self.conversation, bounds, *viewport)
+        {
+            shell.publish(Action::Measured(metrics));
+        }
         let over = cursor.position().filter(|_| cursor.is_over(*viewport));
         match event {
             Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft)
@@ -512,13 +643,17 @@ impl Widget<Action, Theme, Renderer> for List<'_> {
             return;
         };
         let c = self.kit.colors();
+        let shifted_at = state
+            .shifted_at
+            .take()
+            .filter(|&offset| offset == viewport.y - bounds.y);
         let first = state.row_at(visible.y - bounds.y).unwrap_or(0);
         for (index, (_, row)) in self.rows.iter().enumerate().skip(first) {
             let top = bounds.y + state.tops[index];
             if top >= visible.y + visible.height {
                 break;
             }
-            let built = &state.built[&row.target].1;
+            let built = state.built[&row.target].get(row, self.kit, state.width);
             let area = Rectangle {
                 y: top,
                 height: built.height,
@@ -545,7 +680,7 @@ impl Widget<Action, Theme, Renderer> for List<'_> {
                     rgb(c.text).scale_alpha(self.kit.skin.opacity.message_hover),
                 );
             }
-            built.draw(renderer, area, visible);
+            built.draw(renderer, area, visible, shifted_at);
             if let Some((_, part @ Part::Option(_))) = hovered
                 && let Some(option) = built.area(part)
             {
@@ -654,5 +789,128 @@ impl overlay::Overlay<Action, Theme, Renderer> for Bubble<'_> {
             rgb(c.text),
             bounds,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn distant_drawings_are_rebuilt_without_losing_selection_or_heights() {
+        let app = crate::App::default();
+        let kit = app.kit();
+        let mut state = State::default();
+        let mut top = 0.;
+        for id in 1..=16 {
+            let message = json!({"id":id,"text":"hello world"});
+            let row = app.sent_row(&message, false);
+            let built = row.build(kit, 450.);
+            state.tops.push(top);
+            top += built.height;
+            state.order.push((row.target, row.signature()));
+            state
+                .built
+                .insert(row.target, Cached::new(row.signature(), built));
+        }
+        state.tops.push(top);
+        state.retained = 0..state.order.len();
+        let target = Target::Message(1);
+        let body = state.built[&target].drawing.get().unwrap().body();
+        let (anchor, head) = body.word(body.nearest(Point::ORIGIN).unwrap()).unwrap();
+        state.selection = Some(Selection {
+            target,
+            anchor,
+            head,
+            start: Point::ORIGIN,
+            dragging: false,
+            held: false,
+            active: true,
+            recolored: Vec::new(),
+        });
+        let height = state.tops[2];
+        state.trim(top - height, height);
+        assert_eq!(state.selected_text(None), "hello");
+        let second = &state.built[&Target::Message(2)];
+        assert!(second.drawing.get().is_none());
+        assert!(state.built[&Target::Message(16)].drawing.get().is_some());
+        state.trim(0., height);
+        let message = json!({"id":2,"text":"hello world"});
+        let row = app.sent_row(&message, false);
+        let second = &state.built[&row.target];
+        let rebuilt = second.get(&row, kit, 450.);
+        assert_eq!(rebuilt.height, second.height);
+        assert!(state.built[&Target::Message(16)].drawing.get().is_none());
+        assert_eq!(state.row_at(state.tops[1]), Some(1));
+    }
+
+    #[test]
+    fn viewport_reports_only_visible_messages_and_skips_unchanged_frames() {
+        let mut state = State {
+            order: vec![
+                (Target::Message(1), 0),
+                (Target::Message(2), 0),
+                (Target::Message(3), 0),
+                (Target::Upload(4), 0),
+            ],
+            tops: vec![0., 52., 99., 168., 220.],
+            ..Default::default()
+        };
+        let bounds = Rectangle {
+            y: 83.,
+            height: 220.,
+            ..Default::default()
+        };
+        for room in [10, 11] {
+            for offset in [0., 10., 52., 89., 99., 168.] {
+                let height = 52.;
+                let view = Rectangle {
+                    y: bounds.y + offset,
+                    height,
+                    ..bounds
+                };
+                let mut expected = reading::Metrics::scrolled(room, offset, height, bounds.height);
+                for (id, top, bottom) in [(1, 0., 52.), (2, 52., 99.), (3, 99., 168.)] {
+                    expected.observe(id, top - offset, bottom - offset);
+                }
+                assert_eq!(state.scrolled(room, bounds, view), Some(expected));
+                assert!(state.scrolled(room, bounds, view).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn scroll_reuses_heights_until_layout_inputs_change() {
+        let app = crate::App::default();
+        let a = json!({"id":1, "text":"第一条"});
+        let b = json!({"id":2, "text":"第二条"});
+        let mut list = List::new(
+            app.kit(),
+            1,
+            vec![app.sent_row(&a, false), app.sent_row(&b, false)],
+            false,
+        );
+        let mut state = State {
+            width: 460.,
+            skin: Some(std::ptr::from_ref(list.kit.skin)),
+            order: list.keys().collect(),
+            tops: vec![0., 38., 77.],
+            ..State::default()
+        };
+        assert_eq!(list.cached_height(&state, 460.), Some(77.));
+        assert_eq!(list.cached_height(&state, 420.), None);
+        list.rows.swap(0, 1);
+        assert_eq!(list.cached_height(&state, 460.), None);
+        list.rows.swap(0, 1);
+        state.skin = None;
+        assert_eq!(list.cached_height(&state, 460.), None);
+        state.skin = Some(std::ptr::from_ref(list.kit.skin));
+        let edited = json!({"id":2, "text":"第二条已更新"});
+        let row = app.sent_row(&edited, false);
+        list.rows[1] = (row.signature(), row);
+        assert_eq!(list.cached_height(&state, 460.), None);
+        list.rows.pop();
+        assert_eq!(list.cached_height(&state, 460.), None);
     }
 }

@@ -98,7 +98,7 @@ impl Widget<Action, Theme, Renderer> for FileRow {
         let bounds = layout.bounds();
         if let Some(visible) = bounds.intersection(viewport) {
             let State(scene) = tree.state.downcast_ref();
-            scene.draw(renderer, bounds, visible);
+            scene.draw(renderer, bounds, visible, None);
         }
     }
 }

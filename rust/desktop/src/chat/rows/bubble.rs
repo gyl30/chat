@@ -37,14 +37,20 @@ pub struct Built {
 }
 
 impl Built {
-    pub fn draw(&self, renderer: &mut iced::Renderer, bounds: Rectangle, clip: Rectangle) {
-        self.frame.draw(renderer, bounds, clip);
+    pub fn draw(
+        &self,
+        renderer: &mut iced::Renderer,
+        bounds: Rectangle,
+        clip: Rectangle,
+        scroll: Option<f32>,
+    ) {
+        self.frame.draw(renderer, bounds, clip, scroll);
         let content = Rectangle {
             width: self.bubble.width,
             height: self.bubble.height,
             ..bounds + self.content_at
         };
-        self.content.draw(renderer, content, clip);
+        self.content.draw(renderer, content, clip, scroll);
     }
 
     pub fn body(&self) -> &Body {
