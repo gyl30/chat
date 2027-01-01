@@ -6,6 +6,7 @@ use rusqlite::{Connection, OpenFlags, config::DbConfig, ffi, functions::Function
 use std::{
     cmp::Ordering,
     collections::HashSet,
+    fmt::Write as _,
     fs::OpenOptions,
     path::Path,
     sync::{Arc, Mutex},
@@ -205,7 +206,7 @@ pub(crate) fn register_functions(
         |ctx| {
             Ok(ctx
                 .get::<Option<String>>(0)?
-                .map(|text| search_tokens(&text, usize::MAX).join(" ")))
+                .map(|text| search_tokens(&text, usize::MAX, " ")))
         },
     )?;
     let cache = std::cell::RefCell::new(None::<(String, Connection)>);
@@ -299,14 +300,27 @@ pub(crate) fn lower(s: &str) -> String {
 }
 
 /// 每两个相邻字符合成一个检索词，去除重复，最多取 limit 个。
-pub(crate) fn search_tokens(text: &str, limit: usize) -> Vec<String> {
-    let mut known = HashSet::new();
-    lowered(text)
-        .zip(lowered(text).skip(1))
-        .filter(|&pair| known.insert(pair))
-        .take(limit)
-        .map(|(a, b)| format!("{:x}x{:x}", a as u32, b as u32))
-        .collect()
+pub(crate) fn search_tokens(text: &str, limit: usize, separator: &str) -> String {
+    let mut chars = lowered(text);
+    let Some(mut previous) = chars.next() else {
+        return String::new();
+    };
+    let capacity = text.len().saturating_sub(1).min(limit).min(64);
+    let mut known = HashSet::with_capacity(capacity);
+    let mut tokens = String::with_capacity(capacity * 8);
+    for current in chars {
+        if known.len() == limit {
+            break;
+        }
+        let first = std::mem::replace(&mut previous, current);
+        if known.insert((first, current)) {
+            if known.len() > 1 {
+                tokens.push_str(separator);
+            }
+            write!(tokens, "{:x}x{:x}", first as u32, current as u32).unwrap();
+        }
+    }
+    tokens
 }
 
 fn natural(left: &str, right: &str) -> Ordering {
@@ -337,7 +351,31 @@ fn digits<'a>(input: &mut &'a [u8]) -> &'a [u8] {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
     use rusqlite::StatementStatus;
+
+    proptest! {
+        #[test]
+        fn tokens_preserve_first_occurrence_order(
+            chars in prop::collection::vec(prop_oneof![any::<char>(), Just('A'), Just('a'), Just('发')], 0..160),
+            limit in 0usize..80,
+        ) {
+            let text: String = chars.into_iter().collect();
+            let lowered: Vec<_> = super::lower(&text).chars().collect();
+            let mut expected = Vec::new();
+            for pair in lowered.windows(2) {
+                let word = format!("{:x}x{:x}", pair[0] as u32, pair[1] as u32);
+                if !expected.contains(&word) {
+                    expected.push(word);
+                }
+            }
+            for sep in [" ", "\" AND \""] {
+                prop_assert_eq!(super::search_tokens(&text, usize::MAX, sep), expected.join(sep));
+                let prefix = &expected[..limit.min(expected.len())];
+                prop_assert_eq!(super::search_tokens(&text, limit, sep), prefix.join(sep));
+            }
+        }
+    }
 
     #[test]
     fn cached_statement_is_not_recompiled_for_new_parameters() {

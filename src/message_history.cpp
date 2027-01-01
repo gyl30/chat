@@ -43,8 +43,8 @@ constexpr std::string_view kMessageSelect = R"SQL(
 )SQL";
 
 constexpr std::string_view kMessageJoins = R"SQL(
-    JOIN users u ON u.id=m.sender_id
-    JOIN conversation_members own ON own.conversation_id=m.conversation_id AND own.user_id=?1 AND m.id>own.visible_after
+    CROSS JOIN users u ON u.id=m.sender_id
+    CROSS JOIN conversation_members own ON own.conversation_id=m.conversation_id AND own.user_id=?1 AND m.id>own.visible_after
     LEFT JOIN users origin ON origin.id=m.original_sender AND m.deleted=0
     LEFT JOIN user_avatars avatar ON avatar.user_id=u.id
     LEFT JOIN readable_messages r ON r.id=m.reply_to_id AND r.id>own.visible_after
@@ -388,7 +388,7 @@ std::expected<std::optional<message_page>, sqlite_error> read_message_history(sq
     auto read_page = [&](page_direction direction, std::optional<std::int64_t> cursor, std::size_t limit) -> std::expected<bool, sqlite_error>
     {
         auto sql = kind ? attachment_query() : indexed->empty() ? message_query() : message_query(kIndexedMessages);
-        sql += "WHERE m.conversation_id=?2 AND (?5='' OR (m.deleted=0 AND " + matches("5") + "))";
+        sql += "WHERE m.conversation_id=?2 AND m.id>?7 AND (?5='' OR (m.deleted=0 AND " + matches("5") + "))";
         sql += indexed->empty() ? " AND ?6=''" : " AND message_index MATCH ?6";
         if (kind)
         {
@@ -418,7 +418,8 @@ std::expected<std::optional<message_page>, sqlite_error> read_message_history(sq
                    cursor,
                    static_cast<std::int64_t>(limit + 1),
                    query.search,
-                   *indexed)
+                   *indexed,
+                   result.visible_after)
             .transform([&] { return count > limit; });
     };
     if (changed)

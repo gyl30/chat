@@ -224,7 +224,8 @@ CREATE VIEW IF NOT EXISTS readable_messages AS
     SELECT id,conversation_id,sender_id,coalesce(body,chat_archive_body(archive_key,id)) AS body,
            created_at,reply_to_id,edited_at,deleted,reaction_revision,client_id,forward_source,original_sender,markdown,mention_all,content,caption,revision FROM messages;
 
-CREATE INDEX IF NOT EXISTS messages_conversation_idx ON messages (conversation_id, id DESC);
+CREATE INDEX IF NOT EXISTS messages_conversation_covering ON messages (conversation_id, id DESC, sender_id, deleted);
+DROP INDEX IF EXISTS messages_conversation_idx;
 CREATE INDEX IF NOT EXISTS messages_revision ON messages(conversation_id,revision) WHERE revision>0;
 CREATE INDEX IF NOT EXISTS messages_mention_all ON messages(conversation_id,id) WHERE mention_all AND deleted=0;
 CREATE UNIQUE INDEX IF NOT EXISTS messages_sender_client_id ON messages (sender_id, client_id) WHERE client_id IS NOT NULL;

@@ -80,6 +80,8 @@ find_package(Threads REQUIRED)
 add_subdirectory(third/sqlite EXCLUDE_FROM_ALL)
 include(cmake/chat_curl.cmake)
 add_subdirectory(third/yxml EXCLUDE_FROM_ALL)
+option(CHAT_BUILD_CLIENT "Build Qt Widgets client" OFF)
+include(cmake/chat_unicode.cmake)
 
 add_library(chat_common STATIC
     common/websocket_handshake.cpp
@@ -97,6 +99,7 @@ target_link_libraries(chat_common
         CURL::libcurl_static
         spdlog::spdlog_header_only
     PRIVATE
+        utf8proc::utf8proc
         OpenSSL::Crypto
         Threads::Threads
 )
@@ -141,8 +144,6 @@ target_link_libraries(sdk
 
 add_subdirectory(third/lodepng EXCLUDE_FROM_ALL)
 
-option(CHAT_BUILD_CLIENT "Build Qt Widgets client" OFF)
-include(cmake/chat_unicode.cmake)
 if(CHAT_BUILD_CLIENT)
     add_subdirectory(qt)
 endif()

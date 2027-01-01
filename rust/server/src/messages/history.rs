@@ -46,11 +46,11 @@ fn text_condition(query: Option<&str>) -> &'static str {
 
 /// 全文索引的查询条件。不足两个字符时没有可用的检索词，只能逐条比较。
 fn index_query(text: Option<&str>, conversations: &[i64]) -> Option<String> {
-    let tokens = search_tokens(text?, 64);
+    let tokens = search_tokens(text?, 64, "\" AND \"");
     if tokens.is_empty() {
         return None;
     }
-    let mut query = format!("\"{}\"", tokens.join("\" AND \""));
+    let mut query = format!("\"{tokens}\"");
     if !conversations.is_empty() {
         let scope: Vec<_> = conversations.iter().map(|c| format!("\"c{c}\"")).collect();
         query += &format!(" AND ({})", scope.join(" OR "));
