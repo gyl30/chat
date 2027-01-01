@@ -13,7 +13,7 @@ from typing import NamedTuple
 from websockets.asyncio.server import serve
 
 from desktop import Gate, until
-from fixture import fixture
+from fixture import restartable_fixture
 from ui_compose import check_compose
 from ui_receipts import check_receipts
 from ui_rich import check_rich
@@ -564,7 +564,8 @@ async def run(args, storage=None):
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
     server = os.environ.get("CHAT_TEST_SERVER", "target/debug/chat-server")
-    async with fixture(server, storage=storage) as (db, login, writer, reader, direct, _):
+    async with restartable_fixture(server, storage=storage) as (session, restart):
+        db, login, writer, reader, direct, _ = session
         members = [1]
         peers = []
         if args.check_typing or args.check_receipts or args.check_tools:
@@ -636,6 +637,9 @@ async def run(args, storage=None):
                     proc = await asyncio.create_subprocess_exec(args.binary, url, env=env, start_new_session=True)
                     try:
                         await exercise(args, proc, gate, writer, reader, direct, group, channel, peers)
+                        if args.check_sending:
+                            from ui_sending import check_replay
+                            await check_replay(gate, proxy, group, restart, login, xdo)
                         if args.check_recent or args.check_registration:
                             accounts = ["b", "a"] if args.check_recent else ["newuser"]
                             expected = {"accounts": accounts, "server": url}

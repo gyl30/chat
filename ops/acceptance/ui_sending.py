@@ -1,7 +1,9 @@
 import asyncio
 import subprocess
 
-from desktop import until
+from websockets.asyncio.server import serve
+
+from desktop import Gate, until
 
 WIDTH = 760
 TIMELINE = f"{WIDTH}x530+350+110"
@@ -88,3 +90,36 @@ async def check_recycled_rows(win, writer, group, controls, click, capture, gate
     assert difference(before, refreshed) > 3000, "等宽消息样本未覆盖可见区域"
     assert difference(after, refreshed) < 300, "连续接收等宽消息后有旧文字残留"
     print("PASS 消息窗口滚动替换等宽文字，切换会话前后正文一致")
+
+
+async def check_replay(gate, proxy, group, restart, login, xdo):
+    expected = ["first", "same", "same", "last"]
+
+    async def send(text):
+        xdo("type", "--delay", 55, text)
+        xdo("key", "Return")
+        await asyncio.sleep(0.2)
+
+    gate.hold.update(("send_message", "message"))
+    await send(expected[0])
+    await gate.caught("send_message")
+    (committed,) = [reply["result"]["id"] for method, reply in gate.held if method == "send_message"]
+    gate.hold_requests.add("send_message")
+    await send(expected[1])
+    port = proxy.sockets[0].getsockname()[1]
+    proxy.close()
+    await proxy.wait_closed()
+    for text in expected[2:]:
+        await send(text)
+    await restart()
+    peer = await login("a", "a")
+
+    async def delivered():
+        rows = (await peer.ok("get_messages", conversation=group))["messages"]
+        sent = [row for row in rows if row["id"] >= committed and row["from"] == 2]
+        return sent if any(row["text"] == expected[-1] for row in sent) else None
+
+    async with serve(Gate(gate.upstream).handle, "127.0.0.1", port):
+        rows = await until(delivered, "重启后排队中的消息没有发完")
+        assert rows[0]["id"] == committed and [row["text"] for row in rows] == expected, rows
+    print("PASS 丢失回执后重启服务，首条消息未重复，后续同文消息按发送次数和顺序送达")

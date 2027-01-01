@@ -65,6 +65,12 @@ def database(path):
 
 @contextlib.asynccontextmanager
 async def fixture(binary=None, stderr=None, *, storage=None, max_queue=16):
+    async with restartable_fixture(binary, stderr, storage=storage, max_queue=max_queue) as (session, _):
+        yield session
+
+
+@contextlib.asynccontextmanager
+async def restartable_fixture(binary=None, stderr=None, *, storage=None, max_queue=16):
     with tempfile.TemporaryDirectory(prefix="chat-accept-") as directory:
         db = Path(directory) / "chat.sqlite"
         with socket.socket() as sock:
@@ -81,16 +87,34 @@ async def fixture(binary=None, stderr=None, *, storage=None, max_queue=16):
         )
         if storage is not None:
             env.update(storage)
-        server = await asyncio.create_subprocess_exec(
-            binary or os.environ.get("CHAT_TEST_SERVER", "build/server"),
-            str(port),
-            "16",
-            str(db),
-            env=env,
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=stderr,
-        )
+
+        server = None
+
+        async def stop():
+            if server is not None and server.returncode is None:
+                server.terminate()
+                code = await asyncio.wait_for(server.wait(), 10)
+                assert code == 0 or (os.name == "nt" and code == 1), code
+
+        async def restart():
+            nonlocal server
+            await stop()
+            server = await asyncio.create_subprocess_exec(
+                binary or os.environ.get("CHAT_TEST_SERVER", "build/server"),
+                str(port), "16", str(db), env=env, stdout=asyncio.subprocess.DEVNULL, stderr=stderr,
+            )
+            for _ in range(200):
+                try:
+                    async with connect(url):
+                        return
+                except OSError:
+                    if server.returncode is not None:
+                        raise RuntimeError("server exited during startup")
+                    await asyncio.sleep(0.025)
+            raise TimeoutError("server did not start")
+
         try:
+            await restart()
             async with contextlib.AsyncExitStack() as stack:
 
                 async def login(name, device, register=False):
@@ -101,22 +125,11 @@ async def fixture(binary=None, stderr=None, *, storage=None, max_queue=16):
                     assert result["authenticated"]
                     return client
 
-                for _ in range(200):
-                    try:
-                        async with connect(url):
-                            break
-                    except OSError:
-                        if server.returncode is not None:
-                            raise RuntimeError("server exited during startup")
-                        await asyncio.sleep(0.025)
                 a = await login("a", "a", True)
                 b = await login("b", "b", True)
                 await a.ok("send_friend_request", user=2)
                 await b.ok("respond_friend_request", user=1, accept=True)
                 direct = (await a.ok("open_direct_conversation", user=2))["conversation"]
-                yield db, login, a, b, direct, server.pid
+                yield (db, login, a, b, direct, server.pid), restart
         finally:
-            if server.returncode is None:
-                server.terminate()
-                code = await asyncio.wait_for(server.wait(), 10)
-                assert code == 0 or (os.name == "nt" and code == 1), code
+            await stop()
