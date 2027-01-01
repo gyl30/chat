@@ -1,5 +1,3 @@
-"""Bot profile, delegation, membership and retirement over the ordinary client RPC."""
-
 import asyncio
 import base64
 
@@ -55,6 +53,8 @@ async def run():
         first, = await bindings()
         assert first["visible_after"] > 0 and first["alias"] == "Build_1"
         assert bot in await members()
+        rows = (await peer.ok("get_members", conversation=group))["members"]
+        assert next(m["username"] for m in rows if m["id"] == bot) == "bot@Build_1"
         assert base64.b64decode((await peer.ok("get_avatar", **avatar))["data"]) == image
         await denied(peer, "set_group_admin", conversation=group, user=bot, admin=True)
         await denied(peer, "transfer_group_owner", conversation=group, user=bot)

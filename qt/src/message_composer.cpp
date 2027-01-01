@@ -632,7 +632,8 @@ void message_composer::setup_mention_menu()
                         continue;
                     }
                     auto const name = shown(member);
-                    auto* action = candidates->addAction(name == member.username ? name : QStringLiteral("%1 (@%2)").arg(name, member.username));
+                    auto const mention = member.username.startsWith(QStringLiteral("bot@")) ? member.username.mid(4) : member.username;
+                    auto* action = candidates->addAction(name == mention ? name : QStringLiteral("%1 (@%2)").arg(name, mention));
                     connect(action,
                             &QAction::triggered,
                             this,
@@ -642,6 +643,14 @@ void message_composer::setup_mention_menu()
                                 auto it = std::ranges::find(members, id, &member_data::id);
                                 if (conversation_ != room || it == members.end() || !can_send())
                                 {
+                                    return;
+                                }
+                                if (it->username.startsWith(QStringLiteral("bot@")))
+                                {
+                                    editor_->moveCursor(QTextCursor::Start);
+                                    editor_->insertPlainText(QStringLiteral("@") + it->username.mid(4) + QStringLiteral(" "));
+                                    editor_->moveCursor(QTextCursor::End);
+                                    editor_->setFocus();
                                     return;
                                 }
                                 auto cursor = editor_->textCursor();

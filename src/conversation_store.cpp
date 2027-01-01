@@ -193,13 +193,14 @@ std::expected<std::vector<chat::conversation_member>, sqlite_error> read_convers
     return query_rows(
         db,
         R"SQL(
-        SELECT u.id,u.username,u.id=c.owner_id,m.is_admin,u.avatar_revision,a.user_id IS NOT NULL,
+        SELECT u.id,coalesce('bot@'||binding.alias,u.username),u.id=c.owner_id,m.is_admin,u.avatar_revision,a.user_id IS NOT NULL,
                coalesce(p.until,0),u.nickname,coalesce(ct.remark,''),m.joined_message_id
         FROM conversation_members own
         JOIN conversations c ON c.id=own.conversation_id
         JOIN conversation_members m ON m.conversation_id=c.id
         JOIN users u ON u.id=m.user_id
-        LEFT JOIN contacts ct ON ct.owner_id=?2 AND ct.contact_id=u.id
+        LEFT JOIN bot_bindings binding ON binding.conversation_id=c.id AND binding.bot_id=m.user_id
+         LEFT JOIN contacts ct ON ct.owner_id=?2 AND ct.contact_id=u.id
         LEFT JOIN user_avatars a ON a.user_id=u.id
         LEFT JOIN group_member_mutes p ON p.conversation_id=c.id AND p.user_id=u.id
         WHERE own.conversation_id=?1 AND own.user_id=?2 AND (c.kind<>'channel' OR m.user_id=c.owner_id) ORDER BY u.id

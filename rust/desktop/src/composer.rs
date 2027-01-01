@@ -130,9 +130,10 @@ impl App {
         members.sort_by(|a, b| chat_client::natural_compare(name(a), name(b)));
         entries.extend(members.into_iter().map(|member| {
             let username = string(&member["username"]);
+            let mention = username.strip_prefix("bot@").unwrap_or(username);
             let label = match name(member) {
-                shown if shown == username => shown.to_owned(),
-                shown => format!("{shown} (@{username})"),
+                shown if shown == mention => shown.to_owned(),
+                shown => format!("{shown} (@{mention})"),
             };
             Entry::plain(label, Action::Mention(username.to_owned()))
         }));
@@ -140,6 +141,18 @@ impl App {
     }
 
     pub fn insert_mention(&mut self, username: &str) -> Task<Action> {
+        if let Some(alias) = username.strip_prefix("bot@") {
+            // 只有消息开头的别名才会投递给机器人，保留已经输入的正文。
+            self.editor.perform(text_editor::Action::Move(
+                text_editor::Motion::DocumentStart,
+            ));
+            self.edit(text_editor::Action::Edit(Edit::Paste(Arc::new(format!(
+                "@{alias} "
+            )))));
+            self.editor
+                .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
+            return operation::focus("compose");
+        }
         let cursor = self.editor.cursor();
         let start = cursor
             .selection
@@ -275,6 +288,8 @@ mod tests {
         assert_eq!(app.drafts[&9].text, "开会了 @bing ");
         let _ = app.update(Action::Mention("yu".into()));
         assert_eq!(app.drafts[&9].text, "开会了 @bing @yu ");
+        let _ = app.update(Action::Mention("bot@Build_1".into()));
+        assert_eq!(app.drafts[&9].text, "@Build_1 开会了 @bing @yu ");
         for _ in 0..2 {
             let _ = app.update(Action::MentionEveryone);
             assert!(app.drafts[&9].mention_all);
