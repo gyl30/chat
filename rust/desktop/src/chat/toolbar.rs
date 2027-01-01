@@ -169,7 +169,10 @@ impl App {
         let kit = self.kit();
         let colors = kit.colors();
         let sizes = &kit.metrics().compose;
-        let quoted = find(&self.timeline.messages, message);
+        let mut quoted = find(&self.timeline.messages, message);
+        if quoted.is_null() {
+            quoted = self.records.topic.message(self.timeline.id, message);
+        }
         let label = if quoted.is_null() {
             "回复一条消息".to_owned()
         } else {

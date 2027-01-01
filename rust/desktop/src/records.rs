@@ -7,6 +7,7 @@ pub(super) mod forward;
 mod locate;
 pub(super) mod results;
 pub(super) mod shared;
+pub(super) mod topic;
 
 use super::*;
 use crate::view::Ui;
@@ -31,6 +32,7 @@ pub(super) struct Records {
     pub forward: forward::Forward,
     pub bundle: bundle::Bundle,
     pub shared: shared::Shared,
+    pub topic: topic::Topic,
 }
 
 #[derive(Clone, Debug)]
@@ -52,6 +54,7 @@ pub(super) enum RecordAction {
     Forward(ForwardAction),
     Bundle(BundleAction),
     Shared(SharedAction),
+    Topic(topic::TopicAction),
 }
 
 impl App {
@@ -79,6 +82,7 @@ impl App {
             RecordAction::Bookmarks(action) => return self.bookmarks_update(action),
             RecordAction::Forward(action) => return self.forward_update(action),
             RecordAction::Bundle(action) => return self.bundle_update(action),
+            RecordAction::Topic(action) => return self.topic_update(action),
             RecordAction::Shared(action) => return self.shared_update(action),
         }
         Task::none()
@@ -95,6 +99,7 @@ impl App {
     /// 打开本模块的弹窗，其他弹窗返回 None。
     pub(super) fn show_record(&mut self, dialog: &Dialog) -> Option<Task<Action>> {
         Some(match dialog {
+            Dialog::Topic(anchor) => self.open_topic(*anchor),
             Dialog::Poll => self.open_poll_form(),
             Dialog::Bookmarks => self.open_bookmarks(),
             Dialog::Forward(messages) => self.open_forward(messages.clone()),
@@ -105,6 +110,7 @@ impl App {
 
     pub(super) fn record_view(&self, dialog: &Dialog) -> Option<Ui<'_>> {
         Some(match dialog {
+            Dialog::Topic(_) => self.topic_view(),
             Dialog::Poll => self.poll_form(),
             Dialog::Bookmarks => self.bookmarks_view(),
             Dialog::Forward(_) => self.forward_view(),
@@ -126,6 +132,7 @@ impl App {
         match event {
             Event::Notification(method, params) => {
                 self.bundle_changed(method, params);
+                self.topic_changed(method, params);
                 Task::batch([
                     self.shared_changed(method, params),
                     self.bookmarks_changed(method, params),
@@ -138,6 +145,7 @@ impl App {
                     }
                 }
                 self.close_shared();
+                self.close_topic();
                 Task::none()
             }
             _ => Task::none(),

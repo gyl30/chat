@@ -81,6 +81,7 @@ enum Dialog {
     Forward(Vec<i64>),
     Bundle,
     Poll,
+    Topic(i64),
     Confirm(Confirm),
     Prompt(Prompt),
 }
