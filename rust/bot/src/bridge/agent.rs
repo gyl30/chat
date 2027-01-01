@@ -1,11 +1,12 @@
+mod events;
+
 use super::queue::{Origin, Phase, Task};
 use crate::api::{Bot, Edit};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
-use serde_json::Value;
 use std::{env, path::PathBuf, process::Stdio, time::Duration};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::Command,
     time::timeout,
 };
@@ -17,6 +18,7 @@ enum Adapter {
     Text,
     Json,
     Codex,
+    Claude,
 }
 
 #[derive(Clone, Deserialize)]
@@ -108,6 +110,10 @@ impl Session {
         }
     }
 
+    pub fn native_model(&self) -> bool {
+        matches!(self, Self::Local(program) if matches!(program.adapter, Adapter::Claude | Adapter::Codex))
+    }
+
     pub fn streams(&self) -> bool {
         matches!(self,Self::Local(program) if program.stream)
     }
@@ -123,7 +129,7 @@ impl Session {
         let answer = match self {
             Self::Local(program) => {
                 program
-                    .invoke(&task, thread.as_ref(), &bot, private, limit)
+                    .invoke(&task, thread.as_deref(), &bot, private, limit)
                     .await?
             }
             Self::Callback(callback) => callback.invoke(&task, private, limit).await?,
@@ -176,6 +182,7 @@ impl Webhook {
                 "parent_id": task.parent,
                 "message_id": task.source_id,
                 "session": task.session,
+                "context": task.thread_key(),
                 "conversation": task.origin.conversation().unwrap_or(private),
                 "sender": sender,
                 "text": task.prompt,
@@ -208,38 +215,31 @@ impl Program {
             "program 必须指向本机可执行文件的绝对路径"
         );
         ensure!(
-            !self.stream || matches!(self.adapter, Adapter::Text),
-            "stream 仅支持 text 适配器"
+            !self.stream || !matches!(self.adapter, Adapter::Json),
+            "json 适配器不支持流式输出"
         );
         if let Some(dir) = &self.cwd {
             ensure!(dir.is_absolute() && dir.is_dir(), "cwd 必须是本地绝对目录");
         }
         if let Some(id) = &self.thread_id {
             ensure!(
-                matches!(self.adapter, Adapter::Codex) && valid_thread(id),
-                "仅 Codex 可指定有效的 thread_id"
+                matches!(self.adapter, Adapter::Codex | Adapter::Claude) && valid_thread(id),
+                "仅 Codex 或 Claude 可指定有效的 thread_id"
             );
         }
-        ensure!(
-            !matches!(self.adapter, Adapter::Codex) || self.args.is_empty(),
-            "Codex 适配器不接受额外参数"
-        );
+        if matches!(self.adapter, Adapter::Codex | Adapter::Claude) && !self.args.is_empty() {
+            ensure!(
+                matches!(self.args.as_slice(), [flag, name]
+                    if matches!(flag.as_str(), "-m" | "--model")
+                        && !name.is_empty() && !name.starts_with('-')
+                        && !name.contains(char::is_whitespace) && !name.contains('\0')),
+                "原生适配器仅接受 -m 或 --model 和模型名称"
+            );
+        }
         Ok(())
     }
 
-    async fn invoke(
-        &self,
-        task: &Task,
-        thread: Option<&String>,
-        bot: &Bot,
-        private: i64,
-        limit: Duration,
-    ) -> Result<Answer> {
-        let thread = thread.or(match task.origin {
-            Origin::Private => self.thread_id.as_ref(),
-            Origin::Group { .. } => None,
-        });
-        let prompt = &task.prompt;
+    fn command(&self, task: &Task, thread: Option<&str>, private: i64) -> Result<Command> {
         let mut cmd = Command::new(&self.program);
         cmd.env_clear();
         for key in [
@@ -275,20 +275,63 @@ impl Program {
         if let Some(cwd) = &self.cwd {
             cmd.current_dir(cwd);
         }
+        if let Some(id) = thread {
+            ensure!(valid_thread(id), "Agent 会话 ID 无效");
+        }
         match self.adapter {
             Adapter::Text | Adapter::Json => {
                 cmd.args(&self.args);
             }
             Adapter::Codex => {
-                cmd.args(["exec", "--sandbox", "read-only", "--json"]);
+                cmd.args(["exec", "--sandbox", "read-only", "--json"])
+                    .args(&self.args);
                 if let Some(thread) = thread {
-                    ensure!(valid_thread(thread), "Codex 会话 ID 无效");
                     cmd.args(["resume", thread]);
                 }
                 cmd.arg("-");
             }
+            Adapter::Claude => {
+                cmd.args([
+                    "--print",
+                    "--verbose",
+                    "--output-format",
+                    "stream-json",
+                    "--tools",
+                    "",
+                    "--strict-mcp-config",
+                    "--permission-mode",
+                    "dontAsk",
+                    "--disable-slash-commands",
+                ]);
+                if self.stream {
+                    cmd.arg("--include-partial-messages");
+                }
+                if let [_, model] = self.args.as_slice() {
+                    cmd.args(["--model", model]);
+                }
+                if let Some(thread) = thread {
+                    cmd.args(["--resume", thread]);
+                }
+            }
         }
-        let mut child = cmd
+        Ok(cmd)
+    }
+
+    async fn invoke(
+        &self,
+        task: &Task,
+        thread: Option<&str>,
+        bot: &Bot,
+        private: i64,
+        limit: Duration,
+    ) -> Result<Answer> {
+        let thread = thread.or(match task.origin {
+            Origin::Private if task.context.is_empty() => self.thread_id.as_deref(),
+            _ => None,
+        });
+        let prompt = &task.prompt;
+        let mut child = self
+            .command(task, thread, private)?
             .kill_on_drop(true)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -296,56 +339,73 @@ impl Program {
             .spawn()
             .context("启动 Agent 失败")?;
         let mut stdin = child.stdin.take().context("无法写入 Agent")?;
-        let mut stdout = child
-            .stdout
-            .take()
-            .context("无法读取 Agent")?
-            .take(4 * 1024 * 1024 + 1);
+        let mut stdout = BufReader::new(
+            child
+                .stdout
+                .take()
+                .context("无法读取 Agent")?
+                .take(4 * 1024 * 1024 + 1),
+        );
+        let mut events = events::Events::new(&self.adapter, thread);
         let mut bytes = Vec::new();
         let execution = async {
             let send = async {
                 stdin.write_all(prompt.as_bytes()).await?;
                 drop(stdin);
-                Ok::<_, std::io::Error>(())
+                Ok::<_, anyhow::Error>(())
             };
             let read = async {
-                let Some(message_id) = task.progress else {
-                    stdout.read_to_end(&mut bytes).await?;
-                    return Ok(());
-                };
-                let mut sent = 0;
+                let mut sent = String::new();
                 let mut tick = tokio::time::interval(Duration::from_secs(1));
                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                 tick.tick().await;
                 loop {
                     tokio::select! {
-                        n = stdout.read_buf(&mut bytes) => {
-                            if n? == 0 {
-                                break;
+                        result = async {
+                            if events.is_some() {
+                                stdout.read_until(b'\n', &mut bytes).await
+                            } else {
+                                stdout.read_buf(&mut bytes).await
                             }
+                        } => {
+                            let n = result?;
+                            ensure!(stdout.get_ref().limit() > 0, "Agent 输出过大");
+                            if let Some(events) = &mut events && !bytes.is_empty() {
+                                events.push(&bytes)?;
+                                bytes.clear();
+                            }
+                            if n == 0 { break; }
                         }
-                        _ = tick.tick() => {
-                            if bytes.len() > sent && bytes.len() <= 60 * 1024
-                                && let Ok(text) = std::str::from_utf8(&bytes)
+                        _ = tick.tick(), if self.stream && task.progress.is_some() => {
+                            let text = match &events {
+                                Some(events) => events.preview(),
+                                None => std::str::from_utf8(&bytes).unwrap_or_default(),
+                            };
+                            if let Some(message_id) = task.progress
+                                && text.len() <= 60 * 1024 && text != sent
                                 && !text.trim().is_empty() && !text.contains('\0')
-                                && serde_json::to_vec(text)?.len() <= 60 * 1024
                             {
+                                let preview = format!("任务 #{} · {} · 执行中\n\n{text}", task.id, task.session);
+                                if serde_json::to_vec(&preview)?.len() > 60 * 1024 {
+                                    continue;
+                                }
                                 let edit = Edit {
                                     conversation: task.origin.conversation(),
                                     message_id,
-                                    text: text.to_owned(),
+                                    text: preview,
                                     markdown: true,
                                 };
-                                let _ = timeout(Duration::from_secs(3), bot.edit(edit)).await;
-                                sent = bytes.len();
+                                if let Ok(Ok(_)) = timeout(Duration::from_secs(3), bot.edit(edit)).await {
+                                    sent.clear();
+                                    sent.push_str(text);
+                                }
                             }
                         }
                     }
                 }
-                Ok::<_, std::io::Error>(())
+                Ok::<_, anyhow::Error>(())
             };
             tokio::try_join!(send, read)?;
-            ensure!(bytes.len() <= 4 * 1024 * 1024, "Agent 输出过大");
             ensure!(child.wait().await?.success(), "Agent 返回失败");
             Ok::<_, anyhow::Error>(())
         };
@@ -356,24 +416,15 @@ impl Program {
                 return Err(elapsed.into());
             }
         }
-        let output = String::from_utf8(bytes)?;
-        let answer = match self.adapter {
-            Adapter::Json => serde_json::from_str(&output)?,
-            Adapter::Text => Answer {
+        match events {
+            Some(events) => events.finish(),
+            None if matches!(self.adapter, Adapter::Json) => Ok(serde_json::from_slice(&bytes)?),
+            None => Ok(Answer {
                 waiting: false,
-                text: output,
+                text: String::from_utf8(bytes)?,
                 thread_id: None,
-            },
-            Adapter::Codex => {
-                let answer = codex_output(&output)?;
-                ensure!(
-                    thread.is_none() || thread == answer.thread_id.as_ref(),
-                    "Codex 返回了意外的会话"
-                );
-                answer
-            }
-        };
-        Ok(answer)
+            }),
+        }
     }
 }
 
@@ -382,33 +433,4 @@ fn valid_thread(id: &str) -> bool {
         && id.len() <= 128
         && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
         && !id.starts_with('-')
-}
-
-fn codex_output(output: &str) -> Result<Answer> {
-    let mut id = None;
-    let mut message = None;
-    let mut complete = false;
-    for line in output.lines() {
-        let event: Value = serde_json::from_str(line)?;
-        match event["type"].as_str() {
-            Some("thread.started") => {
-                id = event["thread_id"]
-                    .as_str()
-                    .filter(|s| valid_thread(s))
-                    .map(String::from)
-            }
-            Some("item.completed") if event["item"]["type"] == "agent_message" => {
-                message = event["item"]["text"].as_str().map(String::from);
-            }
-            Some("turn.completed") => complete = true,
-            Some("turn.failed") => anyhow::bail!("Codex 执行失败"),
-            _ => {}
-        }
-    }
-    ensure!(complete && id.is_some(), "Codex 未返回完整结果");
-    Ok(Answer {
-        text: message.context("Codex 缺少最终回复")?,
-        thread_id: id,
-        waiting: false,
-    })
 }

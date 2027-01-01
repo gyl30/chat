@@ -1,10 +1,11 @@
 mod commands;
+mod contexts;
 pub(super) mod routing;
 
-use super::{Config, State, Update};
+use super::{Config, Incoming, State, Update};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     time::SystemTime,
 };
 
@@ -89,6 +90,12 @@ impl Phase {
 #[derive(Clone, Deserialize, Serialize)]
 pub(super) struct Task {
     #[serde(default)]
+    pub context: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collect: Option<routing::Collection>,
+    #[serde(default)]
     pub closed: bool,
     #[serde(default)]
     pub topic: Option<i64>,
@@ -120,13 +127,14 @@ impl Task {
     }
 
     pub fn thread_key(&self) -> String {
-        match self.origin {
+        let key = match self.origin {
             Origin::Private => self.session.clone(),
             Origin::Group {
                 conversation,
                 sender,
             } => format!("{conversation}/{sender}/{}", self.session),
-        }
+        };
+        key + &self.context
     }
 
     pub fn status(&self) -> String {
@@ -134,7 +142,11 @@ impl Task {
             "任务 #{} · {} · {}",
             self.id,
             self.session,
-            self.phase.label()
+            if self.collect.is_some() && self.phase == Phase::Queued {
+                "等待汇总"
+            } else {
+                self.phase.label()
+            }
         );
         if let Some(parent) = self.parent {
             text += &format!(" · 接续 #{parent}");
@@ -195,6 +207,7 @@ impl Task {
 
     pub fn reply(&self, text: String) -> Reply {
         Reply {
+            batch: self.batch,
             id: self.id,
             origin: self.origin,
             text,
@@ -229,6 +242,8 @@ fn reply_kind<'de, D: serde::Deserializer<'de>>(input: D) -> Result<ReplyKind, D
 
 #[derive(Deserialize, Serialize)]
 pub(super) struct Reply {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<i64>,
     pub id: i64,
     pub origin: Origin,
     pub text: String,
@@ -284,6 +299,8 @@ const LIMIT: usize = 64;
 
 #[derive(Default, Deserialize, Serialize)]
 pub(super) struct Queue {
+    #[serde(default)]
+    contexts: BTreeMap<String, contexts::Contexts>,
     pub tasks: VecDeque<Task>,
     pub outbox: VecDeque<Reply>,
 }
@@ -293,7 +310,7 @@ impl Queue {
         self.tasks
             .iter()
             .filter(|t| !t.closed && t.phase != Phase::Retried)
-            .map(|t| serde_json::json!({"id":t.id,"session":t.session,"phase":t.phase}))
+            .map(|t| serde_json::json!({"id":t.batch.unwrap_or(t.id),"session":t.session,"phase":t.phase}))
             .collect()
     }
 
@@ -314,16 +331,16 @@ impl Queue {
         origin: Origin,
         id: i64,
         text: &str,
-        attachment: Option<Attachment>,
-        context: Option<routing::Context>,
+        message: &mut Incoming,
     ) -> Option<String> {
+        let attachment = message.attachment.take();
         if let Some((action, args)) = commands::follow_up(text) {
             return self.follow_up(config, origin, id, action, args, attachment);
         }
         if let Some((action, target)) = commands::command(text) {
             return self.control(config, origin, id, action, target);
         }
-        let route = match routing::route(config, origin, text, context) {
+        let route = match routing::route(config, origin, text, message) {
             Ok(route) => route,
             Err(error) => return Some(error.to_string()),
         };
@@ -336,7 +353,15 @@ impl Queue {
         self.enqueue(
             config,
             Task {
+                context: self
+                    .contexts
+                    .get(&origin.scope())
+                    .and_then(contexts::Contexts::current)
+                    .cloned()
+                    .unwrap_or_default(),
                 closed: false,
+                collect: route.collect,
+                batch: text.starts_with("/auto ").then_some(id),
                 topic: route.parent,
                 parent: route.parent,
                 source_id: id,
@@ -376,15 +401,24 @@ impl State {
     pub(super) fn accept(&mut self, config: &Config, update: Update) {
         self.offset = update.update_id + 1;
         let id = update.update_id as i64;
-        let m = update.message;
-        let mut text = m.text.as_str();
+        let mut m = update.message;
+        let body = std::mem::take(&mut m.text);
+        let mut text = body.as_str();
         let origin = match m.conversation {
             Some(c) if c != self.bot.conversation as i64 => {
-                let (Some(sender), Some(alias)) = (m.sender, m.alias) else {
+                let (Some(sender), Some(alias)) = (m.sender, m.alias.as_deref()) else {
                     return;
                 };
                 let alias = alias.trim_start_matches('@');
                 text = routing::addressed(text, alias, &m.mentions);
+                if text.starts_with("/auto ")
+                    && !m
+                        .mentions
+                        .iter()
+                        .any(|name| name.eq_ignore_ascii_case(alias))
+                {
+                    return;
+                }
                 Origin::Group {
                     conversation: c,
                     sender,
@@ -397,10 +431,11 @@ impl State {
             return;
         }
         if let Some(text) = self
-            .queue
-            .dispatch(config, origin, id, text, m.attachment, m.context)
+            .context_command(origin, id, text)
+            .or_else(|| self.queue.dispatch(config, origin, id, text, &mut m))
         {
             self.queue.outbox.push_back(Reply {
+                batch: None,
                 id,
                 origin,
                 text,

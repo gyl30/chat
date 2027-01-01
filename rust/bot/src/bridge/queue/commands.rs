@@ -1,6 +1,6 @@
 use super::{Config, Origin, Phase, Queue, Task};
 
-const HELP: &str = "发送任务到默认会话，或用 `@会话名 任务内容` 指定会话。\n\n/inbox 查看收件箱\n/continue ID 回复内容\n/handoff ID @会话 交接说明\n/close ID 关闭话题\n/reopen ID 重开话题\n/role 会话名 任务内容\n/sessions 查看会话\n/health 查看运行状态\n/status [ID] 查看任务\n/cancel [ID] 取消任务\n/retry [ID] 重试任务\n/help 查看帮助";
+const HELP: &str = "发送任务到默认会话，或用 `@会话名 任务内容` 指定会话。\n\n/inbox 查看收件箱\n/continue ID 回复内容\n/handoff ID @会话 交接说明\n/close ID 关闭话题\n/reopen ID 重开话题\n/role 会话名 任务内容\n/new 名称 新建上下文\n/switch 名称 切换上下文\n/contexts 列出上下文\n/forget 名称 移除本地关联\n/sessions 查看会话\n/health 查看运行状态\n/status [ID] 查看任务\n/cancel [ID] 取消任务\n/retry [ID] 重试任务\n/help 查看帮助";
 
 pub(super) fn command(text: &str) -> Option<(&str, Option<i64>)> {
     let text = text.trim().strip_prefix('/')?;
@@ -41,6 +41,7 @@ impl Queue {
         attachment: Option<super::Attachment>,
     ) -> Option<String> {
         let (target, args) = args.split_once(char::is_whitespace).unwrap_or((args, ""));
+        let full = self.full();
         let Some(task) = self
             .tasks
             .iter_mut()
@@ -66,7 +67,16 @@ impl Queue {
         if !config.allowed(origin, Some(session)) || prompt.trim().is_empty() {
             return Some("请指定获准的会话并填写任务内容。".into());
         }
+        if task.forgotten(&self.contexts) {
+            return Some("该上下文已移除，请重新发起任务。".into());
+        }
+        if task.phase != Phase::WaitingReply && full {
+            return Some("任务队列已满，请稍后再试。".into());
+        }
         let next = Task {
+            batch: task.batch.filter(|_| task.phase == Phase::WaitingReply),
+            context: task.context.clone(),
+            collect: None,
             id,
             source_id: id,
             topic: Some(task.topic.unwrap_or(task.id)),
@@ -80,12 +90,13 @@ impl Queue {
             attachment,
         };
         if task.phase == Phase::WaitingReply {
-            task.transition(Phase::Completed);
+            task.transition(if task.batch.is_some() {
+                Phase::Retried
+            } else {
+                Phase::Completed
+            });
             task.prompt.clear();
             task.attachment = None;
-        }
-        if self.full() {
-            return Some("任务队列已满，请稍后再试。".into());
         }
         self.enqueue(config, next)
     }
@@ -223,7 +234,7 @@ impl Queue {
                 if origin == Origin::Private {
                     text += "\n/approve ID 批准任务\n/reject ID 拒绝任务";
                 } else {
-                    text += "\n群内可同时 @多个机器人。回复原任务并点名一个机器人，使用 /summary 汇总或 /takeover 交接说明。";
+                    text += "\n群内可同时 @多个机器人。回复原任务并点名一个机器人，使用 /summary 汇总或 /takeover 交接说明。\n自动汇总：@甲 @乙 @lead /auto lead 任务（替换为群别名）。";
                 }
                 return Some(text);
             }
@@ -261,6 +272,9 @@ impl Queue {
                 Some(task.status())
             }
             "retry" if task.phase.retryable() => {
+                if task.forgotten(&self.contexts) {
+                    return Some("该上下文已移除，请重新发起任务。".into());
+                }
                 task.transition(Phase::Retried);
                 let retry = Task {
                     id,

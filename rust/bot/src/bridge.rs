@@ -123,7 +123,7 @@ impl Reply {
                 text: self.text.clone(),
                 markdown: true,
                 conversation,
-                reply_to: (!owner_notice).then_some(self.id),
+                reply_to: (!owner_notice).then_some(self.batch.unwrap_or(self.id)),
                 key: Some(format!("{prefix}-{}", self.id)),
             })
             .await
@@ -173,6 +173,7 @@ impl State {
                 Delivery::Ready { text } => text,
             };
             self.queue.outbox.push_back(Reply {
+                batch: None,
                 id: self.offset as i64,
                 text,
                 origin: Origin::Private,
@@ -202,12 +203,23 @@ impl State {
     }
 
     async fn start(&mut self, bot: &Bot, config: &Config, worker: &mut Worker) -> Result<()> {
-        while let Some(task) = self
-            .queue
-            .tasks
-            .iter_mut()
-            .find(|t| matches!(t.phase, Phase::Queued | Phase::Approved))
-        {
+        for task in &mut self.queue.tasks {
+            if !matches!(task.phase, Phase::Queued | Phase::Approved) {
+                continue;
+            }
+            if task.collect.is_some() {
+                let page = updates(bot, config, task.source_id as u64, 0).await?;
+                match task.collect_answers(page.updates.into_iter().next().map(|u| u.message)) {
+                    Ok(false) => continue,
+                    Err(e) => {
+                        task.transition(Phase::Failed);
+                        self.queue.outbox.push_back(task.reply(e.to_string()));
+                        self.save(&config.state)?;
+                        return Ok(());
+                    }
+                    Ok(true) => {}
+                }
+            }
             let session = config.sessions[&task.session].clone();
             if session.streams() {
                 let mut progress = task.clone();
@@ -220,7 +232,7 @@ impl State {
                     task.transition(Phase::Cancelled);
                     task.prompt.clear();
                     self.save(&config.state)?;
-                    continue;
+                    return Ok(());
                 }
             }
             task.transition(Phase::Running);
@@ -293,6 +305,9 @@ impl State {
         }
         if worker.is_empty() {
             self.start(bot, config, worker).await?;
+            if !self.queue.outbox.is_empty() {
+                return Ok(false);
+            }
         }
         if config.report_state {
             bot.report_state(&self.queue.snapshot()).await?;
@@ -300,7 +315,18 @@ impl State {
         if once && *polled && worker.is_empty() {
             return Ok(true);
         }
-        let timeout = if once { 0 } else { 25 };
+        let waiting = self
+            .queue
+            .tasks
+            .iter()
+            .any(|t| t.collect.is_some() && matches!(t.phase, Phase::Queued | Phase::Approved));
+        let timeout = if once {
+            0
+        } else if waiting {
+            3
+        } else {
+            25
+        };
         tokio::select! {
             biased;
             Some(answer) = worker.join_next(), if !worker.is_empty() => self.finish(config, answer?)?,

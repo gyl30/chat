@@ -37,8 +37,12 @@ WITH whitespace AS NOT MATERIALIZED (
                   AND (t.leading OR EXISTS (SELECT 1 FROM targets other WHERE other.id=m.id AND other.bot_id<>b.user_id)))))))
     ORDER BY m.id LIMIT 50
 ), requests AS (
-    -- Only a direct, single-recipient reply can share earlier results.
-    SELECT c.*,CASE WHEN c.alias IS NOT NULL AND c.reply_to_id>c.floor AND
+    SELECT c.*,CASE
+        WHEN c.alias IS NOT NULL AND instr(c.text,'/')>1
+          AND instr(upper(substr(c.text,instr(c.text,'/'))),'/AUTO '||upper(c.alias)||' ')=1
+          AND EXISTS (SELECT 1 FROM targets t WHERE t.id=c.id AND t.alias=c.alias)
+        THEN c.id
+        WHEN c.alias IS NOT NULL AND c.reply_to_id>c.floor AND
          (instr(upper(c.text)||' ','@'||upper(c.alias)||' /SUMMARY ')=1
           OR instr(upper(c.text)||' ','@'||upper(c.alias)||' /TAKEOVER ')=1)
         THEN c.reply_to_id END AS source
@@ -60,7 +64,11 @@ SELECT json_object('update_id',id,'message',json(
                              SELECT max(m.id) FROM messages m
                              WHERE m.reply_to_id=s.id AND m.conversation_id=q.conversation_id AND NOT m.deleted
                                AND m.id>s.id
-                               AND m.sender_id=t.bot_id AND m.id<q.id AND m.content='message')
+                               AND m.sender_id=t.bot_id AND m.content='message'
+                               AND (m.id<q.id OR (q.source=q.id AND t.alias<>q.alias AND EXISTS (
+                                   SELECT 1 FROM agent_inbox i
+                                   WHERE i.bot_id=t.bot_id AND i.conversation=q.conversation_id
+                                     AND i.task=q.id AND i.phase='Completed')) ))
                           WHERE t.id=s.id AND r.body IS NOT NULL ORDER BY t.bot_id LIMIT 9
                         ) answer
                       )))

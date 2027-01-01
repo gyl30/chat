@@ -15,6 +15,9 @@ use tokio::{io::AsyncWriteExt, net::TcpListener, process::Command, time::timeout
 #[cfg(unix)]
 #[path = "commands/bridge.rs"]
 mod bridge;
+#[cfg(unix)]
+#[path = "commands/cli.rs"]
+mod cli;
 
 struct Calls {
     messages: Arc<Mutex<Vec<Value>>>,
@@ -471,7 +474,7 @@ async fn stream_edits_the_same_message_at_most_once_per_tick_then_finishes() {
         .map(|(_, _, body)| serde_json::from_str::<Value>(body).unwrap())
         .collect::<Vec<_>>();
     assert_eq!(edits.len(), 2);
-    assert_eq!(edits[0]["text"], "开始阶段");
+    assert_eq!(edits[0]["text"], "任务 #10 · text · 执行中\n\n开始阶段");
     assert_eq!(edits[1]["text"], "开始阶段完成");
     assert!(edits.iter().all(|e| e["message_id"] == 21));
 }
@@ -531,6 +534,7 @@ async fn only_sanitized_fields_reach_a_fixed_loopback_callback() {
             .all(|(_, headers, data)| !headers.contains_key("authorization")
                 && !data.to_string().contains("PRIVATE"))
     );
+    assert_eq!(sent[0].2["context"], "notify");
     assert_eq!(sent[0].2["attachment"]["filename"], "开发.txt");
     let replies = calls.log.lock().unwrap();
     assert!(replies.iter().any(|(_, _, body)| body.contains("已收到")));
