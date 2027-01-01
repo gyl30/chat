@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import signal
+import statistics
+import threading
 import time
 
 from desktop import until
@@ -35,7 +37,29 @@ def resident_kib(pid):
     return next(int(line.split()[1]) for line in lines if line.startswith("VmRSS:"))
 
 
-async def check_history(win, proc, group, writer, unread, gate, xdo, capture, startup, rounds):
+def sample_motion(win, stop):
+    from Xlib import X, display
+    from ui_capture import require_xvfb
+
+    require_xvfb()
+    changes = []
+    samples = 0
+    previous = None
+    with closing(display.Display()) as connection:
+        window = connection.create_resource_object("window", int(win))
+        while not stop.is_set():
+            strip = window.get_image(575, 115, 11, 513, X.ZPixmap, 0xffffffff).data
+            if previous is not None and strip != previous:
+                changes.append(time.monotonic())
+            previous = strip
+            samples += 1
+            stop.wait(0.003)
+    assert len(changes) > 1, "未测到连续滚动"
+    gaps = [(b - a) * 1000 for a, b in zip(changes, changes[1:])]
+    return dict(samples=samples, changes=len(changes), median_gap_ms=round(statistics.median(gaps), 1))
+
+
+async def check_history(win, proc, group, writer, unread, gate, xdo, capture, startup, rounds, motion=False):
     async def read():
         return await unread() == 0
 
@@ -56,7 +80,17 @@ async def check_history(win, proc, group, writer, unread, gate, xdo, capture, st
         rss = resident_kib(proc.pid)
         cpu = cpu_seconds(proc.pid)
         started = time.monotonic()
-        older = await scroll(4, 1)
+        metrics = {}
+        if motion:
+            stop = threading.Event()
+            sampler = asyncio.create_task(asyncio.to_thread(sample_motion, win, stop))
+            try:
+                older = await scroll(4, 1)
+            finally:
+                stop.set()
+                metrics = await sampler
+        else:
+            older = await scroll(4, 1)
         elapsed = time.monotonic() - started
         cost = cpu_seconds(proc.pid) - cpu
         if index == 0:
@@ -82,7 +116,7 @@ async def check_history(win, proc, group, writer, unread, gate, xdo, capture, st
         await capture(f"history-{index}-bottom")
         print(json.dumps(dict(rows=ROWS, round=index + 1, mapped_ms=round(startup * 1000), rss_kib=rss,
                               scroll_ms=round(elapsed * 1000), scroll_cpu_ms=round(cost * 1000),
-                              pages=len(cursors), final_rss_kib=resident_kib(proc.pid))), flush=True)
+                              pages=len(cursors), final_rss_kib=resident_kib(proc.pid), **metrics)), flush=True)
     print("PASS 历史分页游标递减、来信时保持阅读位置、返回底部恢复已读")
 
 

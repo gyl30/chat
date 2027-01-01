@@ -200,9 +200,10 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
         from ui_history import check_idle
         await check_idle(win, proc, group, writer, unread, capture)
         return
-    if args.check_history:
+    if args.check_history or args.check_motion:
         from ui_history import check_history
-        await check_history(win, proc, group, writer, unread, gate, xdo, capture, startup, args.check_history)
+        await check_history(win, proc, group, writer, unread, gate, xdo, capture, startup,
+                            args.check_history or 1, motion=args.check_motion)
         return
     if args.check_offline:
         from ui_offline import fill
@@ -587,7 +588,7 @@ async def run(args, storage=None):
         group = (await reader.ok("create_group", title="产品设计", members=members))["conversation"]
         for i, body in enumerate(["下午一起评审吧。", "新方案放在群文件里了。", "三点见！"]):
             await writer.ok("send_message", conversation=group, client_id=i + 1000, text=body)
-        if args.check_history or args.check_idle:
+        if args.check_history or args.check_idle or args.check_motion:
             from ui_history import seed
             await seed(db, group, writer, reader)
         gate = Gate(f"ws://127.0.0.1:{writer.ws.remote_address[1]}/ws")
@@ -690,6 +691,7 @@ if __name__ == "__main__":
     checks.add_argument("--check-appearance", action="store_true", help="检查 125% 缩放和青绿聊天背景")
     checks.add_argument("--check-compose", choices=("enter", "ctrl"), help="检查换行与指定发送快捷键")
     checks.add_argument("--check-sending", action="store_true", help="检查待发送消息立即显示和切回会话时的内容")
+    checks.add_argument("--check-motion", action="store_true", help="采样滚动中可见内容变化的次数与间隔")
     checks.add_argument("--check-idle", action="store_true", help="群聊静置一分钟后暂停客户端，验证恢复收信")
     checks.add_argument("--check-history", type=int, nargs="?", const=1, metavar="轮数",
                         help="验证长会话滚动和阅读位置，采集进程资源")

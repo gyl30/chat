@@ -193,10 +193,14 @@ python3 -B ops/acceptance/ui_suite.py --qt build/qt/client \
 python3 -B ops/acceptance/ui_switch.py
 python3 -B ops/acceptance/ui_suite.py --case selection --case rich --case overlays --case offline
 python3 -B ops/acceptance/ui_suite.py --case history --history-rounds 15
+python3 -B ops/acceptance/ui_suite.py --case motion --case idle --case sending
 ```
 
 - `ui_switch.py` 在同一临时用户目录按 Qt → Iced → Qt 的顺序启动客户端。它会验证账号和地址、主题、最近表情、发送键，以及两个账号的服务端草稿隔离。每次登录独立完成。
 - `history` 在群聊里预置 3,000 条记录。首轮上翻后反向滚动返回底部，后续轮次点击未读按钮。每轮检查收到新消息时的阅读位置和未读数。输出的 `mapped_ms` 从启动进程计到检测到窗口，`rss_kib` 和 `final_rss_kib` 为轮次前后的常驻内存，`scroll_cpu_ms` 是上翻期间的进程 CPU 时间。`scroll_ms` 包含滚轮事件注入和等待画面稳定的时间，不能用它推算帧率。
+- `motion` 需要 python-xlib。它在上翻期间反复采样消息区的一条窄带，输出采样次数 `samples`、内容变化次数 `changes` 和相邻变化的中位间隔 `median_gap_ms`。窄带可能漏掉局部更新，不能据此计算屏幕帧率。建议在相同机器和输入条件下重复运行，结合 CPU 时间和实际翻页数比较。
+- `idle` 记录一分钟静置期间的进程 CPU 时间和常驻内存，随后暂停测试客户端，向群聊发送三条消息，恢复后核对画面和未读数。这个用例只暂停隔离的测试进程，系统休眠仍需单独验证。
+- `sending` 还会在服务端已写入消息时扣住回执，断开连接并重启临时服务。接收端核对消息 ID、条数和顺序，包括用户主动发送的两条相同正文。
 - `--case desktop` 另需 Python 的 dbus-next 和 python-xlib。`--case preview` 和 `--case picture-send` 需要可执行的 `silo`，也可通过 `SILO_BIN` 指定路径。测试自行启动临时对象存储。
 
 比较滚动开销时，请同时查看分页请求数 `pages` 和可见记录。两端均由 xdotool 上翻 128 次。在本次 Xvfb 环境里，模拟滚轮按下和释放分别触发了 Iced 的滚动，Qt 只在释放时移动。同样的点击次数可能滚过不同距离。用 `--output` 保存截图，可从 `history-0-older.png` 核对实际位置。
