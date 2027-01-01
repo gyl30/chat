@@ -253,8 +253,10 @@ impl PictureFiles {
             if total <= limit {
                 break;
             }
-            let _ = fs::remove_file(path);
-            total -= size;
+            match fs::remove_file(path) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => continue,
+                _ => total -= size,
+            }
         }
         Ok(())
     }
