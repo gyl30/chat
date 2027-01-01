@@ -68,7 +68,8 @@ async def check_thumbnail(win, writer, group, click, xdo, capture, gate, request
     start = len(gate.messages)
     middle = (350 + (left + right) // 2, 110 + (top + bottom) // 2)
     await click(middle)
-    await until(lambda: requested("get_attachment", start=start), "点按图片后没有打开大图")
+    if requested:
+        await until(lambda: requested("get_attachment", start=start), "点按图片后没有重新请求原图")
     await until(lambda: painted(screen(win)) > 120000, "没有显示大图")
     await capture("picture-opened")
     print("PASS 聊天中直接显示图片、加载前后版面不变、点按打开大图")

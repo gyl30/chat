@@ -257,12 +257,12 @@ async def exercise(args, proc, gate, writer, reader, direct, group, channel, pee
         from ui_sidebar import check_posting
         await check_posting(writer, reader, direct, controls, click, type_text, xdo, capture, gate, requested)
         return
-    if args.check_picture:
+    if args.check_picture or args.check_preview:
         from ui_pictures import check_restored, check_thumbnail
         if args.restarted:
             await check_restored(win, writer, group, args.data, capture, requested)
         else:
-            await check_thumbnail(win, writer, group, click, xdo, capture, gate, requested)
+            await check_thumbnail(win, writer, group, click, xdo, capture, gate, requested if args.check_picture else None)
         return
     if args.check_picture_send:
         from ui_pictures import check_pictures
@@ -648,7 +648,7 @@ async def run(args, storage=None):
 
 
 async def main(args):
-    if args.check_picture or args.check_picture_send:
+    if args.check_picture or args.check_preview or args.check_picture_send:
         from isolated import Store
         store = Store()
         with tempfile.TemporaryDirectory() as data, store.node(Path(data) / "objects") as (api, storage):
@@ -690,6 +690,7 @@ if __name__ == "__main__":
     checks.add_argument("--check-selection", action="store_true", help="检查消息正文正反向拖选复制")
     checks.add_argument("--check-sidebar-search", action="store_true", help="检查侧栏全文搜索和消息定位")
     checks.add_argument("--check-posting", action="store_true", help="检查其他设备拉黑和解除拉黑后的发言权限")
+    checks.add_argument("--check-preview", action="store_true", help="检查双端图片加载、占位和大图显示")
     checks.add_argument("--check-picture", action="store_true", help="用隔离对象存储检查聊天中直接显示图片")
     checks.add_argument("--check-picture-send", action="store_true", help="用隔离对象存储检查发送图片和说明")
     checks.add_argument("--check-capture", action="store_true", help="检查截图和框选预览")

@@ -101,6 +101,7 @@ attachment_dialog::attachment_dialog(
         scroll_->setFrameShape(QFrame::NoFrame);
         scroll_->setAlignment(Qt::AlignCenter);
         scroll_->setWidget(image_);
+        image_->setAutoFillBackground(false);
         scroll_->viewport()->installEventFilter(this);
         scroll_->setWidgetResizable(false);
         layout->insertWidget(1, scroll_, 1);
