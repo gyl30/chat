@@ -140,12 +140,13 @@ impl Widget<Action, Theme, iced::Renderer> for Picker<'_> {
                     }
                 }
             }
-            Event::Mouse(Mouse::ButtonReleased(Button::Left)) => {
-                if std::mem::take(tree.state.downcast_mut::<bool>()) {
-                    publish(Pick::Release);
-                    shell.capture_event();
-                    return;
-                }
+            Event::Mouse(Mouse::ButtonReleased(Button::Left))
+                if *tree.state.downcast_ref::<bool>() =>
+            {
+                *tree.state.downcast_mut::<bool>() = false;
+                publish(Pick::Release);
+                shell.capture_event();
+                return;
             }
             _ => {}
         }
