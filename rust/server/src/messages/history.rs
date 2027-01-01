@@ -83,12 +83,22 @@ struct Page {
     capture_unread: Option<bool>,
     limit: Option<usize>,
     since: Option<i64>,
+    thread: Option<i64>,
 }
 
 impl Page {
     fn validate(&self, searching: bool) -> Result<(), Error> {
         let filtered = self.category.is_some();
         if self.conversation <= 0
+            || self.thread.is_some_and(|v| {
+                v <= 0
+                    || searching
+                    || filtered
+                    || self.after.is_some()
+                    || self.around.is_some()
+                    || self.since.is_some()
+                    || self.capture_unread == Some(true)
+            })
             || self.before.is_some_and(|v| v <= 0)
             || self
                 .after
@@ -255,7 +265,19 @@ pub(super) fn page(ctx: &View<'_>, p: &Value, searching: bool) -> RpcResult {
         None => None,
     };
     let reset = changed.is_none();
-    let (has_more, has_newer) = if let Some(changed) = changed {
+    let (has_more, has_newer) = if let Some(anchor) = page.thread {
+        ids = db
+            .prepare_cached(include_str!("../../../../common/sql/message_thread.sql"))?
+            .query_map(
+                params![ctx.user, conversation, anchor, page.before, 51],
+                |row| row.get(0),
+            )?
+            .collect::<rusqlite::Result<_>>()?;
+        let more = ids.len() > 50;
+        ids.truncate(50);
+        ids.reverse();
+        (more, false)
+    } else if let Some(changed) = changed {
         ids = changed;
         (false, false)
     } else if let Some(anchor) = around {

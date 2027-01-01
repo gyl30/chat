@@ -804,6 +804,7 @@ struct client::impl final : detail::session_host
         add("before", query.before);
         add("after", query.after);
         add("around", query.around);
+        add("thread", query.thread);
         if (query.query)
         {
             params.add("query", *query.query);

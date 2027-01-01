@@ -28,6 +28,7 @@ struct get_messages_params
     std::optional<bool> capture_unread;
     std::optional<std::int64_t> limit;
     std::optional<std::int64_t> since;
+    std::optional<std::int64_t> thread;
 };
 
 struct search_all_params
@@ -90,6 +91,7 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_messages(json_r
     auto const category = params.category ? chat::parse_message_category(*params.category) : std::nullopt;
     auto const limit = params.limit.value_or(kMessageHistoryPageSize);
     if (!parsed || (params.category && !category) || params.conversation <= 0 || (params.before && *params.before <= 0) ||
+        (params.thread && (*params.thread <= 0 || searching || category || params.after || params.around || params.since || params.capture_unread.value_or(false))) ||
         (params.after && (*params.after < 0 || params.before)) ||
         (params.around && (*params.around <= 0 || params.before || params.after || searching || category)) || (category && params.after) ||
         (params.capture_unread.value_or(false) && (searching || params.before || params.after || params.around || category)) ||
@@ -112,9 +114,10 @@ boost::capy::task<simdjson::error_code> chat_session::handle_get_messages(json_r
                                      .category = category,
                                      .capture_unread = params.capture_unread.value_or(false),
                                      .limit = static_cast<std::size_t>(limit),
-                                     .since = params.since});
+                                     .since = params.since,
+                                     .thread = params.thread});
     };
-    auto history = category || searching || params.around ? co_await database_.read(read) : co_await read_db(read);
+    auto history = params.thread || category || searching || params.around ? co_await database_.read(read) : co_await read_db(read);
     if (!history || !*history)
     {
         co_return history

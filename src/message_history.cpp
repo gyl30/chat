@@ -420,7 +420,22 @@ std::expected<std::optional<message_page>, sqlite_error> read_message_history(sq
                    result.visible_after)
             .transform([&] { return count > limit; });
     };
-    if (changed)
+    if (query.thread)
+    {
+        auto const sql = message_query() + "WHERE m.conversation_id=?2 AND m.id IN (" + std::string(kMessageThread) + ") ORDER BY m.id DESC";
+        auto read = for_each_row(db, sql, add_message, user, conversation, *query.thread, query.before, static_cast<std::int64_t>(query.limit + 1));
+        if (!read)
+        {
+            return std::unexpected(std::move(read.error()));
+        }
+        if (result.messages.size() > query.limit)
+        {
+            result.messages.pop_back();
+            result.has_more = true;
+        }
+        std::ranges::reverse(result.messages);
+    }
+    else if (changed)
     {
         auto const sql = message_query() + "WHERE m.conversation_id=?2 AND m.id IN (SELECT value FROM json_each(?3)) ORDER BY m.id";
         if (auto read = for_each_row(db, sql, add_message, user, conversation, *changed); !read)

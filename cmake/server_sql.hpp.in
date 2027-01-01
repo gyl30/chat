@@ -9,6 +9,7 @@ inline constexpr std::string_view kListChannels = R"SQL(@list_channels_sql@)SQL"
 inline constexpr std::string_view kSearchScope = R"SQL(@search_scope_sql@)SQL";
 inline constexpr std::string_view kBotInbox = R"SQL(@bot_inbox_sql@)SQL";
 inline constexpr std::string_view kBotTarget = R"SQL(@bot_target_sql@)SQL";
+inline constexpr std::string_view kMessageThread = R"SQL(@message_thread_sql@)SQL";
 
 inline constexpr std::string_view kBindBot = R"SQL(@bind_bot_sql@)SQL";
 

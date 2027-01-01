@@ -225,6 +225,7 @@ CREATE VIEW IF NOT EXISTS readable_messages AS
            created_at,reply_to_id,edited_at,deleted,reaction_revision,client_id,forward_source,original_sender,markdown,mention_all,content,caption,revision FROM messages;
 
 CREATE INDEX IF NOT EXISTS messages_conversation_covering ON messages (conversation_id, id DESC, sender_id, deleted);
+CREATE INDEX IF NOT EXISTS messages_replies ON messages(reply_to_id,conversation_id,id) WHERE reply_to_id IS NOT NULL AND NOT deleted;
 DROP INDEX IF EXISTS messages_conversation_idx;
 CREATE INDEX IF NOT EXISTS messages_revision ON messages(conversation_id,revision) WHERE revision>0;
 CREATE INDEX IF NOT EXISTS messages_mention_all ON messages(conversation_id,id) WHERE mention_all AND deleted=0;

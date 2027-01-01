@@ -43,6 +43,7 @@ struct message_page_query
     bool capture_unread = false;
     std::size_t limit = kMessageHistoryPageSize;
     std::optional<std::int64_t> since;
+    std::optional<std::int64_t> thread;
 };
 
 std::expected<std::optional<message_page>, sqlite_error> read_message_history(sqlite_database& db, std::int64_t user, message_page_query const& query);

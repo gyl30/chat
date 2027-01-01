@@ -103,6 +103,7 @@ struct history_query
     std::optional<std::string> query{};
     std::optional<message_category> category{};
     bool capture_unread = false;
+    std::optional<std::int64_t> thread{};
 };
 
 struct history_position
