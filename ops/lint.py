@@ -114,6 +114,7 @@ ACCEPTANCE_ENTRIES = {
     "polls.py", "privacy_join.py", "profile_media.py", "properties.py", "qt_channels.py",
     "read_receipts.py", "reading_navigation.py", "recovery.py", "rust_interop.py",
     "schema_version.py", "screen_capture_probe.cpp", "sdk_sync.py", "sdk_sync_probe.cpp", "search_bench.py", "search_filters.py",
+    "server_perf.py",
     "sqlite_statement_probe.cpp", "sync.py", "ui_targets.py", "user_blocks.py", "user_profiles.py", "voice_desktop.py", "voice_messages.py",
     "wal.py",
 }

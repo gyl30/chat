@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+from contextlib import closing
 import json
 import math
 import os
@@ -15,7 +16,7 @@ from sqlite_runtime import python_sqlite, server_sqlite
 
 
 def seed(db, rows):
-    with database(db) as conn:
+    with closing(database(db)) as conn, conn:
         conn.execute("pragma foreign_keys=on")
         for group in range(100, 220):
             conn.execute(
@@ -243,7 +244,7 @@ async def run(args):
                             if n >= 2:
                                 samples.append(sample)
                         cpu = (ticks() - cpu) / os.sysconf("SC_CLK_TCK")
-                        with database(db) as conn:
+                        with closing(database(db)) as conn, conn:
                             wal = Path(str(db) + "-wal").stat().st_size
                             checkpoint = conn.execute(
                                 "pragma wal_checkpoint(passive)"

@@ -36,6 +36,9 @@ jobs:
           python ops/acceptance/channels.py
           CHAT_BOT_BIN="$PWD/target/debug/chat-bot" python ops/acceptance/bots.py
           python ops/acceptance/clear.py
+          python ops/acceptance/schema_version.py
+          python ops/acceptance/server_perf.py "$CHAT_TEST_SERVER" --rows 1200 --direct 101 --samples 1 --warmup 0 \
+            --case sync --case history_page --case history_before --case history_after --case history_around
           python ops/acceptance/properties.py
           python ops/acceptance/invariants.py 1 3 100
 

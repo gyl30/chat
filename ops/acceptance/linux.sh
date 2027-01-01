@@ -33,6 +33,8 @@ python3 ops/acceptance/invariants.py 1 5 100
 python3 ops/acceptance/properties.py 1
 python3 ops/acceptance/clear_reconnect.py "$work/probe"
 python3 ops/acceptance/search_filters.py
+python3 ops/acceptance/server_perf.py "$CHAT_TEST_SERVER" --rows 1200 --direct 101 --samples 1 --warmup 0 \
+    --case sync --case history_page --case history_before --case history_after --case history_around
 python3 ops/acceptance/reading_navigation.py "$work/probe"
 python3 ops/acceptance/read_receipts.py "$work/probe"
 python3 ops/acceptance/history.py "$work/probe"

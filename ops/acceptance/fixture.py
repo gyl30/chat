@@ -64,7 +64,7 @@ def database(path):
 
 
 @contextlib.asynccontextmanager
-async def fixture(binary=None, stderr=None, *, storage=None):
+async def fixture(binary=None, stderr=None, *, storage=None, max_queue=16):
     with tempfile.TemporaryDirectory(prefix="chat-accept-") as directory:
         db = Path(directory) / "chat.sqlite"
         with socket.socket() as sock:
@@ -94,7 +94,7 @@ async def fixture(binary=None, stderr=None, *, storage=None):
             async with contextlib.AsyncExitStack() as stack:
 
                 async def login(name, device, register=False):
-                    client = Client(await stack.enter_async_context(connect(url)))
+                    client = Client(await stack.enter_async_context(connect(url, max_queue=max_queue)))
                     if register:
                         await client.ok("register", username=name, password="pass")
                     result = await client.ok("authenticate", username=name, password="pass", device_secret=device * 64)
@@ -118,4 +118,5 @@ async def fixture(binary=None, stderr=None, *, storage=None):
         finally:
             if server.returncode is None:
                 server.terminate()
-                assert await asyncio.wait_for(server.wait(), 10) == 0
+                code = await asyncio.wait_for(server.wait(), 10)
+                assert code == 0 or (os.name == "nt" and code == 1), code
