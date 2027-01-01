@@ -1,14 +1,18 @@
+mod bindings;
 use super::*;
+use crate::media::MediaAction;
+use bindings::Bindings;
 use iced::widget::column;
 
 pub(super) const LIST: &str = "bots";
 const WIDTH: f32 = 460.;
-const HEIGHT: f32 = 490.;
+const HEIGHT: f32 = 560.;
 const NAME_LIMIT: usize = 32;
 const DESCRIPTION_LIMIT: usize = 128;
 
 pub(super) struct Bots {
     list: Vec<Value>,
+    bindings: Option<Bindings>,
     name: String,
     description: String,
     receive: bool,
@@ -23,6 +27,7 @@ impl Default for Bots {
     fn default() -> Self {
         Self {
             list: Vec::new(),
+            bindings: None,
             name: String::new(),
             description: String::new(),
             receive: true,
@@ -40,6 +45,12 @@ impl Bots {
     }
 
     pub fn rows(&self) -> Vec<String> {
+        if let Some(panel) = &self.bindings {
+            return panel.rows();
+        }
+        if !self.idle() {
+            return vec![];
+        }
         self.list
             .iter()
             .map(|bot| row_id(number(&bot["id"])))
@@ -50,6 +61,10 @@ impl Bots {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
     Create,
+    Update(i64),
+    Delete(i64),
+    Bind(i64),
+    Unbind(i64, i64),
     Rotate(i64),
     Revoke(i64),
 }
@@ -58,6 +73,13 @@ pub enum Change {
 pub enum Event {
     Loaded(u64, Answer),
     Select(i64),
+    New,
+    OpenBindings(i64),
+    Bindings(u64, Answer),
+    Back,
+    Alias(String),
+    Send(bool),
+    ClearAvatar(i64),
     Name(String),
     Description(String),
     Receive(bool),
@@ -103,6 +125,30 @@ impl App {
             .find(|bot| row_id(number(&bot["id"])) == current)
     }
 
+    pub(crate) fn select_current_bot(&mut self) {
+        let id = self
+            .picked_row()
+            .and_then(|row| row.strip_prefix("bot:"))
+            .and_then(|id| id.parse::<i64>().ok())
+            .unwrap_or_default();
+        let bots = &mut self.account.bots;
+        if let Some(panel) = &mut bots.bindings {
+            if let Some(bot) = bots.list.iter().find(|b| number(&b["id"]) == panel.bot) {
+                panel.select(id, bot);
+            }
+            return;
+        }
+        let bot = bots
+            .list
+            .iter()
+            .find(|b| number(&b["id"]) == id)
+            .unwrap_or(&Value::Null);
+        bots.name = string(&bot["name"]).into();
+        bots.description = string(&bot["description"]).into();
+        bots.receive = bot["can_receive"] != false;
+        bots.upload = bot["can_upload"] != false;
+    }
+
     fn change_bot(&mut self, change: Change) -> Task<Action> {
         let bots = &self.account.bots;
         let name = bots.name.trim();
@@ -118,6 +164,21 @@ impl App {
                     "can_receive":bots.receive,
                     "can_upload":bots.upload
                 }),
+            ),
+            Change::Update(bot) => (
+                "update_bot",
+                json!({"bot_id":bot,"name":name,"description":bots.description.trim(),"can_receive":bots.receive,"can_upload":bots.upload}),
+            ),
+            Change::Delete(bot) => ("delete_bot", json!({"bot_id":bot})),
+            Change::Bind(_) => {
+                let Some(panel) = &bots.bindings else {
+                    return Task::none();
+                };
+                ("set_bot_binding", panel.request())
+            }
+            Change::Unbind(bot, conversation) => (
+                "remove_bot_binding",
+                json!({"bot_id":bot,"conversation":conversation}),
             ),
             Change::Rotate(bot) => ("rotate_bot_token", json!({"bot_id":bot})),
             Change::Revoke(bot) => ("revoke_bot_token", json!({"bot_id":bot})),
@@ -146,6 +207,9 @@ impl App {
                 if bots.token.is_none() {
                     bots.status = status;
                 }
+                if self.picked_row().is_some() {
+                    self.select_current_bot();
+                }
             }
             Event::Changed(turn, change, result) if bots.attempt.finish(turn) => {
                 let reply = match result {
@@ -162,18 +226,88 @@ impl App {
                     bots.description.clear();
                     bots.status = "密钥只能复制一次，关闭窗口前请保存。".into();
                 }
-                if change == Change::Create {
+                if let Change::Bind(id) | Change::Unbind(id, _) = change {
+                    return self.load_bindings(id);
+                }
+                if matches!(
+                    change,
+                    Change::Create | Change::Delete(_) | Change::Update(_)
+                ) {
                     self.submit(Command::Refresh);
                 }
-                self.pick_row(None);
+                if matches!(change, Change::Create | Change::Delete(_)) {
+                    self.pick_row(None);
+                    self.select_current_bot();
+                }
                 return self.load_bots();
             }
             Event::Loaded(..) | Event::Changed(..) => {}
-            Event::Select(bot) => self.pick_row(Some(row_id(bot))),
+            Event::Select(bot) => {
+                if bots.idle() {
+                    self.pick_row(Some(row_id(bot)));
+                    self.select_current_bot();
+                }
+            }
+            Event::New => {
+                self.pick_row(None);
+                self.select_current_bot();
+            }
+            Event::OpenBindings(id) => return self.load_bindings(id),
+            Event::Back => {
+                if let Some(panel) = bots.bindings.take() {
+                    bots.attempt = Attempt::default();
+                    bots.status = "创建后可在聊天列表中与机器人私聊。".into();
+                    self.pick_row(Some(row_id(panel.bot)));
+                    self.select_current_bot();
+                }
+            }
+            Event::ClearAvatar(id) => self.call("clear_avatar", json!({"bot_id":id})),
+            Event::Bindings(turn, result) => {
+                if bots.attempt.finish(turn)
+                    && let Some(panel) = &mut bots.bindings
+                {
+                    match result {
+                        Ok(data) => {
+                            panel.data = data;
+                            let rooms = items(&panel.data["targets"]);
+                            let room = rooms
+                                .iter()
+                                .find(|room| number(&room["conversation"]) == panel.selected)
+                                .or_else(|| rooms.first());
+                            let selected = room.map(|room| row_id(number(&room["conversation"])));
+                            self.pick_row(selected);
+                            self.select_current_bot();
+                        }
+                        Err(error) => bots.status = error,
+                    }
+                }
+            }
+            Event::Alias(value) => {
+                if let Some(panel) = &mut bots.bindings {
+                    panel.alias = limited(&value, 32);
+                }
+            }
+            Event::Send(on) => {
+                if let Some(panel) = &mut bots.bindings {
+                    panel.send = on;
+                }
+            }
             Event::Name(value) => bots.name = limited(&value, NAME_LIMIT),
             Event::Description(value) => bots.description = limited(&value, DESCRIPTION_LIMIT),
-            Event::Receive(on) => bots.receive = on,
-            Event::Upload(on) => bots.upload = on,
+            Event::Receive(on) => {
+                if let Some(panel) = &mut bots.bindings {
+                    panel.receive = on;
+                } else {
+                    bots.receive = on;
+                }
+            }
+            Event::Upload(on) => {
+                if let Some(panel) = &mut bots.bindings {
+                    panel.upload = on;
+                } else {
+                    bots.upload = on;
+                }
+            }
             Event::Change(change) => return self.change_bot(change),
             Event::CopyToken => {
                 if let Some(token) = bots.token.take() {
@@ -188,6 +322,9 @@ impl App {
     pub(super) fn bots_view(&self) -> Ui<'_> {
         let kit = self.kit();
         let bots = &self.account.bots;
+        if let Some(panel) = &bots.bindings {
+            return self.bindings_view(panel);
+        }
         let idle = bots.idle();
         let selected = self.selected_bot().filter(|_| idle);
         let rows = bots.list.iter().enumerate().map(|(index, bot)| {
@@ -203,14 +340,18 @@ impl App {
                 .width(Fill)
                 .height(Kit::wrapped_line(kit.px(Size::Body)))
                 .padding([0, 3])
-                .on_press(Event::Select(id).into());
+                .on_press_maybe(idle.then(|| Event::Select(id).into()));
             self.list_row(row, row_id(id), index == 0).into()
         });
         let ask = |label: &'static str, change: Option<Change>| {
             let confirm = change.map(|change| {
                 Action::Ask(Confirm::new(
                     label,
-                    "原密钥将立即失效，历史消息会保留。",
+                    if matches!(change, Change::Delete(_)) {
+                        "删除后密钥和全部授权立即失效，历史消息保留。"
+                    } else {
+                        "原密钥将立即失效，历史消息会保留。"
+                    },
                     label,
                     Event::Change(change).into(),
                 ))
@@ -224,8 +365,14 @@ impl App {
         let revoke = selected
             .filter(|bot| bot["active"] == true)
             .map(|bot| Change::Revoke(id(bot)));
-        let create =
-            (idle && !bots.name.trim().is_empty()).then(|| Event::Change(Change::Create).into());
+        let current = selected.map(id);
+        let save = (idle && !bots.name.trim().is_empty())
+            .then(|| Event::Change(current.map_or(Change::Create, Change::Update)).into());
+        let button = |label: &'static str, action: Option<Action>| {
+            kit.button(label, Look::Plain)
+                .width(Fill)
+                .on_press_maybe(action)
+        };
         let copy = bots.token.is_some().then(|| {
             kit.button("复制密钥并隐藏", Look::Plain)
                 .width(Fill)
@@ -234,13 +381,30 @@ impl App {
         let spacing = f32::from(kit.metrics().dialog.spacing);
         let body = column![
             kit.scroll(column(rows)).id(LIST).width(Fill).height(Fill),
-            row![ask("重新生成密钥", rotate), ask("撤销密钥", revoke)].spacing(spacing),
+            row![
+                ask("重新生成密钥", rotate),
+                ask("撤销密钥", revoke),
+                ask("删除机器人", current.map(Change::Delete))
+            ]
+            .spacing(spacing),
+            row![
+                button(
+                    "更换头像",
+                    current.map(|id| Action::Media(MediaAction::ChooseBot(id)))
+                ),
+                button("清除头像", current.map(|id| Event::ClearAvatar(id).into())),
+                button(
+                    "群组与频道",
+                    current.map(|id| Event::OpenBindings(id).into())
+                )
+            ]
+            .spacing(spacing),
             kit.input("机器人名称", &bots.name)
                 .on_input(|value| Event::Name(value).into()),
             kit.input("描述（可选）", &bots.description)
                 .on_input(|value| Event::Description(value).into()),
             container(kit.checkbox(
-                "允许接收我的消息",
+                "允许接收私聊和已授权的群消息",
                 bots.receive,
                 Some(Event::Receive(!bots.receive).into()),
             ))
@@ -251,9 +415,18 @@ impl App {
                 Some(Event::Upload(!bots.upload).into()),
             ))
             .center_y(Kit::wrapped_line(kit.px(Size::Body))),
-            kit.button("创建机器人", Look::Plain)
-                .width(Fill)
-                .on_press_maybe(create),
+            row![
+                button(
+                    if self.selected_bot().is_some() {
+                        "保存修改"
+                    } else {
+                        "创建机器人"
+                    },
+                    save
+                ),
+                button("新建", current.map(|_| Event::New.into()))
+            ]
+            .spacing(spacing),
             passage(kit, &bots.status, Size::Body),
         ]
         .push(copy)
@@ -270,6 +443,37 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn binding_editor_preserves_bot_permissions_and_never_reads_channels() {
+        let mut app = App {
+            user: 1,
+            connected: true,
+            ..App::default()
+        };
+        let _ = app.update(Action::Show(Dialog::Bots));
+        let turn = app.account.turn;
+        let list = json!({"bots":[{"id":4,"name":"构建","can_receive":true,"can_upload":true}]});
+        let _ = app.update(Event::Loaded(turn, Ok(list)).into());
+        let _ = app.update(Event::Select(4).into());
+        assert_eq!(app.account.bots.name, "构建");
+        let _ = app.update(Event::OpenBindings(4).into());
+        let turn = app.account.turn;
+        let targets = json!({"targets":[{"conversation":10,"title":"工作组","channel":false},{"conversation":20,"title":"频道","channel":true}],
+                "bindings":[{"conversation":10,"alias":"Build","can_receive":true,"can_send":true,"can_upload":false}]});
+        let _ = app.update(Event::Bindings(turn, Ok(targets)).into());
+        let panel = app.account.bots.bindings.as_ref().unwrap();
+        assert_eq!(
+            panel.request(),
+            json!({"bot_id":4,"conversation":10,"alias":"Build","can_receive":true,"can_send":true,"can_upload":false})
+        );
+        let _ = app.update(Event::Select(20).into());
+        let panel = app.account.bots.bindings.as_ref().unwrap();
+        assert_eq!(panel.request()["can_receive"], false);
+        let _ = app.update(Event::Back.into());
+        assert_eq!(app.account.bots.name, "构建");
+        assert!(app.account.bots.receive);
+    }
 
     #[test]
     fn a_new_token_blocks_other_actions_until_it_is_copied() {

@@ -214,6 +214,8 @@ impl App {
         self.people.current = Some(id.clone());
         if self.dialog() == Some(&Dialog::Channels) {
             self.select_current_channel();
+        } else if self.dialog() == Some(&Dialog::Bots) {
+            self.select_current_bot();
         }
         let shown = reveal(rows.scroll, &id);
         operation::focus(id).chain(shown)
