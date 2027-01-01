@@ -166,6 +166,7 @@ impl State {
                 origin: Origin::Private,
                 edit: None,
                 control: false,
+                session: None,
             });
             self.offset += 1;
         }
@@ -174,7 +175,7 @@ impl State {
             .retain(|task| config.allowed(task.origin, Some(&task.session)));
         self.queue
             .outbox
-            .retain(|reply| config.allowed(reply.origin, None));
+            .retain(|reply| config.allowed(reply.origin, reply.session.as_deref()));
         for task in &mut self.queue.tasks {
             if task.phase == Phase::Running {
                 task.phase = Phase::Failed;
@@ -273,17 +274,17 @@ impl State {
         let timeout = if once { 0 } else { 25 };
         tokio::select! {
             biased;
-            Some(answer)=worker.join_next(),if !worker.is_empty()=>self.finish(config,answer?)?,
-            incoming=updates(bot,config,self.offset,timeout),if !once || !*polled=>{
-                let page=incoming?;
-                *polled=true;
+            Some(answer) = worker.join_next(), if !worker.is_empty() => self.finish(config, answer?)?,
+            incoming = updates(bot, config, self.offset, timeout), if !once || !*polled => {
+                let page = incoming?;
+                *polled = true;
                 if page.updates.is_empty() {
                     return Ok(false);
                 }
                 for update in page.updates {
-                    self.accept(config,update);
+                    self.accept(config, update);
                 }
-                if !worker.is_empty() && !self.queue.tasks.iter().any(|t|t.phase==Phase::Running) {
+                if !worker.is_empty() && !self.queue.tasks.iter().any(|t| t.phase == Phase::Running) {
                     worker.shutdown().await;
                 }
                 self.save(&config.state)?;

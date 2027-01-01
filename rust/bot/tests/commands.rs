@@ -586,3 +586,44 @@ async fn cancel_stops_an_active_child_while_the_bridge_is_listening() {
     .unwrap();
     bridge.kill().await.unwrap();
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn revoked_group_session_drops_both_pending_results_and_queued_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("bridge.json");
+    let authorize = |name: &str| {
+        fs::write(&config,json!({
+        "state":dir.path().join("state.json"),"offset":0,"default":"echo",
+        "groups":{"42":{"users":[7],"sessions":[name]}},
+        "sessions":{
+            "echo":{"program":"/bin/sh","cwd":dir.path(),"args":["-c","echo started >> jobs; cat"]},
+            "other":{"program":"/bin/cat"}
+        }
+    }).to_string()).unwrap()
+    };
+    let calls = Calls::with_updates(
+        vec![json!({"conversation":42,"sender":7,"alias":"demo","text":"@demo 输入"}); 2],
+        true,
+    )
+    .await;
+    let args = ["bridge", config.to_str().unwrap(), "--once"];
+    authorize("echo");
+    calls.run(&args, "", false).await;
+    authorize("other");
+    calls.run(&args, "", true).await;
+    assert_eq!(
+        fs::read_to_string(dir.path().join("jobs")).unwrap(),
+        "started\n"
+    );
+    assert_eq!(
+        calls
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(url, _, _)| url.ends_with("sendMessage"))
+            .count(),
+        1
+    );
+}

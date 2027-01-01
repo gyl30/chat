@@ -111,6 +111,7 @@ impl Task {
             text,
             edit: self.progress,
             control: false,
+            session: Some(self.session.clone()),
         }
     }
 }
@@ -122,6 +123,7 @@ pub(super) struct Reply {
     pub text: String,
     pub edit: Option<i64>,
     pub control: bool,
+    pub session: Option<String>,
 }
 
 impl Config {
@@ -321,6 +323,7 @@ impl State {
                 text,
                 edit: None,
                 control: true,
+                session: None,
             });
         }
         self.queue.trim();

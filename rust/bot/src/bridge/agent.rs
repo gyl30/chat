@@ -120,9 +120,19 @@ impl Webhook {
             .timeout(Duration::from_secs(30))
             .build()?
             .post(self.url()?)
-            .header("Idempotency-Key",format!("bridge-{}", task.id))
-            .json(&serde_json::json!({"update_id":task.id,"message_id":task.source_id,"session":task.session,"conversation":task.origin.conversation().unwrap_or(private),"sender":sender,"text":task.prompt,"attachment":task.attachment}))
-            .send().await.map_err(|e|e.without_url())?;
+            .header("Idempotency-Key", format!("bridge-{}", task.id))
+            .json(&serde_json::json!({
+                "update_id": task.id,
+                "message_id": task.source_id,
+                "session": task.session,
+                "conversation": task.origin.conversation().unwrap_or(private),
+                "sender": sender,
+                "text": task.prompt,
+                "attachment": task.attachment
+            }))
+            .send()
+            .await
+            .map_err(|e| e.without_url())?;
         ensure!(response.status().is_success(), "本机回调失败");
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|e| e.without_url())? {
@@ -261,15 +271,25 @@ impl Program {
                 tick.tick().await;
                 loop {
                     tokio::select! {
-                        n=stdout.read_buf(&mut bytes)=>if n?==0 {break},
-                        _=tick.tick()=> {
-                            if bytes.len()>sent && bytes.len()<=60*1024
-                                && let Ok(text)=std::str::from_utf8(&bytes)
+                        n = stdout.read_buf(&mut bytes) => {
+                            if n? == 0 {
+                                break;
+                            }
+                        }
+                        _ = tick.tick() => {
+                            if bytes.len() > sent && bytes.len() <= 60 * 1024
+                                && let Ok(text) = std::str::from_utf8(&bytes)
                                 && !text.trim().is_empty() && !text.contains('\0')
-                                && serde_json::to_vec(text)?.len()<=60*1024 {
-                                let edit=Edit{conversation:task.origin.conversation(),message_id,text:text.to_owned(),markdown:true};
-                                let _ = timeout(Duration::from_secs(3),bot.edit(edit)).await;
-                                sent=bytes.len();
+                                && serde_json::to_vec(text)?.len() <= 60 * 1024
+                            {
+                                let edit = Edit {
+                                    conversation: task.origin.conversation(),
+                                    message_id,
+                                    text: text.to_owned(),
+                                    markdown: true,
+                                };
+                                let _ = timeout(Duration::from_secs(3), bot.edit(edit)).await;
+                                sent = bytes.len();
                             }
                         }
                     }
