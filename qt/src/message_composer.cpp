@@ -1,4 +1,5 @@
 #include "message_composer.hpp"
+#include "bot_commands.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -269,7 +270,17 @@ message_composer::message_composer(QWidget* parent,
     speech_expiry_ = new QTimer(this);
     speech_expiry_->setSingleShot(true);
     connect(speech_expiry_, &QTimer::timeout, this, &message_composer::update_state);
+    commands_ = new bot_commands(*this);
+    layout->addWidget(commands_);
     layout->addWidget(create_input_bar());
+    connect(commands_, &bot_commands::completed, this, [this](QString const& text)
+    {
+        if (!can_send())
+            return;
+        editor_->selectAll();
+        editor_->insertPlainText(text);
+        editor_->setFocus();
+    });
     layout->addWidget(create_record_bar());
 
     draft_timer_ = new QTimer(this);
@@ -836,7 +847,25 @@ void message_composer::update_state()
     mention_button_->setVisible(item && item->group());
     mention_button_->setEnabled(allowed);
     emoji_button_->setEnabled(item && !blocked);
-    editor_->setPlaceholderText(peer_blocked ? QStringLiteral("已拉黑对方") : QStringLiteral("输入消息…"));
+    bool const direct_bot = item && item->direct() && item->username.startsWith(QStringLiteral("bot@"));
+    editor_->setPlaceholderText(peer_blocked ? QStringLiteral("已拉黑对方") :
+                                direct_bot ? QStringLiteral("输入消息，或按 / 查看指令") : QStringLiteral("输入消息…"));
+    QStringList aliases;
+    bool replying = false;
+    auto const text = allowed && !input_bar_->isHidden() && editor_->document()->characterCount() <= 49 ? editor_->toPlainText() : QString{};
+    if (item && item->group() && text.contains(u'/'))
+    {
+        auto const author = reply_to_ ? quote(reply_to_).from : 0;
+        for (auto const& member : messages_.members())
+        {
+            if (member.username.startsWith(QStringLiteral("bot@")))
+            {
+                aliases.append(member.username.mid(4));
+                replying |= author == member.id;
+            }
+        }
+    }
+    commands_->suggest(text, direct_bot, replying, aliases);
     if (!allowed)
     {
         typing_idle_timer_->stop();
@@ -1377,6 +1406,8 @@ bool message_composer::eventFilter(QObject* object, QEvent* event)
         return QWidget::eventFilter(object, event);
     }
     auto* key = static_cast<QKeyEvent*>(event);
+    if (key->key() == Qt::Key_Tab && key->modifiers() == Qt::NoModifier && commands_->complete())
+        return true;
     if (key->matches(QKeySequence::Paste) && paste_image())
     {
         return true;

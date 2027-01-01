@@ -1,0 +1,8 @@
+/help	查看指令	all
+/status	查看任务进度	all
+/cancel	取消任务	all
+/retry	重试任务	all
+/sessions	查看可用会话	all
+/health	查看运行状态	all
+/approve	批准任务，需填写任务号	private
+/reject	拒绝任务，需填写任务号	private

@@ -705,6 +705,13 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
             [this](QPersistentModelIndex index, QString const& command)
             {
                 auto const visit = conversation_visit_;
+                if (command.startsWith(QStringLiteral("/approve ")) || command.startsWith(QStringLiteral("/reject ")))
+                {
+                    auto const item = conversation(active_conversation_);
+                    if (!item || !item->direct() || !item->username.startsWith(QStringLiteral("bot@")) ||
+                        index.data(message_model::kFromRole).toLongLong() == self_user_)
+                        return;
+                }
                 auto const id = index.data(message_model::kIdRole).toLongLong();
                 auto const text = index.data(message_model::kTextRole);
                 if (id > 0 && can_send() && !composer_->saving_text() &&

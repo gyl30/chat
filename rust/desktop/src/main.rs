@@ -1,6 +1,7 @@
 mod account;
 mod appearance;
 mod batches;
+mod bot_commands;
 mod capture;
 mod channels;
 mod chat;
@@ -151,6 +152,7 @@ enum Action {
     InsertEmoji(&'static str),
     StartMention(kit::Spot),
     Mention(String),
+    CompleteCommand(String),
     Edit(iced::widget::text_editor::Action),
     Format,
     MentionAll,
@@ -827,6 +829,7 @@ impl App {
                 let menu = Task::done(self.mention_menu(spot));
                 return operation::focus("compose").chain(menu);
             }
+            Action::CompleteCommand(text) => return self.complete_command(text),
             Action::Mention(name) => return self.insert_mention(&name),
             Action::Attach(action) => return self.attach_update(action),
             Action::Edit(change) => self.edit(change),

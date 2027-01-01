@@ -55,6 +55,8 @@ add_executable(client
     src/chat_background.cpp
     src/chat_header.cpp
     src/chat_header.hpp
+    src/bot_commands.cpp
+    src/bot_commands.hpp
     src/message_composer.cpp
     src/compose_images.cpp
     src/compose_images.hpp
@@ -233,6 +235,11 @@ elseif(APPLE)
         MACOSX_BUNDLE_ICON_FILE chat.icns
         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/resources/app/Info.plist.in")
 endif()
+
+qt_add_resources(client chat_bot_commands
+    PREFIX "/chat"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/../common"
+    FILES "${CMAKE_CURRENT_SOURCE_DIR}/../common/bot_commands.tsv")
 
 qt_add_resources(client chat_icons
     PREFIX "/icons"

@@ -5,7 +5,7 @@
 
 QString task_command(QString const& target)
 {
-    static const QRegularExpression pattern(QStringLiteral(R"(\Achat-action:(/(?:status|cancel|retry))(?:/([1-9][0-9]{0,18}))?\z)"));
+    static const QRegularExpression pattern(QStringLiteral(R"(\Achat-action:(/(?:status|cancel|retry|approve|reject))(?:/([1-9][0-9]{0,18}))?\z)"));
     auto const match = pattern.match(target);
     if (!match.hasMatch())
     {
@@ -14,7 +14,8 @@ QString task_command(QString const& target)
     auto const id = match.captured(2);
     if (id.isEmpty())
     {
-        return match.captured(1);
+        auto const command = match.captured(1);
+        return command == QStringLiteral("/approve") || command == QStringLiteral("/reject") ? QString{} : command;
     }
     return id.toLongLong() > 0 ? match.captured(1) + u' ' + id : QString{};
 }

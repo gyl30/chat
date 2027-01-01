@@ -83,7 +83,9 @@ pub fn task_command(raw: &str) -> Option<String> {
     let (verb, number) = path
         .split_once('/')
         .map_or((path, None), |(verb, n)| (verb, Some(n)));
-    if !matches!(verb, "status" | "cancel" | "retry") {
+    if !matches!(verb, "status" | "cancel" | "retry" | "approve" | "reject")
+        || (matches!(verb, "approve" | "reject") && number.is_none())
+    {
         return None;
     }
     match number {
@@ -453,7 +455,16 @@ mod tests {
             task_command("chat-action:/retry/7").as_deref(),
             Some("/retry 7")
         );
+        for verb in ["approve", "reject"] {
+            let command = format!("/{verb} 42");
+            assert_eq!(
+                task_command(&format!("chat-action:/{verb}/42")),
+                Some(command)
+            );
+        }
         for path in [
+            "approve",
+            "reject/0",
             "cancel/0",
             "cancel/01",
             "run",

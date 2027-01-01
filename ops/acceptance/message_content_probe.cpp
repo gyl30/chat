@@ -1,3 +1,4 @@
+#include "bot_commands.hpp"
 #include "chat_widget.hpp"
 #include "message_composer.hpp"
 #include "message_selection_bar.hpp"
@@ -935,6 +936,26 @@ int main(int argc, char** argv)
     auto const md = QStringLiteral(
         "# 题目\n\n**粗体** *斜体* ~~删除~~ 😀\n\n[网页](https://example.test) [本地](file:///tmp/test)\n\n![远程](https://example.test/img.png) "
         "![本地图片](file:///tmp/image.png)\n\n<b>HTML</b>\n\n```cpp\nreturn 7;\n// 中文\n```");
+    QWidget parent;
+    bot_commands suggestions(parent);
+    QString completion;
+    QObject::connect(&suggestions, &bot_commands::completed, &parent, [&](QString text) { completion = text; });
+    parent.show();
+    suggestions.suggest("/s", true, false, {});
+    assert(!suggestions.isHidden() && !suggestions.complete());
+    suggestions.suggest("/app", true, false, {});
+    assert(suggestions.complete() && completion == "/approve ");
+    suggestions.suggest("@agent /app", false, false, {"agent"});
+    assert(suggestions.isHidden() && !suggestions.complete());
+    suggestions.suggest("@agent /sta", false, false, {"agent"});
+    assert(suggestions.complete() && completion == "@agent /status ");
+    suggestions.suggest("/sta", false, false, {});
+    assert(suggestions.isHidden() && !suggestions.complete());
+    parent.hide();
+    assert(task_command("chat-action:/approve/123") == "/approve 123");
+    assert(task_command("chat-action:/reject/42") == "/reject 42");
+    assert(task_command("chat-action:/approve").isEmpty());
+    assert(task_command("chat-action:/reject/0").isEmpty());
     assert(task_command("chat-action:/status") == "/status");
     assert(task_command("chat-action:/retry/42") == "/retry 42");
     for (auto const* invalid : {"chat-action:/cancel/0", "chat-action:/cancel/-1", "chat-action:/run", "chat-action:/cancel/1?next=2",

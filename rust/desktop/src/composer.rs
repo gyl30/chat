@@ -200,11 +200,17 @@ impl App {
         let blocked = self.posting(self.conversation()) == Posting::Blocked;
         let placeholder = if blocked {
             "已拉黑对方"
+        } else if self.bot_chat() {
+            "输入消息，或按 / 查看指令"
         } else {
             "输入消息…"
         };
         let plain = self.idle_draft();
         let control_enter = self.control_enter;
+        let single = match self.bot_commands().as_slice() {
+            [only] => Some(only.text.clone()),
+            _ => None,
+        };
         kit.area_frame(
             placeholder,
             &self.editor,
@@ -220,6 +226,14 @@ impl App {
                     }
                     if let keyboard::Key::Named(named) = key.key {
                         match named {
+                            Named::Tab
+                                if key.modifiers.is_empty()
+                                    && let Some(text) = &single =>
+                            {
+                                return Some(Binding::Custom(Action::CompleteCommand(
+                                    text.clone(),
+                                )));
+                            }
                             Named::ArrowUp if plain && key.modifiers.is_empty() => {
                                 return Some(Binding::Custom(Action::Chat(
                                     chat::ChatAction::Edit(chat::EditAction::Last),

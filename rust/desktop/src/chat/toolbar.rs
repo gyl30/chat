@@ -372,6 +372,24 @@ impl App {
         if self.media.recording() {
             strips = strips.push("record", self.record_strip());
         } else if posting != Posting::Subscriber {
+            let commands = self.bot_commands();
+            if !commands.is_empty() {
+                let mut menu = column![].spacing(4);
+                for group in commands.chunks(3) {
+                    let mut choices = row![].spacing(4);
+                    for item in group {
+                        let button = kit
+                            .button(item.command, crate::kit::Look::Plain)
+                            .on_press(Action::CompleteCommand(item.text.clone()));
+                        choices = choices.push(kit.tooltip(button, item.hint));
+                    }
+                    menu = menu.push(choices);
+                }
+                strips = strips.push(
+                    "commands",
+                    self.compose_strip(menu.into(), iced::Padding::from([5., 10.])),
+                );
+            }
             strips = strips.push("input", self.input_strip(draft, posting));
         }
         strips.into()

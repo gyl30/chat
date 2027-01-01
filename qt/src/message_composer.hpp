@@ -23,6 +23,7 @@ class QMenu;
 class QPlainTextEdit;
 class QTimer;
 class QToolButton;
+class bot_commands;
 class attachment_menu;
 class compose_images;
 class contacts_panel;
@@ -174,6 +175,7 @@ class message_composer final : public QWidget
     QToolButton* cancel_reply_button_ = nullptr;
     QLabel* speech_notice_ = nullptr;
     compose_images* image_strip_ = nullptr;
+    bot_commands* commands_ = nullptr;
     QWidget* input_bar_ = nullptr;
     QPlainTextEdit* editor_ = nullptr;
     QToolButton* attachment_button_ = nullptr;
