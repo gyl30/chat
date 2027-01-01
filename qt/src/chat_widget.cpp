@@ -713,7 +713,7 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
                     index.data(message_model::kTextRole) == text && index.data(message_model::kMarkdownRole).toBool() &&
                     !index.data(message_model::kDeletedRole).toBool())
                 {
-                    composer_->send_task_reply(id, command);
+                    composer_->send_preserving_draft(id, command);
                 }
             });
     connect(messages_delegate, &message_delegate::reply_clicked, reading_, &reading_navigator::jump_to);

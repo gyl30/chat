@@ -147,6 +147,8 @@ class client_bridge final : public QObject
     quint64 list_message_bookmarks(QString const& query, qint64 before);
     quint64 search_all_messages(chat::message_search_filter const& filter, qint64 before);
     void get_history(qint64 conversation, chat::message_category category, QString query, qint64 before);
+    void get_thread(qint64 room, qint64 anchor, qint64 before, QObject& receiver,
+                    std::function<void(QList<message_data>, bool, QString)> callback);
     void get_history_head(qint64 conversation,
                           chat::message_category category,
                           QObject& receiver,

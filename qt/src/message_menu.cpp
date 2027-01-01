@@ -8,6 +8,8 @@
 #include <chat/reaction.hpp>
 
 #include "chat_widget.hpp"
+#include "client_bridge.hpp"
+#include "message_thread.hpp"
 #include "conversation_model.hpp"
 #include "download_tasks.hpp"
 #include "icons.hpp"
@@ -67,6 +69,7 @@ class chat_widget::message_menu
     QVariant poll_;
     message_delegate* delegate_;
     QAction* reply_ = nullptr;
+    QAction* thread_ = nullptr;
     QAction* copy_ = nullptr;
     QAction* copy_selection_ = nullptr;
     QAction* forward_ = nullptr;
@@ -129,6 +132,8 @@ void chat_widget::message_menu::add_reply_and_copy()
     {
         reply_ = menu_action(menu_, u"reply", QStringLiteral("回复"));
     }
+    if (auto room = owner_.conversation(conversation_); room && room->group() && owner_.client_)
+        thread_ = menu_action(menu_, u"reply", QStringLiteral("查看话题"));
     if (owner_.can_edit(target_))
     {
         edit_ = menu_action(menu_, u"edit", QStringLiteral("编辑"));
@@ -422,6 +427,12 @@ bool chat_widget::message_menu::handle_management(QAction* selected)
         {
             owner_.edit_message(conversation_, target_);
         }
+    }
+    else if (thread_ && selected == thread_ && owner_.client_)
+    {
+        auto const id = show_message_thread(owner_, *owner_.client_, conversation_, message_id_);
+        if (id > owner_.history_floor(conversation_) && valid() && owner_.can_send())
+            owner_.composer_->reply_to(id);
     }
     else if (reply_ && selected == reply_)
     {

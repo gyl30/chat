@@ -1154,6 +1154,23 @@ void client_bridge::get_history(qint64 conversation, chat::message_category cate
         std::move(receive));
 }
 
+void client_bridge::get_thread(qint64 room, qint64 anchor, qint64 before, QObject& receiver,
+                               std::function<void(QList<message_data>, bool, QString)> callback)
+{
+    chat::history_query query{.conversation = room, .thread = anchor};
+    if (before > 0)
+        query.before = before;
+    client_->get_messages(query, deliver([this, owner = QPointer(&receiver), callback = std::move(callback)](auto result)
+    {
+        if (!owner)
+            return;
+        if (!result)
+            callback({}, false, display_error(result.error()));
+        else
+            callback(to_messages(result->messages, friend_remark_), result->has_more, {});
+    }));
+}
+
 void client_bridge::get_history_head(qint64 conversation,
                                      chat::message_category category,
                                      QObject& receiver,

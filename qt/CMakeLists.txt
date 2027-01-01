@@ -172,6 +172,8 @@ add_executable(client
     src/message_delegate.hpp
     src/message_list_view.cpp
     src/message_menu.cpp
+    src/message_thread.cpp
+    src/message_thread.hpp
     src/message_list_view.hpp
     src/message_model.cpp
     src/message_model.hpp

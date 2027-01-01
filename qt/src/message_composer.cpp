@@ -557,8 +557,23 @@ void message_composer::setup_attachment_menu()
                                                  }
                                              });
     poll->setObjectName(QStringLiteral("createPollAction"));
-    auto update_icons = [file, poll]
+    auto* topic = attachment_menu_->addAction(QStringLiteral("发起话题"), this, [this]
     {
+        auto const room = conversation_;
+        bool accepted = false;
+        QString title;
+        do
+        {
+            title = prompt_text(this, QStringLiteral("发起话题"), QStringLiteral("输入 1 至 100 个字符的标题，将以「# 标题」发到群里"), title, accepted).trimmed();
+            if (!accepted || room != conversation_ || !group_ || !can_send())
+                return;
+        } while (title.isEmpty() || title.toUcs4().size() > 100);
+        send_preserving_draft(0, QStringLiteral("# ") + title);
+    });
+    topic->setObjectName(QStringLiteral("createThreadAction"));
+    auto update_icons = [file, poll, topic]
+    {
+        topic->setIcon(svg_icon(u"reply", themed("text_secondary")));
         file->setIcon(svg_icon(u"attach", themed("text_secondary"), {chat_theme::metrics().icon.menu, chat_theme::metrics().icon.menu}));
         poll->setIcon(svg_icon(u"poll", themed("text_secondary"), {chat_theme::metrics().icon.menu, chat_theme::metrics().icon.menu}));
     };
@@ -901,7 +916,7 @@ bool message_composer::send_images()
     return text.isEmpty();
 }
 
-void message_composer::send_task_reply(qint64 message, QString command)
+void message_composer::send_preserving_draft(qint64 message, QString command)
 {
     if (!can_send() || saving_text_)
     {
@@ -1128,7 +1143,10 @@ void message_composer::reply_to(qint64 message)
     }
     reset_reply(message);
     draft_edited();
-    show_reply(target);
+    if (target.username.isEmpty())
+        load_draft_reply();
+    else
+        show_reply(target);
     editor_->setFocus();
 }
 
