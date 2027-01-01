@@ -47,16 +47,19 @@ fn single_line(prefix: &str, text: &str) -> String {
 
 pub fn pinned_summary(author: &str, text: &str) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut result = format!("置顶消息 · {author}：");
+    format!("置顶消息 · {author}：{}", utf16_prefix(&line, 80))
+}
+
+/// 与 QString 的长度单位一致，且不在组合字符或表情序列中间截断。
+pub fn utf16_prefix(text: &str, limit: usize) -> &str {
     let mut units = 0;
-    for cluster in line.graphemes(true) {
+    for (start, cluster) in text.grapheme_indices(true) {
         units += cluster.encode_utf16().count();
-        if units > 80 {
-            break;
+        if units > limit {
+            return &text[..start];
         }
-        result.push_str(cluster);
     }
-    result
+    text
 }
 
 pub fn preview_prefix(text: &str, limit: usize) -> &str {

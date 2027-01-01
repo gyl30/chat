@@ -185,10 +185,7 @@ impl App {
                 Action::Sidebar(SidebarAction::DeleteDraft(draft.conversation, draft.edited)),
             ));
             entries.push(Entry::submenu(
-                format!(
-                    "草稿 · {}",
-                    chat_client::preview_prefix(&draft.text, PREFIX)
-                ),
+                format!("草稿 · {}", chat_client::utf16_prefix(&draft.text, PREFIX)),
                 vec![copy(&draft.text), Entry::plain("删除草稿", delete)],
             ));
         }

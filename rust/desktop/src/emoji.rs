@@ -32,14 +32,19 @@ impl App {
         let sizes = &metrics.emoji;
         let side = f32::from(sizes.button);
         let gap = f32::from(sizes.grid_spacing);
-        let glyph = |value: &'static str, size: u8, height, look| {
-            let size = f32::from(size);
+        // Noto Color Emoji 的 128px 位图行框对应 109px 的 em。
+        let grid_size = (f32::from(metrics.font.emoji) * 109. / 128.).round();
+        let glyph = |value: &'static str, size: f32, height, bottom: u16, look| {
             let label = text(value)
                 .font(iced::Font::with_name(&metrics.font.emoji_family))
                 .size(size)
                 .line_height(Pixels(size * 1.2))
                 .shaping(text::Shaping::Advanced);
-            press(container(label).center_x(side).center_y(height)).look(kit, look)
+            let cell = container(label)
+                .padding(iced::Padding::ZERO.bottom(f32::from(bottom)))
+                .center_x(side)
+                .center_y(height);
+            press(cell).look(kit, look)
         };
         let category = |icon, label, target| {
             let look = if target == tab {
@@ -47,8 +52,14 @@ impl App {
             } else {
                 Look::Item
             };
-            let key = glyph(icon, metrics.font.meta, f32::from(sizes.tab_height), look)
-                .on_press(Action::Panel(PanelEvent::Switch(Panel::Emoji(target))));
+            let key = glyph(
+                icon,
+                f32::from(metrics.font.meta),
+                f32::from(sizes.tab_height),
+                0,
+                look,
+            )
+            .on_press(Action::Panel(PanelEvent::Switch(Panel::Emoji(target))));
             kit.tooltip(key, label)
         };
         let tabs = row![category("🕘", "最近使用", Tab::Recent)]
@@ -65,7 +76,7 @@ impl App {
         let columns = usize::from(COLUMNS);
         let grid = column(values.chunks(columns).take(usize::from(ROWS)).map(|line| {
             row(line.iter().map(|&emoji| {
-                glyph(emoji, metrics.font.emoji, side, Look::Item)
+                glyph(emoji, grid_size, side, 2, Look::Item)
                     .on_press(Action::InsertEmoji(emoji))
                     .into()
             }))

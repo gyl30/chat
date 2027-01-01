@@ -182,6 +182,8 @@ impl App {
         let line = kit::Kit::wrapped_line(kit.px(kit::Size::Body));
         let height = f32::from(kit.metrics().compose.field_min_height);
         let vertical = (height - line) / 2.;
+        let inset = (vertical - 0.5).floor().max(0.);
+        let padding = Padding::new(inset).top(vertical - 1.).bottom(vertical + 1.);
         let blocked = self.posting(self.conversation()) == Posting::Blocked;
         let placeholder = if blocked {
             "已拉黑对方"
@@ -194,7 +196,7 @@ impl App {
             placeholder,
             &self.editor,
             [height, LINES * line + 2. * vertical],
-            Padding::new(vertical).horizontal(11.),
+            padding,
             move |editor| {
                 let editor = editor.id("compose").key_binding(move |key| {
                     if !matches!(key.status, text_editor::Status::Focused { .. }) {

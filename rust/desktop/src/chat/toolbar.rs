@@ -14,7 +14,7 @@ fn quoted_text(message: &Value) -> String {
     } else {
         &message["text"]
     };
-    string(value).replace(['\r', '\n', '\t'], " ")
+    chat_client::utf16_prefix(string(value), 80).replace(['\r', '\n', '\t'], " ")
 }
 
 /// 输入框还能正常使用的最小宽度，再窄时工具换到第二行。
@@ -130,9 +130,11 @@ impl App {
             Platinum => iced::color!(0x777777),
             _ => rgb(colors.border),
         };
-        let bar = container(content)
+        let edge = container(space::horizontal().height(1))
             .width(Fill)
-            .padding(padding)
+            .style(move |_| container::background(line));
+        let bar = container(content).width(Fill).padding(padding);
+        container(column![edge, bar])
             .style(move |_| {
                 if kit.mode == Aqua {
                     container::background(
@@ -143,11 +145,24 @@ impl App {
                 } else {
                     container::background(rgb(colors.panel))
                 }
-            });
+            })
+            .into()
+    }
+
+    fn notice_strip(&self, notice: String) -> Ui<'_> {
+        let kit = self.kit();
+        let colors = kit.colors();
         let edge = container(space::horizontal().height(1))
+            .style(move |_| container::background(rgb(colors.border)));
+        let text = kit
+            .text(notice, Size::Body)
+            .line_height(iced::Pixels(kit::Kit::wrapped_line(kit.px(Size::Body))));
+        let top = if kit.px(Size::Body) <= 12. { 4. } else { 3. };
+        let padding = iced::Padding::new(15.).top(top).bottom(8. - top);
+        container(column![edge, container(text).padding(padding)])
             .width(Fill)
-            .style(move |_| container::background(line));
-        column![edge, bar].into()
+            .style(move |_| container::background(rgb(colors.panel)))
+            .into()
     }
 
     fn reply_strip(&self, message: i64) -> Ui<'_> {
@@ -283,6 +298,7 @@ impl App {
             }
         }
         let markdown = container(self.compose_label("MD"))
+            .padding(iced::Padding::ZERO.bottom(2))
             .center_x(side)
             .center_y(f32::from(sizes.button_height));
         tools.push(kit.tooltip(
@@ -342,10 +358,7 @@ impl App {
             } else {
                 reason
             };
-            strips = strips.push(
-                "notice",
-                self.compose_strip(kit.text(notice, Size::Body).into(), [4, 14].into()),
-            );
+            strips = strips.push("notice", self.notice_strip(notice));
         }
         if let Some(pictures) = self.picture_strip() {
             strips = strips.push(
@@ -365,6 +378,15 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reply_preview_respects_the_utf16_limit_without_splitting_emoji() {
+        let text = "字".repeat(75);
+        let exact = format!("{text}👩‍💻");
+        assert_eq!(quoted_text(&json!({"text":format!("{exact}尾")})), exact);
+        let prefix = format!("{text}字");
+        assert_eq!(quoted_text(&json!({"text":format!("{prefix}👩‍💻")})), prefix);
+    }
 
     #[test]
     fn replies_quote_the_file_name_text_or_voice_length() {
