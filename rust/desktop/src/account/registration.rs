@@ -144,9 +144,7 @@ impl App {
             .button("创建账号", Look::Primary)
             .width(Fill)
             .on_press_maybe((!busy).then_some(Event::Submit.into()));
-        let back = kit
-            .button("返回登录", Look::Link)
-            .on_press_maybe((!busy).then_some(Action::Close));
+        let back = auth_link(kit, "返回登录").on_press_maybe((!busy).then_some(Action::Close));
         // 登录窗口比弹窗窄，缩短右边的留白，输入框的宽度不变。
         let window = self.window.width - 2. * f32::from(kit.metrics().popup.margin);
         let width = WIDTH.min(window);

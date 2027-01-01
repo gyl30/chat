@@ -15,6 +15,12 @@ const PAGE_BOTTOM: f32 = 20.;
 const STATUS_LINES: f32 = 3.;
 const CHEVRON: u16 = 18;
 
+/// XP 和 Platinum 的主按钮边框比登录输入框厚。
+fn submit_height(kit: Kit) -> f32 {
+    let border = kit.face(Look::Primary, kit::Status::Idle, false).border;
+    f32::from(kit.metrics().auth.control) + 2. * border.width
+}
+
 #[derive(Default)]
 pub(super) struct Form {
     password: String,
@@ -154,14 +160,13 @@ impl App {
     /// 表单上下的空白按 2:3 分配，取整后输入框的边线才清晰。
     pub fn login(&self) -> Ui<'_> {
         responsive(|page| {
-            let spare = page.height - PAGE_TOP - PAGE_BOTTOM - self.login_height();
-            let top = PAGE_TOP + (spare.max(0.) * 0.4).floor();
+            let top = self.login_top(page.height);
             column![space::vertical().height(top), self.login_form()].into()
         })
         .into()
     }
 
-    fn login_height(&self) -> f32 {
+    fn login_top(&self, page_height: f32) -> f32 {
         let kit = self.kit();
         let sizes = &kit.metrics().auth;
         let control = f32::from(sizes.control) + 2.;
@@ -173,11 +178,14 @@ impl App {
                 WIDTH - 2. * f32::from(sizes.padding),
             )
             .clamp(kit.line(Size::Meta), STATUS_LINES * kit.line(Size::Meta));
-        f32::from(sizes.avatar + sizes.avatar_gap)
-            + (inputs + 1.) * control
+        let height = f32::from(sizes.avatar + sizes.avatar_gap)
+            + inputs * control
+            + submit_height(kit)
             + status
-            + f32::from(kit.metrics().control.button)
-            + (inputs + 3.) * f32::from(sizes.spacing)
+            + AUTH_LINK_HEIGHT
+            + (inputs + 3.) * f32::from(sizes.spacing);
+        let spare = page_height - PAGE_TOP - PAGE_BOTTOM - height;
+        PAGE_TOP + (spare.max(0.) * 0.4).round()
     }
 
     fn login_status(&self) -> &str {
@@ -222,10 +230,9 @@ impl App {
         let submit = kit
             .button(if busy { "请稍候…" } else { "登录" }, Look::Primary)
             .width(Fill)
-            .height(height)
+            .height(submit_height(kit))
             .on_press_maybe(when(Event::Submit));
-        let register = kit
-            .button("注册账号", Look::Link)
+        let register = auth_link(kit, "注册账号")
             .on_press_maybe((!busy).then_some(Action::Show(Dialog::Registration)));
         let mut form = column![
             container(self.login_avatar())
@@ -323,6 +330,34 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn login_form_tracks_the_theme_control_heights() {
+        use chat_theme::Preference::*;
+        // 380×540 登录窗口，用户名框上沿及主按钮总高取自 Qt。
+        for (appearance, input_y, button_height) in [
+            (Light, 206., 44.),
+            (Dark, 206., 44.),
+            (Xp, 223., 31.),
+            (Platinum, 223., 28.),
+            (Aqua, 224., 26.),
+        ] {
+            let app = App {
+                appearance,
+                ..App::default()
+            };
+            let kit = app.kit();
+            let bar = f32::from(kit.metrics().title_bar.height);
+            let auth = &kit.metrics().auth;
+            let offset = f32::from(auth.avatar + auth.avatar_gap + auth.spacing);
+            assert_eq!(
+                bar + app.login_top(540. - bar) + offset,
+                input_y,
+                "{appearance:?}"
+            );
+            assert_eq!(submit_height(kit), button_height);
+        }
+    }
 
     #[test]
     fn choosing_a_recent_account_clears_the_password() {

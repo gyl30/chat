@@ -384,14 +384,18 @@ impl App {
         } else {
             kit.empty_state(glass, "未找到相关结果", "试试其他关键词", Vec::new())
         };
+        // 搜索范围栏继承侧栏底色，只有下方结果列表使用面板底色。
         let panel = rgb(kit.colors().panel);
-        let content = column![]
+        let results = container(body)
+            .width(Fill)
+            .height(Fill)
+            .style(move |_| container::background(panel));
+        column![]
             .push(search.scope.map(|scope| self.scope_bar(scope)))
-            .push(self.list_area(container(body).width(Fill).height(Fill)))
+            .push(self.list_area(results))
             .push(footer)
-            .padding(margins(kit.metrics().sidebar.search_margins));
-        container(content)
-            .style(move |_| container::background(panel))
+            .spacing(6)
+            .padding(margins(kit.metrics().sidebar.search_margins))
             .into()
     }
 
@@ -401,16 +405,14 @@ impl App {
         let label = kit
             .secondary(format!("在「{title}」中搜索"), Size::Meta)
             .wrapping(iced::widget::text::Wrapping::None);
+        // Qt 使用普通工具按钮，不能套用经典弹窗标题栏的关闭按钮。
+        let cross = kit.glyph(icon!("close"), CLOSE_ICON, rgb(kit.colors().text_secondary));
+        let close = press(container(cross).center_x(24).center_y(23))
+            .on_press(Action::Sidebar(SidebarAction::LeaveScope))
+            .look(kit, Look::Navigation);
         row![
             container(label).width(Fill).clip(true),
-            kit.tool(
-                icon!("close"),
-                CLOSE_ICON + 8,
-                CLOSE_ICON,
-                Look::Close,
-                "退出会话内搜索",
-                Some(Action::Sidebar(SidebarAction::LeaveScope)),
-            )
+            kit.tooltip(close, "退出会话内搜索")
         ]
         .align_y(Center)
         .padding(margins(kit.metrics().sidebar.search_scope_margins))

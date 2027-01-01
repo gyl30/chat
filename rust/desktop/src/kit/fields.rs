@@ -283,10 +283,12 @@ impl Kit {
     /// 设置页里占满整行的勾选框。
     pub(crate) fn check_row<'a>(self, label: &'a str, on: bool, action: Option<Action>) -> Ui<'a> {
         let radius = self.metrics().radius.medium;
+        // settingsDialog 的正文行高向上取整，上下各有 10px 内边距和 1px 边框。
+        let height = Self::wrapped_line(self.px(Size::Body)) + 22.;
         self.choice(label, on, action, false, 12.)
             .width(Fill)
-            .height(43)
-            .padding(Padding::from([(43. - self.line(Size::Body)) / 2., 0.]).left(7))
+            .height(height)
+            .padding(Padding::from([(height - self.line(Size::Body)) / 2., 0.]).left(7))
             .paint(move |status, _| Face {
                 background: matches!(status, super::Status::Hovered | super::Status::Pressed)
                     .then(|| rgb(self.colors().subtle).into()),

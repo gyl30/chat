@@ -1,5 +1,5 @@
 use super::*;
-use iced::widget::column;
+use iced::{Padding, widget::column};
 
 const LIST: &str = "groups";
 const SEARCH: &str = "groups-search";
@@ -157,18 +157,23 @@ impl App {
         let width = self.list_width() - 44. - f32::from(sizes.group_avatar);
         let title = kit.elide(name(room), Size::Title, kit.semibold_font(), width);
         let detail = kit.elide(&detail(room, now()), Size::Meta, kit.regular_font(), width);
-        let content = row![
-            self.avatar_sized(name(room), id, true, sizes.group_avatar),
-            column![
-                kit.semibold(title, Size::Title)
-                    .color(crate::appearance::rgb(kit.colors().text)),
-                kit.secondary(detail, Size::Meta)
-            ]
-            .spacing(2)
+        // QRect 的下边界包含在行内。群名和说明分别锚在中心上方 1px、下方 2px。
+        let middle = f32::from(sizes.group_row_height.saturating_sub(1) / 2);
+        let picture = self.avatar_sized(name(room), id, true, sizes.group_avatar);
+        let labels = column![
+            kit.semibold(title, Size::Title)
+                .color(crate::appearance::rgb(kit.colors().text)),
+            kit.secondary(detail, Size::Meta)
         ]
-        .spacing(12)
-        .align_y(Center);
-        let row = press(container(content).center_y(Fill))
+        .spacing(3)
+        .padding(Padding::ZERO.top((middle - kit.line(Size::Title) - 1.).max(0.)));
+        let offset = (middle - f32::from(sizes.group_avatar / 2)).max(0.);
+        let content = row![
+            container(picture).padding(Padding::ZERO.top(offset)),
+            labels
+        ]
+        .spacing(12);
+        let row = press(content)
             .width(Fill)
             .height(f32::from(sizes.group_row_height))
             .padding([0, 16])

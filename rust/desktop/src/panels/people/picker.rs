@@ -5,7 +5,9 @@ const LIST: &str = "picker";
 const SEARCH: &str = "picker-search";
 const TITLE: &str = "picker-title";
 const AVATAR: u16 = 48;
-const CIRCLE: f32 = 19.;
+// Qt 的描边居中，Iced 的描边在边界内侧。
+const CIRCLE_STROKE: f32 = 1.4;
+const CIRCLE: f32 = 2. * 9.5 + CIRCLE_STROKE;
 const CIRCLE_ROOM: f32 = 23.;
 
 /// 选择好友：创建群聊，或邀请他们加入已有的群。
@@ -274,13 +276,16 @@ impl crate::kit::Kit {
             space::horizontal().width(0).into()
         };
         let circle = container(mark).center(CIRCLE).style(move |_| {
-            let (fill, line) = if chosen {
-                (c.accent, c.accent)
+            let (surface, line) = if chosen {
+                (container::background(rgb(c.accent)), c.accent)
             } else {
-                (c.panel, c.text_muted)
+                (container::Style::default(), c.text_muted)
             };
-            container::background(rgb(fill))
-                .border(border::rounded(CIRCLE / 2.).width(1.4).color(rgb(line)))
+            surface.border(
+                border::rounded(CIRCLE / 2.)
+                    .width(CIRCLE_STROKE)
+                    .color(rgb(line)),
+            )
         });
         container(circle).center_x(CIRCLE_ROOM).into()
     }

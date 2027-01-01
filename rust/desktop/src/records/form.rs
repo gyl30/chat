@@ -2,7 +2,7 @@
 use super::{RecordAction, locate};
 use crate::{
     appearance::rgb,
-    kit::{Look, Size, icon, press},
+    kit::{Kit, Look, Size, icon, press},
     view::{Ui, margins},
     *,
 };
@@ -20,8 +20,6 @@ use iced::{
 const MAX_OPTIONS: usize = 10;
 const AREA: &str = "poll-form";
 const FIELD: f32 = 24.;
-/// 经典主题中问题和解析输入框只有一行时的高度。
-const BOX: f32 = 33.;
 const EMPTY_EDITOR: f32 = 30.;
 const QUESTION: Limit = Limit {
     most: 256,
@@ -544,6 +542,9 @@ impl App {
         };
         container(row![
             kit.semibold(title, Size::Body)
+                .line_height(LineHeight::Absolute(Pixels(Kit::wrapped_line(
+                    kit.px(Size::Body)
+                ))))
                 .color(kit.heading_ink(c.accent))
                 .width(Fill),
             kit.tinted(limit.remaining(&text), Size::Meta, ink)
@@ -600,7 +601,7 @@ impl App {
         let line = kit.line(size);
         let extra = f32::from(kit.metrics().poll.edit_padding);
         let quiz = id == "poll-explanation";
-        let single = if boxed { BOX } else { line + extra };
+        let single = line + extra;
         let minimum = if content.is_empty() {
             EMPTY_EDITOR
         } else {
@@ -682,25 +683,6 @@ impl App {
             container(plus).center(side).into()
         };
         let boxed = kit.groove().is_some();
-        let line = kit.line(Size::Title);
-        let mut field = text_input("添加一个选项…", text)
-            .id(option_id(index))
-            .font(kit.regular_font())
-            .size(kit.px(Size::Title))
-            .line_height(LineHeight::Absolute(Pixels(line)))
-            .padding(Padding::from([(FIELD - line) / 2., 0.]).left(2))
-            .style(move |theme, status| text_input::Style {
-                background: iced::Color::TRANSPARENT.into(),
-                border: border::rounded(0),
-                placeholder: rgb(c.text_muted),
-                value: rgb(if editable { c.text } else { c.text_muted }),
-                ..text_input::default(theme, status)
-            });
-        if editable {
-            field = field
-                .on_input(move |text| act(FormAction::Option(index, text)))
-                .on_submit(act(FormAction::Next(index)));
-        }
         let field: Ui<'_> = if boxed {
             let mut field = kit.input("添加一个选项…", text).id(option_id(index));
             if editable {
@@ -710,6 +692,25 @@ impl App {
             }
             field.into()
         } else {
+            let line = kit.line(Size::Title);
+            let mut field = text_input("添加一个选项…", text)
+                .id(option_id(index))
+                .font(kit.regular_font())
+                .size(kit.px(Size::Title))
+                .line_height(LineHeight::Absolute(Pixels(line)))
+                .padding(Padding::from([(FIELD - line) / 2., 0.]).left(2))
+                .style(move |theme, status| text_input::Style {
+                    background: iced::Color::TRANSPARENT.into(),
+                    border: border::rounded(0),
+                    placeholder: rgb(c.text_muted),
+                    value: rgb(if editable { c.text } else { c.text_muted }),
+                    ..text_input::default(theme, status)
+                });
+            if editable {
+                field = field
+                    .on_input(move |text| act(FormAction::Option(index, text)))
+                    .on_submit(act(FormAction::Next(index)));
+            }
             field.into()
         };
         let mut content = row![handle, field]
@@ -733,27 +734,27 @@ impl App {
         let [left, top, right, bottom] = sizes.solution_line_margins.map(f32::from);
         // 细线样式的空行比填好的行高一些，与 Qt 相同。
         let (field, tail) = match (boxed, filled) {
-            (true, filled) => (FIELD + 2., if filled { 7. } else { 21. }),
+            // 经典主题由带边框的 QLineEdit 和拖柄中较高者决定行高。
+            (true, filled) => (
+                (f32::from(kit.metrics().control.input) + 2.).max(side + 1.),
+                if filled { 7. } else { 21. },
+            ),
             (false, true) => (FIELD, 2.),
             (false, false) => (FIELD + 6., 2.),
         };
         let height = top + bottom + field;
-        let underline = container(space::horizontal())
-            .width(Fill)
-            .height(1)
-            .style(move |_| {
-                container::background(if boxed {
-                    iced::Color::TRANSPARENT
-                } else {
-                    rgb(c.border_strong).scale_alpha(0.25)
-                })
-            });
-        let body = column![
+        let mut body = column![
             container(content)
                 .padding(Padding::ZERO.left(left).right(right + tail))
-                .center_y(height),
-            underline
+                .center_y(height)
         ];
+        if !boxed {
+            let underline = container(space::horizontal())
+                .width(Fill)
+                .height(1)
+                .style(move |_| container::background(rgb(c.border_strong).scale_alpha(0.25)));
+            body = body.push(underline);
+        }
         let inset = container(body)
             .id(format!("{}-row", option_id(index)))
             .padding(margins(sizes.solution_margins));

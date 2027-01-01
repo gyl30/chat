@@ -1,15 +1,15 @@
 //! 选择转发目标。
 use super::{GAP, MARGIN, RecordAction};
 use crate::{
-    kit::{Face, Look, Person, Size, icon, press},
+    kit::{Face, Kit, Look, Person, Size, icon, press},
     panels::people::Rows,
     view::Ui,
     *,
 };
 use chat_client::media::Avatar;
 use iced::{
-    Fill, border,
-    widget::{column, container, row, space},
+    Fill, Pixels, border,
+    widget::{column, container, row, space, text::LineHeight},
 };
 
 const LIST: &str = "forward-targets";
@@ -246,7 +246,9 @@ impl App {
                 inner - 12.,
             );
             let head = format!("转发给 {} · {} 条消息", name(target.value), ids.len());
+            let line = Kit::wrapped_line(kit.px(Size::Body));
             kit.text(format!("{head}\n{excerpt}"), Size::Body)
+                .line_height(LineHeight::Absolute(Pixels(line)))
         });
         let modes = (any && MERGED.contains(&state.messages.len())).then(|| {
             row![
@@ -256,10 +258,10 @@ impl App {
         });
         let ready = self.connected && target.is_some() && complete.is_some();
         let confirm = any.then(|| {
-            kit.button("确认转发", Look::Primary)
+            kit.box_button("确认转发", Look::Primary)
                 .on_press_maybe(ready.then_some(ForwardAction::Send.into()))
         });
-        let cancel = kit.button("取消", Look::Plain).on_press(Action::Close);
+        let cancel = kit.box_button("取消", Look::Plain).on_press(Action::Close);
         let buttons = row![space::horizontal(), confirm, cancel].spacing(GAP);
         let body = column![search, container(list).height(Fill)]
             .push(preview)

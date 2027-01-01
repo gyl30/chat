@@ -2,8 +2,6 @@ use super::*;
 use iced::widget::column;
 
 const CURRENT: &str = "current-password";
-const LABELS: f32 = 70.;
-const WIDTH: f32 = 280.;
 
 #[derive(Default)]
 pub(super) struct Form {
@@ -69,15 +67,17 @@ impl App {
 
     pub(super) fn password_view(&self) -> Ui<'_> {
         let kit = self.kit();
+        // Qt 表单按正文字号确定首选宽度，最长的「确认新密码」占五个汉字。
+        let em = kit.px(Size::Body);
         let form = &self.account.password;
         let line = |label, id, value: &str, change: fn(String) -> AccountAction| {
             let field = secret(kit, id, value, true, change).on_submit(Event::Submit.into());
-            labelled(kit, label, LABELS, field)
+            labelled(kit, label, 5. * em, field)
         };
         form_dialog(
             kit,
             "修改密码",
-            WIDTH,
+            20. * em,
             column![
                 passage(
                     kit,

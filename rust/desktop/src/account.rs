@@ -32,6 +32,29 @@ type Answer = Result<Value, String>;
 /// Qt 默认样式下表单弹窗的留白和间距，不受主题影响。留白包含弹窗的边框。
 const MARGIN: f32 = 9.;
 const SPACING: f32 = 6.;
+/// 登录和注册页下方的链接在 common.qss 中高 28px，上下各有 2px 边框。
+const AUTH_LINK_HEIGHT: f32 = 32.;
+
+/// 注册与返回登录使用登录页的强调色，区别于正文里的普通链接。
+fn auth_link(kit: Kit, label: &'static str) -> Press<'static> {
+    use crate::kit::Status;
+    kit.button(label, Look::Link)
+        .height(AUTH_LINK_HEIGHT)
+        .paint(move |status, focused| {
+            let mut face = kit.face(Look::Link, status, focused);
+            let colors = kit.colors();
+            face.border.width = 2.;
+            face.text = Some(rgb(match status {
+                Status::Disabled => colors.text_muted,
+                Status::Pressed => colors.text,
+                _ => colors.accent,
+            }));
+            if status == Status::Hovered {
+                face.background = Some(rgb(colors.subtle).into());
+            }
+            face
+        })
+}
 
 #[derive(Default)]
 pub struct Account {
