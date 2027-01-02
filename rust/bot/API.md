@@ -97,7 +97,7 @@ chat_bot_api sendMessage -H 'X-Chat-Conversation: 42' \
 
 原始 `message.text` 保留前缀，新增 `conversation`、`sender`、`alias`（私聊为 null）和可选的 `attachment`，附件包含 `filename`、`media_type`、`size` 和 `checksum`。下载时使用独立的无凭据请求，不将 Bot 的 Authorization 头发往预签名 URL，不记录或传播临时链接。
 
-操作按钮必须单独占一行，使用 Markdown 的 `[文案](chat-action:/status)`、`/cancel` 或 `/retry` 路径，可在路径后加 `/正整数任务号`。用户确认后发送一条普通回复，接收端仍需按来源和任务归属验证权限。
+操作按钮必须单独占一行，使用 Markdown 的 `[文案](chat-action:/status)`、`/cancel` 或 `/retry` 路径，可在路径后加 `/正整数任务号`。开发任务另支持带任务号的 `/pause/123`、`/resume/123` 和 `/merge/123`。合并与审批仅限 Bot 所有者私聊。用户确认后发送一条普通回复，接收端仍需按来源和任务归属验证权限。
 
 ## 客户端管理
 
