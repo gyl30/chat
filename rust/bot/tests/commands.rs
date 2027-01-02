@@ -101,7 +101,7 @@ impl Calls {
                             .collect();
                         json!({"ok":true,"updates":updates})
                     }
-                    "sendMessage" if fail.swap(false, std::sync::atomic::Ordering::SeqCst) => {
+                    "sendMessage" | "sendPhoto" if fail.swap(false, std::sync::atomic::Ordering::SeqCst) => {
                         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"ok":false})));
                     }
                     "sendMessage" | "sendPhoto" | "sendDocument" | "editMessage" => {

@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "runner.rs"]
+mod runner;
+
 fn group(sender: u64, text: &str) -> Value {
     json!({"conversation":42,"sender":sender,"alias":"demo","text":text})
 }

@@ -4,7 +4,7 @@ mod queue;
 use crate::api::{Bot, Edit, Message, Receive, Scope};
 use agent::{Answer, Session};
 use anyhow::{Context, Result, ensure};
-use queue::{Attachment, Group, Origin, Phase, Queue, Reply, ReplyKind};
+use queue::{Attachment, Group, Job, Origin, Phase, Queue, Reply, ReplyKind};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -183,9 +183,25 @@ impl State {
             });
             self.offset += 1;
         }
-        self.queue
+        self.queue.tasks.retain(|task| {
+            config.allowed(task.origin, Some(&task.session))
+                && config.sessions[&task.session].runner() == (task.job != Job::Chat)
+        });
+        let waiting = self
+            .queue
             .tasks
-            .retain(|task| config.allowed(task.origin, Some(&task.session)));
+            .iter()
+            .filter(|t| t.job == Job::Build && t.phase == Phase::WaitingReply)
+            .map(|t| t.id)
+            .collect::<Vec<_>>();
+        self.queue.tasks.retain(|task| {
+            task.merge_id().is_none_or(|id| {
+                !matches!(
+                    task.phase,
+                    Phase::PendingApproval | Phase::Queued | Phase::Approved
+                ) || waiting.contains(&id)
+            })
+        });
         self.queue
             .outbox
             .retain(|reply| config.allowed(reply.origin, reply.session.as_deref()));
@@ -254,6 +270,7 @@ impl State {
             .iter_mut()
             .find(|t| t.phase == Phase::Running)
             .context("没有运行中的任务")?;
+        let mut merged = None;
         let text = match answer {
             Ok(answer) => {
                 if let Some(id) = answer.thread_id {
@@ -266,6 +283,7 @@ impl State {
                     task.attachment = None;
                     task.prompt.clear();
                     task.transition(Phase::Completed);
+                    merged = task.merge_id();
                     answer.text
                 }
             }
@@ -276,6 +294,13 @@ impl State {
             }
         };
         self.queue.outbox.push_back(task.reply(text));
+        if let Some(target) = merged
+            && let Some(source) = self.queue.tasks.iter_mut().find(|t| t.id == target)
+        {
+            source.transition(Phase::Completed);
+            source.prompt.clear();
+            source.attachment = None;
+        }
         self.queue.trim();
         self.save(&config.state)
     }

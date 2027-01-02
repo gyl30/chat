@@ -1,4 +1,4 @@
-use super::{Config, Origin, Phase, Queue, Task};
+use super::{Config, Job, Origin, Phase, Queue, Task};
 
 const HELP: &str = "发送任务到默认会话，或用 `@会话名 任务内容` 指定会话。\n\n/inbox 查看收件箱\n/continue ID 回复内容\n/handoff ID @会话 交接说明\n/close ID 关闭话题\n/reopen ID 重开话题\n/role 会话名 任务内容\n/new 名称 新建上下文\n/switch 名称 切换上下文\n/contexts 列出上下文\n/forget 名称 移除本地关联\n/sessions 查看会话\n/health 查看运行状态\n/status [ID] 查看任务\n/cancel [ID] 取消任务\n/retry [ID] 重试任务\n/help 查看帮助";
 
@@ -15,6 +15,9 @@ pub(super) fn command(text: &str) -> Option<(&str, Option<i64>)> {
             | "status"
             | "cancel"
             | "retry"
+            | "pause"
+            | "resume"
+            | "merge"
             | "help"
             | "sessions"
             | "health"
@@ -41,14 +44,19 @@ impl Queue {
         attachment: Option<super::Attachment>,
     ) -> Option<String> {
         let (target, args) = args.split_once(char::is_whitespace).unwrap_or((args, ""));
+        let target = target.parse().ok();
+        let merging = self.merging(target);
         let full = self.full();
         let Some(task) = self
             .tasks
             .iter_mut()
-            .find(|t| t.origin == origin && Some(t.id) == target.parse().ok() && !t.closed)
+            .find(|t| t.origin == origin && Some(t.id) == target && !t.closed)
         else {
             return Some("没有匹配的开放任务。".into());
         };
+        if merging {
+            return Some("正在处理合并，请稍后再试。".into());
+        }
         if task.phase.active() && task.phase != Phase::WaitingReply {
             return Some(task.status());
         }
@@ -74,6 +82,8 @@ impl Queue {
             return Some("任务队列已满，请稍后再试。".into());
         }
         let next = Task {
+            job: Job::Chat,
+            retry: false,
             batch: task.batch.filter(|_| task.phase == Phase::WaitingReply),
             context: task.context.clone(),
             collect: None,
@@ -120,6 +130,11 @@ impl Queue {
             }
             if origin == Origin::Private && t.phase == Phase::PendingApproval {
                 text += &t.approval_actions();
+            } else if origin == Origin::Private
+                && t.job == Job::Build
+                && t.phase == Phase::WaitingReply
+            {
+                text += &format!("\n[确认合并](chat-action:/merge/{})", t.id);
             } else if t.origin == origin {
                 text += &format!("\n[查看状态](chat-action:/status/{})", t.id);
             }
@@ -216,6 +231,58 @@ impl Queue {
         )
     }
 
+    fn merging(&self, target: Option<i64>) -> bool {
+        target.is_some()
+            && self
+                .tasks
+                .iter()
+                .any(|t| t.merge_id() == target && t.phase.active())
+    }
+
+    fn merge(
+        &mut self,
+        config: &Config,
+        origin: Origin,
+        id: i64,
+        target: Option<i64>,
+    ) -> Option<String> {
+        if origin != Origin::Private {
+            return Some("只有 Bot 所有者能在私聊中确认合并。".into());
+        }
+        let Some(task) = self.tasks.iter().find(|t| {
+            Some(t.id) == target
+                && t.job == Job::Build
+                && t.phase == Phase::WaitingReply
+                && !t.closed
+        }) else {
+            return Some("请指定等待确认的开发任务号。".into());
+        };
+        if self.merging(target) {
+            return Some("正在处理合并，请勿重复提交。".into());
+        }
+        self.enqueue(
+            config,
+            Task {
+                job: Job::Merge(task.id),
+                retry: false,
+                context: String::new(),
+                session: task.session.clone(),
+                id,
+                source_id: id,
+                origin,
+                prompt: String::new(),
+                batch: None,
+                collect: None,
+                closed: false,
+                topic: None,
+                parent: None,
+                attachment: None,
+                phase: Phase::Queued,
+                progress: None,
+            },
+        )
+    }
+
     pub(super) fn control(
         &mut self,
         config: &Config,
@@ -231,6 +298,16 @@ impl Queue {
             "health" => return Some(self.health(origin)),
             "help" => {
                 let mut text = HELP.to_owned();
+                if config
+                    .sessions
+                    .iter()
+                    .any(|(name, session)| session.runner() && config.allowed(origin, Some(name)))
+                {
+                    text += "\n/pause ID 暂停开发任务\n/resume ID 从检查点恢复";
+                    if origin == Origin::Private {
+                        text += "\n/merge ID 确认合并已验收的交付";
+                    }
+                }
                 if origin == Origin::Private {
                     text += "\n/approve ID 批准任务\n/reject ID 拒绝任务";
                 } else {
@@ -240,14 +317,14 @@ impl Queue {
             }
             "approve" | "reject" => return Some(self.decide(origin, action, target)),
             "retry" if self.full() => return Some("任务队列已满，请稍后再试。".into()),
+            "merge" => return self.merge(config, origin, id, target),
+            "pause" | "resume" if target.is_none() => return Some("请指定开发任务号。".into()),
             _ => {}
         }
-        let mut candidates = self
-            .tasks
-            .iter_mut()
-            .rev()
-            .filter(|task| task.origin == origin);
-        let Some(task) = candidates.find(|task| {
+        let Some(index) = self.tasks.iter().rposition(|task| {
+            if task.origin != origin {
+                return false;
+            }
             if let Some(target) = target {
                 return task.id == target;
             }
@@ -255,33 +332,51 @@ impl Queue {
                 return false;
             }
             match action {
-                "retry" => task.phase.retryable(),
+                "retry" => task.phase.retryable() && task.merge_id().is_none(),
                 "cancel" => task.phase.active(),
                 _ => true,
             }
         }) else {
             return Some("没有匹配的任务。".into());
         };
+        if action == "cancel" && self.merging(Some(self.tasks[index].id)) {
+            return Some("正在处理合并，请先取消合并任务。".into());
+        }
+        let task = &mut self.tasks[index];
         match action {
             _ if task.closed => Some(task.status()),
-            "cancel" if task.phase.active() => {
-                task.transition(Phase::Cancelled);
+            "cancel" if task.merging_now() => Some("合并已开始，不可取消，请等待合并结果。".into()),
+            _ if (action == "cancel" && task.phase.active())
+                || (action == "pause" && task.can_pause()) =>
+            {
+                task.transition(if action == "pause" {
+                    Phase::Paused
+                } else {
+                    Phase::Cancelled
+                });
                 if task.progress.is_some() {
                     self.outbox.push_back(task.reply(task.status()));
                 }
                 Some(task.status())
             }
-            "retry" if task.phase.retryable() => {
+            _ if (action == "retry" && task.phase.retryable() && task.merge_id().is_none())
+                || (action == "resume" && task.phase == Phase::Paused) =>
+            {
                 if task.forgotten(&self.contexts) {
                     return Some("该上下文已移除，请重新发起任务。".into());
                 }
                 task.transition(Phase::Retried);
                 let retry = Task {
+                    retry: task.job == Job::Build && action == "retry",
                     id,
                     phase: Phase::Queued,
                     progress: None,
                     topic: Some(task.topic.unwrap_or(task.id)),
-                    parent: Some(task.id),
+                    parent: if task.job == Job::Build {
+                        task.parent
+                    } else {
+                        Some(task.id)
+                    },
                     prompt: std::mem::take(&mut task.prompt),
                     attachment: task.attachment.take(),
                     ..task.clone()

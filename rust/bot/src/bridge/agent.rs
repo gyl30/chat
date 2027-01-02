@@ -1,4 +1,5 @@
 mod events;
+mod runner;
 
 use super::queue::{Origin, Phase, Task};
 use crate::api::{Bot, Edit};
@@ -17,6 +18,7 @@ enum Adapter {
     #[default]
     Text,
     Json,
+    Runner,
     Codex,
     Claude,
 }
@@ -63,7 +65,23 @@ pub(super) struct Answer {
     pub thread_id: Option<String>,
 }
 
+fn check_text(text: &str) -> Result<()> {
+    ensure!(
+        !text.trim().is_empty() && !text.contains('\0'),
+        "Agent 未返回有效文字"
+    );
+    ensure!(
+        serde_json::to_vec(text)?.len() <= 60 * 1024,
+        "回复过长，请通过文件发送"
+    );
+    Ok(())
+}
+
 impl Session {
+    pub fn runner(&self) -> bool {
+        matches!(self, Self::Local(program) if matches!(program.adapter, Adapter::Runner))
+    }
+
     pub fn requires_approval(&self) -> bool {
         match self {
             Self::Local(program) => program.require_approval,
@@ -91,6 +109,9 @@ impl Session {
                     self.timeout_seconds()
                 ),
             );
+        }
+        if let Some(failure) = error.downcast_ref::<runner::Failure>() {
+            return (Phase::Failed, failure.to_string());
         }
         let message = match self {
             Self::Local(_) => "Agent 执行失败。请检查本机程序的配置、权限和输出格式。",
@@ -128,20 +149,15 @@ impl Session {
         let limit = Duration::from_secs(self.timeout_seconds());
         let answer = match self {
             Self::Local(program) => {
-                program
-                    .invoke(&task, thread.as_deref(), &bot, private, limit)
-                    .await?
+                timeout(
+                    limit,
+                    program.invoke(&task, thread.as_deref(), &bot, private),
+                )
+                .await??
             }
             Self::Callback(callback) => callback.invoke(&task, private, limit).await?,
         };
-        ensure!(
-            !answer.text.trim().is_empty() && !answer.text.contains('\0'),
-            "Agent 未返回有效文字"
-        );
-        ensure!(
-            serde_json::to_vec(&answer.text)?.len() <= 60 * 1024,
-            "回复过长，请通过文件发送"
-        );
+        check_text(&answer.text)?;
         Ok(answer)
     }
 }
@@ -218,6 +234,10 @@ impl Program {
             !self.stream || !matches!(self.adapter, Adapter::Json),
             "json 适配器不支持流式输出"
         );
+        ensure!(
+            cfg!(unix) || !matches!(self.adapter, Adapter::Runner),
+            "Runner 需要 Unix 进程组"
+        );
         if let Some(dir) = &self.cwd {
             ensure!(dir.is_absolute() && dir.is_dir(), "cwd 必须是本地绝对目录");
         }
@@ -279,7 +299,7 @@ impl Program {
             ensure!(valid_thread(id), "Agent 会话 ID 无效");
         }
         match self.adapter {
-            Adapter::Text | Adapter::Json => {
+            Adapter::Text | Adapter::Json | Adapter::Runner => {
                 cmd.args(&self.args);
             }
             Adapter::Codex => {
@@ -323,21 +343,41 @@ impl Program {
         thread: Option<&str>,
         bot: &Bot,
         private: i64,
-        limit: Duration,
     ) -> Result<Answer> {
         let thread = thread.or(match task.origin {
             Origin::Private if task.context.is_empty() => self.thread_id.as_deref(),
             _ => None,
         });
         let prompt = &task.prompt;
-        let mut child = self
-            .command(task, thread, private)?
+        let mut cmd = self.command(task, thread, private)?;
+        let mut runner = if matches!(self.adapter, Adapter::Runner) {
+            let runner = runner::Runner::new()?;
+            cmd.env("CHAT_OUTPUT_DIR", runner.dir.path())
+                .env("CHAT_SCRATCH_DIR", runner.scratch.path());
+            if task.retry {
+                cmd.env("CHAT_RETRY", "1");
+            }
+            if let Some(target) = task.merge_id() {
+                cmd.env("CHAT_MERGE_ID", target.to_string());
+            }
+            #[cfg(unix)]
+            cmd.process_group(0);
+            Some(runner)
+        } else {
+            None
+        };
+        let mut child = cmd
             .kill_on_drop(true)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .context("启动 Agent 失败")?;
+        #[cfg(unix)]
+        let group = runner
+            .as_ref()
+            .map(|_| runner::Group::new(&child))
+            .transpose()?;
         let mut stdin = child.stdin.take().context("无法写入 Agent")?;
         let mut stdout = BufReader::new(
             child
@@ -362,7 +402,7 @@ impl Program {
                 loop {
                     tokio::select! {
                         result = async {
-                            if events.is_some() {
+                            if events.is_some() || runner.is_some() {
                                 stdout.read_until(b'\n', &mut bytes).await
                             } else {
                                 stdout.read_buf(&mut bytes).await
@@ -370,22 +410,34 @@ impl Program {
                         } => {
                             let n = result?;
                             ensure!(stdout.get_ref().limit() > 0, "Agent 输出过大");
-                            if let Some(events) = &mut events && !bytes.is_empty() {
-                                events.push(&bytes)?;
-                                bytes.clear();
+                            if !bytes.is_empty() {
+                                if let Some(events) = &mut events {
+                                    events.push(&bytes)?;
+                                    bytes.clear();
+                                } else if let Some(runner) = &mut runner {
+                                    runner.push(&bytes)?;
+                                    bytes.clear();
+                                }
                             }
                             if n == 0 { break; }
                         }
                         _ = tick.tick(), if self.stream && task.progress.is_some() => {
                             let text = match &events {
                                 Some(events) => events.preview(),
-                                None => std::str::from_utf8(&bytes).unwrap_or_default(),
+                                None => match &runner {
+                                    Some(runner) => runner.progress.as_str(),
+                                    None => std::str::from_utf8(&bytes).unwrap_or_default(),
+                                },
                             };
                             if let Some(message_id) = task.progress
                                 && text.len() <= 60 * 1024 && text != sent
                                 && !text.trim().is_empty() && !text.contains('\0')
                             {
-                                let preview = format!("任务 #{} · {} · 执行中\n\n{text}", task.id, task.session);
+                                let preview = if runner.is_some() {
+                                    format!("{text}\n\n{}", task.status())
+                                } else {
+                                    format!("任务 #{} · {} · 执行中\n\n{text}", task.id, task.session)
+                                };
                                 if serde_json::to_vec(&preview)?.len() > 60 * 1024 {
                                     continue;
                                 }
@@ -406,16 +458,15 @@ impl Program {
                 Ok::<_, anyhow::Error>(())
             };
             tokio::try_join!(send, read)?;
-            ensure!(child.wait().await?.success(), "Agent 返回失败");
-            Ok::<_, anyhow::Error>(())
+            Ok::<_, anyhow::Error>(child.wait().await?.success())
         };
-        match timeout(limit, execution).await {
-            Ok(result) => result?,
-            Err(elapsed) => {
-                let _ = child.kill().await;
-                return Err(elapsed.into());
-            }
+        let success = execution.await?;
+        #[cfg(unix)]
+        drop(group);
+        if let Some(runner) = runner {
+            return runner.finish(success, bot, task).await;
         }
+        ensure!(success, "Agent 返回失败");
         match events {
             Some(events) => events.finish(),
             None if matches!(self.adapter, Adapter::Json) => Ok(serde_json::from_slice(&bytes)?),

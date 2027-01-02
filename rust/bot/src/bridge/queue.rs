@@ -51,6 +51,7 @@ pub(super) enum Phase {
     Failed,
     TimedOut,
     Cancelled,
+    Paused,
     Retried,
 }
 
@@ -63,6 +64,7 @@ impl Phase {
                 | Self::Queued
                 | Self::Running
                 | Self::WaitingReply
+                | Self::Paused
         )
     }
 
@@ -81,14 +83,27 @@ impl Phase {
             Self::Completed => "已完成",
             Self::TimedOut => "已超时",
             Self::Failed => "失败或中断",
+            Self::Paused => "已暂停",
             Self::Cancelled => "已取消",
             Self::Retried => "已重新排队",
         }
     }
 }
 
+#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub(super) enum Job {
+    #[default]
+    Chat,
+    Build,
+    Merge(i64),
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 pub(super) struct Task {
+    #[serde(default)]
+    pub job: Job,
+    #[serde(default)]
+    pub retry: bool,
     #[serde(default)]
     pub context: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -112,6 +127,22 @@ pub(super) struct Task {
 }
 
 impl Task {
+    pub fn merge_id(&self) -> Option<i64> {
+        match self.job {
+            Job::Merge(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    fn merging_now(&self) -> bool {
+        self.merge_id().is_some() && self.phase == Phase::Running
+    }
+
+    fn can_pause(&self) -> bool {
+        self.job == Job::Build
+            && matches!(self.phase, Phase::Queued | Phase::Approved | Phase::Running)
+    }
+
     pub fn transition(&mut self, phase: Phase) {
         self.phase = phase;
         eprintln!(
@@ -157,16 +188,36 @@ impl Task {
         if self.phase == Phase::WaitingReply {
             text += &format!("\n\n发送 `/continue {} 回复内容` 继续。", self.id);
         }
+        if self.job == Job::Build {
+            let id = self.id;
+            match self.phase {
+                _ if self.can_pause() => {
+                    text += &format!("\n\n[暂停任务](chat-action:/pause/{id})");
+                }
+                Phase::Paused => text += &format!("\n\n[恢复任务](chat-action:/resume/{id})"),
+                Phase::WaitingReply if self.origin == Origin::Private => {
+                    text += &format!("\n\n[确认合并](chat-action:/merge/{id})");
+                }
+                Phase::WaitingReply => {
+                    text += &format!("\n\n请 Bot 所有者核对交付内容后在私聊发送 `/merge {id}`。");
+                }
+                _ => {}
+            }
+        }
         if self.phase == Phase::PendingApproval && self.origin == Origin::Private {
             text += &self.approval_actions();
         }
         if self.phase.active() {
-            text += &format!(
-                "\n\n[查看状态](chat-action:/status/{0})\n[取消任务](chat-action:/cancel/{0})",
-                self.id
-            );
+            text += &format!("\n\n[查看状态](chat-action:/status/{})", self.id);
+            if !self.merging_now() {
+                text += &format!("\n[取消任务](chat-action:/cancel/{})", self.id);
+            }
         } else if self.phase.retryable() {
-            text += &format!("\n\n[重试任务](chat-action:/retry/{})", self.id);
+            if let Some(target) = self.merge_id() {
+                text += &format!("\n\n[重新确认合并](chat-action:/merge/{target})");
+            } else {
+                text += &format!("\n\n[重试任务](chat-action:/retry/{})", self.id);
+            }
         }
         text
     }
@@ -316,9 +367,13 @@ impl Queue {
 
     fn enqueue(&mut self, config: &Config, mut task: Task) -> Option<String> {
         let mut reply = None;
-        if config.sessions[&task.session].requires_approval() {
+        let session = &config.sessions[&task.session];
+        if session.runner() && task.job == Job::Chat {
+            task.job = Job::Build;
+        }
+        if session.requires_approval() {
             task.request_approval(&mut self.outbox);
-        } else if task.source_id != task.id {
+        } else if task.source_id != task.id && !(session.runner() && session.streams()) {
             reply = Some(task.status());
         }
         self.tasks.push_back(task);
@@ -353,6 +408,8 @@ impl Queue {
         self.enqueue(
             config,
             Task {
+                job: Job::Chat,
+                retry: false,
                 context: self
                     .contexts
                     .get(&origin.scope())
@@ -377,7 +434,11 @@ impl Queue {
     }
 
     fn full(&self) -> bool {
-        self.tasks.iter().filter(|t| t.phase.active()).count() >= LIMIT
+        self.tasks
+            .iter()
+            .filter(|t| t.phase.active() && t.merge_id().is_none())
+            .count()
+            >= LIMIT
     }
 
     pub fn trim(&mut self) {
@@ -386,7 +447,8 @@ impl Queue {
             .iter()
             .filter(|t| !t.phase.active())
             .count()
-            .saturating_sub(LIMIT);
+            .saturating_sub(LIMIT)
+            .max(self.tasks.len().saturating_sub(2 * LIMIT));
         self.tasks.retain(|t| {
             if t.phase.active() || discard == 0 {
                 return true;

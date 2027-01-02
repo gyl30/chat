@@ -727,6 +727,7 @@ dependencies = [
  "axum",
  "clap",
  "reqwest",
+ "rustix 1.1.7",
  "rustls",
  "schemars",
  "serde",
