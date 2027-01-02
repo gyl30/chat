@@ -2,6 +2,9 @@
 /status	查看任务进度	all
 /cancel	取消任务	all
 /retry	重试任务	all
+/pause	暂停开发任务，需填写任务号	all
+/resume	恢复开发任务，需填写任务号	all
+/merge	确认合并已验收的提交，需填写任务号	private
 /sessions	查看可用会话	all
 /health	查看运行状态	all
 /approve	批准任务，需填写任务号	private

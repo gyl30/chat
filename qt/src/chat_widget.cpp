@@ -727,7 +727,8 @@ void chat_widget::setup_message_list(QVBoxLayout* chat_layout)
             [this](QPersistentModelIndex index, QString const& command)
             {
                 auto const visit = conversation_visit_;
-                if (command.startsWith(QStringLiteral("/approve ")) || command.startsWith(QStringLiteral("/reject ")))
+                if (command.startsWith(QStringLiteral("/approve ")) || command.startsWith(QStringLiteral("/reject ")) ||
+                    command.startsWith(QStringLiteral("/merge ")))
                 {
                     auto const item = conversation(active_conversation_);
                     if (!item || !item->direct() || !item->username.startsWith(QStringLiteral("bot@")) ||

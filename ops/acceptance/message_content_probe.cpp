@@ -955,6 +955,12 @@ int main(int argc, char** argv)
     assert(task_command("chat-action:/approve/123") == "/approve 123");
     assert(task_command("chat-action:/reject/42") == "/reject 42");
     assert(task_command("chat-action:/approve").isEmpty());
+    assert(task_command("chat-action:/pause/123") == "/pause 123");
+    assert(task_command("chat-action:/resume/123") == "/resume 123");
+    assert(task_command("chat-action:/merge/123") == "/merge 123");
+    assert(task_command("chat-action:/merge").isEmpty());
+    assert(task_command("chat-action:/pause").isEmpty());
+    assert(task_command("chat-action:/resume").isEmpty());
     assert(task_command("chat-action:/reject/0").isEmpty());
     assert(task_command("chat-action:/status") == "/status");
     assert(task_command("chat-action:/retry/42") == "/retry 42");

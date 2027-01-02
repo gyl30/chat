@@ -122,6 +122,10 @@ mod tests {
         assert!(matches("@Build_1 /ap", false).is_empty());
         assert_eq!(matches("/ap", true)[0].text, "/approve ");
         assert!(matches("/approve 45", true).is_empty());
+        assert_eq!(matches("/mer", true)[0].text, "/merge ");
+        assert!(matches("@A /mer", false).is_empty());
+        assert_eq!(matches("@A /pau", false)[0].text, "@A /pause ");
+        assert_eq!(matches("@A /res", false)[0].text, "@A /resume ");
         assert!(matches("/su", true).is_empty());
         assert!(matches("/ta", false).is_empty());
         assert_eq!(matches("@A /su", false)[0].text, "@A /summary ");

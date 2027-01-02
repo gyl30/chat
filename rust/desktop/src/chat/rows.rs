@@ -514,7 +514,9 @@ impl App {
             Part::Link(url) => {
                 if let Some(command) = chat_ui_media::rich_text::task_command(&url) {
                     if !self.can_post_to(room)
-                        || ((command.starts_with("/approve ") || command.starts_with("/reject "))
+                        || ((command.starts_with("/approve ")
+                            || command.starts_with("/reject ")
+                            || command.starts_with("/merge "))
                             && (!self.bot_chat() || message["from"] == self.user))
                         || message["deleted"] == true
                         || message["markdown"] != true

@@ -94,6 +94,10 @@ async def exercise(process, received, private, group, inbox, screenshots):
     await type_text("43")
     await send(private, "/reject 43")
 
+    await complete("/mer", empty)
+    await type_text("44")
+    await send(private, "/merge 44")
+
     empty = await open_room(1, group)
     await complete("@sdk_bot /sta", empty)
     await send(group, "@sdk_bot /status")
@@ -102,7 +106,11 @@ async def exercise(process, received, private, group, inbox, screenshots):
     await complete("@sdk_bot @other_bot /au", empty)
     await type_text("other_bot check")
     await send(group, "@sdk_bot @other_bot /auto other_bot check")
-    for prefix in ("app", "rej"):
+    for verb in ("pause", "resume"):
+        await complete("@sdk_bot /" + verb[:3], empty)
+        await type_text("45")
+        await send(group, f"@sdk_bot /{verb} 45")
+    for prefix in ("app", "rej", "mer"):
         await type_text("@sdk_bot /")
         await until(lambda: command_row() != empty, "群内提及 Bot 后未显示指令列表")
         await type_text(prefix)

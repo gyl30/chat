@@ -83,10 +83,10 @@ pub fn task_command(raw: &str) -> Option<String> {
     let (verb, number) = path
         .split_once('/')
         .map_or((path, None), |(verb, n)| (verb, Some(n)));
-    if !matches!(verb, "status" | "cancel" | "retry" | "approve" | "reject")
-        || (matches!(verb, "approve" | "reject") && number.is_none())
-    {
-        return None;
+    match verb {
+        "status" | "cancel" | "retry" => {}
+        "approve" | "reject" | "pause" | "resume" | "merge" if number.is_some() => {}
+        _ => return None,
     }
     match number {
         None => Some(format!("/{verb}")),
@@ -455,7 +455,8 @@ mod tests {
             task_command("chat-action:/retry/7").as_deref(),
             Some("/retry 7")
         );
-        for verb in ["approve", "reject"] {
+        for verb in ["approve", "reject", "pause", "resume", "merge"] {
+            assert!(task_command(&format!("chat-action:/{verb}")).is_none());
             let command = format!("/{verb} 42");
             assert_eq!(
                 task_command(&format!("chat-action:/{verb}/42")),
