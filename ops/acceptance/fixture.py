@@ -64,13 +64,13 @@ def database(path):
 
 
 @contextlib.asynccontextmanager
-async def fixture(binary=None, stderr=None, *, storage=None, max_queue=16):
-    async with restartable_fixture(binary, stderr, storage=storage, max_queue=max_queue) as (session, _):
+async def fixture(binary=None, stderr=None, *, storage=None, max_queue=16, bind=None):
+    async with restartable_fixture(binary, stderr, storage=storage, max_queue=max_queue, bind=bind) as (session, _):
         yield session
 
 
 @contextlib.asynccontextmanager
-async def restartable_fixture(binary=None, stderr=None, *, storage=None, max_queue=16):
+async def restartable_fixture(binary=None, stderr=None, *, storage=None, max_queue=16, bind=None):
     with tempfile.TemporaryDirectory(prefix="chat-accept-") as directory:
         db = Path(directory) / "chat.sqlite"
         with socket.socket() as sock:
@@ -101,6 +101,7 @@ async def restartable_fixture(binary=None, stderr=None, *, storage=None, max_que
             await stop()
             server = await asyncio.create_subprocess_exec(
                 next_binary or binary or os.environ.get("CHAT_TEST_SERVER", "build/server"),
+                *(("--bind", bind) if bind else ()),
                 str(port), "16", str(db), env=env, stdout=asyncio.subprocess.DEVNULL, stderr=stderr,
             )
             for _ in range(200):
